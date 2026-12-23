@@ -796,9 +796,9 @@ let rec labelled = function
    right reads its title itself.
 
    A title keeps within its run, so two can only meet where a run of columns and
-   a run of rows cross. The columns end there if the rows have a written title,
-   and otherwise the rows do. Those show nothing, or a note of ticks yet to be
-   chosen, once on each side:
+   a run of rows cross. Rows without a title end there, which leaves nothing
+   out: at most a note of ticks yet to be chosen is given on each side.
+   Otherwise the columns end, as an upright title reads easily twice:
 
    {v
        ┌───┐   ┌───┐
@@ -826,7 +826,7 @@ let reach (side : side) c =
 (* [runs titled g] is the runs of the written grid [g]: the scale, side and kind
    they label, and each axis or header labelling them, with its cell, the cell's
    index and the panel of a facet it is on. [titled k] is [true] iff the runs of
-   rows [k] have a written title. *)
+   [k] are titled, by an axis or by channels. *)
 let runs titled g =
   let labels i c =
     let add k acc (s : Guide.spec) =
@@ -869,12 +869,13 @@ let runs titled g =
   let keys = List.sort_uniq compare (List.map fst labels) in
   let whole = List.concat_map (of_key (fun _ _ _ -> false)) keys in
   (* [ends key line stop] is [true] iff a run of [key] on the edge [line] ends at
-     the edge [stop], where one that it gives way to crosses it. *)
+     the edge [stop], as another crosses it there. *)
   let ends ((_, side, _) as key) line stop =
     let crosses (((_, side', _) as key'), run) =
       let some p = List.exists (fun (_, c, _, _) -> p c) run in
+      let rows = if horizontal side then key' else key in
       horizontal side <> horizontal side'
-      && (if horizontal side then titled key' else not (titled key))
+      && horizontal side = titled rows
       && some (fun c -> edge side' c = stop)
       && some (fun c -> fst (reach side' c) < line)
       && some (fun c -> line < snd (reach side' c))

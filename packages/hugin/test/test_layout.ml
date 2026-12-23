@@ -403,6 +403,7 @@ type case = {
   side : side; (* The colour legend's. *)
   facets : bool;
   shared : shared;
+  bare_rows : bool; (* Whether y has no title. *)
   aspect : bool;
   top : bool; (* Whether x axes are on top. *)
   titles : (string * string * string) option;
@@ -424,6 +425,7 @@ let base =
     side = `Right;
     facets = false;
     shared = Neither;
+    bare_rows = false;
     aspect = false;
     top = false;
     titles = None;
@@ -451,7 +453,8 @@ let pp_case ppf c =
     | Legend_alone -> Format.pp_print_string ppf "a legend"
   in
   let semi ppf () = Format.pp_print_string ppf "; " in
-  Format.fprintf ppf "%d × %d, exponents [%a]%a%s%s%s%s%s%s%s, %a" c.rows c.cols
+  Format.fprintf ppf "%d × %d, exponents [%a]%a%s%s%s%s%s%s%s%s, %a" c.rows
+    c.cols
     (Format.pp_print_list ~pp_sep:semi (fun ppf (a, b) ->
          Format.fprintf ppf "(%d, %d)" a b))
     c.exps
@@ -471,6 +474,7 @@ let pp_case ppf c =
     | Neither -> ""
     | X -> ", shared x"
     | X_and_y -> ", shared x and y")
+    (if c.bare_rows then ", no y title" else "")
     (if c.aspect then ", aspect 1" else "")
     (if c.top then ", x on top" else "")
     (match c.titles with
@@ -535,6 +539,7 @@ let gen_case_of size =
             side;
             facets;
             shared;
+            bare_rows = false;
             aspect;
             top;
             titles;
@@ -639,8 +644,12 @@ let figure_of c =
         Some (strings ?title:(title (fun (_, f, _) -> f)) [| "left"; "right" |])
       else None
     in
-    let position v = num ?title:(title (fun (p, _, _) -> p)) v in
-    let mark ?fill () = dot ?fill ?fx ~x:(position x) ~y:(position y) () in
+    let position ?(bare = false) v =
+      num ?title:(if bare then None else title (fun (p, _, _) -> p)) v
+    in
+    let mark ?fill () =
+      dot ?fill ?fx ~x:(position x) ~y:(position ~bare:c.bare_rows y) ()
+    in
     let mark =
       match c.colour with
       | No_colour -> mark ()
@@ -866,19 +875,28 @@ let gen_paired =
 
 (* [gen_crossed] draws the cases of [gen_case] whose cells, faceted, each label
    an x and a y scale that all share, so that the columns of a row and the rows
-   of a column that are titled together cross. *)
+   of a column that are titled together cross. The rows have a title or none. *)
 let gen_crossed =
   Gen.bind gen_case (fun c ->
       Gen.map
-        (fun t ->
+        (fun (t, bare_rows) ->
           let rows = Int.max 2 c.rows and cols = Int.max 2 c.cols in
           let n = List.length c.exps in
           let exps =
             List.init (rows * cols) (fun i -> List.nth c.exps (i mod n))
           in
           let titles = if c.titles = None then Some (t, t, t) else c.titles in
-          { c with rows; cols; exps; titles; facets = true; shared = X_and_y })
-        (Gen.of_list title_pool))
+          {
+            c with
+            rows;
+            cols;
+            exps;
+            titles;
+            facets = true;
+            shared = X_and_y;
+            bare_rows;
+          })
+        (Gen.pair (Gen.of_list title_pool) Gen.bool))
   |> Gen.with_pp pp_case
 
 (* Conventions *)
@@ -1390,13 +1408,13 @@ let guides_group =
          in
          let share = share [ ("p", `Shared) ] in
          let p = cell "p" and q = cell "q" and e = layer [] in
-         (* The columns of [p] and the rows of [v] cross. [y s] is the title of
-            the y scale [s]. *)
-         let crossed ~y =
+         (* The columns of [p] and the rows of [v] cross. [x s] and [y s] are
+            the titles of the x and the y scale [s]. *)
+         let crossed ~x ~y =
            let on title s =
              num ~scale:(Scale.linear ~name:s ()) ~title:(title s) ramp
            in
-           let cell a b = dot ~x:(on Fun.id a) ~y:(on y b) () in
+           let cell a b = dot ~x:(on x a) ~y:(on y b) () in
            Hugin.share
              (List.map (fun s -> (s, `Shared)) [ "p"; "q"; "u"; "v" ])
              (grid
@@ -1415,11 +1433,14 @@ let guides_group =
              share (grid [ [ e; e; p ]; [ p; q; e ] ]),
              [ "p"; "p"; "q" ] );
            ( "two columns, once on each side of the title of two rows",
-             crossed ~y:Fun.id,
+             crossed ~x:Fun.id ~y:Fun.id,
              [ "p"; "p"; "q"; "u"; "v" ] );
            ( "two columns, once across two rows without a title",
-             crossed ~y:(fun _ -> ""),
+             crossed ~x:Fun.id ~y:(fun _ -> ""),
              [ "p"; "q" ] );
+           ( "two rows, once across two columns without a title",
+             crossed ~x:(fun _ -> "") ~y:Fun.id,
+             [ "u"; "v" ] );
          ])
         (fun (_, f, expected) ->
           equal
@@ -3116,6 +3137,12 @@ let no_overlap =
         (match c.size with `Near _ -> true | `Figure _ | `Panels _ -> false);
       let l = laid c in
       let ts = texts l in
+      cover "a note of rows without a title"
+        (c.bare_rows
+        && List.exists
+             (fun t ->
+               (not (is_label t)) && String.ends_with ~suffix:"axis.y" t.id)
+             ts);
       cover "titles part" (titles_part ts);
       let hosts =
         List.mapi (fun i form -> (string_of_int i, form)) c.forms

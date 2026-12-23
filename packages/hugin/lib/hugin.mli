@@ -1111,9 +1111,10 @@ val isoline :
     column, for x, or of a row, for y, is labelled on the outer panels. Cells
     that follow one another along an edge and label one scale there are titled
     once, along them all, the panels of a mark's facets counting as one cell,
-    but columns only up to where the title of rows passes between them. A legend
-    stands beside the smallest panel or grid holding every panel that a channel
-    reading its scale lies in, or where its {!legend} is written.
+    but where columns and rows titled so cross, rows without a title end there,
+    and otherwise the columns. A legend stands beside the smallest panel or grid
+    holding every panel that a channel reading its scale lies in, or where its
+    {!legend} is written.
 
     From its data areas outward, a side has axes, their titles, headers, the
     titles of headers, legends, then the titles of figures. The titles of axes,
