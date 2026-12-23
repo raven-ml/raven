@@ -228,32 +228,34 @@ let ready =
             (list (list Uops.uop))
             [ one; two ]
             (List.map snd (registers_of u)));
-      test "each register after the first gets a name" (fun () ->
+      test "a result names its register" (fun () ->
           let pair = [ Isa.reg ~units:2 2 ] and one = [ Isa.reg 0 ] in
           let regs = List.map Isa.one_of [ one; pair; one ] in
           let u, lines = listed (Ops.ins ~regs (made (-1)) "div" []) in
           equal (list Uops.uop) [ u ] lines;
           let names = List.init 3 (fun k -> Isa.vdef (Isa.result u k)) in
           equal (list register) names (List.map fst (registers_of u));
-          equal register (Some u) (List.hd names);
-          equal int 3 (List.length (List.sort_uniq compare names));
+          equal (list register)
+            (List.init 3 (fun k -> Some (Isa.result u k)))
+            names;
           equal
             (list (list Uops.uop))
             [ one; pair; one ]
             (List.map snd (registers_of u)));
-      test "a register of several units gets a name, and its units with it"
-        (fun () ->
-          let pair = [ Isa.reg ~units:2 2 ] in
-          let u, _ =
-            listed (Ops.ins ~regs:[ Isa.one_of pair ] (i32 1) "imm" [])
+      test
+        "an instruction names its value's register of several units, and its \
+         parts their units" (fun () ->
+          let choice = [ Isa.reg ~units:2 2 ] in
+          let u = Ops.ins ~regs:[ Isa.one_of choice ] (i32 1) "imm" [] in
+          equal (pair Uops.uop (list Uops.uop)) (u, [ u ]) (listed u);
+          equal register (Some u) (Isa.vdef u);
+          equal register (Some (Isa.part u 1)) (Isa.vdef (Isa.part u 1)));
+      test "a result whose register has a name goes by it" (fun () ->
+          let regs =
+            [ Isa.one_of [ Isa.reg 0 ]; Isa.vreg (-3) Int32 choices ]
           in
-          let name = Option.get (Isa.vdef u) in
-          not_equal Uops.uop u name;
-          equal register (Some (Isa.part name 1)) (Isa.vdef (Isa.part u 1)));
-      test "a result whose register has no name names none" (fun () ->
-          let regs = List.map Isa.one_of [ [ Isa.reg 0 ]; [ Isa.reg 2 ] ] in
           let u = Ops.ins ~regs (made (-1)) "div" [] in
-          equal register None (Isa.vdef (Isa.result u 1)));
+          equal register (Isa.vdef (made (-3))) (Isa.vdef (Isa.result u 1)));
       test "an instruction that returns nothing defines none" (fun () ->
           let u = Ops.ins ~dtype:Void (made (-1)) "st" [ made (-2) ] in
           equal (list (pair register (list Uops.uop))) [] (registers_of u);

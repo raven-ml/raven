@@ -8,8 +8,9 @@
 (** Register allocation: the physical register of each value of a list of
     instructions.
 
-    An instruction is given {{!Isa.vreg}virtual registers} for what it returns,
-    each with the physical registers it may take. {!allocate} chooses one for
+    An instruction states, for each register it defines, the physical registers
+    that one may take ({!Isa.defined}). The register goes by the instruction, or
+    by a {{!Isa.vreg}parameter} where it has a name. {!allocate} chooses one for
     each where it is written, in one pass over the list for each
     {{!Isa.type-file}file} of registers, in turn. Where a file has too few, it
     moves values to where the file {{!Isa.type-overflow}overflows}: the kernel's

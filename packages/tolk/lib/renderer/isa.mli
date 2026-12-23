@@ -30,9 +30,11 @@
 (** {1:registers Registers}
 
     A register is a node. A physical one is storage in registers of slot [0] or
-    more, and a virtual one a parameter in registers of a slot below [0]. Slots
-    below [0] are also those of a kernel's register buffers, once {!ready} has
-    placed them: such a buffer is the virtual register of its slot, which the
+    more. A virtual one goes by the instruction that defines it, or by that
+    instruction's {!result} after the first. One that several instructions
+    define has a name, a parameter in registers of a slot below [0]. Slots below
+    [0] are also those of a kernel's register buffers, once {!ready} has placed
+    them: such a buffer is the virtual register of its slot, which the
     instructions that store into it define ({!copy}).
 
     A register is a {e run} of {e units} in a row. A unit is the least that a
@@ -97,12 +99,12 @@ val regs : Ops.t -> Ops.t list
 
 val vdef : Ops.t -> Ops.t option
 (** [vdef u] names the register that holds [u]'s value: the first that an
-    instruction defines, physical or {{!vreg}virtual}, or the instruction itself
-    where that register has no name; the register that a {!result} is; a
+    instruction defines, or that a {!result} is, physical or {{!vreg}named}, and
+    the instruction or the result itself where that register has no name; a
     register buffer's own; and its source's for an {!Op.After}, and for an
     {!Op.Cast} or {!Op.Bitcast} that no instruction replaced. For a {!part}, it
-    is that part of the register that holds it. It is [None] for any other node,
-    and for a result whose register has no name. *)
+    is that part of the register that holds it. It is [None] for any other node.
+*)
 
 val rdef : Ops.t -> Ops.t
 (** [rdef u] is [vdef u], for a node of an allocated list.
@@ -218,11 +220,10 @@ val listed :
 (** [listed ~choices ctx u] is the rewrite of {!t.pre_regalloc_matcher} for
     every instruction but a compare, which leaves its own place in the list: the
     instruction [u], and the lines in its place, the compare whose flags it
-    reads, if it does, then [u]. A register of several units, or after the
-    first, that has no name gets one from [ctx], so that a line can name its
-    units; [choices] is {!t.choices}. A {!copy} of several units or of several
+    reads, if it does, then [u]. A {!copy} of several units or of several
     operands is a copy of each unit instead, and its readers take the register
-    after them.
+    after them, which gets a name from [ctx] if it has none. [choices] is
+    {!t.choices}.
 
     Raises [Invalid_argument] on such a copy whose operands have not as many
     units as its register, or one of which is a unit of its register. *)

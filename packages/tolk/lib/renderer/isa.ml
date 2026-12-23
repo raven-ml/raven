@@ -117,12 +117,16 @@ let rec vdef u =
       match part_of u with
       | Some (whole, first, units) ->
           Option.map (fun r -> part ~units r first) (vdef whole)
-      | None -> Option.bind (result_of u) vdef)
+      | None -> Option.map (named u) (result_of u))
   | Op.Call -> (
       match regs u with
-      | r :: _ -> Some (Option.value (vdef r) ~default:u)
+      | r :: _ -> Some (named u r)
       | [] -> if returns u then Some u else None)
   | _ -> None
+
+(* The name of the register [r], or [u], the instruction or its {!result}, where
+   it has none. *)
+and named u r = Option.value (vdef r) ~default:u
 
 let rdef u =
   match vdef u with
@@ -167,7 +171,7 @@ let linear_ctx lines =
   let names u =
     List.filter_map vdef (u :: regs u)
     |> List.map whole
-    |> List.filter (fun r -> not (is Op.Call r))
+    |> List.filter (is Op.Param)
   in
   { vregs = below (List.concat_map names lines); stack_size = 0 }
 
@@ -176,28 +180,6 @@ let compare_of operands =
   match List.rev operands with
   | c :: _ when is Op.Call c && dtype c = Void && not (is_label c) -> Some c
   | _ -> None
-
-(* The instruction [u], each register it defines given a name that its readers
-   cannot call by [u] alone: one of several units, and one after the first. *)
-let named ~choices ctx u =
-  let is_run cs = units (List.hd cs) > 1 in
-  let stated =
-    match regs u with
-    | [] when returns u ->
-        let cs = choices u in
-        if is_run cs then [ one_of cs ] else []
-    | rs -> rs
-  in
-  let needs_name k r = is Op.Stack r && (k > 0 || is_run (src r)) in
-  let name k r =
-    if needs_name k r then vreg (ctx.vregs ()) (dtype u) (src r) else r
-  in
-  if not (List.exists Fun.id (List.mapi needs_name stated)) then u
-  else
-    let operands = src_without_body u in
-    ins ~dtype:(dtype u) ~regs:(List.mapi name stated) (List.hd operands)
-      (Option.get (code u))
-      (List.tl operands)
 
 (* The copy [u] into [r] of several units, or of several operands, as a copy of
    each unit into its place, which the readers of [u] take [r] after. *)
@@ -224,17 +206,22 @@ let copied ~width u r =
   (after (cast r (dtype u)) copies, copies)
 
 let listed ~choices ctx u =
-  let u = named ~choices ctx u in
-  let width = width ~unstated:(fun r -> units (List.hd (choices r))) in
-  let is_several x = width x > 1 in
   let operands = src_without_body u in
-  match regs u with
-  | r :: _
-    when is_copy u
-         && (List.compare_length_with operands 1 > 0
-            || List.exists is_several (r :: operands)) ->
-      copied ~width u r
-  | _ -> (u, Option.to_list (compare_of operands) @ [ u ])
+  let width = width ~unstated:(fun r -> units (List.hd (choices r))) in
+  let is_unit x = width x = 1 in
+  if not (is_copy u) then (u, Option.to_list (compare_of operands) @ [ u ])
+  else if
+    List.compare_length_with operands 1 = 0
+    && List.for_all is_unit (u :: operands)
+  then (u, [ u ])
+  else
+    (* No line writes the whole register, so none can be its name. *)
+    let stated = match regs u with r :: _ -> r | [] -> one_of (choices u) in
+    let r =
+      if is Op.Stack stated then vreg (ctx.vregs ()) (dtype u) (src stated)
+      else stated
+    in
+    copied ~width u r
 
 (* Register buffers *)
 
@@ -526,12 +513,10 @@ let defined (isa : t) u =
     | None when is_vreg r -> src (nth r 0)
     | None -> if is Op.Stack r then src r else [ r ]
   in
-  let state r =
-    { name = Option.value (vdef r) ~default:u; choices = choices r }
-  in
+  let state k r = { name = named (result u k) r; choices = choices r } in
   match regs u with
   | [] when returns u -> [ { name = u; choices = isa.choices u } ]
-  | rs -> List.map state rs
+  | rs -> List.mapi state rs
 
 (* Ranges *)
 
