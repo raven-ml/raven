@@ -1126,7 +1126,8 @@ let upcast_masked k =
         ignore (split k axis 0 Opt.Upcast))
     (List.rev to_upcast)
 
-(* A GPU's outputs are its threads: it upcasts while 1024 of them remain. On the
+(* A GPU's outputs are its threads: a kernel that reduces upcasts while 1024 of
+   them remain, and one that doesn't asks for more (has_spare_threads). On the
    host the upcasts are bounded by the budget alone. A launch runs its output
    loop in blocks on the host's cores (Codegen), and an upcast divides that
    loop, yet the lanes it takes share a load that each block would repeat: on
@@ -1137,6 +1138,18 @@ let upcast_masked k =
    1.18-1.32 ms in 8 blocks of none. *)
 let enough_work k =
   Sint.resolve Sint.(prod_at k (K.upcastable_dims k) >= Int 1024)
+
+(* Whether [k] has threads to spare for 4 lanes. A map on a GPU, which reduces
+   nothing, computes in a thread of its own each output that a lane would, so
+   lanes take its threads: they pay where the threads left still fill the
+   device, which then starts fewer workgroups, and otherwise leave threads idle
+   that would have run them at once. On an RTX 5000 Ada eight nested sines of
+   1024 float64 values took 27 us in 256 threads and 10 in 1024. *)
+let has_spare_threads k =
+  let ren = K.ren k in
+  let least = 4 * ren.stream_threads in
+  (not (ren.has_local && K.reduceop k = None))
+  || Sint.resolve Sint.(prod_at k (K.upcastable_dims k) >= Int least)
 
 (* Whether [k]'s contraction sums in 4 bytes or fewer: 64 accumulators of 8
    bytes and their operands would pass a thread's registers. *)
@@ -1189,7 +1202,10 @@ let upcast_more ~packed ~waste ~four_first k =
   if budgeted k then upcast_contiguous ~packed k;
   let rec loop upcasted =
     let upcasted_axis = List.map (fun (axis, _, _) -> axis) upcasted in
-    if budgeted k || (enough_work k && holds Sint.(K.upcast_size k < Int 32))
+    if
+      budgeted k
+      || enough_work k && has_spare_threads k
+         && holds Sint.(K.upcast_size k < Int 32)
     then begin
       let held = thread k in
       let count = if (K.ren k).has_local && narrow k then Serial else All in
@@ -1401,6 +1417,7 @@ let upcast_one k =
       let axis = last dims in
       if
         K.axes_of k [ Upcast ] = []
+        && has_spare_threads k
         && divisible (shape_at k axis) 4
         && within_thread (thread k) [ (axis, 4) ] k
       then ignore (split k axis 4 Opt.Upcast)

@@ -384,8 +384,10 @@ type t = private {
           flight as its latency times its bandwidth. A kernel that streams an
           operand runs about as many, or keeps more loads in flight a thread in
           fewer, and a kernel of fewer outputs with a long reduce groups its
-          reduce ({!Heuristic}). It moves the order of a sum, so it is fixed per
-          target, as [core_threads] is. *)
+          reduce ({!Heuristic}). A kernel without a reduce computes several
+          outputs a thread only where as many threads are left. The count moves
+          the order of a sum, so it is fixed per target, as [core_threads] is.
+      *)
   local_workgroups : int;
       (** The fewest workgroups a split of threads into larger workgroups
           leaves, so that each compute unit of a part takes about as many

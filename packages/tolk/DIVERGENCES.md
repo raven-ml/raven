@@ -6221,18 +6221,43 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `gpt_oss_prefill/kernel_graph-fresh` and `gpt_oss_prefill/codegen-fresh`
   rows.
 
-## D240. The host's output upcasts take no floor of elements
+## D240. Output upcasts have no floor of elements on the host, and in a GPU's map leave the device full
 
 - **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations`
-  (upcasts output axes while the upcastable axes hold 1024 elements).
-- **tolk:** `Heuristic.enough_work` and `Heuristic.upcast_more`.
+  (upcasts output axes while the upcastable axes hold 1024 elements, and the
+  last one by 4 where none is upcast, whatever they hold).
+- **tolk:** `Heuristic.enough_work`, `Heuristic.has_spare_threads`,
+  `Heuristic.upcast_more` and `Heuristic.upcast_one`.
 - **Differs:** on the host (a renderer that knows its vector registers,
   D186), the contiguous upcast and the upcasts by 3, 4 or 2 apply however
   few elements the upcastable axes hold, bounded by the register budget
   (D186) and the conversions' and the iteration's lanes (D241) alone. Other
   devices, and a host renderer that knows no registers, keep tinygrad's
-  1024 elements: on a GPU the outputs are its threads.
-- **Reason:** (d): rune's host products of few outputs over long sums,
+  1024 elements: on a GPU the outputs are its threads. A GPU's kernel that
+  reduces nothing takes lanes by either rule only while its upcastable axes
+  hold 4 times `Renderer.stream_threads`, 131072 elements on CUDA, NV and AMD
+  and 65536 on Metal. Its masked axes are upcast whatever it holds, as
+  tinygrad's: their lanes fold the mask and share what they compute.
+- **Reason:** (d): a map's thread computes the output that a lane would, so
+  lanes take threads. They pay where the threads left still fill the device,
+  which then starts fewer workgroups, and elsewhere leave idle threads that
+  would have run them at once. Eight nested sines of 1024 float64 values took
+  27.6 µs in 256 threads and take 10.3 in 1024, on an RTX 5000 Ada. Of 17872
+  recorded maps the floor changes 5874. A sample of 296 takes 0.90 of the time
+  in the geometric mean by NVRTC and 0.91 in tolk's instructions: 0.95 and
+  0.98 to 256 outputs, 0.82 and 0.80 to 4096, 0.87 and 0.88 to 16384, and
+  1.01 and 1.03 to 65536, where some lose one tick of the card's timer,
+  1 µs. Past 131072 lanes stay: 16 maps of 262144 outputs take 0.67 of the
+  time that one lane does by NVRTC and 0.77 in tolk's instructions, and of
+  4194304 0.49 and 0.52. One recorded kernel loses more: 57120 outputs that
+  each pick one of 21 conversions of a value, whose lanes share nearly all
+  their work, takes 12.1 µs for 6.2.
+  Asked of masked axes too, the floor gains 0.89 to 0.95 to 1024 outputs and
+  loses 1.04 to 1.09 past 4096, up to 1.6. `stream_threads` is measured on
+  sm_89; Metal's was fitted on an M1 Max and AMD's is not measured, and no
+  map is timed on either.
+
+  The host's: rune's host products of few outputs over long sums,
   gpt-oss's decode projections and lorenz_simple's step. On the host an
   upcast takes lanes that share a load and run independent chains, where a
   launch's blocks (D80) would each repeat the load. Against the 1024 floor,
@@ -6243,7 +6268,10 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   blocks on a quiet host is for the scheduled quiet re-record. The cost: the
   compiler's own passes allocate 1.3-2.9 times the words on the tolk bench's
   `linearize`, `render` and `warm` rows of its recorded programs.
-- **Pinned by:** the Heuristic suite's `the host's lanes › on AVX2 a
+- **Pinned by:** the Heuristic suite's `a GPU map takes lanes where the
+  threads left fill the device` and its table's rows of this entry
+  (`cases.tolk`, D240); the Codegen suite's table of plans (`plans.tolk`);
+  the Heuristic suite's `the host's lanes › on AVX2 a
   recorded host kernel of few outputs takes its lanes` and
   `hand_coded_optimizations › the table's optimisations are the optimised
   kernel's`, the `cpu` and `avx2` cases, among them `matvec_tall`,
@@ -10128,9 +10156,7 @@ folded to another value.
   move one by one. Other axes, the types a GPU does not merge (float64, 64-,
   16- and 8-bit integers) and a type the target emulates, as bfloat16 before
   sm_80, keep 3 first. Unit stride is not alignment: a store into rows 2883
-  elements wide keeps its scalar accesses, and so loses only threads. Taking 4
-  leaves 3/4 of the threads along the axis, which a small map feels: one token
-  by 2880 runs 45 workgroups of 16 threads against 30 of 32.
+  elements wide keeps its scalar accesses, and so loses only threads.
 - **Reason:** (d): the concurrent accesses of a warp coalesce into as many
   transactions as the 32-byte sectors they touch (CUDA C++ Best Practices
   Guide §10.2.1), and a launch starts its workgroups at a fixed rate, about 2

@@ -239,16 +239,17 @@
       addresses where a load allows it.
     - Masked axes, those a selection's condition runs in, of size at most 7, are
       upcast whole, while their product stays at most 49.
-    - While the upcastable axes hold at least 1024 elements and fewer than 32
-      lanes are upcast, one more axis is upcast by 3 or 4, chosen among axes
-      some access does not index while indexing every upcast axis, least indexed
-      and of least stride first, 3 before 4 of one axis; 4 before 3, on a
-      renderer with local indices, for an axis of a map that a store reads at
-      unit stride, in a type whose accesses the renderer merges by 4
-      ({!Coalesce.merges_four}) and has natively, and for every axis of a
-      contraction that the next rule would block once its two output axes some
-      operand does not index are upcast by 4, and whose blocked threads, a 64th
-      of its outputs, number at least [core_threads].
+    - While the upcastable axes hold at least 1024 elements, or in a GPU's map
+      at least 4 times [stream_threads], and fewer than 32 lanes are upcast, one
+      more axis is upcast by 3 or 4, chosen among axes some access does not
+      index while indexing every upcast axis, least indexed and of least stride
+      first, 3 before 4 of one axis; 4 before 3, on a renderer with local
+      indices, for an axis of a map that a store reads at unit stride, in a type
+      whose accesses the renderer merges by 4 ({!Coalesce.merges_four}) and has
+      natively, and for every axis of a contraction that the next rule would
+      block once its two output axes some operand does not index are upcast by
+      4, and whose blocked threads, a 64th of its outputs, number at least
+      [core_threads].
     - On a renderer with local indices, a contraction summed in 4 bytes or fewer
       whose loop upcast two axes, each by 4 and each leaving part of its axis,
       where an operand does not index each, 2 divides each, and what is left of
@@ -283,7 +284,10 @@
       divisor is less than 8, the axis is padded and unrolled by the fewest
       lanes that make as few trips as that many loads would.
     - If nothing is upcast, the last upcastable axis is upcast by 4 when 4
-      divides it.
+      divides it, in a GPU's map where the upcastable axes hold at least 4 times
+      [stream_threads]. A map on a renderer with local indices computes in a
+      thread of its own each output that a lane would, so lanes pay only where
+      the threads they leave still fill the device.
     - On a renderer with local indices, global and weak axes of a constant size
       that take threads ({!Postrange.Scheduler.threadless}) become local: up to
       three axes, those some access does not index first, split by the first of

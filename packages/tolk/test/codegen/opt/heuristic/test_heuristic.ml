@@ -4593,14 +4593,14 @@ let row_scale dt rows cols =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index out [ at ]) v) [ r; c ] ]
 
-(* A map on a renderer with local indices upcasts by 4 an axis that both 3
-   and 4 divide and that its store reads at unit stride, in a type the
-   renderer has natively: gpt-oss-20b's norm of 512 tokens by 2880 takes 4
-   along each axis, its columns stored in place and its 512 rows, which 3
-   does not divide, and a map of 32 by 48 4 along its columns. On sm_75,
-   which emulates bfloat16, the norm's columns keep 3, and so do sm_89's in
-   float64, whose accesses a GPU does not merge; 1500 frames by 1280, stored
-   at a stride of 1280, keep 3 beside the columns' 4. *)
+(* A map on a renderer with local indices upcasts by 4 an axis that both 3 and 4
+   divide and that its store reads at unit stride, in a type the renderer has
+   natively: gpt-oss-20b's norm of 512 tokens by 2880 takes 4 along each axis,
+   its columns stored in place and its 512 rows, which 3 does not divide, and a
+   map of 32 by 4608 4 along its columns. On sm_75, which emulates bfloat16, the
+   norm's columns keep 3, and so do sm_89's in float64, whose accesses a GPU
+   does not merge; 1500 frames by 1280, stored at a stride of 1280, keep 3
+   beside the columns' 4. *)
 let maps_four_first =
   cases "a GPU map upcasts by 4 an axis it stores as a vector"
     ~id:(fun (t, dt, rows, cols, _) ->
@@ -4609,7 +4609,7 @@ let maps_four_first =
       ("CUDA:CUDA:sm_89", Dtype.Bfloat16, 512, 2880, [ 4; 4 ]);
       ("CUDA:CUDA:sm_75", Dtype.Float32, 512, 2880, [ 4; 4 ]);
       ("AMD:HIP:gfx942", Dtype.Bfloat16, 512, 2880, [ 4; 4 ]);
-      ("METAL:METAL:Apple9", Dtype.Float32, 32, 48, [ 4 ]);
+      ("METAL:METAL:Apple9", Dtype.Float32, 32, 4608, [ 4 ]);
       ("CUDA:CUDA:sm_75", Dtype.Bfloat16, 512, 2880, [ 3; 4 ]);
       ("CUDA:CUDA:sm_89", Dtype.Float32, 1500, 1280, [ 4; 3 ]);
       ("CUDA:CUDA:sm_89", Dtype.Float64, 512, 2880, [ 3; 4 ]);
@@ -4841,19 +4841,19 @@ let whole_groups =
       let k = Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ i ] ] in
       equal (list (pair int int)) [] (upcasts_on t k))
 
-(* [out[i, j] = wide n (x[i]) y[j]] over 256 by 256 float32 values: [y] does not
-   vary along [i], nor [wide n] along [j]. *)
+(* [out[i, j] = wide n (x[i]) y[j]] over 1024 by 1024 float32 values: [y] does
+   not vary along [i], nor [wide n] along [j]. *)
 let outer n =
   let open Ops.O in
   let param slot size =
     Shape.param ~shape:[ Ops.Int size ] slot Dtype.Float32
   in
-  let out = param 0 65536 and xs = param 1 256 and ys = param 2 256 in
-  let i = Ops.range ~axis_type:Weak (Ops.Int 256) [ 0 ]
-  and j = Ops.range ~axis_type:Weak (Ops.Int 256) [ 1 ] in
+  let out = param 0 1048576 and xs = param 1 1024 and ys = param 2 1024 in
+  let i = Ops.range ~axis_type:Weak (Ops.Int 1024) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int 1024) [ 1 ] in
   let v = wide n (Ops.index xs [ i ]) * Ops.index ys [ j ] in
   Ops.sink ~kernel:(Ops.kernel_info ())
-    [ Ops.end_ (Ops.store (Ops.index out [ (i * int 256) + j ]) v) [ i; j ] ]
+    [ Ops.end_ (Ops.store (Ops.index out [ (i * int 1024) + j ]) v) [ i; j ] ]
 
 (* [out[i] = sum_k wide n (x[8 i + k])] over 65536 outputs of float32. *)
 let summed n =
@@ -4934,21 +4934,21 @@ let lanes_within_registers =
     [
       ( "map wide 62",
         cuda,
-        (fun () -> map Dtype.Float32 65536 (wide 62)),
+        (fun () -> map Dtype.Float32 131072 (wide 62)),
         [ (0, 4) ] );
-      ("map wide 63", cuda, (fun () -> map Dtype.Float32 65536 (wide 63)), []);
+      ("map wide 63", cuda, (fun () -> map Dtype.Float32 131072 (wide 63)), []);
       ( "map wide 63",
         amd,
-        (fun () -> map Dtype.Float32 65536 (wide 63)),
+        (fun () -> map Dtype.Float32 131072 (wide 63)),
         [ (0, 4) ] );
-      ("map wide 64", amd, (fun () -> map Dtype.Float32 65536 (wide 64)), []);
+      ("map wide 64", amd, (fun () -> map Dtype.Float32 131072 (wide 64)), []);
       ( "map wide 64",
         hip,
-        (fun () -> map Dtype.Float32 65536 (wide 64)),
+        (fun () -> map Dtype.Float32 131072 (wide 64)),
         [ (0, 4) ] );
       ( "map wide 63",
         metal,
-        (fun () -> map Dtype.Float32 65536 (wide 63)),
+        (fun () -> map Dtype.Float32 131072 (wide 63)),
         [ (0, 4) ] );
       ("outer 62", cuda, (fun () -> outer 62), [ (1, 4) ]);
       ("outer 62", metal, (fun () -> outer 62), [ (1, 4); (0, 4) ]);
@@ -4965,6 +4965,38 @@ let lanes_within_registers =
       ("masked 20", cuda, (fun () -> masked 20), [ (1, 0) ]);
       ("masked 70", cuda, (fun () -> masked 70), []);
       ("masked 70", metal, (fun () -> masked 70), [ (1, 0) ]);
+    ]
+    (fun (_, t, k, expected) ->
+      equal (list (pair int int)) expected (upcasts_on t (k ())))
+
+(* A GPU runs a map's outputs in threads, which lanes take: 4 of them pay where
+   the threads left still fill the device, 32768 on CUDA's and AMD's targets and
+   16384 on Metal's, whatever the type and whether an operand is shared. *)
+let lanes_filling_the_device =
+  let square x = Ops.O.(x * x) in
+  let map dt n () = map dt n square in
+  let cuda = "CUDA:CUDA:sm_89" and metal = "METAL:METAL:Apple9" in
+  let amd = "AMD:AMD:gfx1201" and hip = "AMD:HIP:gfx1201" in
+  cases "a GPU map takes lanes where the threads left fill the device"
+    ~id:(fun (name, t, _, _) -> Printf.sprintf "%s on %s" name t)
+    [
+      ("4 float32", cuda, map Dtype.Float32 4, []);
+      ("1024 float32", cuda, map Dtype.Float32 1024, []);
+      ("1024 float64", cuda, map Dtype.Float64 1024, []);
+      ("131068 float32", cuda, map Dtype.Float32 131068, []);
+      ("131072 float32", cuda, map Dtype.Float32 131072, [ (0, 4) ]);
+      ("131072 int8", cuda, map Dtype.Int8 131072, [ (0, 4) ]);
+      ("131072 float64", cuda, map Dtype.Float64 131072, [ (0, 4) ]);
+      ("131068 float32", amd, map Dtype.Float32 131068, []);
+      ("131072 float32", amd, map Dtype.Float32 131072, [ (0, 4) ]);
+      ("131068 float32", hip, map Dtype.Float32 131068, []);
+      ("131072 float32", hip, map Dtype.Float32 131072, [ (0, 4) ]);
+      ("65532 float32", metal, map Dtype.Float32 65532, []);
+      ("65536 float32", metal, map Dtype.Float32 65536, [ (0, 4) ]);
+      ( "64 by 512 float32 scaled",
+        cuda,
+        (fun () -> row_scale Dtype.Float32 64 512),
+        [] );
     ]
     (fun (_, t, k, expected) ->
       equal (list (pair int int)) expected (upcasts_on t (k ())))
@@ -6119,6 +6151,7 @@ let () =
          group "the general rules"
            [
              lanes_within_registers;
+             lanes_filling_the_device;
              chunks_whole;
              shares_unrolled;
              whole_groups;

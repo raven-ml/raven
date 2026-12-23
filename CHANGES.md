@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- On GPUs, a kernel that computes each output on its own runs one output a
+  thread unless it has enough of them to fill the device four times over. On an
+  RTX 5000 Ada 296 recorded kernels take 0.9 times what they did in the
+  geometric mean.
 - A program whose results wait for one another compiles faster. A step of folds,
   gathers and scatters over an axis cut across 16 devices allocates half as much
   while compiling, and takes about half the CPU time.
