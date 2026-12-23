@@ -321,6 +321,9 @@ let ccc u =
   | Some i -> Compose.classes.(i + 2)
   | None -> 0
 
+(* The classes of the marks that join two letters, as the tie of t͡s does. *)
+let joins u = match ccc u with 233 | 234 -> true | _ -> false
+
 (* A mark above, of this class, takes the place of a letter's dot. *)
 let above = 230
 
@@ -499,20 +502,20 @@ module Layout = struct
 
   (* Marks
 
-     [stand ~top ~depth b bb m mb] is the shift, in em, that puts a mark of face
-     [m] and ink [mb] on a base of face [b] and body [bb] whose marks so far
-     reach [top] above and [depth] below the baseline: over the middle of the
-     body, clear of the marks, and along the base's slant. *)
-  let stand ~top ~depth b bb m mb =
+     [stand ~top ~depth b over m mb] is the shift, in em, that puts a mark of
+     face [m] and ink [mb] on a base of face [b]: over the point [over], along
+     the base's slant, and clear of what reaches [top] above and [depth] below
+     the baseline. *)
+  let stand ~top ~depth b over m mb =
     let xh = Font.x_height m in
     let up =
       if Box2.miny mb > xh /. 2. then top -. xh
       else if Box2.maxy mb < 0. then 0. -. Float.max 0. depth
       else 0.
     in
-    let bm = Box2.mid bb and mm = Box2.mid mb in
+    let mm = Box2.mid mb in
     let lean = Float.tan (0. -. Font.italic_angle b) in
-    (P2.x bm -. P2.x mm +. (lean *. (P2.y mm +. up -. P2.y bm)), up)
+    (P2.x over -. P2.x mm +. (lean *. (P2.y mm +. up -. P2.y over)), up)
 
   (* What a mark stands on: the ink of [glyph], or for a space a letter of the
      x-height as wide as it. *)
@@ -524,7 +527,8 @@ module Layout = struct
           (P2.v (Font.advance face glyph) (Font.x_height face))
 
   (* [stack faces items i j] stands the marks [i + 1] to [j - 1] on the item
-     [i]. *)
+     [i]. One that joins two letters stands between [i] and [j], clear of
+     both. *)
   let stack faces items i j =
     let b = Dynarray.get items i in
     let bf = faces.(b.face) in
@@ -538,13 +542,30 @@ module Layout = struct
     in
     Dynarray.set items i { b with glyph };
     let bb = body bf glyph in
+    let mid = Box2.mid bb in
+    let between = P2.v (Font.advance bf glyph) (P2.y mid) in
+    (* The reach of the item [j], in em of the base. *)
+    let next_top, next_depth =
+      if j = Dynarray.length items then (neg_infinity, neg_infinity)
+      else
+        let l = Dynarray.get items j in
+        let lb = body faces.(l.face) l.glyph in
+        ( ((Box2.maxy lb *. l.s) +. l.e -. b.e) /. b.s,
+          (b.e -. l.e -. (Box2.miny lb *. l.s)) /. b.s )
+    in
     (* The marks before [k] reach [top] above the baseline and [depth] below. *)
     let rec place k top depth =
       if k < j then begin
         let m = Dynarray.get items k in
         let f = faces.(m.face) in
         let mb = Option.get (Font.ink f m.glyph) in
-        let dx, up = stand ~top ~depth bf bb f mb in
+        let dx, up =
+          if joins m.u then
+            stand ~top:(Float.max top next_top)
+              ~depth:(Float.max depth next_depth)
+              bf between f mb
+          else stand ~top ~depth bf mid f mb
+        in
         Dynarray.set items k
           {
             m with

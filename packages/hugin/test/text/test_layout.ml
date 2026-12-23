@@ -1398,6 +1398,57 @@ let marks =
           let t = Text.v "a \u{0302}b c" in
           let l = lay ~fonts:bundled ~width:0. t in
           equal (list string) [ "a "; "\u{0302}"; "b"; "c" ] (texts l));
+      cases "stand between two letters if they join them"
+        ~id:(Printf.sprintf "U+%04X") [ 0x361; 0x35D; 0x35C ] (fun mark ->
+          let l =
+            lay ~fonts:bundled ~size:1. (Text.v (enc [ 0x74; mark; 0x73 ]))
+          in
+          let g = Font.glyph Font.regular (u 0x74) in
+          equal close
+            (Font.advance Font.regular g)
+            (P2.x (Box2.mid (run_ink (List.nth (runs l) 1)))));
+      cases "clear both letters they join" ~id:Fun.id
+        [
+          "g\u{0361}b";
+          "b\u{0361}g";
+          "a\u{0361}l";
+          "o\u{035C}g";
+          "g\u{035C}o";
+          "t\u{0361}s";
+          "x\u{0361}\u{0323}b";
+        ] (fun s ->
+          let above = String.exists (Char.equal '\xA1') s in
+          let letter, tie =
+            List.partition
+              (fun (_, _, r) -> List.hd (decode (Run.text r)) < 0x80)
+              (runs (lay ~fonts:bundled ~size:100. (Text.v s)))
+          in
+          let tie =
+            List.find
+              (fun (_, _, r) ->
+                List.mem (List.hd (decode (Run.text r))) [ 0x361; 0x35C ])
+              tie
+            |> run_ink
+          in
+          equal int 2 (List.length letter);
+          List.iter
+            (fun l ->
+              let l = run_ink l in
+              if above then
+                at_least float_exact ~than:(Box2.maxy l) (Box2.miny tie)
+              else at_most float_exact ~than:(Box2.miny l) (Box2.maxy tie))
+            letter);
+      test "clear a superscript they join their letter to" (fun () ->
+          let l =
+            lay ~fonts:bundled ~size:100.
+              Text.(concat [ v "x\u{0361}"; sup (v "b") ])
+          in
+          match runs l with
+          | [ _; tie; b ] ->
+              at_least float_exact
+                ~than:(Box2.maxy (run_ink b))
+                (Box2.miny (run_ink tie))
+          | rs -> failf "%d runs" (List.length rs));
       (* U+034F COMBINING GRAPHEME JOINER is drawn with no glyph and stops a
          mark after it from composing with, or being reordered before, the
          characters before it. *)

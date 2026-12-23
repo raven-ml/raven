@@ -244,14 +244,18 @@ module Layout : sig
       the base and of its marks placed so far reaches above and below the
       baseline, and [xh] the x-height of the mark's face
       ({!Hugin_font.Font.x_height}). A base without ink, as a space, counts as
-      ink from the baseline to its face's x-height, as wide as its advance.
+      ink from the baseline to its face's x-height, as wide as its advance. A
+      mark that {e joins} two letters, as U+0361 does in t͡s (combining classes
+      [233] and [234]), counts the character after its base's marks, without the
+      marks on it, in [top] and [depth] too.
       - A mark whose ink lies above [xh /. 2.] moves up by [top -. xh], down if
         that is negative.
       - A mark whose ink lies below the baseline moves down by [max 0. depth].
       - Any other mark keeps its height.
-      - The middle of the mark's ink goes over the middle of the base's, then
-        right by [tan (-. Font.italic_angle f)], for the base's face [f], times
-        the height of the former above the latter.
+      - The middle of the mark's ink goes over the middle of the base's, or over
+        the end of the base's advance if the mark joins two letters, then right
+        by [tan (-. Font.italic_angle f)], for the base's face [f], times the
+        height of the former above the middle of the base's ink.
 
       {1:alignment Alignment}
 
