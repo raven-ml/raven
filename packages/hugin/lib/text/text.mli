@@ -151,16 +151,16 @@ module Layout : sig
       with [n] newlines has [n + 1] lines, and the empty text one empty line.
 
       A {e break} is the point between a space (U+0020) and a following
-      character that is neither a space nor a newline, unless only spaces
-      precede that space on its line or either character is in a script
-      ({!section-placing}). The end points of a line are the breaks after its
-      start, then the next newline or the end of the text. Each line starts
-      where the previous one ended and ends at its first end point if it is
-      wider than [width] there, otherwise at the last end point before the first
-      at which it is wider than [width], or at its last end point if there is
-      none, so a word wider than [width] overflows a line of its own. The spaces
-      that end a line outside any script are drawn with no glyph and add nothing
-      to its width.
+      character that is neither a space, a newline nor a mark on that space
+      ({!section-marks}), unless only spaces precede that space on its line or
+      either character is in a script ({!section-placing}). The end points of a
+      line are the breaks after its start, then the next newline or the end of
+      the text. Each line starts where the previous one ended and ends at its
+      first end point if it is wider than [width] there, otherwise at the last
+      end point before the first at which it is wider than [width], or at its
+      last end point if there is none, so a word wider than [width] overflows a
+      line of its own. The spaces that end a line outside any script are drawn
+      with no glyph and add nothing to its width.
 
       {1:placing Placing glyphs}
 
@@ -200,9 +200,8 @@ module Layout : sig
       U+1AFF) and Supplement (U+1DC0 to U+1DFF) blocks, Combining Diacritical
       Marks for Symbols (U+20D0 to U+20FF) and Combining Half Marks (U+FE20 to
       U+FE2F). Its {e base} is the nearest character before it on its line that
-      is not a mark, if only marks lie between them and the base's glyph has
-      ink. A mark without a base, and one that no face has, is set as any
-      character is.
+      is not a mark, if only marks lie between them. A mark without a base, and
+      one that no face has, is set as any character is.
 
       Characters of one style are set as any canonically equivalent characters
       (Unicode's canonical equivalence) are, where the faces have their parts:
@@ -237,7 +236,8 @@ module Layout : sig
       glyph and its base's, in em. Let [top] and [depth] be how far the ink of
       the base and of its marks placed so far reaches above and below the
       baseline, and [xh] the x-height of the mark's face
-      ({!Hugin_font.Font.x_height}).
+      ({!Hugin_font.Font.x_height}). A base without ink, as a space, counts as
+      ink from the baseline to its face's x-height, as wide as its advance.
       - A mark whose ink lies above [xh /. 2.] moves up by [top -. xh], down if
         that is negative.
       - A mark whose ink lies below the baseline moves down by [max 0. depth].

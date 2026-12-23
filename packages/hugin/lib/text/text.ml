@@ -447,9 +447,9 @@ module Layout = struct
   (* Marks
 
      [stand ~top ~depth b bb m mb] is the shift, in em, that puts a mark of face
-     [m] and ink [mb] on a base of face [b] and ink [bb] whose marks so far
-     reach [top] above and [depth] below the baseline: over the middle of its
-     ink, clear of the marks, and along the base's slant. *)
+     [m] and ink [mb] on a base of face [b] and body [bb] whose marks so far
+     reach [top] above and [depth] below the baseline: over the middle of the
+     body, clear of the marks, and along the base's slant. *)
   let stand ~top ~depth b bb m mb =
     let xh = Font.x_height m in
     let up =
@@ -460,6 +460,15 @@ module Layout = struct
     let bm = Box2.mid bb and mm = Box2.mid mb in
     let lean = Float.tan (0. -. Font.italic_angle b) in
     (P2.x bm -. P2.x mm +. (lean *. (P2.y mm +. up -. P2.y bm)), up)
+
+  (* What a mark stands on: the ink of [glyph], or for a space a letter of the
+     x-height as wide as it. *)
+  let body face glyph =
+    match Font.ink face glyph with
+    | Some b -> b
+    | None ->
+        Box2.of_pts (P2.v 0. 0.)
+          (P2.v (Font.advance face glyph) (Font.x_height face))
 
   (* The items of [text], the end of each of its paragraphs (the lines that
      newlines end) in order, and the characters no face has. *)
@@ -503,28 +512,21 @@ module Layout = struct
       let starts_line =
         match !ends with [] -> n = 0 | last :: _ -> n = last
       in
-      (* The item a mark stands on, its ink and the mark's. *)
+      (* The item a mark stands on and the mark's ink. *)
       let base =
         if starts_line || glyph = 0 || not (is_mark u) then None
         else
           let p = Dynarray.get items (n - 1) in
           let i = if p.base >= 0 then p.base else n - 1 in
           let b = Dynarray.get items i in
-          match (Font.ink faces.(b.face) b.glyph, ink) with
-          | Some bb, Some mb when not (is_mark b.u) -> Some (i, b, bb, mb)
+          match ink with
+          | Some mb when not (is_mark b.u) -> Some (i, b, mb)
           | _ -> None
       in
       let color = st.color in
-      let reach ~up (b : Box2.t) =
-        top := Float.max !top (Box2.maxy b +. up);
-        depth := Float.max !depth (0. -. (Box2.miny b +. up))
-      in
       Dynarray.add_last items
         (match base with
         | None ->
-            top := neg_infinity;
-            depth := neg_infinity;
-            Option.iter (reach ~up:0.) ink;
             {
               u;
               face;
@@ -536,11 +538,16 @@ module Layout = struct
               dx = 0.;
               color;
             }
-        | Some (base, b, bb, mb) ->
-            let dx, up =
-              stand ~top:!top ~depth:!depth faces.(b.face) bb faces.(face) mb
-            in
-            reach ~up mb;
+        | Some (base, b, mb) ->
+            let bf = faces.(b.face) in
+            let bb = body bf b.glyph in
+            if base = n - 1 then begin
+              top := Box2.maxy bb;
+              depth := 0. -. Box2.miny bb
+            end;
+            let dx, up = stand ~top:!top ~depth:!depth bf bb faces.(face) mb in
+            top := Float.max !top (Box2.maxy mb +. up);
+            depth := Float.max !depth (0. -. (Box2.miny mb +. up));
             let s = b.s and scripts = b.scripts in
             let e = b.e +. (up *. s) in
             { u; face; glyph; s; e; scripts; base; dx = dx *. s; color })
@@ -691,8 +698,8 @@ module Layout = struct
       let at_break =
         (not at_end) && i > first && last > lo
         && is_space items.(i - 1)
-        && not (is_space items.(i))
-        && items.(i).scripts = []
+        && (not (is_space items.(i)))
+        && items.(i).base < 0 && items.(i).scripts = []
       in
       if (at_end || at_break) && l.w > width && fit >= 0 then begin
         add (line first fit_last);

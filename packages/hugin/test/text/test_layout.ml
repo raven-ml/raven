@@ -1282,16 +1282,33 @@ let marks =
       cases "are set as characters"
         ~id:(fun (name, _, _) -> name)
         [
-          (* The face draws e and U+0301, and x as a glyph 0 without ink. *)
+          (* The face draws e and U+0301. *)
           ("at the start of a text", "\u{0301}ee", [ 0.; 5.; 10. ]);
           ("at the start of a line", "e\n\u{0301}e", [ 0.; 0.; 5. ]);
-          ("after a glyph without ink", "x\u{0301}", [ 0.; 5. ]);
           ("after a mark without a base", "\u{0301}\u{0301}e", [ 0.; 5.; 10. ]);
           ("in no face", "e\u{0302}e", [ 0.; 5.; 10. ]);
         ]
         (fun (_, s, expected) ->
           let l = lay ~fonts:[ face [ 0x65; 0x301 ] ] (Text.v s) in
           equal (list close) expected (xs l));
+      cases "stand on a space, as on a letter of the x-height"
+        ~id:(Printf.sprintf "U+%04X") [ 0x20; 0xA0 ] (fun space ->
+          let mark = "\u{0302}" and s = enc [ space ] in
+          let l = lay ~fonts:bundled ~size:1. (Text.v ("a" ^ s ^ mark ^ "b")) in
+          (* The mark is a run of its own, so three runs draw the text. *)
+          equal (list string) [ "a" ^ s; mark; "b" ] (texts l);
+          let advance c =
+            Font.advance Font.regular (Font.glyph Font.regular (u c))
+          in
+          let ((_, at, _) as run) = List.nth (runs l) 1 in
+          equal close
+            (advance 0x61 +. (advance space /. 2.))
+            (P2.x (Box2.mid (run_ink run)));
+          equal close 0. (P2.y at));
+      test "keep the space they stand on in its line" (fun () ->
+          let t = Text.v "a \u{0302}b c" in
+          let l = lay ~fonts:bundled ~width:0. t in
+          equal (list string) [ "a "; "\u{0302}"; "b"; "c" ] (texts l));
       (* U+034F COMBINING GRAPHEME JOINER is drawn with no glyph and stops a
          mark after it from composing with, or being reordered before, the
          characters before it. *)
