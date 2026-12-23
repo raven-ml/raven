@@ -247,6 +247,18 @@ let least_or_most ~least dt =
     ~named:(if least then " least of" else " most of")
     Where [ dt; dt ] build
 
+(* [c] of integers that are the bits of floats. *)
+let of_bits (c : computation) =
+  let float_of (s : source) : Dtype.t =
+    if Dtype.bitsize s.dt = 64 then Float64 else Float32
+  in
+  let bits x (s : source) = Ops.bitcast x s.dt in
+  {
+    name = c.name ^ ", the bits of floats";
+    sources = List.map (fun s -> source (float_of s)) c.sources;
+    build = (fun xs -> c.build (List.map2 bits xs c.sources));
+  }
+
 (* The minimum of two values, or of one and [n]. *)
 let minimum dt =
   computation ~named:" minimum" Max [ dt; dt ] (function
@@ -474,6 +486,7 @@ let computations =
   let ints = Dtype.ints and fast = Dtype.[ Float32; Float64 ] in
   let whole = Dtype.Bool :: ints in
   let whole_or_fast = whole @ fast and wide = Dtype.[ Int64; Uint64 ] in
+  let whole_words = Dtype.[ Int32; Uint32 ] @ wide in
   List.concat
     [
       List.concat_map (fun op -> binary op numbers) [ Add; Sub; Mul ];
@@ -603,6 +616,7 @@ let computations =
       List.concat_map
         (fun least ->
           on ints (least_or_most ~least)
+          @ on whole_words (fun dt -> of_bits (least_or_most ~least dt))
           @ on fast (fun dt -> moved_bits (least_or_most ~least dt) dt))
         [ true; false ];
       List.concat_map

@@ -186,6 +186,23 @@ let loads_three_bytes dt =
   equal ~msg:"parts loaded" (pair int int) (1, 1)
     (List.length (having "vpbroadcastw"), List.length (having "vpbroadcastb"))
 
+(* The lines of the kernel of the computation named [name] on one element at a
+   time that have one of [mnemonics]. *)
+let having name mnemonics =
+  let c = List.find (fun (c : computation) -> c.name = name) computations in
+  let has l = List.exists (fun m -> contains m l) mnemonics in
+  List.filter has (lines (listing (compile (one c 1))))
+
+(* An extremum has an instruction for 32 bits. *)
+let takes_one_instruction (order, dt, mnemonic) =
+  let name =
+    Format.asprintf "WHERE %s of %a %a, the bits of floats" order Dtype.pp dt
+      Dtype.pp dt
+  in
+  equal ~msg:"compared or chosen" (list string) []
+    (having name [ "vpcmp"; "vblendv" ]);
+  equal int ~msg:"extrema" 1 (List.length (having name [ mnemonic ]))
+
 let recorded k =
   print_string (listing (compile k));
   expect (output ())
@@ -294,6 +311,16 @@ let () =
               (fun dt -> List.map (fun order -> (order, dt)) repeated)
               Dtype.[ Float16; Float32; Float64 ])
            is_chosen_once;
+         cases "a lone extremum of the bits of floats takes one instruction"
+           ~id:(fun (_, _, mnemonic) -> mnemonic)
+           Dtype.
+             [
+               ("least", Int32, "vpminsd");
+               ("most", Int32, "vpmaxsd");
+               ("least", Uint32, "vpminud");
+               ("most", Uint32, "vpmaxud");
+             ]
+           takes_one_instruction;
          cases "a scalar's comparisons choose where they are computed"
            ~id:(fun k -> k.name)
            [ greatest_of_rows 3; greatest_of_rows 4 ]

@@ -1780,7 +1780,7 @@ module Make () : S = struct
   let choice dt w n u =
     let c = nth u 0 and a = nth u 1 and b = nth u 2 in
     let b' = vector_bits (n * w) in
-    let key = (w, if n = 1 then w else b') in
+    let key = (w, if n = 1 && Dtype.is_float dt then w else b') in
     let held = held n w and on family srcs = ins dt (of_width b' family) srcs in
     let least, greatest =
       if Dtype.is_float dt then (vmin, vmax)
