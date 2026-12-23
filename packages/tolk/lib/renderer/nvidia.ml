@@ -121,17 +121,27 @@ let registers lines =
    for it waits for both, as ptxas has it.
 
    A table has a row for each later use and a column for each earlier writer. A
-   use it lacks has no time. *)
+   use it lacks has no time. [longest] is the longest time of each writer. *)
 
-type table = { writers : time list; rows : (use * int list) list }
+type table = {
+  rows : (use * (time * int) list) list;
+  longest : (time * int) list;
+}
 
-let register_table rows =
-  let writers =
+let table writers rows =
+  let by_writer = List.combine writers
+  and none = List.map (Fun.const 0) writers in
+  let longest = List.fold_left (List.map2 max) none (List.map snd rows) in
+  {
+    rows = List.map (fun (use, times) -> (use, by_writer times)) rows;
+    longest = by_writer longest;
+  }
+
+let register_table =
+  table
     [ Alu; Fma; Wide; Half; Half_alu; Half_f32; Product 8; Product 16; Double ]
-  in
-  { writers; rows }
 
-let flag_table rows = { writers = [ Alu; Fma; Half_alu; Double ]; rows }
+let flag_table = table [ Alu; Fma; Half_alu; Double ]
 
 (* Mesa has 4 for a [Wide] that adds what another wrote. ptxas leaves 6. *)
 let read_after_write =
@@ -187,16 +197,13 @@ let flag_write_after_write =
       (Flag Late, [ 12; 12; 12; 13 ]);
     ]
 
-let timed { writers; rows } earlier later =
-  let of_row row = List.assoc_opt earlier (List.combine writers row) in
-  let cycles =
+let timed { rows; longest } earlier later =
+  let times =
     match later with
-    | Some later -> Option.bind (List.assoc_opt later rows) of_row
-    | None ->
-        let longest = List.map (fun (_, row) -> of_row row) rows in
-        List.fold_left max None longest
+    | Some later -> List.assoc_opt later rows
+    | None -> Some longest
   in
-  match cycles with
+  match Option.bind times (List.assoc_opt earlier) with
   | Some cycles -> cycles
   | None -> invalid_arg "two instructions that share a register have no time"
 

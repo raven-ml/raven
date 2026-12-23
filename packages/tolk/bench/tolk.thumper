@@ -231,11 +231,11 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # pending: wall_time of gated-nv/eight-loads-every-other-block-off and gated-nv/matmul-bias-4x64x128, to record on a quiet machine
 # pending: every chains/loads-first row, to record on a quiet machine
 # pending: divided/ordinary-32, divided/rare-1-in-100-32, divided/rare-32 and divided/rare-f64-8, to record on a quiet machine
-# forced: blessed chains/lower-divisions-fresh under load 55.6 on 14 cores
 # forced: blessed alloc_words of every row that had them but chains/lower-divisions-fresh under load 35.7 to 43.4 on 12 cores
 # pending: chains/lower-gated-divisions and chains/lower-gated-divisions-fresh, to record on a quiet machine
 # pending: chains/lower-gated-divisions-amd and chains/lower-gated-divisions-amd-fresh, to record on a quiet machine
 # pending: chains/lower-copies and chains/lower-copies-fresh, to record on a quiet machine
+# forced: blessed chains/lower-divisions-fresh under load 29.2 on 5 cores
 
 adam_mlp/codegen	wall_time	batch=1	n=20	5.167e-02	4.860e-02 4.884e-02 4.977e-02 4.981e-02 5.027e-02 5.062e-02 5.075e-02 5.085e-02 5.087e-02 5.153e-02 5.181e-02 5.237e-02 5.271e-02 5.303e-02 5.408e-02 5.546e-02 5.603e-02 5.698e-02 6.133e-02 6.993e-02
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=11	1.284e+07	1.281e+07 1.283e+07 1.283e+07 1.284e+07 1.284e+07 1.284e+07 1.285e+07 1.286e+07 1.287e+07 1.287e+07 1.291e+07
@@ -267,7 +267,7 @@ attention/warm	alloc_words	exact	193413
 attention/warm	wall_time	batch=4	n=20	9.059e-04	8.909e-04 8.925e-04 8.935e-04 8.940e-04 9.005e-04 9.017e-04 9.025e-04 9.032e-04 9.050e-04 9.059e-04 9.059e-04 9.076e-04 9.126e-04 9.247e-04 9.466e-04 1.042e-03 1.049e-03 1.055e-03 1.055e-03 1.075e-03
 chains/linearize	wall_time	batch=1	n=20	4.868e-03	3.563e-03 3.595e-03 3.744e-03 3.815e-03 4.601e-03 4.648e-03 4.654e-03 4.753e-03 4.765e-03 4.838e-03 4.898e-03 4.906e-03 4.949e-03 5.071e-03 5.160e-03 5.202e-03 5.204e-03 5.220e-03 5.327e-03 6.768e-03
 chains/linearize-fresh	alloc_words	exact	835232
-chains/lower-divisions-fresh	alloc_words	exact	66990801
+chains/lower-divisions-fresh	alloc_words	exact	33093369
 chains/render-sum	alloc_words	exact	21292778
 chains/render-sum	wall_time	batch=1	n=20	9.017e-02	8.617e-02 8.656e-02 8.683e-02 8.724e-02 8.725e-02 8.745e-02 8.861e-02 8.894e-02 8.974e-02 9.011e-02 9.023e-02 9.038e-02 9.091e-02 9.111e-02 9.200e-02 9.203e-02 9.224e-02 9.382e-02 9.387e-02 9.390e-02
 contract/batched-biased-f32	wall_time	batch=8	n=20	7.986e-04	7.951e-04 7.955e-04 7.958e-04 7.959e-04 7.960e-04 7.966e-04 7.968e-04 7.974e-04 7.984e-04 7.986e-04 7.986e-04 7.993e-04 8.001e-04 8.001e-04 8.001e-04 8.004e-04 8.009e-04 8.014e-04 8.022e-04 8.030e-04
