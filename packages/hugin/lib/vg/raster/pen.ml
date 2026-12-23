@@ -628,11 +628,13 @@ let stroke cover clip m ~pen:k s path =
     (* A cut point lies a reach beyond [far], so its cap stays outside it. *)
     let path = Path.cut ~m (Box2.grow pen.reach Instances.far) path in
     (* A dashed stroke is measured in units near a pixel, a power of two away,
-       so that no length along the page leaves the floats. *)
+       so that no length along the page leaves the floats. The greatest power of
+       two is 2^1023. *)
     let pen, k, path =
       if Stroke.dash s = [] then (pen, k, path)
       else
-        let u = Float.ldexp 1. (snd (Float.frexp (Affine.stretch m))) in
+        let _, e = Float.frexp (Affine.stretch m) in
+        let u = Float.ldexp 1. (Int.min 1023 e) in
         let k = k *. u and m = Affine.(m * scale (1. /. u) (1. /. u)) in
         (create cover clip m k s, k, Path.transform (Affine.scale u u) path)
     in

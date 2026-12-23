@@ -1945,6 +1945,28 @@ let transforms =
             (render 20. 20. (line 1.))
             (render 20. 20.
                (Picture.transform (Affine.scale k k) (line (1. /. k)))));
+      cases "dashes keep their lengths"
+        ~id:(Printf.sprintf "under a scale of 2^%d") [ -1020; -170; 170; 1023 ]
+        (fun e ->
+          (* Two dashes of a sixteenth of a pixel, in units of [2^-e]. *)
+          let line u =
+            Picture.stroke
+              (Stroke.v ~cap:`Butt
+                 ~dash:[ Float.ldexp 1. (u - 4); Float.ldexp 1. (u - 4) ]
+                 (Float.ldexp 1. (u - 2)))
+              red
+              (segment 0. 0. (Float.ldexp 1. (u - 2)) 0.)
+          in
+          let k = Float.ldexp 1. e in
+          let drawn p =
+            render 20. 20. (Picture.transform (Affine.translate 10. 10.5) p)
+          in
+          equal ~msg:"half of a quarter of a pixel, squared" float_exact
+            (8. /. 255.)
+            (coverage (drawn (line 0)));
+          same_image
+            (drawn (line 0))
+            (drawn (Picture.transform (Affine.scale k k) (line (-e)))));
       prop
         ~examples:
           ((* A pen 1e40 pixels wide about a circle of radius 1e21, whose reach
