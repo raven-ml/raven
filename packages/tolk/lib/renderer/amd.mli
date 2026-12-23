@@ -22,8 +22,22 @@
     An instruction is a word of 4, 8 or 12 bytes, in which each operand has bits
     of its own ({!Word}), and 4 more for a literal.
 
-    A float of 16 bits, or a pair of 8, is computed into the low half of a
-    register, whose high half stays as it was. *)
+    A float of 16 bits is computed into the low half of a register, whose high
+    half stays as it was.
+
+    A product of matrices adds its terms to an integer exactly. The manual does
+    not say how it rounds a float. The one GPU measured, a gfx1201, adds the
+    terms four at a time, in order, and rounds after each four, a bfloat16
+    toward zero. Tolk counts on less, with a margin over what was measured: an
+    entry is off by less than [21 * 2^-23] of the sum of its terms' magnitudes
+    if it is a float32, [5 * 2^-10] if a float16 and [5 * 2^-7] if a bfloat16,
+    where a factor or a sum below its type's least normal number counts as that
+    number.
+
+    An access to a thread's frame may start at any of its elements, however many
+    it takes. The manual asks for an offset that is a multiple of the access's
+    size. LLVM 22 does not keep to that, and a gfx1201 ran such accesses of 4, 8
+    and 16 bytes. *)
 
 (** The type for operands. Those with a count are that many registers of 32 bits
     in a row. Scalars start at a multiple of their count, or of 4 for more. *)
