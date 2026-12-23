@@ -916,9 +916,11 @@ val contour :
     is [f] of their middle, where [Mark.range rows Role.fill] is [Some f]
     ({!Mark.range}). The first step reaches down and the last up beyond the
     levels, so a sample beyond the scale's domain takes the colour of the step
-    at its nearer end. Missing samples cut holes. A field of one row or one
-    column, which has no area, or whose columns' x or rows' y miss a value or
-    are not strictly monotone once normalised draws nothing, with a warning.
+    at its nearer end. A scale that clamps fills the same steps as without
+    [clamp] ({!Mark.unclamped}). Missing samples cut holes. A field of one row
+    or one column, which has no area, or whose columns' x or rows' y miss a
+    value or are not strictly monotone once normalised draws nothing, with a
+    warning.
 
     If the steps' colours share one alpha, {e region} [0] is the field's domain
     and region [k] the part of it where the field's normalised values are at
@@ -1998,6 +2000,13 @@ module Mark : sig
       normalised by its scale, before the role's range and {!map_range}, or
       [None] if [r] is unbound, bound to a constant or reads no scale. The array
       is fresh. *)
+
+  val unclamped : rows -> ('d, 'r) Role.t -> float array option
+  (** [unclamped rows r] is [normalized rows r] as the scale would give it
+      without [clamp] ({!Scale.section-specs}): a value beyond the domain keeps
+      its place, below [0.] or above [1.]. A curve traced between rows, such as
+      the edge of a {!contour}'s step, reads these, since a value moved to the
+      domain's end moves where the curve crosses. The array is fresh. *)
 
   val range : rows -> ('d, 'r) Role.t -> (float -> 'r) option
   (** [range rows r] is [Some f] if [r] is bound to a channel that reads a

@@ -112,7 +112,8 @@ let normalized r (role : _ Role.t) =
 
 let unclamped r (role : _ Role.t) =
   Option.bind (find r role) (fun (Col c) ->
-      match c.unclamped with Some _ as u -> u | None -> c.norm)
+      let free = if Option.is_some c.unclamped then c.unclamped else c.norm in
+      Option.map Array.copy free)
 
 let range : type d v. t -> (d, v) Role.t -> (float -> v) option =
  fun r role ->

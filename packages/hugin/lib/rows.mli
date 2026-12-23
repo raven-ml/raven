@@ -94,9 +94,6 @@ val ticks : t -> ('d, 'r) Role.t -> float array option
 val levels : t -> ('d, 'r) Role.t -> float array option
 
 val unclamped : t -> ('d, 'r) Role.t -> float array option
-(** [unclamped r role] is {!normalized}, but for a scale that clamps, the values
-    without clamping. The array is shared. *)
-
 val normalize : t -> (float, 'r) Role.t -> (float -> float) option
 val scale : t -> [ `X | `Y ] -> 'd Scale.kind -> 'd Scale.t option
 val edges : t -> [ `X | `Y ] -> int option

@@ -3380,6 +3380,19 @@ let contours =
               [ Opaque; Opacity 0.5; One_alpha 0.6; Mixed_alphas ])
            (Gen.int_range 1 8))
         stripes;
+      prop "a scale that clamps fills the steps it fills without clamp"
+        (Gen.triple (Gen.float_range 4.5 7.) (Gen.float_range 7.5 9.5)
+           (Gen.float_range 0.1 0.9))
+        (fun (a, b, u) ->
+          let steps clamp =
+            let steps = `At [| a +. (u *. (b -. a)) |] in
+            let scale = Scale.linear ~domain:(a, b) ~steps ~clamp () in
+            let d = drawn (layer [ contour ~fill:(num ~scale hill) () ]) in
+            List.map (fun (_, c, p) -> (c, points_of p)) (fills mark_id d)
+          in
+          let without = steps false in
+          equal ~msg:"steps filled" int 2 (List.length without);
+          equal (list (pair color (list (pair near near)))) without (steps true));
       cases "draws nothing, with a warning, of a field without a grid" ~id:fst
         (let ones shape = num (Nx.ones Nx.float64 shape) in
          [
@@ -4266,6 +4279,20 @@ let scales =
               equal (option floats)
                 (Mark.normalized rows Role.fill)
                 (Some (Array.map normalize vs))));
+      cases "unclamped places the values a scale clamps beyond its domain"
+        ~id:fst
+        [ ("clamped", true); ("not clamped", false) ]
+        (fun (_, clamp) ->
+          let scale = Scale.linear ~domain:(0., 10.) ~clamp () in
+          rows_of
+            [ Mark.bind Role.fill (num ~scale (f64 [| -5.; 5.; 20. |])) ]
+            (fun rows ->
+              let kept = [| -0.5; 0.5; 2. |] in
+              equal (option floats) (Some kept) (Mark.unclamped rows Role.fill);
+              equal (option floats)
+                (Some (if clamp then [| 0.; 0.5; 1. |] else kept))
+                (Mark.normalized rows Role.fill);
+              equal (option floats) None (Mark.unclamped rows Role.stroke)));
       test "a scale of categories normalises no quantity" (fun () ->
           rows_of
             [ Mark.bind Role.fill (strings [| "a" |]) ]

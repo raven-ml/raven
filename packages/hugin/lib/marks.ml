@@ -4,7 +4,8 @@
   ---------------------------------------------------------------------------*)
 
 (* The built-in marks name nothing of the library but [Api], the public names
-   they use, so that a user can write each of them. *)
+   they use, so that a user can write each of them, and [Figure.Fields], by
+   which [Draw] warns of a field that no mark sees. *)
 
 open Api
 module Field2 = Hugin_gg_kit.Field2
@@ -1257,7 +1258,7 @@ let draw_contour rows =
       ~alone:(fun k -> band (lo k) (hi k))
       ~over:(fun k -> band (lo k) Float.infinity)
   in
-  fields rows (Option.get (Mark.normalized rows Role.fill)) paint
+  fields rows (Option.get (Mark.unclamped rows Role.fill)) paint
 
 (* [grid role ch] binds [ch], a position of a sampled field, to [role]: the
    field's extent is its grid, so it implies [nice] off on quantities. *)

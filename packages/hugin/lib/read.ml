@@ -439,8 +439,8 @@ let scaled ?(inner : (float array * float) option) ctx ~stroked ~rooms rd
       match (f.kind, source rd bd index (Some (i, s))) with
       | Quantitative, Values v ->
           let normalize = Array.map (Scale.normalize f.scale) in
-          (* A line at a level, such as an isoline's, is traced on values a
-             clamped scale leaves beyond its domain, as it is without clamp. *)
+          (* A field's levels are traced on values a clamped scale leaves beyond
+             its domain, as they are without clamp. *)
           let free = Scale.unclamped f.scale in
           let norm, unclamped, start =
             match rd.stacked with
