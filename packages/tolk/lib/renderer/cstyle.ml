@@ -2972,6 +2972,7 @@ let cuda_kernel ?(copies = []) ?(prefix = []) l ~name kernel bufs uops =
       (hides_constant ~converted:llvm_floats Zeros cuda_zeros converted)
       uops
   in
+  let include_ header = "#include <" ^ header ^ ">" in
   let defines =
     List.concat
       [
@@ -2984,10 +2985,12 @@ let cuda_kernel ?(copies = []) ?(prefix = []) l ~name kernel bufs uops =
            }";
         ];
         (if hides_zeros then cuda_opaque_defines else []);
-        (if uses is_fp8 then [ "#include <cuda_fp8.h>" ] else []);
-        (if uses (Dtype.equal Dtype.Float16) then [ "#include <cuda_fp16.h>" ]
+        (if uses is_fp8 then [ include_ Compiler_cuda.fp8_header ] else []);
+        (if uses (Dtype.equal Dtype.Float16) then
+           [ include_ Compiler_cuda.fp16_header ]
          else []);
-        (if uses (Dtype.equal Dtype.Bfloat16) then [ "#include <cuda_bf16.h>" ]
+        (if uses (Dtype.equal Dtype.Bfloat16) then
+           [ include_ Compiler_cuda.bf16_header ]
          else []);
         (* cuda_bf16.h defines the 2-lane vector [nv_bfloat162] and names its
            constructor [make_bfloat162]. *)

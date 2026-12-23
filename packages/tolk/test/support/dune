@@ -1,6 +1,7 @@
 (library
  (name tolk_test)
  (modules
+  ldd
   golden
   row_cases
   dtypes

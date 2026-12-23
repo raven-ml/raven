@@ -103,14 +103,15 @@ val clang : string -> Renderer.Compiler.t
     [compile_C_obj_A_D], where [C] is the Clang run, [A] is [arch] with its
     commas replaced by underscores, and [D] the digest of what that Clang states
     it runs for these options, which starts with its version and installation,
-    of the commands of its compiler proper that compile a source of at most and
-    of more than 400 000 bytes, of that length, and of the half conversions an
-    object defines with the type names that select them: the commands name the
-    processor and features they compile for and every option, or are replaced by
-    why Clang rejects them or does not run. An object is read back only for its
-    source, compiled by the same Clang with the same options and conversions. A
-    source's length counts without the conversions. The table is named whatever
-    {!Setting.ccache} holds.
+    of the files of its compiler proper and of LLVM's libraries that it loads
+    ({!C.identity}, {!C.llvm_libraries}), of the commands that compile a source
+    of at most and of more than 400 000 bytes, of that length, and of the half
+    conversions an object defines with the type names that select them: the
+    commands name the processor and features they compile for and every option,
+    or are replaced by why Clang rejects them or does not run. An object is read
+    back only for its source, compiled by the same Clang with the same options
+    and conversions. A source's length counts without the conversions. The table
+    is named whatever {!Setting.ccache} holds.
 
     The options depend on the release of LLVM that Clang states, or that its
     macro [__clang_major__] names where it states none, as a compiler built on

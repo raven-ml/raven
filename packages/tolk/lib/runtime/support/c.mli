@@ -41,3 +41,15 @@ val identity : string -> string
     library of macOS's shared cache. A library replaced by a rename, or
     rewritten at another size or time, changes its identity, so that what was
     compiled with it can be told from what another compiles. *)
+
+val llvm_libraries : string -> string list
+(** [llvm_libraries file] is the files of LLVM's shared libraries that the
+    system loads with the program or library [file], as the program [ldd] states
+    them. A distribution can replace them while [file], a compiler, stays. A
+    library is LLVM's if its file name holds [llvm], [clang] or [lld], in any
+    case: another library so named only makes its replacement count, and one of
+    LLVM's under another name is left out, so that its replacement goes unseen.
+
+    It is [[]] for a static program, and also where [ldd] is absent, as on
+    macOS, or fails, which a line on standard error then says with
+    {!Setting.debug} at least 1. *)

@@ -2789,29 +2789,44 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 - **tolk:** `Renderer.Compiler.v`'s `cachekey` (a function asked once) and
   `Renderer.Compiler.compile_cached`; `Compiler_cpu.statement`, and the
   tables: `Compiler_cpu.clang`'s, `Compiler_metal.table`,
-  `Compiler_cuda.nvrtc`'s and `Compiler_amd.hip`'s; `C.identity`;
+  `Compiler_cuda.nvrtc`'s and `Compiler_amd.hip`'s; `C.identity`,
+  `C.llvm_libraries` and `Compiler_cuda.headers`;
   `Codegen.program_key` and `Codegen.kept_on_disk`; `Search.beam_search`'s
   key and `Tolk_engine.part`.
 - **Differs:** a table also names everything besides the source that
   determines a binary:
   - for Clang, the digest of what `clang -###` states it runs for a source,
-    its version and installation first, of the command of its compiler
-    proper that compiles a short and a long source, with the IR verifier on
-    (D275: the processor and features `native` resolves to, every option),
-    and of the length between them (D167), with `-ffile-compilation-dir=.`
-    keeping the working directory out. Clang runs once per process to state
-    its command: the options depend on the LLVM release it states (D167), and
-    a process asks first for those of the release the last process found, a
-    hint kept in the disk cache's table `clang_llvm` while `CCACHE` holds,
-    and again when Clang states another. The hint picks options only, and
-    the table digests what Clang states for them, so a stale hint costs a
-    second run and never an object of another compiler. A key on the
-    binary's path, size and modification time alone would miss the
-    processor `native` resolves to, Clang's configuration files and the
-    environment its driver reads;
+    its version and installation first, of the command of its compiler proper
+    that compiles a short and a long source, with the IR verifier on (D275:
+    the processor and features `native` resolves to, every option), of the
+    length between them (D167), and of the path, inode, size and modification
+    time of its compiler proper and of LLVM's libraries that it loads, which
+    another build of the same version replaces, with
+    `-ffile-compilation-dir=.` keeping the working directory out. Clang runs
+    once per process to state its command: the options depend on the LLVM
+    release it states (D167), and a process asks first for those of the
+    release the last process found, a hint kept in the disk cache's table
+    `clang_llvm` while `CCACHE` holds, and again when Clang states another.
+    The hint picks options only, and the table digests what Clang states for
+    them, so a stale hint costs a second run and never an object of another
+    compiler. A key on the binary's path, size and modification time alone
+    would miss the processor `native` resolves to, Clang's configuration files
+    and the environment its driver reads;
   - for MTLCompiler, NVRTC and comgr, the build of macOS or the library's
-    file, size and modification time, and the options, PTX or cubin
-    included.
+    file, inode, size and modification time, and the options, PTX or cubin
+    included; for comgr also those of LLVM's libraries that it loads, and for
+    NVRTC those of the libraries of builtins beside it and of the three
+    headers that rendered kernels include. An upgrade writes these headers
+    anew; a header they include that is replaced alone goes unseen.
+
+  `ldd` states the libraries, and those whose file name holds `llvm`, `clang`
+  or `lld` are LLVM's. The others are left out, so that an update of the C
+  library keeps the kernels. LLVM may compute a function of a constant with
+  that library: the functions that kernels for a CPU leave to Clang are
+  exactly rounded, and those for HIP also call `sin`, `exp2` and `log2`, where
+  a kept kernel may hold a constant with the last digits of the earlier
+  library. Without `ldd`, as on macOS, or where it fails, their replacement
+  goes unseen, and a line says so under `DEBUG=1`.
 
   The table is the compiler's identity whatever `CCACHE` holds: the keys of
   programs and searches take it, and `CCACHE`, read when a binary or a
@@ -2833,15 +2848,15 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   was fastest on the first.
 - **Pinned by:** `Tolk.Compiler_cpu › cache`, `Tolk.Compiler_metal › compiler
   › the table`, `Tolk.Compiler_cuda › nvrtc › the table`, `Tolk.Compiler_amd ›
-  hip › the table`,
-  `Tolk.Renderer › Compiler.v › asks for its table once, when first needed` and
-  `› Compiler.compile_cached › compiles every time with ccache off`, `Tolk.C ›
-  identity`, `Tolk.Codegen › programs are kept › a program is not returned for
-  a compiler of other options, with CCACHE=0`, `Tolk.Codegen › programs are
-  kept on disk › a program is not read back for a compiler of another table`,
-  `Tolk.Search › beam_search keeps its choice › a search kept under one
-  value is measured again under another, of ›` every row, and
-  `Tolk_engine › target › a software device is the host's part`.
+  hip › the table`, `Tolk.Renderer › Compiler.v › asks for its table once,
+  when first needed` and `› Compiler.compile_cached › compiles every time with
+  ccache off`, `Tolk.C › identity` and `› llvm_libraries`, `Tolk.Codegen ›
+  programs are kept › a program is not returned for a compiler of other
+  options, with CCACHE=0`, `Tolk.Codegen › programs are kept on disk › a
+  program is not read back for a compiler of another table`, `Tolk.Search ›
+  beam_search keeps its choice › a search kept under one value is measured
+  again under another, of ›` every row, and `Tolk_engine › target › a software
+  device is the host's part`.
 
 ## D114. Every environment variable is one declared setting
 

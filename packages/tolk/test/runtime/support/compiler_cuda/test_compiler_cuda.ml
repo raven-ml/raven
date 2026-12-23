@@ -104,14 +104,24 @@ let library_copy () =
   setenv "NVRTC_PATH" (Some file);
   file
 
-(* A directory holding [include/tolk_test.h], which defines [TOLK_TEST]. *)
-let toolkit_with_header () =
+let write_file file text =
+  Out_channel.with_open_bin file (fun oc -> output_string oc text)
+
+(* The file of the header [name] in the toolkit [dir]. *)
+let header_file dir name = Filename.concat (Filename.concat dir "include") name
+
+(* A directory whose [include] holds [headers], each a name and its text. *)
+let toolkit headers =
   let dir = temp_dir () in
-  let headers = Filename.concat dir "include" in
-  Unix.mkdir headers 0o755;
-  Out_channel.with_open_bin (Filename.concat headers "tolk_test.h") (fun oc ->
-      output_string oc "#define TOLK_TEST 1234567\n");
+  Unix.mkdir (Filename.concat dir "include") 0o755;
+  List.iter (fun (n, text) -> write_file (header_file dir n) text) headers;
   dir
+
+(* The table of the compiler made under the toolkit [dir]. *)
+let table_under dir =
+  Setting.context
+    [ B (Setting.cuda_path, dir) ]
+    (fun () -> table (Compiler_cuda.nvrtc "sm_89"))
 
 let table_tests =
   group "the table"
@@ -139,16 +149,36 @@ let table_tests =
       @@ test "a library that changes changes the table" (fun () ->
           let file = library_copy () in
           let before = table (Compiler_cuda.nvrtc "sm_89") in
-          Out_channel.with_open_bin file (fun oc -> output_string oc "changed");
+          write_file file "changed";
           not_equal string before (table (Compiler_cuda.nvrtc "sm_89")));
       no_library
+      @@ test "NVRTC's builtins that change beside it change the table"
+           (fun () ->
+             let dir = Filename.dirname (library_copy ()) in
+             let builtins = Filename.concat dir "libnvrtc-builtins.so.13.5" in
+             write_file builtins "one";
+             let before = table (Compiler_cuda.nvrtc "sm_89") in
+             write_file builtins "another";
+             not_equal string before (table (Compiler_cuda.nvrtc "sm_89")));
+      no_library
+      @@ cases "a header that changes under one path changes the table:"
+           ~id:Fun.id
+           Compiler_cuda.[ fp8_header; fp16_header; bf16_header ]
+           (fun header ->
+             let dir = toolkit [ (header, "#define ONE 1\n") ] in
+             let before = table_under dir in
+             write_file (header_file dir header) "// changed\n";
+             not_equal string before (table_under dir));
+      no_library
+      @@ test "a header that no kernel reads leaves the table as it is"
+           (fun () ->
+             let dir = toolkit [ ("unread.h", "#define UNREAD 1\n") ] in
+             let before = table_under dir in
+             write_file (header_file dir "unread.h") "// changed\n";
+             equal string before (table_under dir));
+      no_library
       @@ test "the directory of Setting.cuda_path changes the table" (fun () ->
-          let made_in dir =
-            Setting.context
-              [ B (Setting.cuda_path, dir) ]
-              (fun () -> table (Compiler_cuda.nvrtc "sm_89"))
-          in
-          not_equal string (made_in "") (made_in (temp_dir ())));
+          not_equal string (table_under "") (table_under (temp_dir ())));
     ]
 
 (* Only the disassembler uses this directory. Check it after each call, even on
@@ -174,16 +204,35 @@ let nvrtc_tests =
       test
         "searches headers in include of the directory Setting.cuda_path names"
         (fun () ->
-          let toolkit = toolkit_with_header () in
+          let dir =
+            toolkit [ ("tolk_test.h", "#define TOLK_TEST 1234567\n") ]
+          in
           let c =
             Setting.context
-              [ B (Setting.cuda_path, toolkit) ]
+              [ B (Setting.cuda_path, dir) ]
               (fun () -> nvrtc "sm_89")
           in
           contains ~sub:"1234567"
             (Compiler.compile c
                "#include \"tolk_test.h\"\n\
                 extern \"C\" __global__ void f(int *a) { a[0] = TOLK_TEST; }"));
+      test "a source is compiled anew once a header it includes has changed"
+        (fun () ->
+          let dir =
+            toolkit [ ("cuda_fp16.h", "#define TOLK_TEST 1234567\n") ]
+          in
+          let src =
+            "#include <cuda_fp16.h>\n\
+             extern \"C\" __global__ void f(int *a) { a[0] = TOLK_TEST; }"
+          in
+          let compiled () =
+            Setting.context
+              [ B (Setting.cuda_path, dir) ]
+              (fun () -> Compiler.compile_cached (nvrtc "sm_89") src)
+          in
+          contains ~sub:"1234567" (compiled ());
+          write_file (header_file dir "cuda_fp16.h") "#define TOLK_TEST 89\n";
+          contains ~sub:"89;" (compiled ()));
       table_tests;
       test "without NVRTC, making a compiler raises Failure naming NVRTC_PATH"
         (fun () ->

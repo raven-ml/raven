@@ -111,3 +111,30 @@ let identity path =
   match Unix.stat path with
   | st -> Printf.sprintf "%s %d %d %h" path st.st_ino st.st_size st.st_mtime
   | exception Unix.Unix_error _ -> path
+
+(* [ldd] states a library as [name => file (address)] or [name => not found]. It
+   fails on a static program, which it says is not dynamic. *)
+let llvm_libraries file =
+  let is_llvm lib =
+    let name = String.lowercase_ascii (Filename.basename lib) in
+    List.exists
+      (fun part -> String.includes ~affix:part name)
+      [ "llvm"; "clang"; "lld" ]
+  in
+  let library line =
+    match Scanf.sscanf_opt line " %s@=> %s@(" (fun _ f -> String.trim f) with
+    | Some f when (not (Filename.is_relative f)) && is_llvm f -> Some f
+    | Some _ | None -> None
+  in
+  match
+    Setting.context
+      [ B (Setting.debug, 0) ]
+      (fun () -> Helpers.system "ldd" [ file ])
+  with
+  | stated -> List.filter_map library (String.split_on_char '\n' stated)
+  | exception Failure why ->
+      let is_static = String.includes ~affix:" dynamic " why in
+      if Setting.value Setting.debug >= 1 && not is_static then
+        Format.eprintf "the libraries of %s are unknown: %s@." file
+          (String.concat " " (String.split_on_char '\n' why));
+      []

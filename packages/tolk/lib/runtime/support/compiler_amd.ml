@@ -92,18 +92,18 @@ let hip arch =
     | Ok lib -> lib
     | Error e -> raise (Renderer.Compiler.Compile_error e)
   in
-  (* comgr's library, the worker that runs it, and the options name a code
-     object with its source. *)
+  (* comgr's library, LLVM's libraries that it loads, the worker that runs it,
+     and the options name a code object with its source. *)
   let table () =
     let identity =
       String.concat "\n"
-        [
-          C.identity comgr;
-          Compiler_worker.digest worker;
-          String.concat " " (compile_options arch);
-          Printf.sprintf "%d.%d %s" (fst verified_from) (snd verified_from)
-            (String.concat " " verified);
-        ]
+        (List.map C.identity (comgr :: C.llvm_libraries comgr)
+        @ [
+            Compiler_worker.digest worker;
+            String.concat " " (compile_options arch);
+            Printf.sprintf "%d.%d %s" (fst verified_from) (snd verified_from)
+              (String.concat " " verified);
+          ])
     in
     Printf.sprintf "compile_hip_%s_%s" arch
       (Digest.to_hex (Digest.string identity))

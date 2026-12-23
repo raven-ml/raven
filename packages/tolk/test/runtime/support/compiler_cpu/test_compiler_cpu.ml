@@ -1577,6 +1577,29 @@ let cache =
             Compiler.cachekey (Compiler_cpu.clang "arm64,native")
           in
           equal (option string) (table ()) (ccache_off table));
+      test
+        "a Clang replaced at its path by one that states the same changes the \
+         table" (fun () ->
+          under_stand_in recording @@ fun clang ->
+          let table () = Compiler.cachekey (Compiler_cpu.clang x86) in
+          let before = table () in
+          Out_channel.with_open_gen [ Open_wronly; Open_append ] 0o755 clang
+            (fun oc -> output_string oc "# another build\n");
+          not_equal (option string) before (table ()));
+      cases "a library that Clang loads, once replaced," ~id:fst
+        [
+          ("changes the table if it is LLVM's", ("libLLVM.so.23.1", true));
+          ("leaves it if it is the C library", ("libc.so.6", false));
+        ]
+        (fun (_, (name, changes)) ->
+          let library = Filename.concat (temp_dir ()) name in
+          Out_channel.with_open_bin library (fun oc -> output_string oc "one");
+          Ldd.states [ library ];
+          under_stand_in recording @@ fun _ ->
+          let table () = Compiler.cachekey (Compiler_cpu.clang x86) in
+          let before = table () in
+          Out_channel.with_open_bin library (fun oc -> output_string oc "other");
+          equal bool changes (before <> table ()));
       tag "no-clang"
       @@ test "a cached object is served without a Clang that runs" (fun () ->
           let clang = Compiler_cpu.clang (native ()) in

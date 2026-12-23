@@ -782,18 +782,27 @@ let clang arch =
   in
   (* An object is a function of its source, of the Clang, of the command its
      length selects and of the conversions it defines, so the table names what
-     Clang states, its version and installation among it, both commands, or why
-     Clang states none, the length and the conversions. *)
+     Clang states, its version and installation among it, the files of its
+     compiler proper and of LLVM's libraries, which another build of that
+     version replaces, both commands, or why Clang states none, the length and
+     the conversions. *)
   let table () =
     let named = function
       | Ok (prog, args) -> String.concat "\n" (prog :: args)
       | Error stated -> stated
     in
+    let short = command ~long:false in
+    let files =
+      match short with
+      | Ok (prog, _) -> prog :: C.llvm_libraries prog
+      | Error _ -> []
+    in
     let identity =
       String.concat "\n"
         [
           stated ();
-          named (command ~long:false);
+          String.concat "\n" (List.map C.identity files);
+          named short;
           named (command ~long:true);
           string_of_int long_source;
           (if converts_halves cc arch then

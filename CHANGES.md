@@ -245,6 +245,10 @@ covers files.
 - In a kernel written with `Ops`, a float sum over rows and columns beside a sum
   over the same loop of rows adds row by row, as the kernel states. It added
   column by column, so its last digits may differ from an earlier version's.
+- `tolk` compiles a kernel anew after CUDA's headers, NVRTC's builtins or the
+  LLVM that Clang or comgr loads are replaced where they are. It ran the binary
+  kept from before. Kept kernels and beam searches are done once more after this
+  update.
 - With `GPU_RENDERERS=AMD`, kernels that do not wait for each other run as one
   launch, as they do with comgr. No launch of these has run on a GPU yet.
 - On the CPU, compiled running sums, products and maxima (`Nx.cumsum`,

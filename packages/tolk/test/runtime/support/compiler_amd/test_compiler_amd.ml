@@ -177,6 +177,16 @@ let table_tests =
           let before = table (Compiler_amd.hip "gfx1100") in
           Out_channel.with_open_bin file (fun oc -> output_string oc "changed");
           not_equal string before (table (Compiler_amd.hip "gfx1100")));
+      no_library
+      @@ test "LLVM's library that comgr loads changes the table once replaced"
+           (fun () ->
+             let library = Filename.concat (temp_dir ()) "libLLVM.so.19.1" in
+             copy_of_no_library library;
+             Ldd.states [ library ];
+             let before = table (Compiler_amd.hip "gfx1100") in
+             Out_channel.with_open_bin library (fun oc ->
+                 output_string oc "changed");
+             not_equal string before (table (Compiler_amd.hip "gfx1100")));
     ]
 
 (* Kernels the HIP renderer writes

@@ -316,4 +316,41 @@ let identity =
           equal string absent (C.identity absent));
     ]
 
-let () = exit (run "Tolk.C" [ multiarch; findlib; identity ])
+(* llvm_libraries *)
+
+let llvm_libraries =
+  let stated files =
+    Ldd.states files;
+    C.llvm_libraries "/bin/compiler"
+  in
+  (* What a call writes under [DEBUG=1], where [ldd] fails with [why]. *)
+  let said why =
+    Ldd.fails why;
+    equal (list string) []
+      (Setting.context
+         [ B (Setting.debug, 1) ]
+         (fun () -> C.llvm_libraries "/bin/compiler"));
+    output ()
+  in
+  group "llvm_libraries"
+    [
+      cases "is a library whose name holds llvm, clang or lld, in any case"
+        ~id:Fun.id
+        [
+          "/usr/lib/libLLVM.so.19.1";
+          "/usr/lib/libLLVM-17.so";
+          "/opt/my llvm/lib/libclang-cpp.so.19.1";
+          "/usr/lib/liblldELF.so.19.1";
+        ] (fun lib -> equal (list string) [ lib ] (stated [ lib ]));
+      cases "leaves out any other library" ~id:Fun.id
+        [ "/lib/libc.so.6"; "/lib/libm.so.6"; "/usr/lib/llvm-19/lib/libz.so.1" ]
+        (fun lib -> equal (list string) [] (stated [ lib ]));
+      test "a program that ldd calls static has none, and nothing is said"
+        (fun () -> equal string "" (said "\tnot a dynamic executable"));
+      test "an ldd that fails gives none, and DEBUG=1 says why" (fun () ->
+          in_order
+            ~subs:[ "/bin/compiler"; "out of memory" ]
+            (said "out of memory"));
+    ]
+
+let () = exit (run "Tolk.C" [ multiarch; findlib; identity; llvm_libraries ])

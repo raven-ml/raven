@@ -63,6 +63,35 @@ let cuda_disassemble ~ptx arch lib =
         print_endline (Helpers.system "nvdisasm" [ fn ])
       with Failure e | Sys_error e -> failed e)
 
+(* Headers *)
+
+let fp8_header = "cuda_fp8.h"
+let fp16_header = "cuda_fp16.h"
+let bf16_header = "cuda_bf16.h"
+
+(* The files of the headers rendered kernels include, each in the first of
+   [dirs] that has it, as NVRTC finds them. An upgrade writes them anew with
+   those they include. *)
+let headers dirs =
+  let file name =
+    List.find_opt Sys.file_exists
+      (List.map (fun dir -> Filename.concat dir name) dirs)
+  in
+  List.filter_map file [ fp8_header; fp16_header; bf16_header ]
+
+(* NVRTC loads its library of builtins as it first compiles, and looks in its
+   own directory before any other. *)
+let builtins nvrtc =
+  let beside file =
+    let dir = Filename.dirname file in
+    let files = try Sys.readdir dir with Sys_error _ -> [||] in
+    Array.to_list files
+    |> List.filter (String.includes ~affix:"nvrtc-builtins")
+    |> List.map (Filename.concat dir)
+  in
+  let target = try Unix.realpath nvrtc with Unix.Unix_error _ -> nvrtc in
+  List.sort_uniq String.compare (beside nvrtc @ beside target)
+
 (* NVRTC *)
 
 let nvrtc ?(ptx = true) ?(cache_key = "cuda") arch =
@@ -71,21 +100,24 @@ let nvrtc ?(ptx = true) ?(cache_key = "cuda") arch =
     | Some nvrtc -> nvrtc
     | None -> failwith "failed to load library nvrtc: try setting NVRTC_PATH?"
   in
-  let includes =
+  let dirs =
     match Setting.value Setting.cuda_path with
-    | "" ->
-        [ "-I/usr/local/cuda/include"; "-I/usr/include"; "-I/opt/cuda/include" ]
-    | cuda_path -> [ "-I" ^ Filename.concat cuda_path "include" ]
+    | "" -> [ "/usr/local/cuda/include"; "/usr/include"; "/opt/cuda/include" ]
+    | cuda_path -> [ Filename.concat cuda_path "include" ]
   in
-  let options = ("--gpu-architecture=" ^ arch) :: "--fmad=false" :: includes in
+  let options =
+    ("--gpu-architecture=" ^ arch)
+    :: "--fmad=false"
+    :: List.map (( ^ ) "-I") dirs
+  in
   let compile src =
     match Compiler_worker.call worker nvrtc (request src ~ptx options) with
     | Ok lib -> lib
     | Error e -> raise (Renderer.Compiler.Compile_error e)
   in
-  (* NVRTC's library, the worker that runs it, whether it makes PTX, the
-     options, and [minimal] with the version from which it is given name a
-     binary with its source. *)
+  (* NVRTC's libraries, the headers, the worker that runs it, whether it makes
+     PTX, the options, and [minimal] with the version from which it is given
+     name a binary with its source. *)
   let table () =
     let major, minor = minimal_from in
     let gated =
@@ -93,9 +125,8 @@ let nvrtc ?(ptx = true) ?(cache_key = "cuda") arch =
     in
     let identity =
       String.concat "\n"
-        (C.identity nvrtc
-         :: Compiler_worker.digest worker
-         :: string_of_bool ptx :: options
+        (List.map C.identity ((nvrtc :: builtins nvrtc) @ headers dirs)
+        @ (Compiler_worker.digest worker :: string_of_bool ptx :: options)
         @ [ gated ])
     in
     Printf.sprintf "compile_%s_%s_%s" cache_key arch
