@@ -535,7 +535,10 @@ let composite g t =
   in
   Composite (components 10 [])
 
-type glyphs = { glyf : table; loca : int array }
+(* [origins.(g)] is the x coordinate, among glyph [g]'s own, of its origin:
+   rasterizers move a glyph so that the least x its header states is its left
+   side bearing. Components are placed by their own coordinates. *)
+type glyphs = { glyf : table; loca : int array; origins : int array }
 
 (* A face's outlines: TrueType's quadratic ones or CFF's cubic ones. *)
 type outlines = Glyf of glyphs | Cff of Cff.t
@@ -767,7 +770,7 @@ let glyph_outline outlines upem g =
               (fun path (c, cm) -> emit c Affine.(m * cm) path)
               path cs
       in
-      emit g Affine.id Path.empty
+      emit g (Affine.translate (-.float glyphs.origins.(g)) 0.) Path.empty
 
 let outline f g =
   check_glyph "outline" f g;
@@ -906,7 +909,16 @@ let decode s =
     done;
     if loca.(glyph_count) > glyf.len then
       malformed "'loca': glyph data past the 'glyf' table";
-    let glyphs = { glyf; loca } in
+    (* A glyph whose bearing is past the end of [hmtx] stays where it is. *)
+    let origin g =
+      let bearing =
+        if g < hmetrics then (4 * g) + 2
+        else (4 * hmetrics) + (2 * (g - hmetrics))
+      in
+      if loca.(g + 1) = loca.(g) || bearing + 2 > hmtx.len then 0
+      else i16 glyf (loca.(g) + 2) - i16 hmtx bearing
+    in
+    let glyphs = { glyf; loca; origins = Array.init glyph_count origin } in
     validate_glyphs glyphs glyph_count;
     Glyf glyphs
   in
@@ -1180,7 +1192,7 @@ let cmap_table ms =
    not flag left empty, and whether [loca] is long. Glyphs start at even
    offsets, as short offsets count words. *)
 let glyf_loca glyphs keep count =
-  let { glyf; loca } = glyphs in
+  let { glyf; loca; _ } = glyphs in
   let b = Buffer.create 4096 and offsets = Array.make (count + 1) 0 in
   for g = 0 to count - 1 do
     if keep.(g) then begin
@@ -1198,9 +1210,8 @@ let glyf_loca glyphs keep count =
 
 (* The [hmtx] table of the first [count] glyphs, those [keep] does not flag
    without advance, and its number of long metrics: glyphs past them repeat the
-   last advance. A left side bearing is its glyph's [xMin], which every
-   TrueType glyph with data has in its first ten bytes, as {!shape} checked,
-   and which a CFF glyph's ink gives. *)
+   last advance. A TrueType glyph keeps its origin by its left side bearing, and
+   the bearing of a CFF glyph is the least x of its ink. *)
 let hmtx_table f keep count ~hmtx ~metrics =
   let advance g =
     if keep.(g) then u16 hmtx (4 * Int.min g (metrics - 1)) else 0
@@ -1209,9 +1220,8 @@ let hmtx_table f keep count ~hmtx ~metrics =
     if not keep.(g) then 0
     else
       match f.outlines with
-      | Glyf { glyf; loca } ->
-          if loca.(g + 1) > loca.(g) then
-            String.get_int16_be glyf.s (glyf.off + loca.(g) + 2)
+      | Glyf { glyf; loca; origins } ->
+          if loca.(g + 1) > loca.(g) then i16 glyf (loca.(g) + 2) - origins.(g)
           else 0
       | Cff _ ->
           let minx = f.ink.(4 * g) in

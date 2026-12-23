@@ -2425,6 +2425,24 @@ let starts_on_curve () =
   in
   equal path_t expected (Font.outline f 1)
 
+(* [hmtx] gives the bearings 0, 30, -20 and 5 to glyphs whose headers state a
+   least x of 0, and none to glyph 4, past its end. *)
+let origins () =
+  let glyphs =
+    [ ""; simple [ square ]; composite_of [ 1 ]; ""; simple [ square ] ]
+  in
+  let hmtx = cat (be16 500 :: List.map be16 [ 0; 30; -20; 5 ]) in
+  let f = tiny ~tables:[ ("hmtx", hmtx) ] glyphs in
+  let at x = Path.transform (Affine.translate (x /. 1000.) 0.) square_path in
+  let placed f =
+    List.iteri
+      (fun g p ->
+        equal ~msg:(Printf.sprintf "glyph %d" g) path_near p (Font.outline f g))
+      [ Path.empty; at 30.; at (-20.); Path.empty; square_path ]
+  in
+  placed f;
+  placed (subset f [ 1; 2; 3; 4 ])
+
 let one_point = [ ""; simple [ [ on 5 5 ]; [ on 7 7 ] ] ]
 
 let outline =
@@ -2453,6 +2471,7 @@ let outline =
       test "starts a contour at its first on-curve point" starts_on_curve;
       test "reads flags repeated up to the last point" (fun () ->
           equal path_t square_path (Font.outline (tiny [ ""; repeated 3 ]) 1));
+      test "puts a TrueType glyph's least x at its left side bearing" origins;
       test "skips instructions" (fun () ->
           let f = tiny [ ""; simple ~instructions:"\x01\x02\x03" [ square ] ] in
           equal path_t square_path (Font.outline f 1));

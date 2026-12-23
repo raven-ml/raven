@@ -552,10 +552,10 @@ let checksum s off len =
 (* [check_sfnt data] fails unless [data] has a table directory with its binary
    search fields, tables in increasing order of tags at aligned offsets inside
    the file, every checksum and [head]'s checksum adjustment right, [hmtx] the
-   length [maxp] and [hhea] give it, and either [loca] that length too and left
-   side bearings at each glyph's [xMin], or a [CFF ] table and [maxp] 0.5 for
-   CFF outlines, character map subtables of their stated length, and a [post]
-   table of version 3, without glyph names, as [Font.subset] writes it. *)
+   length [maxp] and [hhea] give it, and either [loca] that length too, or a
+   [CFF ] table and [maxp] 0.5 for CFF outlines, character map subtables of
+   their stated length, and a [post] table of version 3, without glyph names, as
+   [Font.subset] writes it. *)
 let check_sfnt data =
   let fail fmt = Windtrap.failf ("not an OpenType file: " ^^ fmt) in
   let n = get_u16 data 4 in
@@ -599,7 +599,7 @@ let check_sfnt data =
     | None -> fail "no %S table" tag
   in
   let head, _ = find "head" and maxp, _ = find "maxp" in
-  let hhea, _ = find "hhea" and hmtx, hmtx_len = find "hmtx" in
+  let hhea, _ = find "hhea" and _, hmtx_len = find "hmtx" in
   let glyphs = get_u16 data (maxp + 4) in
   let metrics = get_u16 data (hhea + 34) in
   if
@@ -612,7 +612,7 @@ let check_sfnt data =
       ignore (find "CFF ");
       if get_u32 data maxp <> 0x00005000 then fail "'maxp' version"
   | _ ->
-      let loca, loca_len = find "loca" and glyf, glyf_len = find "glyf" in
+      let loca, loca_len = find "loca" and _, glyf_len = find "glyf" in
       let long = get_u16 data (head + 50) = 1 in
       if loca_len <> (glyphs + 1) * if long then 4 else 2 then
         fail "'loca' length";
@@ -620,20 +620,7 @@ let check_sfnt data =
         if long then get_u32 data (loca + (4 * g))
         else 2 * get_u16 data (loca + (2 * g))
       in
-      if offset glyphs <> glyf_len then
-        fail "'loca' ends at %d" (offset glyphs);
-      for g = 0 to glyphs - 1 do
-        let lsb =
-          if g < metrics then String.get_int16_be data (hmtx + (4 * g) + 2)
-          else
-            String.get_int16_be data
-              (hmtx + (4 * metrics) + (2 * (g - metrics)))
-        in
-        if
-          offset g + 1 < offset (g + 1)
-          && lsb <> String.get_int16_be data (glyf + offset g + 2)
-        then fail "glyph %d: left side bearing %d" g lsb
-      done);
+      if offset glyphs <> glyf_len then fail "'loca' ends at %d" (offset glyphs));
   let cmap, cmap_len = find "cmap" in
   for i = 0 to get_u16 data (cmap + 2) - 1 do
     let off = get_u32 data (cmap + 8 + (8 * i)) in

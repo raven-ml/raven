@@ -292,9 +292,12 @@ val outline : t -> glyph -> Path.t
 (** [outline f g] is the outline of [g], unhinted, to be filled under the
     nonzero rule. Its quadratic or cubic curves are exact, composite glyphs are
     the union of their transformed components, and a glyph without ink, such as
-    a space, is {!Hugin_gg.Path.empty}. A TrueType contour of one point draws
-    nothing. A CFF contour is closed by a line back to its start, and a [moveto]
-    followed by no segment draws nothing. Its ink box is {!ink}. *)
+    a space, is {!Hugin_gg.Path.empty}. A TrueType glyph is moved so that the
+    least x its header states is its left side bearing ([hmtx]), or stays where
+    its points are if [hmtx] ends before its bearing. A TrueType contour of one
+    point draws nothing. A CFF contour is closed by a line back to its start,
+    and a [moveto] followed by no segment draws nothing. Its ink box is {!ink}.
+*)
 
 val ink : t -> glyph -> Box2.t option
 (** [ink f g] is [Path.bounds (outline f g)], the smallest box containing the
