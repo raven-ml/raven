@@ -411,10 +411,11 @@ let halfway r counts =
   in
   (r, at)
 
-(* [edged d ~cells] is the data of the edges of the cells whose centres [d]
-   holds, [cells] being their number for an index. An edge between centres one
-   of which is missing is missing. *)
-let edged (type d) (d : d data) ~cells : d data =
+(* [edged fn name d ~cells] is the data of the edges of the cells whose centres
+   [d] holds, [cells] being their number for an index. An edge between centres
+   one of which is missing is missing. No cell lies about each of two equal
+   neighbours, which raise. *)
+let edged (type d) fn name (d : d data) ~cells : d data =
   let edges : type a b.
       (a, b) Nx.dtype ->
       int ->
@@ -426,37 +427,56 @@ let edged (type d) (d : d data) ~cells : d data =
     if n = 0 then Nx.full dtype [| 1 |] none
     else Nx.create dtype [| n + 1 |] (Array.map at (neighbours n))
   in
-  let quantities spec cs =
+  let mask =
+    Option.map (fun v ->
+        edges Nx.bool (Array.length v) ~none:true (fun (i, _) ->
+            v.(i) && v.(i + 1)))
+  in
+  let apart cs valid equal =
+    let present i = Option.fold ~none:true ~some:(fun v -> v.(i)) valid in
+    for i = 0 to Array.length cs - 2 do
+      if equal cs.(i) cs.(i + 1) && present i && present (i + 1) then
+        err fn
+          "the centres %d and %d of %s are equal, so no cell lies about each: \
+           give both ends, %s and %s2"
+          i (i + 1) name name name
+    done
+  in
+  let quantities spec cs valid =
     let spec = Option.value spec ~default:(Scale.linear ()) in
+    (* A value the scale cannot place, as 0 on a log scale, is missing. *)
+    let equal a b =
+      Float.equal a b && Float.is_finite (Scale.along spec a b 0.5)
+    in
+    apart cs valid equal;
     edges Nx.float64 (Array.length cs) ~none:0. (fun (i, halves) ->
         Scale.along spec cs.(i) cs.(i + 1) (Float.of_int halves /. 2.))
   in
   let instants resolution cs valid =
+    apart cs valid Int64.equal;
     let resolution, at = halfway resolution cs in
     let counts = edges Nx.int64 (Array.length cs) ~none:0L at in
-    Time { counts; resolution; valid }
+    Time { counts; resolution; valid = mask valid }
   in
-  let mask shape valid =
-    Option.map
-      (fun v ->
-        let v = Nx.to_array (Nx.broadcast_to shape v) in
-        edges Nx.bool (Array.length v) ~none:true (fun (i, _) ->
-            v.(i) && v.(i + 1)))
-      valid
+  let laid shape =
+    Option.map (fun v -> Nx.to_array (Nx.broadcast_to shape v))
   in
   match d.lift with
   | Num { x; valid } ->
       let cs = Nx.to_array (Nx.cast Nx.float64 x) in
-      let valid = mask (Nx.shape x) valid in
-      { d with lift = Num { x = quantities d.spec cs; valid } }
+      let valid = laid (Nx.shape x) valid in
+      {
+        d with
+        lift = Num { x = quantities d.spec cs valid; valid = mask valid };
+      }
   | Floats cs ->
-      { d with lift = Num { x = quantities d.spec cs; valid = None } }
+      { d with lift = Num { x = quantities d.spec cs None; valid = None } }
   | Index _ ->
       let edge e = Float.of_int e -. 0.5 in
       { d with lift = Floats (Array.init (cells () + 1) edge) }
   | Time { counts; resolution; valid } ->
       let cs = Nx.to_array (Nx.cast Nx.int64 counts) in
-      let valid = mask (Nx.shape counts) valid in
+      let valid = laid (Nx.shape counts) valid in
       { d with lift = instants resolution cs valid }
   | Counts (resolution, cs) -> { d with lift = instants resolution cs None }
   | Dim _ | Cat _ | Strings _ -> d
@@ -557,7 +577,7 @@ let lower_binding fn ~rank ~length given (B b as bd) =
           let d =
             match by with
             | Edges -> d
-            | Centers -> edged d ~cells:(fun () -> length at)
+            | Centers -> edged fn name d ~cells:(fun () -> length at)
           in
           let near, far_data, n = cut fn name d ~rank ~at in
           let x = B { b with ch = with_data b.ch near }

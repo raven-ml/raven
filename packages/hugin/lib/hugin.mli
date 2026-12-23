@@ -491,7 +491,9 @@ val centers : ('d, float) channel -> ('d, float) channel
     Raises [Invalid_argument] if [c] is a constant, a {!dim} or categories,
     whose bands are cells already, if it is given by {!edges} or [centers], if
     it holds one value, which leaves its cell no width, or if it varies along
-    more than one axis. The mark it is bound in raises as for {!edges}. *)
+    more than one axis. The mark it is bound in raises as for {!edges}, and if
+    two consecutive values are equal and neither is missing, since no cell lies
+    about each: rows that share a position take its two ends, [x] and [x2]. *)
 
 val within :
   (string, float) channel -> (string, float) channel -> (string, float) channel

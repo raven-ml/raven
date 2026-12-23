@@ -649,6 +649,9 @@ let index_ =
 
 let centers_ =
   let n k = f32 [| k |] in
+  let floats_ a = Nx.create Nx.float64 [| Array.length a |] a in
+  let i64_ a = Nx.create Nx.int64 [| Array.length a |] a in
+  let up = floats_ [| 1.; 2.; 3. |] in
   group "centers"
     [
       checks
@@ -671,20 +674,42 @@ let centers_ =
       checks "makes its mark raise iff its cells do not fit the mark"
         [
           ( "three centres beside two",
-            refused (fun () -> rect ~x:(centers (num v)) ~y:(num (n 2)) ()) );
+            refused (fun () -> rect ~x:(centers (num up)) ~y:(num (n 2)) ()) );
           ( "centres of edges",
-            refused (fun () -> rect ~x:(edges (centers (num v))) ()) );
+            refused (fun () -> rect ~x:(edges (centers (num up))) ()) );
           ( "x2 beside",
-            refused (fun () -> rect ~x:(centers (num v)) ~x2:(num v) ()) );
+            refused (fun () -> rect ~x:(centers (num up)) ~x2:(num v) ()) );
+          ( "two equal centres side by side",
+            refused ~sub:"equal" (fun () ->
+                rect ~x:(centers (num (floats_ [| 1.; 2.; 2. |]))) ()) );
+          ( "two equal instants side by side",
+            refused ~sub:"equal" (fun () ->
+                rect ~x:(centers (time Time.S (i64_ [| 1L; 1L; 2L |]))) ()) );
+          ( "two equal centres apart",
+            made (fun () ->
+                rect ~x:(centers (num (floats_ [| 1.; 2.; 1. |]))) ()) );
+          ( "missing centres side by side",
+            made (fun () ->
+                rect ~x:(centers (num (floats_ [| 1.; nan; nan |]))) ()) );
+          ( "centres missing on a log scale side by side",
+            made (fun () ->
+                let c = floats_ [| 0.; 0.; 1.; 10. |] in
+                rect ~x:(centers (num ~scale:(Scale.log ()) c)) ()) );
+          ( "equal centres, one of them missing",
+            made (fun () ->
+                let valid = Nx.create Nx.bool [| 3 |] [| true; true; false |] in
+                rect ~x:(centers (num ~valid (floats_ [| 1.; 2.; 2. |]))) ()) );
           ( "three centres beside three",
-            made (fun () -> rect ~x:(centers (num v)) ~y:(num v) ()) );
+            made (fun () -> rect ~x:(centers (num up)) ~y:(num v) ()) );
           ( "no centre beside no value",
             made (fun () -> rect ~x:(centers (num (n 0))) ~y:(num (n 0)) ()) );
           ( "a grid by its samples",
             made (fun () ->
                 rect
-                  ~x:(centers (num v))
-                  ~y:(centers (num (f32 [| 2; 1 |])))
+                  ~x:(centers (num up))
+                  ~y:
+                    (centers
+                       (num (Nx.reshape [| 2; 1 |] (floats_ [| 1.; 2. |]))))
                   ~fill:(num m) ()) );
           ( "a grid by its indices",
             made (fun () ->
@@ -985,7 +1010,7 @@ let rect_ =
           ( "the centers of instants",
             made (fun () ->
                 rect
-                  ~x:(centers (time Time.S (i64 [| 3 |])))
+                  ~x:(centers (time Time.S (Nx.arange Nx.int64 0 3 1)))
                   ~y:(num (f32 [| 3 |]))
                   ()) );
           ( "two instants",

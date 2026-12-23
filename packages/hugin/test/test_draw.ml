@@ -631,6 +631,12 @@ let instants_law a =
       (fun r -> Option.get (Mark.get r Role.text))
   in
   equal (array text_t) (texts (time Ns counted)) (texts (instants a));
+  (* [centers] refuses equal neighbours. *)
+  let apart =
+    let next i t = i = 0 || not (Time.equal a.(i - 1) t) in
+    Array.for_all Fun.id (Array.mapi next a)
+  in
+  cover "neighbours apart" apart;
   List.iter
     (fun cells ->
       let extents c =
@@ -639,7 +645,7 @@ let instants_law a =
       equal (pair floats floats)
         (extents (time Ns counted))
         (extents (instants a)))
-    [ Fun.id; edges ~axis:(-1); centers ]
+    ([ Fun.id; edges ~axis:(-1) ] @ if apart then [ centers ] else [])
 
 let gen_instants =
   let open Gen in
