@@ -94,12 +94,15 @@ type element =
       u : float;
     }
 
-let shift_box dx dy b =
-  Box2.v (Box2.minx b +. dx) (Box2.miny b +. dy) (Box2.w b) (Box2.h b)
+(* [box_at pt b] is the box [b] whose corners the map [pt] of the axes moves. *)
+let box_at pt b =
+  Box2.of_pts
+    (pt (P2.v (Box2.minx b) (Box2.miny b)))
+    (pt (P2.v (Box2.maxx b) (Box2.maxy b)))
 
-let shift dx dy e =
-  let pt p = P2.v (P2.x p +. dx) (P2.y p +. dy) in
-  let box = shift_box dx dy and seg (p, q) = (pt p, pt q) in
+(* [element_at pt e] is [e] with its points moved by [pt], its texts upright. *)
+let element_at pt e =
+  let box = box_at pt and seg (p, q) = (pt p, pt q) in
   match e with
   | Text p -> Text { p with at = pt p.at }
   | Label p -> Label { p with at = pt p.at }
@@ -108,6 +111,8 @@ let shift dx dy e =
   | Grid_lines l -> Grid_lines (List.map seg l)
   | Bar b -> Bar { b with box = box b.box }
   | Swatch s -> Swatch { s with box = box s.box }
+
+let shifted dx dy p = P2.v (P2.x p +. dx) (P2.y p +. dy)
 
 (* [boxes e] is the boxes of the ink of [e] that count in its guide's bounds:
    grid lines lie in the data area. *)
@@ -637,7 +642,7 @@ let legend cx g ~length ~wrap ~ncol ~titles scale (t : Ticks.t) =
           | `Top -> (0., -.(gap +. Box2.maxy block))
         in
         laid g length ~wrap ~reach:least ~least ~counted:[]
-          (List.map (shift dx dy) elements)
+          (List.map (element_at (shifted dx dy)) elements)
 
 let lay cx g ~length ~rooms ~side ~across ~wrap =
   let empty =
@@ -718,38 +723,23 @@ let breaks cx g =
 
 let is_bar g = List.exists (function Bar _ -> true | _ -> false) g.elements
 
-let move p g =
-  let dx = P2.x p and dy = P2.y p in
-  let bounds = Option.map (shift_box dx dy) g.bounds in
-  { g with bounds; elements = List.map (shift dx dy) g.elements }
+(* [map_points pt g] is [g] laid where the map [pt] of the axes puts it. *)
+let map_points pt g =
+  {
+    g with
+    bounds = Option.map (box_at pt) g.bounds;
+    elements = List.map (element_at pt) g.elements;
+  }
+
+let move p = map_points (shifted (P2.x p) (P2.y p))
 
 let slide a g =
   if a = 0. then g
   else move (if horizontal g.spec.side then P2.v a 0. else P2.v 0. a) g
 
-let flip_box h b =
-  Box2.of_pts
-    (P2.v (Box2.minx b) (h -. Box2.maxy b))
-    (P2.v (Box2.maxx b) (h -. Box2.miny b))
-
-let flip h g =
-  let pt p = P2.v (P2.x p) (h -. P2.y p) in
-  let box = flip_box h in
-  let seg (p, q) = (pt p, pt q) in
-  let element = function
-    | Text p -> Text { p with at = pt p.at }
-    | Label p -> Label { p with at = pt p.at }
-    | Line (p, q) -> Line (pt p, pt q)
-    | Rules l -> Rules (List.map seg l)
-    | Grid_lines l -> Grid_lines (List.map seg l)
-    | Bar b -> Bar { b with box = box b.box }
-    | Swatch s -> Swatch { s with box = box s.box }
-  in
-  {
-    g with
-    bounds = Option.map box g.bounds;
-    elements = List.map element g.elements;
-  }
+let mirrored h p = P2.v (P2.x p) (h -. P2.y p)
+let flip_box h = box_at (mirrored h)
+let flip h = map_points (mirrored h)
 
 (* Choosing ticks *)
 
