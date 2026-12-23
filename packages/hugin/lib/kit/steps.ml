@@ -92,14 +92,14 @@ let gap x =
   let x = Float.abs x in
   if x = 0. then Float.succ 0. else x -. Float.pred x
 
-(* [is_fine s a b] is [true] iff [s] is below a 32nd of the gap at both [a] and
-   [b]: the multiples are then finer than the floats around the ends, and their
-   indices there beyond [2^57]. The comparison is of logarithms, so that a step
-   below the floats does not underflow. A gap is a power of two, and [32 × m ×
-   10^k] either equals one or differs from it by far more than the logarithms'
-   error, since [k log2 10] stays away from integers. *)
+(* [is_fine s a b] is [true] iff [s] is below a 16th of the gap at both [a] and
+   [b]: the multiples are then finer than the floats around the ends. The
+   comparison is of logarithms, so that a step below the floats does not
+   underflow. A gap is a power of two, and [16 × m × 10^k] either equals one or
+   differs from it by far more than the logarithms' error, since [k log2 10]
+   stays away from integers. *)
 let is_fine s a b =
-  let w = Float.log10 (32. *. Float.of_int s.m) +. Float.of_int s.k in
+  let w = Float.log10 (16. *. Float.of_int s.m) +. Float.of_int s.k in
   w < Float.log10 (gap a) && w < Float.log10 (gap b)
 
 (* [collect f] is the floats [f push] pushes, consecutive duplicates once. *)
@@ -118,33 +118,18 @@ let every_float a b =
   in
   Array.of_list (loop [] a)
 
-(* [multiples ~value ~skip ~offset s a b] is the distinct floats of the
-   multiples of [s] in \[[a];[b]\] whose index is [offset] modulo [skip],
-   [offset] in \[[0];[skip - 1]\], increasing, or every float of the domain if
-   [s] is fine there. [value] computes multiples as {!value} does. *)
-let multiples ?(value = fun s i -> value s i) ?(skip = 1) ?(offset = 0) s a b =
-  if is_fine s a b then every_float a b
-  else
-    let i0 = Float.to_int (Float.floor (index s a)) - 1
-    and i1 = Float.to_int (Float.ceil (index s b)) + 1 in
-    let first = i0 + ((((offset - i0) mod skip) + skip) mod skip) in
-    let acc = ref [] and last = ref Float.nan in
-    let i = ref first in
-    while !i <= i1 do
-      let v = value s !i in
-      (* Values grow with their index, so equal ones are consecutive. *)
-      if a <= v && v <= b && not (Float.equal v !last) then begin
-        acc := v :: !acc;
-        last := v
-      end;
-      i := !i + skip
-    done;
-    Array.of_list (List.rev !acc)
+(* [floor_index ~value s x] and [ceil_index ~value s x] are the greatest index
+   whose multiple of [s] is at most [x] and the least whose multiple is at least
+   [x]. Past [2^53] the quotient is off by more than one.
 
-(* [floor_multiple s x] and [ceil_multiple s x] are the greatest multiple of [s]
-   not above [x] and the least not below it, for a step that is not fine at
-   [x]. *)
-let floor_multiple s x =
+   The loops end only if an index times [m <= 25] is an [int], or {!value} wraps
+   round. An end [x] of a domain is at most [2^53] gaps, so where [s] is not
+   fine its index is at most [2^57]. The index of the other end is as many
+   multiples away as the domain holds, and [25 × 2^57] leaves room for [2^54]
+   more below the greatest int. A nice domain and a density reference take a
+   tenth of the domain as their step, and {!Ticks} tries a step only where it
+   makes few ticks. *)
+let floor_index ~value s x =
   let i = ref (Float.to_int (Float.floor (index s x))) in
   while value s !i > x do
     decr i
@@ -152,9 +137,9 @@ let floor_multiple s x =
   while value s (!i + 1) <= x do
     incr i
   done;
-  value s !i
+  !i
 
-let ceil_multiple s x =
+let ceil_index ~value s x =
   let i = ref (Float.to_int (Float.ceil (index s x))) in
   while value s !i < x do
     incr i
@@ -162,7 +147,27 @@ let ceil_multiple s x =
   while value s (!i - 1) >= x do
     decr i
   done;
-  value s !i
+  !i
+
+let exact_value s i = value s i
+
+(* [multiples ~value ~skip ~offset s a b] is the distinct floats of the
+   multiples of [s] in \[[a];[b]\] whose index is [offset] modulo [skip],
+   [offset] in \[[0];[skip - 1]\], increasing, or every float of the domain if
+   [s] is fine there. [value] computes multiples as {!value} does. *)
+let multiples ?(value = exact_value) ?(skip = 1) ?(offset = 0) s a b =
+  if is_fine s a b then every_float a b
+  else
+    let i0 = ceil_index ~value s a and i1 = floor_index ~value s b in
+    let i = ref (i0 + ((((offset - i0) mod skip) + skip) mod skip)) in
+    collect (fun push ->
+        while !i <= i1 do
+          push (value s !i);
+          i := !i + skip
+        done)
+
+let floor_multiple s x = value s (floor_index ~value:exact_value s x)
+let ceil_multiple s x = value s (ceil_index ~value:exact_value s x)
 
 (* Powers *)
 

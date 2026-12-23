@@ -114,6 +114,32 @@ let gen_length =
 
 let gen_axis = Gen.pair gen_scale gen_length
 
+(* [after x n] is the [n]th float above [x]. *)
+let rec after x n = if n = 0 then x else after (Float.succ x) (n - 1)
+
+(* Domains of 1 to 40 floats at every magnitude, a power of two inside a third
+   of them: a start, and how many floats above it the end is. *)
+let gen_narrow =
+  let open Gen in
+  let signed x negative = if negative then -.x else x in
+  let anywhere =
+    map
+      (fun (x, e, negative) -> signed (Float.ldexp x e) negative)
+      (triple (float_range 1. 2.) (int_range (-1074) 1022) bool)
+  in
+  let before_power =
+    map
+      (fun (e, n, negative) ->
+        let p = signed (Float.ldexp 1. e) negative in
+        Float.neg (after (Float.neg p) n))
+      (triple (int_range (-1020) 1022) (int_range 1 20) bool)
+  in
+  frequency
+    [
+      (2, pair anywhere (int_range 1 40));
+      (1, pair before_power (int_range 21 40));
+    ]
+
 let tick_extent measure (k : Ticks.tick) =
   match k.context with
   | None -> measure k.label
@@ -831,6 +857,39 @@ let candidates =
           equal (list float_exact) [ 0.; 0.5; 1. ] (positions t);
           equal (list string) [ "0"; "20"; "30" ] (labels t);
           equal (option string) (Some "+10¹⁷") t.note);
+      test "an axis ten floats long has a tick at each, its ends included"
+        (fun () ->
+          let a = 0x1.f333333333333p+1 in
+          let b = a +. (10. *. (Float.succ a -. a)) in
+          let t =
+            Ticks.choose ~length:400. ~measure (Scale.linear ~domain:(a, b) ())
+          in
+          equal (list float_exact)
+            (List.init 11 (fun i -> Float.of_int i /. 10.))
+            (positions t));
+      prop "an axis a few floats wide has ticks, all in its domain"
+        ~examples:
+          [
+            (* A step of 2.5e-16 is a 28th of the gap between these floats. 25
+               times its index there passes the greatest int. *)
+            ((48.93441177594989, 1), 100.);
+          ]
+        (Gen.pair gen_narrow (Gen.float_range 30. 2000.))
+        (fun ((a, floats), length) ->
+          let b = after a floats in
+          cover "a power of two inside"
+            (snd (Float.frexp a) <> snd (Float.frexp b));
+          let holds s =
+            let ps = positions (Ticks.choose ~length ~measure s) in
+            at_least int ~than:1 (List.length ps);
+            List.iter
+              (fun p ->
+                at_least float_exact ~than:0. p;
+                at_most float_exact ~than:1. p)
+              ps
+          in
+          holds (linear a b);
+          if a > 0. then holds (Scale.log ~domain:(a, b) ()));
       prop "a candidate is always chosen"
         ~examples:
           [

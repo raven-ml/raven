@@ -35,9 +35,9 @@ val index : step -> float -> float
 (** [index s x] is [x / (m × 10]{^ [k]}[)], possibly infinite. *)
 
 val is_fine : step -> float -> float -> bool
-(** [is_fine s a b] is [true] iff [s] is below a 32nd of the gap between
-    floats at both [a] and [b], so that its multiples are finer than the
-    floats around the ends. *)
+(** [is_fine s a b] is [true] iff [s] is below a 16th of the gap between floats
+    at both [a] and [b], so that its multiples are finer than the floats around
+    the ends. *)
 
 val collect : ((float -> unit) -> unit) -> float array
 (** [collect f] is the floats [f push] pushes, in order, with consecutive
@@ -54,8 +54,9 @@ val multiples :
 (** [multiples ~value ~skip ~offset s a b] is the distinct floats of the
     multiples of [s] in \[[a];[b]\] whose index is [offset] modulo [skip],
     increasing, or every float of \[[a];[b]\] if [is_fine s a b]. [value]
-    computes the multiples and defaults to {!value}. [skip] defaults to [1]
-    and [offset], in \[[0];[skip - 1]\], to [0]. *)
+    computes the multiples and defaults to {!value}. [skip] defaults to [1] and
+    [offset], in \[[0];[skip - 1]\], to [0]. Unless [s] is fine there,
+    \[[a];[b]\] must hold at most [2]{^ 54} multiples of it. *)
 
 val floor_multiple : step -> float -> float
 (** [floor_multiple s x] is the greatest multiple of [s] at most [x]. [s]

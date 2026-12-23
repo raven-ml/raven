@@ -106,7 +106,7 @@ val of_values :
       so that ticks are [1], [2], [2.5] or [5] times a power of ten apart. A
       multiple is the float nearest its integer index times the step, as nice
       domains compute them ({!Scale.section-nice}), so [3 × 0.1] is [0.3]. Steps
-      below a 32nd of the distance from each end of the domain to the next float
+      below a 16th of the distance from each end of the domain to the next float
       towards zero are left out. A step finer than the floats gives ticks at the
       floats its multiples round to, labelled by the decimals of those floats:
       on \[[1e17];[1e17 + 32]\], whose floats are 16 apart, the step [10] gives
