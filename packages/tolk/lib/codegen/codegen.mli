@@ -267,10 +267,11 @@ val to_program :
     operations, or the one of them all, of its members' split iterations laid
     end to end, each of its share of the member's estimated work, at most a
     block's. A block runs the iterations whose first operation it holds. Each
-    member is a call of its own, its body out of line on every target, the call
-    being compiled on its own ({!Ops.type-call_info}), so that a compiler
-    compiles the body once. The launch's estimates are the sum of its members',
-    a count that only the run knows at its greatest.
+    member is a call of its own, but in a GPU's instructions, where one call
+    runs the members of one kernel ({!Launcher.program}). A body is out of line
+    on every target, its call being compiled on its own ({!Ops.type-call_info}),
+    so that a compiler compiles it once. The launch's estimates are the sum of
+    its members', a count that only the run knows at its greatest.
 
     Where [ren] writes instructions ({!Renderer.selects}), a member's body is
     the code of its own program, kept as any program is, which the launch's code

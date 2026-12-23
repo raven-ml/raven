@@ -105,6 +105,9 @@ let bytes_of_width = function
   | "b128" -> 16
   | w -> refuse "no width is named %s" w
 
+(* Of the registers that an object states, those that no word names. *)
+let kept_by_processor = 2
+
 (* What a thread does at the word [w] of [kernel]. *)
 let run (kernel : Rig_nv_abi.Cubin.kernel) (w : word) : thread -> next =
   let name = w.row.name in
@@ -124,7 +127,7 @@ let run (kernel : Rig_nv_abi.Cubin.kernel) (w : word) : thread -> next =
     (fun kind arg ->
       match arg with
       | Register r when units kind > 0 && r <> zero ->
-          if r + units kind > kernel.registers then
+          if r + units kind > kernel.registers - kept_by_processor then
             refuse "%s: r%d is past the kernel's registers" name r
       | _ -> ())
     kinds args;

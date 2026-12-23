@@ -21,7 +21,11 @@
     g:  0 .. nb_0 - 1 | nb_0 .. nb_0 + nb_1 - 1 | ...
         member 0       member 1
     for r < (o_i <= g < o_i + nb_i && l < nt_i) { member_i (g - o_i + r, l) }
-    v} *)
+    v}
+
+    In a GPU's instructions the members of one program are one such range of
+    workgroups, end to end: one loop calls the program for all of them, which
+    finds a member's arguments by the member's number. *)
 
 type indexed
 (** The type for lowered kernels whose hardware indices are parameters. *)

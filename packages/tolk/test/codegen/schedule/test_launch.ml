@@ -1703,10 +1703,15 @@ let refused ren () =
   raises_match (Exn.invalid_arg ~sub:"barrier") (fun () ->
       Codegen.linearize (Ops.nth e 0) ren)
 
-(* The launches the launch [e] on [name]'s GPU splits into write [values], those
-   of each output of [bufs], each input holding [j] at element [j]. *)
-let launch_writes name e bufs values =
+(* The launches the launch [e] on [name]'s GPU splits into, by its renderer [by]
+   if given, write [values], those of each output of [bufs], each input holding
+   [j] at element [j]. *)
+let launch_writes ?by name e bufs values =
   let d = device name in
+  let target =
+    let target = Run.target d in
+    Option.fold by ~none:target ~some:(fun renderer -> { target with renderer })
+  in
   let bound =
     List.concat_map
       (fun (out, inp) ->
@@ -1721,8 +1726,8 @@ let launch_writes name e bufs values =
   in
   let compiled =
     Compile.compile_linear
-      ~targets:(fun _ -> Run.target d)
-      (linear (Compile.split_launch (Run.renderer d) e))
+      ~targets:(fun _ -> target)
+      (linear (Compile.split_launch (Device.renderer target) e))
   in
   Engine.run (Engine.link ~devices:(fun _ -> d) ~bound compiled) [||];
   List.iter2
@@ -1803,9 +1808,16 @@ let parted_reaches_as_apart () =
   equal int ~msg:"launches" 1 (List.length (Compile.split_launch nvidia e));
   ignore (reaches_as_apart ~vars:[] e : string list)
 
-let parted_writes name () =
+let parted_writes name by =
   let e, bufs, values = parted_launch name in
-  launch_writes name e bufs values
+  launch_writes ~by name e bufs values
+
+(* The renderers of the GPU [kind]: its vendor's language, then its
+   instructions, if tolk writes them. *)
+let renderers = function
+  | "Metal" -> [ "METAL" ]
+  | "AMD" -> [ "HIP" ]
+  | _ -> [ "CUDA"; "NVIDIA" ]
 
 (* [out[i] = by (inp[0] + ... + inp[i])] over four elements, each element's sum
    a loop in order of [i + 1] trips. *)
@@ -1910,10 +1922,10 @@ let on_a_gpu kind =
               ([ 16; 8 ], 128, 5);
               ([ 128 ], 128, 7);
             ]);
-       test
+       cases
          "members of fewer threads, which part in a loop of theirs, write what \
-          they write apart"
-         (parted_writes kind);
+          they write apart, by the renderer"
+         ~id:Fun.id (renderers kind) (parted_writes kind);
        test
          "members whose workgroup memory is the target's run as one launch, \
           writing what each writes" (fun () ->
