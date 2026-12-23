@@ -704,7 +704,7 @@ let rows_agree device =
           else
             Some
               (Printf.sprintf "%s of %#Lx, %#Lx and %#Lx is %#Lx, not %#Lx"
-                 case.name x y z want got)
+                 case.name x y z got want)
         in
         Seq.find_map Fun.id (Seq.mapi wrong (List.to_seq inputs))
       in
