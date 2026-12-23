@@ -19,17 +19,17 @@ let name t =
   | Glyph g -> Printf.sprintf "glyph %d" g
 
 let fault t fmt = Printf.ksprintf (fun m -> malformed "%s: %s" (name t) m) fmt
-let allowance s = 16_777_216 + (64 * String.length s)
+let allowance = 16_777_216
+let steps_per_byte = 64
 
 let file s =
-  { s; range = File; off = 0; len = String.length s; steps = ref (allowance s) }
+  { s; range = File; off = 0; len = String.length s; steps = ref allowance }
 
-let spend t n =
-  t.steps := !(t.steps) - n;
+let spend ?(bytes = 0) t n =
+  t.steps := !(t.steps) - Int.max 0 (n - (steps_per_byte * bytes));
   if !(t.steps) < 0 then
-    unsupported
-      "glyphs or tables that expand to more than %d steps from %d bytes"
-      (allowance t.s) (String.length t.s)
+    unsupported "glyphs or tables share parts that expand to more than %d steps"
+      allowance
 
 (* Messages give positions in the file. *)
 let past t stop =

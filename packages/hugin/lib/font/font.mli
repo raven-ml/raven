@@ -123,12 +123,13 @@ val of_string : string -> (t, error) result
     decoding linear in the size of the file, however often the file refers to
     one part: the error is [Unsupported _] for a CFF glyph that runs more than
     65535 bytes of charstring and subroutine code, as calls fanning out through
-    subroutines do, and for a font that takes more than [16_777_216 + 64 n]
-    steps for a file of [n] bytes, a step being a point or a component of a
-    TrueType glyph, or a byte that a CFF glyph runs or that is read of a font
-    DICT's Private DICT or of a kerning list. A kerning subtable takes 1000
-    steps more, as every {!kerning} walks each of them. A variable font decodes
-    as its default instance. *)
+    subroutines do, and for a font that takes more than 16,777,216 steps, a step
+    being a point or a component of a TrueType glyph, or a byte that a CFF glyph
+    runs or that is read of a font DICT's Private DICT or of a kerning list. Of
+    a glyph's steps, the first 64 for each byte of its own data do not count, so
+    that a {!subset} of a font that decodes decodes too. A kerning subtable
+    takes 1000 steps more, as every {!kerning} walks each of them. A variable
+    font decodes as its default instance. *)
 
 val of_file : string -> (t, error) result
 (** [of_file path] is [of_string s] for the contents [s] of the file [path], or

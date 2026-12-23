@@ -461,14 +461,33 @@ let nested_components () =
   is_error `Malformed ~sub:"glyph 3: more than 65535 components"
     (Font.of_string (tiny_file nested))
 
-(* A load's work is bounded by the file's size: 1000 copies of a glyph of 65534
-   points expand to 65.5 million points from a file under 400 kB, past the
-   16,777,216 + 64 n steps of a load. *)
+(* [copies n] is [n] composites of one glyph of 65534 points, so [n] times 65535
+   steps from a file that grows by 24 bytes a composite, and [pad] bytes that no
+   glyph uses. *)
+let copies ?(pad = 0) n =
+  tiny_file
+    ~tables:[ ("pad ", String.make pad '\000') ]
+    ("" :: simple_line 65534 :: List.init n (fun _ -> composite_of [ 1 ]))
+
+(* 1000 copies expand to 65.5 million points, past the 16,777,216 steps of a
+   load. *)
 let composite_work () =
-  let copies = List.init 1000 (fun _ -> composite_of [ 1 ]) in
-  let over = tiny_file ("" :: simple_line 65534 :: copies) in
+  let over = copies 1000 in
   less int ~than:400_000 (String.length over);
   is_error `Unsupported ~sub:"expand to more than" (Font.of_string over)
+
+(* A subset leaves out bytes that no glyph uses, so they buy a font no steps:
+   260 copies are the most that load, with such bytes or without, and their
+   subset loads too. *)
+let subset_work () =
+  let f = decoded (copies ~pad:1_000_000 260) in
+  let all = List.init (Font.glyph_count f) Fun.id in
+  is_ok ~pp:Font.pp_error (Font.of_string (Font.subset f all));
+  List.iter
+    (fun pad ->
+      is_error `Unsupported ~sub:"expand to more than"
+        (Font.of_string (copies ~pad 261)))
+    [ 0; 1_000_000 ]
 
 (* [cid_cff ~dicts ~pad ~subrs] is a CID-keyed CFF font of one empty glyph and
    [dicts] font DICTs that name the same Private DICT, of [pad] operators, and
@@ -552,8 +571,8 @@ let shared_parts =
       fun dicts pad -> cid_cff ~dicts ~pad ~subrs:0 );
   ]
 
-(* The fonts take under 100 kB, and 30 million entries are past the 16,777,216 +
-   64 n steps of a load. *)
+(* The fonts take under 100 kB, and 30 million entries are past the 16,777,216
+   steps of a load. *)
 let shared_work part =
   let over = part 3_000 10_000 in
   less int ~than:100_000 (String.length over);
@@ -808,6 +827,9 @@ let of_string =
       test "nested composites count every component they expand to"
         nested_components;
       test "a load's work is bounded by the file's size" composite_work;
+      test
+        "bytes no glyph uses buy no steps, so a subset loads as its font does"
+        subset_work;
       cases "a load's work is bounded, whatever its file shares among" ~id:fst
         shared_parts (fun (_, part) -> shared_work part);
       cases "a load bounds the subtables a kerning query walks, in" ~id:fst
@@ -1128,7 +1150,7 @@ let hostile_cases =
       "its outline takes more than 65535 bytes" );
     ( "glyphs whose runs add up past the load's bound",
       (* Each glyph runs 49155 bytes through subroutines that call the next four
-         times, so 400 of them pass 16,777,216 + 64 n steps. *)
+         times, so 400 of them pass 16,777,216 steps. *)
       cff_bytes
         ~subrs:
           (List.init 8 (fun k ->

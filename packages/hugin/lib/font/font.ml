@@ -552,7 +552,8 @@ let validate_glyphs glyphs n =
   in
   for g = 0 to n - 1 do
     visit g;
-    spend glyphs.glyf (points.(g) + parts.(g))
+    let bytes = glyphs.loca.(g + 1) - glyphs.loca.(g) in
+    spend ~bytes glyphs.glyf (points.(g) + parts.(g))
   done
 
 (* Faces: what a font's bytes decode to *)

@@ -59,12 +59,17 @@ val u32 : t -> int -> int
 
     A file can refer many times to one part, such as a component of glyphs, a
     subroutine or a list of kerning pairs, so that walking each reference takes
-    far more steps than the file has bytes. Decoding a file of [n] bytes takes
-    at most [16_777_216 + 64 n] steps, a bound of hugin's own, which OpenType
-    does not set. *)
+    far more steps than the file has bytes. Decoding a file takes at most
+    16,777,216 steps, not counting 64 for each byte of a glyph, a bound of
+    hugin's own, which OpenType does not set.
 
-val spend : t -> int -> unit
-(** [spend t n] takes [n] steps from those left to the file of [t], before a
-    walk of [n] steps over a part that others may refer to. It raises
-    {!Unsupported} if fewer are left. Only decoding a file spends its steps:
-    queries of the font, which domains share, must not. *)
+    Steps are free by the glyph, and not by the file, so that a subset of a font
+    that decodes decodes too: it keeps each glyph's bytes, and its glyphs are
+    fewer. *)
+
+val spend : ?bytes:int -> t -> int -> unit
+(** [spend ~bytes t n] takes the steps of a walk of [n] over a part that others
+    may refer to from those left to the file of [t], but for the 64 free for
+    each of the [bytes] (defaults to [0]) of the glyph that the walk is for. It
+    raises {!Unsupported} if fewer are left. Only decoding a file spends its
+    steps: queries of the font, which domains share, must not. *)

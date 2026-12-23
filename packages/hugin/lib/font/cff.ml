@@ -851,7 +851,8 @@ let check c g sink =
           sink.close ());
     }
   in
-  spend c.tbl (runs c g both);
+  let a, b = item c.tbl c.charstrings g in
+  spend ~bytes:(b - a) c.tbl (runs c g both);
   ignore (finish ())
 
 (* Writing tables *)
