@@ -56,6 +56,10 @@ val equal_lift : 'd lift -> 'e lift -> ('d, 'e) Type.eq option
     alike: tensors and validity masks physically equal, arrays and labels equal
     by value. *)
 
+val beyond_int64 : ('a, 'b, Nx.host) Nx.t -> Nx.host Nx.bool_t option
+(** [beyond_int64 counts] is [true] at each of the integer [counts] past the
+    range of int64, [None] if their dtype holds no such count. *)
+
 (** {1:channels Channels} *)
 
 type 'd data = {

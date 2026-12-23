@@ -176,6 +176,12 @@ let is_integer (type a b) (dtype : (a, b) Nx.dtype) =
   | Signed | Unsigned -> true
   | Float | Complex | Boolean -> false
 
+(* Such a count wraps around to a negative one. *)
+let beyond_int64 (type a b) (counts : (a, b, Nx.host) Nx.t) =
+  match Nx.dtype counts with
+  | Uint64 -> Some (Nx.less_s (Nx.cast Nx.int64 counts) 0L)
+  | _ -> None
+
 (* [fits s s'] is [true] iff [s] broadcasts to [s'] without growing it. *)
 let fits s s' =
   let n = Array.length s and n' = Array.length s' in

@@ -481,6 +481,12 @@ let edged (type d) fn name (d : d data) ~cells : d data =
       { d with lift = Floats (Array.init (cells () + 1) edge) }
   | Time { counts; resolution; valid } ->
       let cs = Nx.to_array (Nx.cast Nx.int64 counts) in
+      let held = Option.map Nx.logical_not (beyond_int64 counts) in
+      let valid =
+        match (valid, held) with
+        | Some v, Some h -> Some (Nx.logical_and v h)
+        | None, m | m, None -> m
+      in
       let valid = laid (Nx.shape counts) valid in
       { d with lift = instants resolution cs valid }
   | Counts (resolution, cs) -> { d with lift = instants resolution cs None }

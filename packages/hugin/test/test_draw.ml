@@ -3747,6 +3747,13 @@ let centered =
       times second S [| Int64.min_int; 0L; 2L |],
       [| -0x1p61; -0x1p60; 0.25 |],
       [| -0x1p60; 0.25; 0.75 |] );
+    ( "seconds beside an unsigned count beyond int64, which is missing",
+      Mark.bind Role.x
+        (centers
+           (time ~scale:second S
+              (Nx.create Nx.uint64 [| 4 |] [| 0L; 1L; 2L; Int64.min_int |]))),
+      [| -0.125; 0.125 |],
+      [| 0.125; 0.375 |] );
   ]
 
 (* [edges_of ws] is the edges of cells of widths [ws], from [0.]. *)

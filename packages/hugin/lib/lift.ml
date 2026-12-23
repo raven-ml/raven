@@ -130,11 +130,7 @@ let rec eval : type d. int array -> role:string -> d lift -> d Scale.t -> d t =
   | Floats a -> quantities role s (Nx.create Nx.float64 [| Array.length a |] a)
   | Time { counts; resolution; valid } ->
       let c = Nx.cast Nx.int64 counts in
-      let beyond =
-        match Nx.dtype counts with
-        | Uint64 -> Some (Nx.less_s c 0L)
-        | _ -> None
-      in
+      let beyond = beyond_int64 counts in
       let note k =
         Format.asprintf "%s: %a beyond the range of int64" role
           (counted "count") k

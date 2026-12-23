@@ -479,7 +479,8 @@ val centers : ('d, float) channel -> ('d, float) channel
     one axis its tensor varies on, or the axis its {!index} names:
     [centers (index 1)] centres cell [j] on [j], for as many cells as the mark's
     other channels make axis [1] long. A missing value drops the rows of its
-    cell and of the cells beside it. The instants of edges are kept to half of
+    cell and of the cells beside it, without the warning that {!time} gives for
+    a count beyond the range of int64. The instants of edges are kept to half of
     the resolution of [c], or to the resolution itself if it is nanoseconds or a
     count that is not missing is too large for a finer one. An outer edge beyond
     the instants of that resolution is the last of them.
