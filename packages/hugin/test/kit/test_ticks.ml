@@ -331,7 +331,7 @@ let axes () =
     three days at 300: 2 (Mar 2026) 3 4 5, 9 minor
     an hour at 200: 11:00 (2 Mar) 11:30 12:00, 10 minor
     ten years at 300: 2020 2022 2024 2026 2028 2030, 15 minor
-    five seconds at 600: :00 (05:00) :01 :02 :03 :04 :05, 20 minor
+    five seconds at 600: .0 (05:00:00) .5 .0 (05:00:01) .5 .0 (05:00:02) .5 .0 (05:00:03) .5 .0 (05:00:04) .5 .0 (05:00:05), 40 minor
     two weeks at 500: 1 (Mar 2026) 2 3 4 5 6 7 8 9 10 11 12 13 14 15, 42 minor
     half a day ending at midnight at 300: 12:00 (4 Mar) 15:00 18:00 21:00 00:00 (5 Mar), 20 minor
     two minutes at 300: :15 (10:00) :30 :45 :00 (10:01) :15 :30 :45 :00 (10:02), 16 minor
@@ -933,6 +933,25 @@ let candidates =
           equal (list string) [ "0"; "5"; "10" ]
             (labels
                (Ticks.choose ~spacing:50. ~length:120. ~measure (linear 0. 10.))));
+      test "contexts take no room from the labels" (fun () ->
+          (* The labels of a day or a month, at most 22 here, would fill half
+             the axis with more than the three ticks that fit at the spacing.
+             [Jan] and [Apr] alone would do if [Jan 2025], 52, counted as a
+             label. *)
+          let s =
+            Scale.time
+              ~domain:(Time.of_date (2025, 1, 1), Time.of_date (2025, 4, 21))
+              ()
+          in
+          let t = Ticks.choose ~spacing:50. ~length:150. ~measure s in
+          equal (list string) [ "Jan"; "Feb"; "Mar"; "Apr" ] (labels t));
+      test "a repeated context counts as two more ticks" (fun () ->
+          (* Two weeks apart, thirteen ticks 41 apart would name five months
+             again. *)
+          let a = Time.of_date (2018, 11, 5) in
+          let s = Scale.time ~domain:(a, Time.add (Time.days 1) 171 a) () in
+          let t = Ticks.choose ~spacing:50. ~length:495. ~measure s in
+          equal (list string) [ "Dec"; "Jan"; "Feb"; "Mar"; "Apr" ] (labels t));
       prop "ticks of time are at multiples of a round step"
         ~examples:[ (0, 6_900_000, 116.); (0, 141_125_738, 60.) ]
         (Gen.triple

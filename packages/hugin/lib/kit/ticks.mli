@@ -75,9 +75,9 @@ val choose :
     scale without categories none, nor a scale that normalises every value of
     its domain to [nan], such as an unfitted logit ({!Scale.custom}).
 
-    [measure] must be pure. [choose] calls it at most once per distinct string,
-    and takes the extent of a temporal tick as the greater of the extents of its
-    label and its context.
+    [measure] must be pure. [choose] calls it at most once per distinct string.
+    The extent of a temporal tick, by which it may overlap its neighbours, is
+    the greater of those of its label and its context.
 
     Raises [Invalid_argument] if [length] is not finite and positive, [spacing]
     is not finite and non-negative, [measure] returns a value that is not finite
@@ -164,9 +164,12 @@ val of_values :
     of two numbers of ticks: the number whose labels fill half the axis, but no
     more than fifty, half the most an axis has, so that a candidate discarded
     for its number of ticks is more than twice as dense as aimed for; and the
-    number [spacing] apart from one end of the axis to the other. The labels
-    that fill the axis are those of about ten values of the scale's family
-    inside the domain:
+    number [spacing] apart from one end of the axis to the other. The extents of
+    contexts do not count among those of the labels, but a context after the
+    first is one more text to read, and counts as two more ticks against
+    [spacing]: the months of a year are preferred to weeks that name each month
+    again. The labels that fill the axis are those of about ten values of the
+    scale's family inside the domain:
     - on linear, pow and custom scales, the multiples of the decimal step for a
       tenth of the domain's length, the step its nice domain rounds to
       ({!Scale.section-nice});

@@ -389,6 +389,7 @@ type 'd search = {
   norm : 'd -> float;
   length : float;
   rho_t : float;
+  rho_s : float; (* What the spacing alone aims for, no less than [rho_t]. *)
   most : float; (* No more ticks than this have labels apart. *)
   locale : Locale.t;
   notation : Decimal.notation option;
@@ -481,6 +482,13 @@ let increasing st vs =
     (rev vs, rev positions)
   else (vs, positions)
 
+(* [read labels] is how many ticks a reader's work on [labels] is worth: a
+   context after the first counts as two, or the weeks that name each month
+   again would be chosen over months. *)
+let read labels =
+  let count = Array.fold_left (fun k (_, c) -> k + Bool.to_int (c <> None)) in
+  Array.length labels + (2 * Int.max 0 (count 0 labels - 1))
+
 (* [consider st ~s_term ~key ~minor vs] scores the candidate of the distinct
    values [vs], increasing, and keeps it if it is the best so far. Labels are
    made and measured only for a candidate that would be. *)
@@ -490,20 +498,23 @@ let consider st ~s_term ~key ~minor vs =
     let vs, positions = increasing st vs in
     let p1 = positions.(0) and pn = positions.(n - 1) in
     let c = 1. -. (50. *. (sq (1. -. pn) +. sq p1)) in
-    let rho = if n = 1 then 1. else Float.of_int (n - 1) /. (pn -. p1) in
-    let d = 2. -. Float.max (rho /. st.rho_t) (st.rho_t /. rho) in
-    let score = score s_term c d in
+    let rho k = if n = 1 then 1. else Float.of_int (k - 1) /. (pn -. p1) in
+    let d = 2. -. Float.max (rho n /. st.rho_t) (st.rho_t /. rho n) in
+    (* At least its score: contexts, known with the labels, only lower it. *)
+    let bound = score s_term c d in
     let rank =
       match st.origin with
       | _ when n = 1 -> One
       | Some is_origin when not (Array.exists is_origin vs) -> Two
       | _ -> Origin
     in
-    if beats st rank score n key then
+    if beats st rank bound n key then
       let labels, note =
         label ~shortest:st.shortest st.locale st.notation st.s vs
       in
-      if not (overlaps st positions labels) then
+      let d = Float.min d (2. -. (rho (read labels) /. st.rho_s)) in
+      let score = score s_term c d in
+      if beats st rank score n key && not (overlaps st positions labels) then
         st.best <- Some { rank; score; n; key; positions; labels; note; minor }
   end
 
@@ -905,6 +916,7 @@ let choose (type d) ?(locale = Locale.default) ?notation ?(spacing = 0.) ~length
       norm = Scale.normalize s;
       length;
       rho_t = 1.;
+      rho_s = 1.;
       most;
       locale;
       notation;
@@ -946,12 +958,13 @@ let choose (type d) ?(locale = Locale.default) ?notation ?(spacing = 0.) ~length
       let reference, _ = arrange s (reference ()) in
       let labels, _ = label ~shortest locale notation s reference in
       let mean =
-        Array.fold_left (fun m l -> m +. tick_extent st l) 0. labels
+        Array.fold_left (fun m (l, _) -> m +. extent l) 0. labels
         /. Float.of_int (Array.length labels)
       in
       let m = Float.min (length /. (2. *. mean)) most_aimed in
-      let rho_t = Float.min (m -. 1.) (length /. spacing) in
-      let st = { st with rho_t = Float.max 1. rho_t } in
+      let rho_s = Float.max 1. (length /. spacing) in
+      let rho_t = Float.max 1. (Float.min (m -. 1.) rho_s) in
+      let st = { st with rho_t; rho_s } in
       search st;
       chosen st
   in
