@@ -406,8 +406,7 @@ static enum lz_status whole(const struct codec *c, void *st, struct lz_io *io,
     case LZ_DONE:
       break;
     }
-    if (!c->members || io->consumed == io->src_len || m.consumed == 0)
-      return LZ_DONE;
+    if (!c->members || io->consumed == io->src_len) return LZ_DONE;
     /* Another member follows: check the work tallied (lz.h). */
     lz_did(io->work, 0);
   }

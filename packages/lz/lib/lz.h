@@ -26,14 +26,15 @@
      one read of them, kept in a local: a byte checked, then read again for
      its use, may have changed. Bytes only copied or summed may be read
      again.
-   - A decoder returns LZ_DONE at the end of one member or frame, having
-     verified its checksum and declared sizes. Called again on the same
-     state, it begins the next member, with an empty window. LZ_NEED_INPUT
-     means it has taken every input byte, a cut header included;
-     LZ_NEED_OUTPUT that [dst], or a step's run, is full and more output
-     is due. With [final] set, the input ending inside a member is
-     LZ_ERROR with LZ_TRUNCATED at the input's end, never LZ_NEED_INPUT,
-     and so is an empty input at a member's start.
+   - A decoder returns LZ_DONE at the end of one member or frame, which
+     holds one byte at least, having verified its checksum and declared
+     sizes. Called again on the same state, it begins the next member,
+     with an empty window. LZ_NEED_INPUT means it has taken every input
+     byte, a cut header included; LZ_NEED_OUTPUT that [dst], or a step's
+     run, is full and more output is due. With [final] set, the input
+     ending inside a member is LZ_ERROR with LZ_TRUNCATED at the input's
+     end, never LZ_NEED_INPUT, and so is an empty input at a member's
+     start.
    - A deflate or zlib stream's LZ_DONE leaves [consumed] at the byte after
      the one that holds its last bit: bytes after it are never consumed,
      in this call or an earlier one.
