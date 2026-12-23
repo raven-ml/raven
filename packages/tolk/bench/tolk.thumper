@@ -236,6 +236,7 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # pending: chains/lower-gated-divisions-amd and chains/lower-gated-divisions-amd-fresh, to record on a quiet machine
 # pending: chains/lower-copies and chains/lower-copies-fresh, to record on a quiet machine
 # forced: blessed chains/lower-divisions-fresh under load 29.2 on 5 cores
+# forced: blessed attention/codegen-fresh conv/codegen-fresh under load 25.4 on 5 cores
 
 adam_mlp/codegen	wall_time	batch=1	n=20	5.167e-02	4.860e-02 4.884e-02 4.977e-02 4.981e-02 5.027e-02 5.062e-02 5.075e-02 5.085e-02 5.087e-02 5.153e-02 5.181e-02 5.237e-02 5.271e-02 5.303e-02 5.408e-02 5.546e-02 5.603e-02 5.698e-02 6.133e-02 6.993e-02
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=11	1.284e+07	1.281e+07 1.283e+07 1.283e+07 1.284e+07 1.284e+07 1.284e+07 1.285e+07 1.286e+07 1.287e+07 1.287e+07 1.291e+07
@@ -252,7 +253,7 @@ adam_mlp/schedule	wall_time	batch=256	n=20	2.290e-05	2.260e-05 2.261e-05 2.266e-
 adam_mlp/warm	alloc_words	exact	669736
 adam_mlp/warm	wall_time	batch=2	n=20	3.578e-03	3.519e-03 3.525e-03 3.549e-03 3.551e-03 3.554e-03 3.560e-03 3.562e-03 3.569e-03 3.570e-03 3.575e-03 3.581e-03 3.583e-03 3.604e-03 3.619e-03 3.632e-03 3.637e-03 3.638e-03 3.732e-03 3.843e-03 3.856e-03
 attention/codegen	wall_time	batch=1	n=20	1.171e-02	1.103e-02 1.103e-02 1.106e-02 1.108e-02 1.113e-02 1.133e-02 1.144e-02 1.145e-02 1.164e-02 1.170e-02 1.172e-02 1.185e-02 1.188e-02 1.189e-02 1.193e-02 1.229e-02 1.287e-02 1.304e-02 1.414e-02 1.594e-02
-attention/codegen-fresh	alloc_words	batch=1	n=11	3.076e+06	3.072e+06 3.072e+06 3.073e+06 3.074e+06 3.075e+06 3.076e+06 3.076e+06 3.076e+06 3.076e+06 3.079e+06 3.081e+06
+attention/codegen-fresh	alloc_words	batch=1	n=20	3.184e+06	3.174e+06 3.175e+06 3.179e+06 3.181e+06 3.182e+06 3.183e+06 3.184e+06 3.184e+06 3.184e+06 3.184e+06 3.184e+06 3.185e+06 3.185e+06 3.185e+06 3.185e+06 3.185e+06 3.187e+06 3.188e+06 3.188e+06 3.189e+06
 attention/kernel_graph	wall_time	batch=1	n=20	8.058e-04	7.675e-04 7.717e-04 7.775e-04 7.841e-04 7.910e-04 7.939e-04 7.976e-04 8.026e-04 8.037e-04 8.037e-04 8.079e-04 8.223e-04 8.297e-04 8.367e-04 8.442e-04 8.514e-04 8.696e-04 8.731e-04 9.584e-04 1.067e-03
 attention/kernel_graph-fresh	alloc_words	exact	178716
 attention/linearize	alloc_words	exact	91917
@@ -281,7 +282,7 @@ contract/f32-2048	wall_time	batch=8	n=20	7.450e-04	7.324e-04 7.334e-04 7.347e-04
 contract/qk-f32-2048	wall_time	batch=32	n=20	2.840e-04	2.825e-04 2.826e-04 2.827e-04 2.828e-04 2.828e-04 2.828e-04 2.828e-04 2.828e-04 2.828e-04 2.839e-04 2.840e-04 2.840e-04 2.840e-04 2.842e-04 2.842e-04 2.842e-04 2.842e-04 2.842e-04 2.843e-04 2.843e-04
 contract/scores-masked-f32	wall_time	batch=32	n=20	3.077e-04	3.065e-04 3.065e-04 3.065e-04 3.069e-04 3.069e-04 3.069e-04 3.070e-04 3.072e-04 3.074e-04 3.077e-04 3.078e-04 3.078e-04 3.079e-04 3.080e-04 3.080e-04 3.081e-04 3.082e-04 3.082e-04 3.084e-04 3.085e-04
 conv/codegen	wall_time	batch=1	n=20	7.901e-03	7.480e-03 7.490e-03 7.499e-03 7.543e-03 7.676e-03 7.750e-03 7.806e-03 7.841e-03 7.881e-03 7.893e-03 7.908e-03 7.924e-03 7.952e-03 8.001e-03 8.093e-03 8.367e-03 9.326e-03 1.010e-02 1.031e-02 1.401e-02
-conv/codegen-fresh	alloc_words	batch=1	n=11	1.876e+06	1.855e+06 1.855e+06 1.856e+06 1.857e+06 1.860e+06 1.876e+06 1.877e+06 1.878e+06 1.881e+06 1.882e+06 1.882e+06
+conv/codegen-fresh	alloc_words	exact	1931973
 conv/kernel_graph	wall_time	batch=16	n=20	2.999e-04	2.799e-04 2.836e-04 2.847e-04 2.851e-04 2.894e-04 2.904e-04 2.914e-04 2.951e-04 2.960e-04 2.991e-04 3.007e-04 3.014e-04 3.054e-04 3.094e-04 3.098e-04 3.103e-04 3.119e-04 3.144e-04 3.157e-04 3.370e-04
 conv/kernel_graph-fresh	alloc_words	batch=2	n=11	8.747e+04	8.671e+04 8.691e+04 8.694e+04 8.708e+04 8.740e+04 8.747e+04 8.769e+04 8.775e+04 8.794e+04 8.797e+04 8.822e+04
 conv/linearize	alloc_words	exact	38290

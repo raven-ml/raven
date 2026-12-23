@@ -407,13 +407,15 @@ let pin_effects sink =
    them. *)
 let unpin u at =
   let bare = with_held u at (at_storage unpinned at) in
-  let rs = ranges bare in
-  let keep_lost s =
-    let storage, held = split_pin s in
-    after storage (List.filter (fun r -> not (Nodes.mem r rs)) held)
-  in
-  let at' = at_storage keep_lost at in
-  if at' == at then None else Some (with_held u at at')
+  if bare == u then None
+  else
+    let rs = ranges bare in
+    let keep_lost s =
+      let storage, held = split_pin s in
+      after storage (List.filter (fun r -> not (Nodes.mem r rs)) held)
+    in
+    let at' = at_storage keep_lost at in
+    if at' == at then None else Some (with_held u at at')
 
 let pm_unpin_effects =
   Pattern_matcher.v (fun () ->
