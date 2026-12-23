@@ -87,6 +87,31 @@ let joins_second_halves k =
   equal ~msg:"halves taken out alone" (list string) [] (having "vextracti128");
   greater int ~msg:"halves joined" ~than:0 (List.length (having "vperm2i128"))
 
+(* Each of the 3 columns is two blends of three vectors and one permutation. *)
+let blends_columns k =
+  let count mnemonics =
+    let has l = List.exists (fun m -> contains m l) mnemonics in
+    List.length (List.filter has (lines (listing (compile k.sink))))
+  in
+  equal int ~msg:"blends" 6 (count [ "vpblendd" ]);
+  equal int ~msg:"moves of lanes" 3
+    (count [ "vperm"; "vpshuf"; "vshuf"; "vpunpck"; "vinsert"; "vextract" ])
+
+(* The even lanes of one vector in turn with the odd ones of another: each
+   vector's are picked, and the two interleaved. *)
+let interleaves_picked dt =
+  let lane i = if i mod 2 = 0 then First i else Second i in
+  let a = { dt; lanes = List.init (held dt / 2) lane; whole = true } in
+  let moves =
+    List.filter
+      (fun l ->
+        List.exists
+          (fun m -> contains m l)
+          [ "vpshuf"; "vpunpck"; "vpsrldq"; "vextract"; "vinsert" ])
+      (lines (listing (compile (gathers a))))
+  in
+  equal int ~msg:"moves of lanes" 3 (List.length moves)
+
 let combines_vectors k =
   satisfies ~claim:"combines 32 bytes" string
     (fun s -> contains "vpmaxsd ymm" s || contains "vpaddd  ymm" s)
@@ -242,6 +267,15 @@ let () =
            ~id:(fun k -> k.name)
            [ transposed Float64 ~side:4 5; transposed Int32 ~side:8 3 ]
            joins_second_halves;
+         cases "the columns of rows of 3 are blended, then permuted"
+           ~id:(fun k -> k.name)
+           [
+             norms_of_rows Float32 ~width:3 32; norms_of_rows Int64 ~width:3 12;
+           ]
+           blends_columns;
+         cases "two vectors' narrow lanes in turn are picked, then interleaved"
+           ~id:(Format.asprintf "%a" Dtype.pp)
+           [ Uint8; Int16 ] interleaves_picked;
          cases "a copy takes four registers a trip"
            ~id:(fun k -> k.name)
            [ copied Uint8 10000; copied Float32 4096; copied Float64 1001 ]

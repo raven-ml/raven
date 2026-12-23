@@ -246,6 +246,9 @@ covers files.
   processor's own power of two, as with NVRTC, and faster. So do `exp2` and the
   float powers of a kernel written with `Ops`. At `float32` it is within 2 ulps of
   the exact power, where it was within 1, and exact at whole numbers.
+- With `MACHINE_CODE=1` on x86-64, a kernel that reads rows of 3, 5 or 6 values
+  by their columns gathers these in fewer instructions: the squared norms of
+  1024 rows of 3 `float32` values take 0.40 us where they took 0.81.
 - In a kernel written with `Ops`, a float sum over rows and columns beside a sum
   over the same loop of rows adds row by row, as the kernel states. It added
   column by column, so its last digits may differ from an earlier version's.

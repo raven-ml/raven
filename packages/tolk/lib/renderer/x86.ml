@@ -1415,34 +1415,55 @@ module Make () : S = struct
     else if w = 64 then ins dt vpermq [ v; picks given ]
     else ins dt vpermd [ table dt 32 (List.map Int64.of_int given); v ]
 
-  (* The vector each of [lanes], of [w] bits, is a lane of, if they fill a
-     register that a permutation gives. *)
+  (* The vector each of [lanes], of [w] bits, is a lane of, if each is and a
+     permutation moves them. *)
   let permuted_from w lanes =
     let source = function Lane (v, _) -> Some v | _ -> None in
     let sources = List.filter_map source lanes in
-    if w < 32 || w * List.length sources < 8 * vector_bytes then [] else sources
+    if w < 32 || List.compare_lengths sources lanes < 0 then [] else sources
 
-  (* The vector of [lanes] that fills a register, where they are one vector's,
-     or two's, each permuted and the two blended. *)
+  (* The vector of [lanes], where they are one vector's, or fill a register and
+     are two's, each permuted and the two blended. Halves that each lie in the
+     first 16 bytes of one vector take no more joined: one shuffle each, at
+     most. *)
   let permuted dt w lanes =
     let sources = permuted_from w lanes in
     let of_ v =
       let place = function Lane (v', k) when v' == v -> Some k | _ -> None in
       permute dt w v (List.map place lanes)
     in
-    (* Two halves of one vector each are joined with no blend. *)
-    let one_each (a, b) vs =
-      let half = List.length vs / 2 in
-      List.for_all (( == ) a) (List.take half vs)
-      && List.for_all (( == ) b) (List.drop half vs)
+    let half = 128 / w in
+    let is_low lanes =
+      let low v = function Lane (v', k) -> v' == v && k < half | _ -> false in
+      List.exists (fun v -> List.for_all (low v) lanes) sources
     in
     match Ops.dedup_nodes sources with
     | [ v ] -> Some (of_ v)
-    | [ a; b ] when not (one_each (a, b) sources) ->
+    | [ a; b ]
+      when List.length lanes = 2 * half
+           && not
+                (is_low (List.take half lanes) && is_low (List.drop half lanes))
+      ->
         let all = (1 lsl (w / 32)) - 1 in
         let chosen i v = if v == b then all lsl (i * w / 32) else 0 in
         let places = List.fold_left ( lor ) 0 (List.mapi chosen sources) in
         Some (ins dt vpblendd [ of_ a; of_ b; imm places ])
+    | _ -> None
+
+  (* A vector and which of its halves, of [first] lanes, starts with [lanes], if
+     one does: the second only if they start there. *)
+  let half_of w first lanes =
+    match run w lanes with
+    | Some (v, 0) -> Some (v, 0)
+    | Some (v, k) when first * w = 128 && k = first -> Some (v, 1)
+    | _ -> None
+
+  (* The vector of [lanes] whose two halves are each a vector's. *)
+  let joined dt w lanes =
+    let first = below (List.length lanes) in
+    let half = half_of w first in
+    match (half (List.take first lanes), half (List.drop first lanes)) with
+    | Some a, Some b -> Some (join_halves dt (first * w) a b)
     | _ -> None
 
   (* [gather dt w lanes] is the vector of [lanes], of [w] bits each: what one
@@ -1492,12 +1513,10 @@ module Make () : S = struct
         | None, None -> (
             let halves () =
               let first = below n in
-              (* A vector and which of its halves starts with [lanes]: theirs is
-                 the second only if they start there. *)
               let half lanes =
-                match run w lanes with
-                | Some (v, k) when first * w = 128 && k = first -> (v, 1)
-                | _ -> (gather dt w lanes, 0)
+                match half_of w first lanes with
+                | Some half -> half
+                | None -> (gather dt w lanes, 0)
               in
               join_halves dt (first * w)
                 (half (List.take first lanes))
@@ -1511,7 +1530,7 @@ module Make () : S = struct
             let ways =
               match Ops.dedup_nodes (permuted_from w lanes) with
               | [ _ ] -> [ shuffled; permuted ]
-              | _ -> [ zipped; shuffled; across; permuted ]
+              | _ -> [ zipped; shuffled; across; joined; blended; permuted ]
             in
             match List.find_map (fun way -> way dt w lanes) ways with
             | Some u -> u
@@ -1555,6 +1574,35 @@ module Make () : S = struct
       let exchange v = ins dt vpermq [ v; picks order ] in
       Option.map exchange (shuffled dt w (List.concat_map quarter order))
 
+  (* The vector of [lanes] of two vectors or more, no two at one place of
+     theirs: the vectors are blended, each lane in its place, and the blend
+     permuted. A constant may be at any place, so it is at its own. The columns
+     of rows of 3 lie so in the vectors that hold the rows. *)
+  and blended dt w lanes =
+    let bits = function Bits v -> Bits v | Lane _ | Scalar _ -> Bits 0L in
+    let constants = lazy (gather dt w (List.map bits lanes)) in
+    let source i = function
+      | Lane (v, k) -> Some (v, k)
+      | Bits _ -> Some (Lazy.force constants, i)
+      | Scalar _ -> None
+    in
+    let sources = List.filter_map Fun.id (List.mapi source lanes) in
+    let places = List.map snd sources in
+    let apart = List.sort_uniq Int.compare places in
+    match Ops.dedup_nodes (List.map fst sources) with
+    | first :: (_ :: _ as rest)
+      when w >= 32 && List.compare_lengths apart lanes = 0 ->
+        let blend x v =
+          let place mask (v', k) =
+            if v' == v then mask lor (((1 lsl (w / 32)) - 1) lsl (k * w / 32))
+            else mask
+          in
+          ins dt vpblendd [ x; v; imm (List.fold_left place 0 sources) ]
+        in
+        let blend = List.fold_left blend first rest in
+        Some (gather dt w (List.map (fun k -> Lane (blend, k)) places))
+    | _ -> None
+
   (* The vector of [bits] bits in which every 16 bytes pick [lanes] from their
      own 16 bytes of the sources. *)
   and shuffle dt w bits lanes =
@@ -1590,7 +1638,8 @@ module Make () : S = struct
         if interleaved 0 then apply (w, bits) vpunpckl [ a; b ]
         else if interleaved (half / 2) then apply (w, bits) vpunpckh [ a; b ]
         else if by_halves then apply bits vshufps [ a; b; picks words ]
-        else if alternate && bits = 128 then
+        else if alternate && bits = 128 && w < 32 then
+          (* [blended] takes no lanes so narrow. *)
           let of_ x =
             let here = List.filter (fun (v, _) -> v == x) lanes in
             gather dt w (List.map (fun (v, k) -> Lane (v, k)) here)

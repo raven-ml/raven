@@ -49,7 +49,8 @@
 ; decides: the Heuristic suite's matmul, conv, conv_half, tangent_products,
 ; paired_products and max_rows, matmul_f64 its matmul over doubles,
 ; matvec_f64 a matrix of 128 rows of 128 doubles by a vector, whose rows are
-; summed 8 at once, 4 of them a register,
+; summed 8 at once, 4 of them a register, norms_of_3 the squared norms of 1024
+; rows of 3 float32 values, whose columns are gathered from 3 registers,
 ; sin_nested_8 eight nested float64 sines over 1024 elements, as rune compiles
 ; them, select_zero a float32 selection of zero over 4M elements, select_mask
 ; one of two arrays of 4096 float32 elements by a stored mask,
@@ -112,6 +113,7 @@
    (glob_files ../test/codegen/opt/heuristic/matmul.tolk)
    matmul_f64.graph
    matvec_f64.graph
+   norms_of_3.graph
    ../test/codegen/opt/heuristic/conv.golden
    (glob_files ../test/codegen/opt/heuristic/conv.tolk)
    ../test/codegen/opt/heuristic/conv_half.golden

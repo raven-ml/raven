@@ -692,7 +692,8 @@ let elements slot dt n = Ops.v Shrink ~src:[ buffer slot n dt; i32 0; i32 n ]
 
 (* The ways a vector is made of others that kernels have: a run, one lane in
    each, every other one, two vectors' lanes in turn, any half of one and any of
-   another, the pairs of two, and lanes of two in no order. *)
+   another, the pairs of two, lanes of two in no order, and a column of rows of
+   3 or 5 lanes, alone or beside constants. *)
 let patterns dt =
   let n = held dt in
   let lanes n f = { dt; lanes = List.init n f; whole = true } in
@@ -705,6 +706,14 @@ let patterns dt =
     lanes n (fun i ->
         if i < half then First ((a * half) + i)
         else Second ((b * half) + i - half))
+  in
+  (* Of two vectors, one after the other, and from the first's start again. *)
+  let column row length =
+    let lane i =
+      let k = row * i mod (2 * n) in
+      if k < n then First k else Second (k - n)
+    in
+    lanes length lane
   in
   let within i = i / (16 / Dtype.itemsize dt) * (16 / Dtype.itemsize dt) in
   let apart from i =
@@ -735,6 +744,13 @@ let patterns dt =
         else Second (within i + k));
     lanes n (fun i ->
         if i mod 4 < 2 then First (n - 1 - i) else Second (3 * i mod n));
+    column 3 n;
+    column 5 n;
+    column 3 half;
+    column 5 half;
+    lanes n (fun i -> if i = 0 then Constant 0 else First (3 * i mod n));
+    lanes half (fun i -> if i mod 2 = 0 then First i else Second i);
+    lanes n (fun i -> if i mod 3 = 1 then Second i else Constant 0);
     lanes n (fun i -> if i mod 2 = 0 then First i else Constant i);
     lanes n (fun i -> Constant i);
     { (lanes n (fun _ -> First 0)) with whole = false };
@@ -746,7 +762,14 @@ let ends_within_a_half =
   let lanes dt places =
     { dt; lanes = List.map (fun k -> First k) places; whole = true }
   in
-  [ lanes Uint64 [ 0; 1; 3 ]; lanes Int32 [ 0; 1; 2; 3; 5; 6 ] ]
+  let beside_a_gathered =
+    { dt = Uint64; lanes = [ First 2; First 3; Second 1 ]; whole = true }
+  in
+  [
+    lanes Uint64 [ 0; 1; 3 ];
+    lanes Int32 [ 0; 1; 2; 3; 5; 6 ];
+    beside_a_gathered;
+  ]
 
 (* The vector is read whole by an operation: a store of it would be cut into
    registers' lengths. *)
@@ -2000,6 +2023,23 @@ let transposed dt ~side n =
     sizes = [ (1, dt, count) ];
   }
 
+(* The squared norms of [n] rows of [width] elements, a vector of rows at a
+   time, whose columns [width] vectors hold one after the other. *)
+let norms_of_rows dt ~width n =
+  let i = range n and j = range ~axis:1 width in
+  let x = at (buffer 1 (n * width) dt) Ops.O.((i * Ops.int width) + j) in
+  let norm = Ops.reduce (Ops.mul x x) Op.Add [ j ] in
+  {
+    name =
+      Format.asprintf "squared norms of %d rows of %d %a" n width Dtype.pp dt;
+    sink =
+      sink
+        ~opts:[ upcast 0 (held dt); upcast 2 0 ]
+        "norms_of_rows"
+        [ Ops.end_ (Ops.store (at (buffer 0 n dt) i) norm) [ i ] ];
+    sizes = [ (1, dt, n * width) ];
+  }
+
 (* A copy of [n] elements. *)
 let copied dt n =
   let i = range n in
@@ -2666,6 +2706,8 @@ let chosen =
   :: extreme_and_test ~least:true 33
   :: total ~n:300 Add Float32 :: total ~n:1300 Add Float64
   :: transposed Float64 ~side:4 5
+  :: norms_of_rows Float32 ~width:3 32
+  :: norms_of_rows Int64 ~width:3 12
   :: transposed Int32 ~side:8 3 :: spaced_rows Float32 32 :: spaced_rows Int32 6
   :: loops_of_rows Float32 64 :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
   :: loops_of_rows ~ends:1 Int32 67
