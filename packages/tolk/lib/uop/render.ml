@@ -109,7 +109,7 @@ let renderer =
         rule (x Op.Special) (fun m ->
             match arg (m "x") with String s -> Some s | _ -> None);
         rule (Upat.op Op.Range ~dtype:[ Dtype.Void ] ~name:"x") (fun m ->
-            Some (strf "loop%d" (List.hd (axis_id (m "x")))));
+            Some ("loop" ^ range_str (m "x")));
         rule (x Op.Range) (fun m -> Some ("r" ^ range_str (m "x")));
         rule (x Op.Const) (fun m -> Some (str_const (value (m "x"))));
         (* The cast states the width, the weak constant carries the value. *)

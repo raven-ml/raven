@@ -314,7 +314,7 @@ let pm_group_gpudims =
 
 let special r =
   let name prefix =
-    let id = axis_id r in
+    let id = original_id r in
     prefix ^ string_of_int (List.nth id (List.length id - 1))
   in
   match axis_type r with

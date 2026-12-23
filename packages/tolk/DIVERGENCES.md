@@ -12456,3 +12456,29 @@ folded to another value.
   whole where it fits`; rune's `Lower_reduce › scans` and `rune jit › Numerics ›
   a running operation's prefix is the prefix of its result`; rune's bench row
   `Jit/cumsum-float64-100x50500` (baseline to record).
+
+## D738. A copy of a loop nests where the loop does
+
+- **tinygrad:** `codegen/__init__.py` (`merge_reduce_ends`), which gives an end
+  whose range an earlier end closes a range numbered past every other;
+  `uop/render.py`, which writes an unbounded loop by the first part of its
+  identity.
+- **tolk:** `Codegen.merge_reduce_ends`, `Ops.copy_range` and
+  `Ops.original_id`; `Render`.
+- **Differs:** the copy's identity is the range's with a number after it, below
+  that of any trips of a block (D480), so the copy runs inside the loops that
+  the range runs inside, and around those it runs around. tinygrad's runs inside
+  every loop its end closes. No node or field is new: an identity is a list of
+  integers, a copy's ends in a negative one, and every other number that extends
+  an identity is zero or more. An unbounded loop is written with its whole
+  identity, as any other range is, which tells a copy from its loop.
+- **Reason:** (e): a sum over rows and columns, beside one over the rows alone,
+  adds column by column: its float terms in another order than the kernel
+  states, and a row apart in memory. Compiled with and without this for CUDA,
+  NVIDIA, AMD and the host, none of 25,038 recorded kernels adds float terms in
+  another order.
+- **Pinned by:** the Codegen suite's `two sums that share a loop, one over a loop
+  inside it too, each add their terms in order`, and the recorded kernels whose
+  `.tolk` names D738; the Ops suite's `copy_range and original_id`; the Gpudims
+  suite's `gives a copy of a range its range's hardware index`; the Render
+  suite's row `loop_of_parts`.

@@ -4970,6 +4970,35 @@ let lowering =
           let ids = List.sort_uniq compare (List.map Ops.axis_id loops) in
           equal ~msg:"loops" int 4 (List.length loops);
           equal ~msg:"identities" int 4 (List.length ids));
+      prop
+        "two sums that share a loop, one over a loop inside it too, each add \
+         their terms in order"
+        ~count:30
+        (Gen.array ~size:(Gen.constant 15) (Gen.float_range 0.5 1.5))
+        (fun xs ->
+          let i = Ops.range ~axis_type:Weak (Int 3) [ 0 ]
+          and j = Ops.range ~axis_type:Weak (Int 5) [ 1 ] in
+          let at slot n i =
+            Ops.index (Shape.param ~shape:[ Int n ] slot Float32) [ i ]
+          in
+          let whole = Ops.reduce (at 1 15 Ops.O.((i * int 5) + j)) Add [ i; j ]
+          and first = Ops.reduce (at 1 15 i) Add [ i ] in
+          let store k v = Ops.store (at 0 2 (Ops.O.int k)) v in
+          let kernel = Ops.kernel_info ~opts_to_apply:[] () in
+          let sink = Ops.sink ~kernel [ store 0 first; store 1 whole ] in
+          let ren = Toy.renderer { general = 24; vector = 32 } in
+          let lines = Ops.src (Ops.nth (Codegen.linearize sink ren) 1) in
+          let float32 x = Int32.(float_of_bits (bits_of_float x)) in
+          let xs = Array.map float32 xs in
+          let inputs = [ (1, Array.map (fun x -> `Float x) xs) ] in
+          let sum n =
+            Array.fold_left (fun s x -> float32 (s +. x)) 0. (Array.sub xs 0 n)
+          in
+          let stored (s : Toy.store) = (s.element, (s.value :> Dtype.const)) in
+          equal
+            (list (pair int Dtypes.const))
+            [ (0, `Float (sum 3)); (1, `Float (sum 15)) ]
+            (List.sort compare (List.map stored (Toy.run ~inputs lines))));
       cases "a kernel two of whose loops have one identity is refused" ~id:fst
         [
           ("inside the other", (`Within, "below 5 and one below 7"));

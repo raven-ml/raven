@@ -1,4 +1,4 @@
-# tolk D151 golden=0e612b3c4bc3f8345f6fdc5e31e93429
+# tolk D151 D738 golden=0e612b3c4bc3f8345f6fdc5e31e93429
 0 Ops.CONST dtypes.weakint [] 4
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32)
 2 Ops.CAST dtypes.i32 [0] dtypes.i32
@@ -43,7 +43,7 @@
 41 Ops.INDEX dtypes.f32 [40, 9]
 42 Ops.STORE dtypes.void [41, 12]
 43 Ops.AFTER dtypes.i32 [15, 37]
-44 Ops.RANGE dtypes.i32 [43] (AxisType.WEAK, 4)
+44 Ops.RANGE dtypes.i32 [43] (AxisType.WEAK, 3, -1)
 45 Ops.AFTER dtypes.f32 [39, 42, 44]
 46 Ops.INDEX dtypes.f32 [45, 9]
 47 Ops.LOAD dtypes.f32 [46]
@@ -69,7 +69,7 @@
 67 Ops.INDEX dtypes.f32 [66, 9]
 68 Ops.STORE dtypes.void [67, 12]
 69 Ops.AFTER dtypes.i32 [15, 63]
-70 Ops.RANGE dtypes.i32 [69] (AxisType.WEAK, 5)
+70 Ops.RANGE dtypes.i32 [69] (AxisType.WEAK, 3, -2)
 71 Ops.AFTER dtypes.f32 [65, 68, 70]
 72 Ops.INDEX dtypes.f32 [71, 9]
 73 Ops.LOAD dtypes.f32 [72]
@@ -119,7 +119,7 @@
 117 Ops.INDEX dtypes.f32 [116, 9]
 118 Ops.STORE dtypes.void [117, 12]
 119 Ops.AFTER dtypes.i32 [15, 114]
-120 Ops.RANGE dtypes.i32 [119] (AxisType.WEAK, 4)
+120 Ops.RANGE dtypes.i32 [119] (AxisType.WEAK, 3, -1)
 121 Ops.AFTER dtypes.f32 [39, 118, 120]
 122 Ops.INDEX dtypes.f32 [121, 9]
 123 Ops.LOAD dtypes.f32 [122]
@@ -151,7 +151,7 @@
 149 Ops.INDEX dtypes.f32 [148, 9]
 150 Ops.STORE dtypes.void [149, 12]
 151 Ops.AFTER dtypes.i32 [15, 146]
-152 Ops.RANGE dtypes.i32 [151] (AxisType.WEAK, 5)
+152 Ops.RANGE dtypes.i32 [151] (AxisType.WEAK, 3, -2)
 153 Ops.AFTER dtypes.f32 [65, 150, 152]
 154 Ops.INDEX dtypes.f32 [153, 9]
 155 Ops.LOAD dtypes.f32 [154]
@@ -174,7 +174,7 @@
 172 Ops.END dtypes.void [171, 146]
 173 Ops.SINK dtypes.void [109, 139, 172] KernelInfo(name="r_4_4_4_16", estimates=Estimates(ops=192, lds=816, mem=816), optimized=True)
 174 Ops.LINEAR dtypes.void [88, 89, 5, 6, 39, 65, 90, 91, 92, 93, 94, 8, 9, 97, 98, 0, 95, 2, 11, 12, 14, 15, 21, 99, 3, 7, 10, 16, 23, 13, 17, 18, 19, 20, 24, 100, 101, 102, 103, 104, 105, 106, 107, 96, 108, 109, 110, 111, 124, 125, 126, 112, 113, 127, 114, 116, 117, 119, 128, 118, 120, 121, 122, 123, 129, 130, 131, 132, 133, 134, 135, 136, 137, 115, 138, 139, 140, 141, 142, 143, 156, 157, 158, 159, 144, 145, 160, 146, 148, 149, 151, 161, 150, 152, 153, 154, 155, 162, 163, 164, 165, 166, 167, 168, 169, 170, 147, 171, 172, 173]
-175 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void r_4_4_4_16(unsigned char* restrict args_48) {\n  float buf0[1];\n  float buf1[1];\n  float buf2[1];\n  unsigned long val0 = (*(((unsigned long*)(args_48))+3));\n  unsigned long val1 = (*(((unsigned long*)(args_48))+0));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    *(buf0+0) = 0.0f;\n    for (int Lidx3 = 0; Lidx3 < 16; Lidx3++) {\n      float val2 = (*(((float*)(val1))+((Lidx0<<4)+Lidx3)));\n      *(buf0+0) = ((*(buf0+0))+val2);\n    }\n    *(((float*)(val0))+Lidx0) = (*(buf0+0));\n  }\n  unsigned long val3 = (*(((unsigned long*)(args_48))+4));\n  unsigned long val4 = (*(((unsigned long*)(args_48))+1));\n  for (int Lidx1 = 0; Lidx1 < 4; Lidx1++) {\n    *(buf1+0) = 0.0f;\n    for (int Lidx4 = 0; Lidx4 < 16; Lidx4++) {\n      float val5 = (*(((float*)(val4))+((Lidx1<<4)+Lidx4)));\n      *(buf1+0) = ((*(buf1+0))+val5);\n    }\n    *(((float*)(val3))+Lidx1) = (*(buf1+0));\n  }\n  unsigned long val6 = (*(((unsigned long*)(args_48))+5));\n  unsigned long val7 = (*(((unsigned long*)(args_48))+2));\n  for (int Lidx2 = 0; Lidx2 < 4; Lidx2++) {\n    *(buf2+0) = 0.0f;\n    for (int Lidx5 = 0; Lidx5 < 16; Lidx5++) {\n      float val8 = (*(((float*)(val7))+((Lidx2<<4)+Lidx5)));\n      *(buf2+0) = ((*(buf2+0))+val8);\n    }\n    *(((float*)(val6))+Lidx2) = (*(buf2+0));\n  }\n}\n"
+175 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void r_4_4_4_16(unsigned char* restrict args_48) {\n  float buf0[1];\n  float buf1[1];\n  float buf2[1];\n  unsigned long val0 = (*(((unsigned long*)(args_48))+3));\n  unsigned long val1 = (*(((unsigned long*)(args_48))+0));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    *(buf0+0) = 0.0f;\n    for (int Lidx3 = 0; Lidx3 < 16; Lidx3++) {\n      float val2 = (*(((float*)(val1))+((Lidx0<<4)+Lidx3)));\n      *(buf0+0) = ((*(buf0+0))+val2);\n    }\n    *(((float*)(val0))+Lidx0) = (*(buf0+0));\n  }\n  unsigned long val3 = (*(((unsigned long*)(args_48))+4));\n  unsigned long val4 = (*(((unsigned long*)(args_48))+1));\n  for (int Lidx1 = 0; Lidx1 < 4; Lidx1++) {\n    *(buf1+0) = 0.0f;\n    for (int Lidx3_m1 = 0; Lidx3_m1 < 16; Lidx3_m1++) {\n      float val5 = (*(((float*)(val4))+((Lidx1<<4)+Lidx3_m1)));\n      *(buf1+0) = ((*(buf1+0))+val5);\n    }\n    *(((float*)(val3))+Lidx1) = (*(buf1+0));\n  }\n  unsigned long val6 = (*(((unsigned long*)(args_48))+5));\n  unsigned long val7 = (*(((unsigned long*)(args_48))+2));\n  for (int Lidx2 = 0; Lidx2 < 4; Lidx2++) {\n    *(buf2+0) = 0.0f;\n    for (int Lidx3_m2 = 0; Lidx3_m2 < 16; Lidx3_m2++) {\n      float val8 = (*(((float*)(val7))+((Lidx2<<4)+Lidx3_m2)));\n      *(buf2+0) = ((*(buf2+0))+val8);\n    }\n    *(((float*)(val6))+Lidx2) = (*(buf2+0));\n  }\n}\n"
 176 Ops.PROGRAM dtypes.void [173, 174, 175] ProgramInfo(params=(%22, %48, %74, %1, %35, %61), globals=(0, 1, 2, 3, 4, 5), outs=(3, 4, 5), ins=(0, 1, 2), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 177 Ops.SINK dtypes.void [87, 176]
 

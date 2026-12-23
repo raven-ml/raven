@@ -83,6 +83,6 @@ val pm_group_gpudims : (Renderer.t, Ops.t) Ops.Pattern_matcher.t
 val pm_range_to_special : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_range_to_special] replaces each {!Ops.Axis_type.Global} and
     {!Ops.Axis_type.Local} range by the hardware index ({!Op.Special}) of its
-    axis, its identity's last part: [gidx0], [lidx1], ..., keeping its bound,
-    and splits ends ({!Linearizer.pm_split_ends}), which drops the hardware
-    indices from the ranges they close. *)
+    axis, the last part of its {!Ops.original_id}: [gidx0], [lidx1], ...,
+    keeping its bound, and splits ends ({!Linearizer.pm_split_ends}), which
+    drops the hardware indices from the ranges they close. *)

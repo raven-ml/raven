@@ -263,7 +263,10 @@ let after_simplifying =
     [
       group "writes each expression as its golden states"
         [
-          Golden.cases "expressions_rendered.golden" (fun cell ->
+          Golden.cases
+            ~differs:[ ("D738", [ "case=loop_of_parts" ]) ]
+            "expressions_rendered.golden"
+            (fun cell ->
               equal string (cell "simplified")
                 (Render.render (case expressions cell)));
           Golden.cases "symbolic_rendered.golden" (fun cell ->
@@ -293,7 +296,10 @@ let render =
     [
       group "writes each expression as its golden states"
         [
-          Golden.cases "expressions_rendered.golden" (fun cell ->
+          Golden.cases
+            ~differs:[ ("D738", [ "case=loop_of_parts" ]) ]
+            "expressions_rendered.golden"
+            (fun cell ->
               equal string (cell "render")
                 (Render.render ~simplify:false (case expressions cell)));
           Golden.cases "symbolic_rendered.golden" (fun cell ->

@@ -467,18 +467,13 @@ let merge_reduce_ends sink =
   let slice = Nodes.to_list (backward_slice ~calls:Skip sink) in
   let backedges = List.filter (is Op.Backedge) slice in
   let ends = List.filter (is Op.End) slice in
-  let last_axis =
-    List.fold_left
-      (fun m u -> if is Op.Range u then max m (List.hd (axis_id u)) else m)
-      (-1) slice
-  in
-  let next_axis = ref (last_axis + 1) and claimed = Hashtbl.create 16 in
+  let copies = ref 0 and claimed = Hashtbl.create 16 in
   let clone rr =
     if not (Hashtbl.mem claimed (arg rr)) then rr
-    else
-      let axis_id = !next_axis :: List.tl (axis_id rr) in
-      incr next_axis;
-      replace rr ~arg:(Range { axis_type = axis_type rr; axis_id })
+    else begin
+      incr copies;
+      copy_range !copies rr
+    end
   in
   (* what replaces each of [merging], ends of the ranges [r] *)
   let merge r merging =

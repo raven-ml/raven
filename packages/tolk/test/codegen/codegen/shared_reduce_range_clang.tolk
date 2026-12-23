@@ -1,4 +1,4 @@
-# tolk D151 golden=0e3fa1a6a3c8fbc31c136802b5f1529c
+# tolk D151 D738 golden=0e3fa1a6a3c8fbc31c136802b5f1529c
 0 Ops.CONST dtypes.weakint [] 4
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32)
 2 Ops.CAST dtypes.i32 [0] dtypes.i32
@@ -45,7 +45,7 @@
 43 Ops.INDEX dtypes.f32 [42, 9]
 44 Ops.STORE dtypes.void [43, 12]
 45 Ops.AFTER dtypes.i32 [15, 39]
-46 Ops.RANGE dtypes.i32 [45] (AxisType.WEAK, 3)
+46 Ops.RANGE dtypes.i32 [45] (AxisType.WEAK, 2, -1)
 47 Ops.AFTER dtypes.f32 [41, 44, 46]
 48 Ops.INDEX dtypes.f32 [47, 9]
 49 Ops.LOAD dtypes.f32 [48]
@@ -94,7 +94,7 @@
 92 Ops.INDEX dtypes.f32 [91, 9]
 93 Ops.STORE dtypes.void [92, 12]
 94 Ops.AFTER dtypes.i32 [15, 89]
-95 Ops.RANGE dtypes.i32 [94] (AxisType.WEAK, 3)
+95 Ops.RANGE dtypes.i32 [94] (AxisType.WEAK, 2, -1)
 96 Ops.AFTER dtypes.f32 [41, 93, 95]
 97 Ops.INDEX dtypes.f32 [96, 9]
 98 Ops.LOAD dtypes.f32 [97]
@@ -116,7 +116,7 @@
 114 Ops.END dtypes.void [113, 89]
 115 Ops.SINK dtypes.void [84, 114] KernelInfo(name="r_4_4_8", estimates=Estimates(ops=64, lds=288, mem=288), optimized=True)
 116 Ops.LINEAR dtypes.void [21, 64, 5, 6, 41, 65, 66, 67, 68, 69, 8, 9, 72, 73, 0, 70, 2, 11, 12, 14, 15, 74, 23, 24, 3, 7, 10, 16, 25, 13, 17, 18, 19, 20, 26, 75, 76, 77, 78, 79, 80, 81, 82, 71, 83, 84, 85, 86, 99, 100, 101, 87, 88, 102, 89, 91, 92, 94, 103, 93, 95, 96, 97, 98, 104, 105, 106, 107, 108, 109, 110, 111, 112, 90, 113, 114, 115]
-117 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void r_4_4_8(unsigned char* restrict args_32) {\n  float buf0[1];\n  float buf1[1];\n  unsigned long val0 = (*(((unsigned long*)(args_32))+2));\n  unsigned long val1 = (*(((unsigned long*)(args_32))+0));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    *(buf0+0) = 0.0f;\n    for (int Lidx2 = 0; Lidx2 < 8; Lidx2++) {\n      float val2 = (*(((float*)(val1))+((Lidx0<<3)+Lidx2)));\n      *(buf0+0) = ((*(buf0+0))+val2);\n    }\n    *(((float*)(val0))+Lidx0) = (*(buf0+0));\n  }\n  unsigned long val3 = (*(((unsigned long*)(args_32))+3));\n  unsigned long val4 = (*(((unsigned long*)(args_32))+1));\n  for (int Lidx1 = 0; Lidx1 < 4; Lidx1++) {\n    *(buf1+0) = 0.0f;\n    for (int Lidx3 = 0; Lidx3 < 8; Lidx3++) {\n      float val5 = (*(((float*)(val4))+((Lidx1<<3)+Lidx3)));\n      *(buf1+0) = ((*(buf1+0))+val5);\n    }\n    *(((float*)(val3))+Lidx1) = (*(buf1+0));\n  }\n}\n"
+117 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void r_4_4_8(unsigned char* restrict args_32) {\n  float buf0[1];\n  float buf1[1];\n  unsigned long val0 = (*(((unsigned long*)(args_32))+2));\n  unsigned long val1 = (*(((unsigned long*)(args_32))+0));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    *(buf0+0) = 0.0f;\n    for (int Lidx2 = 0; Lidx2 < 8; Lidx2++) {\n      float val2 = (*(((float*)(val1))+((Lidx0<<3)+Lidx2)));\n      *(buf0+0) = ((*(buf0+0))+val2);\n    }\n    *(((float*)(val0))+Lidx0) = (*(buf0+0));\n  }\n  unsigned long val3 = (*(((unsigned long*)(args_32))+3));\n  unsigned long val4 = (*(((unsigned long*)(args_32))+1));\n  for (int Lidx1 = 0; Lidx1 < 4; Lidx1++) {\n    *(buf1+0) = 0.0f;\n    for (int Lidx2_m1 = 0; Lidx2_m1 < 8; Lidx2_m1++) {\n      float val5 = (*(((float*)(val4))+((Lidx1<<3)+Lidx2_m1)));\n      *(buf1+0) = ((*(buf1+0))+val5);\n    }\n    *(((float*)(val3))+Lidx1) = (*(buf1+0));\n  }\n}\n"
 118 Ops.PROGRAM dtypes.void [115, 116, 117] ProgramInfo(params=(%22, %50, %1, %37), globals=(0, 1, 2, 3), outs=(2, 3), ins=(0, 1), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 119 Ops.SINK dtypes.void [63, 118]
 

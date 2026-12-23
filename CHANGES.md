@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- In a kernel written with `Ops`, a float sum over rows and columns beside a sum
+  over the same loop of rows adds row by row, as the kernel states. It added
+  column by column, so its last digits may differ from an earlier version's.
 - With `GPU_RENDERERS=AMD`, kernels that do not wait for each other run as one
   launch, as they do with comgr. No launch of these has run on a GPU yet.
 - On the CPU, compiled running sums, products and maxima (`Nx.cumsum`,

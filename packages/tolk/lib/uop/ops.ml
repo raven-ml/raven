@@ -2963,6 +2963,20 @@ let range_arg u =
 let axis_id u = fst (range_arg u)
 let axis_type u = snd (range_arg u)
 
+(* A copy's number is negative and ends its identity, where every other number
+   that extends an identity is positive or zero. *)
+let copy_range n u =
+  if n < 1 then invalid_argf "copy %d of a range" n;
+  let axis_id, axis_type = range_arg u in
+  replace u ~arg:(Range { axis_type; axis_id = axis_id @ [ -n ] })
+
+let original_id u =
+  let rec original = function
+    | n :: (_ :: _ as id) when n < 0 -> original id
+    | id -> id
+  in
+  List.rev (original (List.rev (axis_id u)))
+
 let reduce_arg u =
   match u.arg with
   | Reduce { op; num_axes } -> (op, num_axes)

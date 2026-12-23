@@ -550,6 +550,12 @@ let range_to_special =
   let open Ops.O in
   group "pm_range_to_special"
     [
+      cases "gives a copy of a range its range's hardware index" ~id:fst
+        [ ("gidx1", Ops.Axis_type.Global); ("lidx1", Local) ]
+        (fun (name, axis_type) ->
+          let r = Ops.range ~axis_type (Int 4) [ 0; 1 ] in
+          equal (list string) [ name ]
+            (List.map fst (specials [ r; Ops.copy_range 2 r ])));
       group "makes each kernel's hardware indices as its golden states"
         [
           specializes "range_to_special_globals_and_locals" (fun () ->

@@ -681,6 +681,12 @@ val axis_id : t -> int list
 
     Raises [Invalid_argument] if [r] is not a range. *)
 
+val original_id : t -> int list
+(** [original_id r] is the identity of the range that the range [r] copies
+    ({!copy_range}), and [r]'s own if it copies none.
+
+    Raises [Invalid_argument] if [r] is not a range. *)
+
 val axis_type : t -> Axis_type.t
 (** [axis_type r] is the role of the range [r].
 
@@ -1074,6 +1080,14 @@ val range : ?axis_type:Axis_type.t -> ?dtype:Dtype.t -> sint -> int list -> t
 val loop : int -> t
 (** [loop axis] is the unbounded {!Axis_type.Loop} of identity [[axis]], which a
     backedge ({!Op.Backedge}) repeats. Optimisations skip it. *)
+
+val copy_range : int -> t -> t
+(** [copy_range n r] is copy [n], at least [1], of the range [r]: a loop of its
+    own, of [r]'s bound and role, that nests where [r] does. Its identity is
+    [r]'s with [-n] after it: a negative number after an identity's first marks
+    a copy, and nothing else may extend an identity by one.
+
+    Raises [Invalid_argument] if [r] is not a range or [n < 1]. *)
 
 val special : sint -> string -> t
 (** [special end_ name] is the hardware index [name], bounded by [end_]. *)
