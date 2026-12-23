@@ -61,35 +61,20 @@ let guide_length em hull (g : Guide.spec) =
   | Some _ -> em *. Guide.inside_bar_em
   | None -> side_length hull g.side
 
-(* [axis_rooms asks g length] is the rooms the axis [g] keeps along a side
-   [length] long, none for another guide. *)
-let axis_rooms asks (g : Guide.spec) length =
+(* [side_asks asks g] is what the marks ask of the side of [g] if it is an axis
+   with ticks, and nothing for another guide. *)
+let side_asks asks (g : Guide.spec) =
   match g.kind with
   | Axis { scale; part = Ticks _; _ } ->
-      let axis : Role.axis = if horizontal g.side then X else Y in
-      room (asks_on asks scale axis) length
-  | Axis _ | Legend _ | Title _ | Frame -> (0., 0.)
+      asks_on asks scale (if horizontal g.side then X else Y)
+  | Axis _ | Legend _ | Title _ | Frame -> no_asks
 
-(* [axis_side asks g d] is the least length of the side of [g] whose domain
-   maps onto [d] points. *)
-let axis_side asks (g : Guide.spec) d =
-  match g.kind with
-  | Axis { scale; part = Ticks _; _ } ->
-      let axis : Role.axis = if horizontal g.side then X else Y in
-      side_of (asks_on asks scale axis) d
-  | Axis _ | Legend _ | Title _ | Frame -> d
-
-(* [axis_image asks hull g length] is the length of the image of the domain
-   that the axis [g] shows along its side of [hull], [length] long, none within
-   the rounding of the side's place on the page, and [length] for another
-   guide. *)
-let axis_image asks hull (g : Guide.spec) length =
-  match g.kind with
-  | Axis { scale; part = Ticks _; _ } ->
-      let axis : Role.axis = if horizontal g.side then X else Y in
-      let far = if horizontal g.side then Box2.maxx hull else Box2.maxy hull in
-      image ~place:far (asks_on asks scale axis) length
-  | Axis _ | Legend _ | Title _ | Frame -> length
+(* [image_length em asks hull g] is the length of the image of the domain that
+   [g] shows along its side of [hull], the whole side if [g] is no axis. A
+   length within the rounding of the side's place on the page is [0.]. *)
+let image_length em asks hull (g : Guide.spec) =
+  let far = if horizontal g.side then Box2.maxx hull else Box2.maxy hull in
+  image ~place:far (side_asks asks g) (guide_length em hull g)
 
 (* Laying out guides *)
 
@@ -127,8 +112,8 @@ let lay cx asks slot node geo =
   let one geo x =
     let (spec : Guide.spec), length, wrap, place = slot geo x in
     let across = across geo.hull spec.side in
-    let rooms = axis_rooms asks spec length in
-    let side = axis_side asks spec in
+    let ends = side_asks asks spec in
+    let rooms = room ends length and side = side_of ends in
     let guide = Guide.lay cx spec ~length ~rooms ~side ~across ~wrap in
     let band, start =
       match (place, spec.kind) with
@@ -200,9 +185,7 @@ let attempt ?without ?(at = P2.v 0. 0.) texts asks (size : Size.t)
   let lengths spec node geo =
     let add acc (geo, x) =
       let (g : Guide.spec) = spec x in
-      let hull = frame geo g in
-      let length = guide_length em hull g in
-      (g, axis_image asks hull g length) :: acc
+      (g, image_length em asks (frame geo g) g) :: acc
     in
     fold (fun acc n geo -> List.fold_left add acc (beside n geo)) [] node geo
   in
@@ -211,10 +194,7 @@ let attempt ?without ?(at = P2.v 0. 0.) texts asks (size : Size.t)
   let geo, _ = solve ~final:false (strip root) in
   let cx = Guide.with_ticks (Guide.choose cx (lengths Fun.id root geo)) cx in
   (* The texts of an axis lie along the image of its domain. *)
-  let wrap geo g =
-    let hull = frame geo g in
-    axis_image asks hull g (guide_length em hull g)
-  in
+  let wrap geo g = image_length em asks (frame geo g) g in
   let at_side geo g = (g, side geo g, wrap geo g, None) in
   let laid = lay cx asks at_side root geo in
   let geo, _ = solve ~final:false laid in
