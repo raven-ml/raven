@@ -18,16 +18,23 @@ type positions =
       (** Drawn at [[1; k; p]], broadcast to [[q; k; p]], then transposed:
           broadcast along the last axis through a permutation. *)
 
+type operands = {
+  pos : int64 array;  (** At the shape {!type-positions} draws them at. *)
+  into : Operand.t;
+  updates : Operand.t;
+}
+(** The type for the values of a case. *)
+
 type t = {
   dtype : Nx.Dtype.any;
   combine : Nx.combine;
   into_shape : int array;  (** [[p; n; q]]. *)
   updates_shape : int array;  (** [[p; k; q]]. *)
   positions : positions;
-  pos : int64 array;  (** At the shape [positions] draws them at. *)
-  into : Operand.t;
-  updates : Operand.t;
   donated : bool;  (** Whether the call donates [into]. *)
+  operands : unit -> operands;
+      (** The case's values. {!examples} build theirs at each call and hold
+          none. *)
 }
 (** The type for cases. *)
 

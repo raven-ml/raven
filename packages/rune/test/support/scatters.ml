@@ -9,16 +9,16 @@ open Witness
 
 type positions = Full | Trailing | Leading | Transposed
 
+type operands = { pos : int64 array; into : Operand.t; updates : Operand.t }
+
 type t = {
   dtype : Nx.Dtype.any;
   combine : Nx.combine;
   into_shape : int array;
   updates_shape : int array;
   positions : positions;
-  pos : int64 array;
-  into : Operand.t;
-  updates : Operand.t;
   donated : bool;
+  operands : unit -> operands;
 }
 
 let combine_name : Nx.combine -> string = function
@@ -35,6 +35,7 @@ let positions_name = function
 
 let pp ppf c =
   let (Nx.Dtype.Any dt) = c.dtype in
+  let { pos; into; updates } = c.operands () in
   let values ppf (o : Operand.t) =
     Format.pp_print_array
       ~pp_sep:(fun ppf () -> Format.pp_print_char ppf ' ')
@@ -43,10 +44,10 @@ let pp ppf c =
   Format.fprintf ppf "%s %a%s %a into %a [%a] updates %a [%a] pos %s [%s]"
     (combine_name c.combine) Nx.pp_dtype dt
     (if c.donated then " donated" else "")
-    pp_shape c.into_shape pp_view c.into.view values c.into pp_view
-    c.updates.view values c.updates
+    pp_shape c.into_shape pp_view into.view values into pp_view updates.view
+    values updates
     (positions_name c.positions)
-    (String.concat ";" (Array.to_list (Array.map Int64.to_string c.pos)))
+    (String.concat ";" (Array.to_list (Array.map Int64.to_string pos)))
 
 (* Dtypes *)
 
@@ -187,10 +188,8 @@ let gen =
     into_shape = s;
     updates_shape = t;
     positions;
-    pos;
-    into;
-    updates;
     donated;
+    operands = (fun () -> { pos; into; updates });
   }
 
 (* Examples *)
@@ -213,24 +212,26 @@ let example i (d, (combine : Nx.combine), positions, offset, donated, n, k) =
     in
     { view; values = Array.init m value }
   in
-  let updates =
-    if offset then operand (Offset 2) (numel t + 2) else operand Plain (numel t)
+  let operands () =
+    let updates =
+      if offset then operand (Offset 2) (numel t + 2)
+      else operand Plain (numel t)
+    in
+    let updates =
+      if exactly d combine && k >= 1800 && is_narrow d then quiet d updates
+      else updates
+    in
+    let m = numel (drawn positions t) in
+    { pos = Array.init m (position n); into = operand Plain (numel s); updates }
   in
-  let updates =
-    if exactly d combine && k >= 1800 && is_narrow d then quiet d updates
-    else updates
-  in
-  let m = numel (drawn positions t) in
   {
     dtype = d;
     combine;
     into_shape = s;
     updates_shape = t;
     positions;
-    pos = Array.init m (position n);
-    into = operand Plain (numel s);
-    updates;
     donated;
+    operands;
   }
 
 (* Integer extremes of 98, 99 and 2000 updates into one target a lane, every
@@ -243,8 +244,13 @@ let one_signed =
     let sign = if combine = Min then 1. else -1. in
     let v x = F (sign *. Float.of_int x) in
     let s = [| 2; 1; 3 |] and t = [| 2; k; 3 |] in
-    let updates =
-      Array.init (numel t) (fun j -> v (100 + (j * 37 mod numel t)))
+    let operands () =
+      let value j = v (100 + (j * 37 mod numel t)) in
+      {
+        pos = Array.make (numel (drawn Trailing t)) 0L;
+        into = { view = Plain; values = Array.make (numel s) (v 1_000_000) };
+        updates = { view = Plain; values = Array.init (numel t) value };
+      }
     in
     {
       dtype = d;
@@ -252,10 +258,8 @@ let one_signed =
       into_shape = s;
       updates_shape = t;
       positions = Trailing;
-      pos = Array.make (numel (drawn Trailing t)) 0L;
-      into = { view = Plain; values = Array.make (numel s) (v 1_000_000) };
-      updates = { view = Plain; values = updates };
       donated = false;
+      operands;
     }
   in
   List.concat_map
@@ -329,6 +333,7 @@ let flushed ((s, c) : codes) : codes =
 
 let check ~flushes (module S : Nx.Devices) c =
   let (Nx.Dtype.Any dt) = c.dtype in
+  let { pos; into; updates } = c.operands () in
   List.iter
     (fun k -> cover (combine_name k) (c.combine = k))
     [ Set; Add; Max; Min ];
@@ -346,7 +351,7 @@ let check ~flushes (module S : Nx.Devices) c =
   cover "a donated target of a few updates"
     (c.donated && c.updates_shape.(1) < 16);
   cover "an offset view of the updates"
-    (match c.updates.view with Offset _ -> true | _ -> false);
+    (match updates.view with Offset _ -> true | _ -> false);
   List.iter
     (fun k -> cover (positions_name k ^ " positions") (c.positions = k))
     [ Full; Trailing; Leading; Transposed ];
@@ -361,16 +366,16 @@ let check ~flushes (module S : Nx.Devices) c =
     (n >= 1000 && c.updates_shape.(1) >= 34_000);
   let integer = not (is_floating c.dtype || is_bool c.dtype) in
   let one_sign =
-    Array.for_all (function F x -> x > 0. | _ -> false) c.updates.values
-    || Array.for_all (function F x -> x < 0. | _ -> false) c.updates.values
+    Array.for_all (function F x -> x > 0. | _ -> false) updates.values
+    || Array.for_all (function F x -> x < 0. | _ -> false) updates.values
   in
   cover "an integer extreme of updates of one sign into one target"
     (integer && n = 1 && (c.combine = Min || c.combine = Max) && one_sign);
   cover "a position outside the axis"
-    (Array.exists (fun p -> p < 0L || p >= Int64.of_int n) c.pos);
+    (Array.exists (fun p -> p < 0L || p >= Int64.of_int n) pos);
   let t = c.updates_shape in
-  let x = make dt c.into_shape c.into and u = make dt t c.updates in
-  let i = Nx.create Nx.int64 (drawn c.positions t) c.pos in
+  let x = make dt c.into_shape into and u = make dt t updates in
+  let i = Nx.create Nx.int64 (drawn c.positions t) pos in
   let f i u x =
     Nx.scatter ~combine:c.combine ~axis:1 (shaped c.positions t i) u x
   in
