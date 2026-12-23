@@ -5021,7 +5021,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   it indexes every upcast axis, while 1024 elements remain and the kernel has
   fewer than 32 lanes; the unroll of the last reduce axis, whole when it is at
   most 32, by 4 otherwise, while the kernel has fewer than 64 lanes).
-- **tolk:** `Heuristic.held_registers` (`held`, `held_share`,
+- **tolk:** `Heuristic.held_registers` (`held`,
   `computed_bytes`, `Heuristic_host.together`), `Heuristic_host.fits`,
   `Heuristic_host.stored_contiguous`, `Heuristic_host.upcast_contiguous`, and
   `Heuristic.upcast_more`'s and `Heuristic.unroll`'s use of them, with
@@ -5035,8 +5035,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   4 bytes for a narrower type, and no more than its stores write at
   consecutive addresses (Clang packs a register only as wide as the stores it
   reads, D187). The accumulators a kernel holds at once, one for each output
-  lane of a reduce, take at most half the registers: for each reduce, its own
-  and those of the reduces it runs at once with (that close a range it
+  lane of a reduce, take at most the registers whose additions a core keeps in
+  flight, or half the file where that is not known (`Renderer.accumulators`,
+  half of each file so far): for each reduce, its own and those of the reduces it runs at once with (that close a range it
   closes, run inside a range it closes, inside whose ranges it runs, whose
   value its body reads or that read its value in their body), the most of
   those counts. A sum whose loop runs after another's, as a quantised
@@ -9337,7 +9338,8 @@ folded to another value.
   or within its buffer › a sum whose last block is short, reading`, over a
   parameter, a tile held in shared memory on sm_89 and a panel in registers;
   its `multiply-adds › an output of a product has the same bits in any tile of
-  outputs` and `› on CUDA`, over any length; its `reduces under a
+  outputs that fills a register` and `› in any tile of outputs, on CUDA`, over any
+  length; its `reduces under a
   uniform gate › a sum of 2880 terms a row runs in blocks, the gate bounding
   their loop`, `› a sum of 2900 terms, its last block short, reads within its
   buffers` and `› on the host` and `› on CUDA, equal the reference for any
@@ -11424,20 +11426,6 @@ folded to another value.
   Linearizer suite, `what only a branch reads is in it`; the Selection
   suite, the kernels named `rows of … gated`.
 
-## D564. Where tolk fills vector registers, integers are reduced by halves
-
-- **tinygrad:** `codegen/__init__.py` `lower_reduce`, which combines the lanes
-  one by one, then adds what they give to one accumulator.
-- **tolk:** `Unrolled.by_lanes`, `Unrolled.reduce`.
-- **Differs:** the accumulator of a reduction of integers or booleans to a scalar
-  has the lanes the reduction is unrolled by, and they are combined once the loop
-  has ended, the vector's halves as two vectors each time. Floats keep their
-  order.
-- **Reason:** (d): nothing makes vectors after selection, and a loop waits for a
-  chain of as many operations as it has lanes. `x86/any_10000` in
-  `bench/bench_tolk.ml` measures it.
-- **Pinned by:** the Selection suite, the kernels named `64 of …`.
-
 ## D565. A store of a selection is two stores
 
 - **tinygrad:** nothing. Its compilers take the selection out of the loop.
@@ -11607,11 +11595,12 @@ folded to another value.
   where 4 divides its length, and keeps the whole loop elsewhere.
 - **tolk:** `Heuristic_host.unrolled_lanes`, `Heuristic_host.cut_long_reduce`,
   `Scheduler.cut_reduce`.
-- **Differs:** where a kernel's reductions combine integers or booleans by halves
-  (D564), the unroll takes the lanes of two registers where they divide the length,
-  or half as many, down to 4. An axis longer than 32 values that 4 does not
-  divide is cut, and its last values reduced by a loop of their own. The cut is no
-  `Opt.t`.
+- **Differs:** where a kernel's reductions combine integers or booleans in any
+  order (D736), the unroll takes the lanes of two registers where they divide the length,
+  or half as many, down to 4. Lanes with running values of their own must fit the
+  registers together, where a loop has several. An axis longer than 32 values
+  that 4 does not divide is cut, and its last values reduced by a loop of their
+  own. The cut is no `Opt.t`.
 - **Reason:** (d): Clang made vectors of the loops left, of any length, and
   unrolled them. The greatest of 201 values took 21 times its time.
   `x86/most_201` in `bench/bench_tolk.ml` measures it.
@@ -12357,3 +12346,50 @@ folded to another value.
   alone` and `on CUDA, a share that ends inside a trip reduces its terms alone`;
   tolk's bench rows `gated-nv/greatest-magnitude-f64-16384` and `-10000`
   (baselines to record).
+
+## D736. A host's unrolled lanes have running values of their own
+
+- **tinygrad:** `codegen/__init__.py` (`lower_reduce`: an unrolled reduce
+  combines its lanes with each other, then with its one accumulator);
+  `codegen/opt/heuristic.py`, which unrolls a long reduce by 4.
+- **tolk:** `Unrolled.by_lanes`, `Unrolled.apart` and `Unrolled.reduce`;
+  `Heuristic_host.unrolled_lanes`; `Renderer.registers.chains`, which
+  `Cpu_arch.registers` states.
+- **Differs:** on a host that states its vector registers, a float sum in a loop
+  whose outputs leave part of a register empty, as 1 to 3 of float64 or 1 to 7
+  of float32 do in 32 bytes, holds a running sum for each unrolled lane, as one
+  vector. The lanes' sums are added by halves after the loop. Its unroll takes
+  the lanes of two registers, or half as many, down to 4, where they divide its
+  length and the running sums of its loop fit those that keep a core's
+  multiply-adds in flight, 8 registers on x86-64. Lanes that would take more are
+  added as tinygrad adds them. Where tolk fills the registers itself, integers
+  and booleans take the same rule, which changes no bit of theirs; Clang finds
+  their lanes by itself. Integers whose lanes have no running values of their
+  own, as where the outputs fill registers or the lanes would not fit, still
+  combine two registers of lanes within a trip (D572), those of a scalar by
+  halves. Clang takes the float sums as tolk's own instructions do, since the
+  order of a sum is the target's. Float sums keep tinygrad's order on an x86-64
+  without a multiply-add, which calls a function for each, and on arm64 and
+  riscv64, where nobody has timed the rule: arm64's waits for a run on a Mac.
+  Extrema of floats keep it everywhere.
+- **Reason:** (d). One running value waits for an operation a trip and leaves
+  the rest of its register idle, and combining a trip's lanes takes shuffles. Of
+  4,327 recorded kernels 121 change. Those that took 0.5 us or more, on one
+  P-core of a Core Ultra 5 235, take 0.50 times what they did in tolk's
+  instructions, 42 of them, and 0.58 in Clang's, 40 of them. norn's gradient of
+  the inverse gamma density at 100,000 values went from 1,043 us to 351. A sum
+  of columns that waits for memory takes 36.5 us where it took 34.9, in the
+  medians of 14 runs. A small sum whose length 4 divides and 8 does not can
+  lose: 300 products of float64 from 0.05 us to 0.07, since its one register of
+  lanes waits for a multiply-add where it waited for an addition. That form
+  gains up to six times on longer sums, so it stays. The most roundings a term
+  passes does not grow (D480). Integers of few outputs take the rule untimed on
+  arm64 and riscv64. On an x86-64 without a multiply-add, kernels took up to 1.9
+  times as long with it.
+- **Pinned by:** the Codegen suite's `multiply-adds › a sum of products adds its
+  terms in the order stated` and `› a sum of products of few outputs errs within
+  the kernel contract's bound`; the Heuristic suite's `on AVX2 a loop's sums
+  unroll by two registers whose values fit`; the Selection suite, the kernels named
+  `64 of …`; the rows of the heuristic's `cases.tolk` that name D736; tolk's
+  bench rows `x86/any_10000`, `x86/row_norms` and `host/row_norms` (the last
+  two's baselines to record).

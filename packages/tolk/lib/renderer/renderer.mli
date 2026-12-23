@@ -213,8 +213,19 @@ end
 type registers = {
   count : int;  (** The number of vector registers. *)
   bytes : int;  (** The bytes of a vector register. *)
+  chains : int option;
+      (** The registers of running values that keep a core's multiply-adds in
+          flight. Each running value waits for its last addition, so the cycles
+          of a multiply-add times those that start a cycle is how many a loop
+          can use. More of them gain nothing, and take registers from the values
+          they read. [None] where the target has no such instruction, or none of
+          its cores was timed. *)
 }
 (** The type for a target's vector register file. *)
+
+val accumulators : registers -> int
+(** [accumulators file] is the most registers of [file] that a loop's running
+    values take: its [chains], and half of [file] where they are not known. *)
 
 type seeds = { reciprocal : Ops.t -> Ops.t; reciprocal_sqrt : Ops.t -> Ops.t }
 (** The type for the estimates from which a processor's quotients, of floats and

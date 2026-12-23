@@ -38,17 +38,18 @@ let tile_split k axis amounts ~keep =
 let on_host k = (K.ren k).target.device = "CPU"
 let registers k = if on_host k then (K.ren k).registers else None
 let budgeted k = Option.is_some (registers k)
-let computed_bytes dt = max 4 (Dtype.itemsize dt)
+let computed_bytes = Unrolled.computed_bytes
 
-(* Each accumulator held across a loop is a dependency chain: a fused
-   multiply-add's latency of 4 cycles on each of 2 pipes leaves 8 chains in
-   flight, and the operands they read take the rest. So the accumulators a
-   kernel holds at once take at most one register in [held_share]: 8 of AVX2's
-   16, a tile of 16 floats by 4 rows. Past it they spill a loop-carried value
-   into the chain it delays. Every reduce holds one accumulator for each output
-   lane, as many to a register as fit and as its stores write at consecutive
-   addresses, since Clang packs registers as wide as the stores. *)
-let held_share = 2
+(* The accumulators a kernel holds at once take at most {!Renderer.accumulators}
+   of the registers: 8 of AVX2's 16, a tile of 16 floats by 4 rows. The operands
+   they read take the rest. Past them they spill a loop-carried value into the
+   chain it delays. Every reduce holds one accumulator for each output lane, as
+   many to a register as fit and as its stores write at consecutive addresses,
+   since Clang packs registers as wide as the stores. The unrolled lanes that
+   have running values of their own ({!Unrolled.by_lanes}) are left out:
+   [unrolled_lanes] counts those of a loop. Counted here beside the sums around
+   their loop, they keep one kernel's 32 lanes from unrolling, which take it
+   from 13.6 us to 1.0 on a Core Ultra 5 235. *)
 
 (* The longest reduce axis that the unroll takes whole, which no group pads. *)
 let unroll_whole = 32
@@ -338,14 +339,14 @@ let lanes_after ?upcast ?unroll k =
     (known_size (K.upcast_size k))
 
 (* Whether [k] stays within the host's budget once [upcast] and [unroll] are
-   applied: its accumulators take at most half the registers, a conversion takes
-   at most [converted_lanes] and an iteration at most [iteration_lanes]; always
-   off the host. *)
+   applied: its accumulators take at most {!Renderer.accumulators}, a conversion
+   takes at most [converted_lanes] and an iteration at most [iteration_lanes];
+   always off the host. *)
 let within_file ?upcast ?unroll k =
   match registers k with
   | None -> true
   | Some file -> (
-      held ?upcast ?unroll k file <= file.count / held_share
+      held ?upcast ?unroll k file <= Renderer.accumulators file
       && conversion_lanes ?upcast ?unroll k <= converted_lanes
       &&
       match lanes_after ?upcast ?unroll k with
@@ -895,16 +896,30 @@ let unroll_vector k ~fits unrolled axis =
   let room = host_vector_bytes / Dtype.itemsize (dtype reduce) / unrolled in
   tile_split k axis (pow2s_within room) ~keep:fits
 
-let unrolled_lanes k =
-  match registers k with
-  | Some file when List.for_all (Unrolled.halves (K.ren k)) (K.reduceops k) ->
-      let lanes = 2 * file.bytes / widest_bytes k in
-      List.filter (( <= ) 4) (pow2s_within (min lanes K.unroll_max))
+let unrolled_lanes k r =
+  match (registers k, known_size (K.upcast_size k)) with
+  | Some file, Some outputs ->
+      (* Lanes that another reduce axis has already count as outputs too: a trip
+         has as many running values. *)
+      let outputs = Bigint.to_int outputs and ren = K.ren k in
+      let over_r u = List.memq r (ended_ranges u) in
+      let reduces = List.filter over_r (K.reduceops k) in
+      let takes lanes =
+        let apart = Unrolled.apart ren ~outputs ~lanes in
+        (* Integers with no running value a lane, whose outputs fill registers
+           or whose lanes don't fit, as 16 of 5 to 7 int32 outputs on AVX2,
+           combine two registers of lanes within a trip. By 4 lanes, 7 of 18
+           kernels whose outputs fill registers took 1.10 to 1.16 times as long
+           on a Core Ultra 5 235. *)
+        let in_trip u = Unrolled.halves ren u && not (apart [ u ]) in
+        lanes = 4 || apart reduces || List.for_all in_trip reduces
+      in
+      let most = min (2 * file.bytes / widest_bytes k) K.unroll_max in
+      List.filter (fun n -> n >= 4 && takes n) (pow2s_within most)
   | _ -> [ 4 ]
 
 let cut_long_reduce k =
-  let lanes = unrolled_lanes k in
-  let is_cut size =
+  let is_cut lanes size =
     let is_longer n = Bigint.(gt n (of_int unroll_whole)) in
     Option.fold (known_size size) ~none:false ~some:is_longer
     && not (List.exists (divisible size) lanes)
@@ -912,7 +927,9 @@ let cut_long_reduce k =
   match (K.reduceops k, List.rev (K.upcastable_dims ~reduce:true k)) with
   | [ u ], axis :: _ when Unrolled.halves (K.ren k) u ->
       let r = List.nth (K.rngs k) axis in
-      if is_cut (shape_at k axis) then K.cut_reduce k r ~lanes:(List.hd lanes)
+      let lanes = unrolled_lanes k r in
+      if is_cut lanes (shape_at k axis) then
+        K.cut_reduce k r ~lanes:(List.hd lanes)
   | _ -> ()
 
 (* An unroll needs fewer than 64 lanes upcast: 16 registers at four lanes a
@@ -973,24 +990,24 @@ let share_decodes k m =
 
 (* The rows [share_decodes] takes along an axis whose stores lie apart, as a
    block of routed rows: each row's accumulators then take a register of their
-   own, which [held_share] bounds before [upcast_max] does. *)
+   own, which {!Renderer.accumulators} bounds before [upcast_max] does. *)
 let tile_rows (ren : Renderer.t) =
   if ren.target.device <> "CPU" then None
   else
     match ren.registers with
-    | Some file -> Some (min K.upcast_max (file.count / held_share))
+    | Some file -> Some (min K.upcast_max (Renderer.accumulators file))
     | None -> Some unbudgeted_rows
 
-(* The outputs of a reduce of [dt] whose accumulators fill [held_share]'s share
-   of the registers, as many lanes to a register as [held] counts: the most a
-   tile of the host holds, 8 rows of 8 float32 lanes on AVX2. A host that does
-   not know its registers bounds no tile. *)
+(* The outputs of a reduce of [dt] whose accumulators fill
+   {!Renderer.accumulators}, as many lanes to a register as [held] counts: the
+   most a tile of the host holds, 8 rows of 8 float32 lanes on AVX2. A host that
+   does not know its registers bounds no tile. *)
 let tile_outputs (ren : Renderer.t) dt =
   if ren.target.device <> "CPU" then None
   else
     Option.map
       (fun (file : Renderer.registers) ->
-        file.count / held_share * max 1 (file.bytes / computed_bytes dt))
+        Renderer.accumulators file * max 1 (file.bytes / computed_bytes dt))
       ren.registers
 
 (* A tile enters a value it computes, a narrow float it converts or a value it

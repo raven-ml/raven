@@ -160,8 +160,14 @@ let renderer_of_row cell =
   let registers =
     match String.split_on_char 'x' (cell "registers") with
     | [ count; bytes ] ->
+        let file = Cpu_arch.registers (Cpu_arch.of_string arch) in
+        let chains = Option.bind file (fun f -> f.Renderer.chains) in
         Some
-          { Renderer.count = int_of_string count; bytes = int_of_string bytes }
+          {
+            Renderer.count = int_of_string count;
+            bytes = int_of_string bytes;
+            chains;
+          }
     | _ -> None
   in
   let optional name =

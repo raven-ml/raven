@@ -3026,7 +3026,9 @@ let host_file (count, bytes) =
   let r = Lazy.force host in
   Renderer.with_compiler
     (Renderer.Compiler.v Fun.id)
-    (rebuilt ~registers:(Some { Renderer.count; bytes }) r)
+    (rebuilt
+       ~registers:(Some { Renderer.count; bytes; chains = Some (count / 2) })
+       r)
 
 (* The optimisations the hand-coded rules choose for [p] on [r]. *)
 let decoded_opts ?codes p r =
@@ -3726,7 +3728,8 @@ let error_bounds p inputs =
    instructions are selected for its own file alone, so another file is the
    renderer to C's, which compiles for any. *)
 let host_for (count, bytes) =
-  let file = { Renderer.count; bytes } and r = Lazy.force host in
+  let file = { Renderer.count; bytes; chains = Some (count / 2) }
+  and r = Lazy.force host in
   let r = if r.registers = Some file then r else Run.clang () in
   rebuilt ~name:"host" ~registers:(Some file) r
 

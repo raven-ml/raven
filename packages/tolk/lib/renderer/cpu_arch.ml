@@ -51,17 +51,30 @@ let has_feature a f =
 
 let win64 a = a.machine = "x86_64" && a.system = "windows"
 
-(* AVX's features: each implies AVX, and disabling AVX disables them. *)
-let avx = [ "avx"; "avx2"; "avx512f" ]
+(* Whether [a] reaches what level v3 of x86-64 brought: by its level, by one of
+   the features [on], each of which implies it, and unless one of [off], which
+   disable it, comes later. *)
+let reaches a ~on ~off =
+  let step reached f =
+    if List.mem f off then false else reached || List.mem f on
+  in
+  let level = List.mem a.cpu [ "x86-64-v3"; "x86-64-v4" ] in
+  List.fold_left step level a.features
 
+(* [chains] is stated where it was timed: on x86_64, where a multiply-add takes
+   4 cycles on each of 2 pipes, as on Intel's cores since Skylake. {!X86}'s
+   table of latencies states those 4 cycles too. Without the instruction a
+   function is called for each. LLVM's model of Neoverse V2 would give 16 on
+   arm64 and its model of Apple's Cyclone 8; no core is chosen for riscv64. *)
 let registers a : Renderer.registers option =
   match a.machine with
   | "x86_64" ->
-      let step on f = if f = "-avx" then false else on || List.mem f avx in
-      let on = List.mem a.cpu [ "x86-64-v3"; "x86-64-v4" ] in
-      let on = List.fold_left step on a.features in
-      Some { count = 16; bytes = (if on then 32 else 16) }
-  | "arm64" -> Some { count = 32; bytes = 16 }
+      let avx =
+        reaches a ~on:[ "avx"; "avx2"; "fma"; "avx512f" ] ~off:[ "-avx" ]
+      and fma = reaches a ~on:[ "fma"; "avx512f" ] ~off:[ "-avx"; "-fma" ] in
+      let bytes = if avx then 32 else 16 in
+      Some { count = 16; bytes; chains = (if fma then Some (4 * 2) else None) }
+  | "arm64" -> Some { count = 32; bytes = 16; chains = None }
   | "riscv64" when has_feature a "v" ->
       let widest bits =
         if has_feature a (strf "zvl%db" bits) then Some (bits / 8) else None
@@ -69,5 +82,5 @@ let registers a : Renderer.registers option =
       let bytes =
         Option.value (List.find_map widest [ 512; 256 ]) ~default:16
       in
-      Some { count = 32; bytes }
+      Some { count = 32; bytes; chains = None }
   | _ -> None

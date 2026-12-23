@@ -48,12 +48,14 @@
     one running sum, and so does a GPU thread whose accumulators take more than
     320 bytes, which a second running sum would spill. The terms come in the
     order the kernel's optimisations give them: an unrolled reduce adds its
-    lanes in place and adds that partial into the thread's running sum; a tensor
-    core's step adds its products at once, aligning and truncating them; a
-    workgroup adds its threads' partials in order; and a sum the schedule splits
-    into two kernels adds the second's partials in order. Where the renderer
-    writes a multiply-add of float32 or float64 values, a product is added into
-    its running sum, or into its unrolled lanes' partial, as one multiply-add,
+    lanes in place and adds that partial into the thread's running sum, or,
+    where {!Unrolled.apart} says so, adds each lane into a running sum of its
+    own and those by halves ({!Unrolled.by_lanes}); a tensor core's step adds
+    its products at once, aligning and truncating them; a workgroup adds its
+    threads' partials in order; and a sum the schedule splits into two kernels
+    adds the second's partials in order. Where the renderer writes a
+    multiply-add of float32 or float64 values, a product is added into its
+    running sum, or into its unrolled lanes' partial, as one multiply-add,
     rounded once, the first lane's product of a partial rounded alone. A term of
     a sum of [n] terms so passes at most [⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉]
     roundings, a core's step counting [5/4] a product, and [s - 1] more where

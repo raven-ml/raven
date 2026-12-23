@@ -352,8 +352,9 @@ let host =
    NaN, by a flag that no loop changes, weights decoded from bytes, divisions by
    a constant, the greatest of values no vector divides, lanes in an order of
    their own, the least of integers, divisions by a power of two, a block longer
-   than a processor holds at once, signed shifts of 64-bit lanes, and a greatest
-   that is stored and compared. *)
+   than a processor holds at once, signed shifts of 64-bit lanes, a greatest
+   that is stored and compared, and sums of one output a row, whose lanes have
+   running sums of their own. *)
 let instruction_kernels =
   [
     "matmul";
@@ -397,6 +398,7 @@ let instruction_kernels =
     "first_of_2000";
     "take_or_own";
     "row_sums";
+    "row_norms";
     "rows_flagged";
     "sum_of_matmuls";
     "choose_by_flag";

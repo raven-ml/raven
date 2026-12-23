@@ -5,7 +5,8 @@ let cpu = Kernel_calls.host.target
 
 (* A renderer of the CPU device whose vector registers are [count] of [bytes],
    as those of x86-64's SSE, AVX2 and NEON. *)
-let host count bytes = Renderer.v ~registers:{ Renderer.count; bytes } cpu
+let host count bytes =
+  Renderer.v ~registers:{ Renderer.count; bytes; chains = Some (count / 2) } cpu
 let vector = host 16 16
 
 (* The CPU device's renderer, whose vector registers are not known. *)
@@ -927,7 +928,9 @@ let register dtype n = Shape.placeholder ~slot:3 ~addrspace:Reg [ n ] dtype
 
 (* A host of 32-byte registers that computes vectors. *)
 let wide =
-  Renderer.v ~vector_lanes:64 ~registers:{ Renderer.count = 16; bytes = 32 } cpu
+  Renderer.v ~vector_lanes:64
+    ~registers:{ Renderer.count = 16; bytes = 32; chains = Some 8 }
+    cpu
 
 let merges_as_values =
   [

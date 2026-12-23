@@ -324,16 +324,24 @@
     A kernel of the host with a reduce, for a renderer that knows its vector
     registers ({!Renderer.t.registers}), counts its lanes in registers
     ({!held_registers}): its upcasts after the masked and shared ones, and its
-    unroll, take only what keeps its accumulators within half the registers,
-    each conversion within 64 lanes, those of the upcast axes its value reads
-    that hold distinct values ([n] lanes of an axis read as a quotient by [d]
-    hold [n / gcd n d], and a reduce's lanes are summed before it), and an
-    iteration within 512 lanes, the product of its upcast axes, the unrolled
-    ones among them; an output upcast counts too the fewest lanes the unroll
-    would take: the last unrollable axis whole where it holds at most 32 and no
-    contraction takes the unroll in its place, 4 otherwise. A file of no fewer
-    registers, each no narrower, takes no fewer output lanes. These upcasts
-    apply however few elements the upcastable axes hold.
+    unroll, take only what keeps its accumulators, one for each output lane of a
+    reduce, within {!Renderer.accumulators} of them, each conversion within 64
+    lanes, those of the upcast axes its value reads that hold distinct values
+    ([n] lanes of an axis read as a quotient by [d] hold [n / gcd n d], and a
+    reduce's lanes are summed before it), and an iteration within 512 lanes, the
+    product of its upcast axes, the unrolled ones among them; an output upcast
+    counts too the fewest lanes the unroll would take: the last unrollable axis
+    whole where it holds at most 32 and no contraction takes the unroll in its
+    place, 4 otherwise. A file of no fewer registers, each no narrower, takes no
+    fewer output lanes. These upcasts apply however few elements the upcastable
+    axes hold.
+
+    Unrolled lanes with running values of their own ({!Unrolled.by_lanes}) are
+    not in that count. An unroll takes more than 4 of them only where those of
+    every reduce in its loop fit {!Renderer.accumulators} together
+    ({!Heuristic_host.unrolled_lanes}). An unroll by 4, or of a whole axis,
+    bounds each reduce's by itself, so a loop of several may hold more, and
+    spill.
 
     The first upcasts the axis its stores write at unit stride, when every
     access that reads the axis reads it at unit stride, by the largest power of
@@ -572,12 +580,11 @@ val tile_rows : Renderer.t -> int option
 val tile_outputs : Renderer.t -> Dtype.t -> int option
 (** [tile_outputs ren dt] is, where [ren] renders for the host and knows its
     vector registers ({!Renderer.t.registers}), the most outputs of a reduce of
-    [dt] that one tile of a kernel holds: the lanes of the half of the registers
-    that {{!section-budget}the budget} leaves its accumulators, a register
-    holding as many lanes of [dt] as fit, at 4 bytes for a type narrower than 4.
-    On AVX2 a [float32] tile holds 64, {!tile_rows} rows of a register's 8
-    lanes. It is [None] off the host and where [ren] does not know its
-    registers.
+    [dt] that one tile of a kernel holds: the lanes of the registers that
+    {{!section-budget}the budget} leaves its accumulators, a register holding as
+    many lanes of [dt] as fit, at 4 bytes for a type narrower than 4. On AVX2 a
+    [float32] tile holds 64, {!tile_rows} rows of a register's 8 lanes. It is
+    [None] off the host and where [ren] does not know its registers.
 
     A tile enters each value its outputs read into its lanes once: it loads it,
     or computes it from what it loads. So a value of an operand that [r] outputs

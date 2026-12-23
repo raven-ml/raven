@@ -1,4 +1,4 @@
-# tolk D73 D89 D141 D175 D188 D212 D357 D450 D451 D467 D471 D479 D486 D487 D491 D493 D495 D501 D503 D735 golden=06d787cf18d552adc167bb1cdc04aef0
+# tolk D73 D89 D141 D175 D188 D212 D357 D450 D451 D467 D471 D479 D486 D487 D491 D493 D495 D501 D503 D735 D736 golden=06d787cf18d552adc167bb1cdc04aef0
 case	kernel	renderer	context	opts	entries
 add_cpu	add	cpu		(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.UPCAST)),)	D141
 add_avx2	add	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.UPCAST)),)	D141
@@ -31,7 +31,7 @@ transpose_metal	transpose	metal		(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.
 transpose_cuda	transpose	cuda		(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL)))	D486
 transpose_amd	transpose	amd		(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL)))	D486
 sum_cpu	sum	cpu		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),)	-
-sum_avx2	sum	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),)	-
+sum_avx2	sum	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.UPCAST)),)	D736
 sum_metal	sum	metal		(Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.UPCAST)))	D89 D487 D735
 sum_cuda	sum	cuda		(Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.UPCAST)))	D89 D487 D735
 sum_amd	sum	amd		(Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.UPCAST)))	D89 D487 D735
@@ -41,12 +41,12 @@ sum_rows_metal	sum_rows	metal		(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.L
 sum_rows_cuda	sum_rows	cuda		(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)))	D89 D735
 sum_rows_amd	sum_rows	amd		(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)))	D89 D735
 sum_rows_wide_cpu	sum_rows_wide	cpu		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)))	-
-sum_rows_wide_avx2	sum_rows_wide	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)))	-
+sum_rows_wide_avx2	sum_rows_wide	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(16, AxisType.UPCAST)))	D736
 sum_rows_wide_metal	sum_rows_wide	metal		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)))	-
 sum_rows_wide_cuda	sum_rows_wide	cuda		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)))	-
 sum_rows_wide_amd	sum_rows_wide	amd		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)))	-
 sum_rows_long_cpu	sum_rows_long	cpu		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)))	-
-sum_rows_long_avx2	sum_rows_long	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)))	-
+sum_rows_long_avx2	sum_rows_long	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(16, AxisType.UPCAST)))	D736
 sum_rows_long_metal	sum_rows_long	metal		(Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)))	D479 D487 D735
 sum_rows_long_cuda	sum_rows_long	cuda		(Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)))	D479 D487 D735
 sum_rows_long_amd	sum_rows_long	amd		(Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)))	D479 D487 D735
@@ -56,7 +56,7 @@ sum_rows_short_metal	sum_rows_short	metal		(Opt(op=OptOps.SPLIT, axis=0, arg=(4,
 sum_rows_short_cuda	sum_rows_short	cuda		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)))	-
 sum_rows_short_amd	sum_rows_short	amd		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)))	-
 sum_rows_240_cpu	sum_rows_240	cpu		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)))	-
-sum_rows_240_avx2	sum_rows_240	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)))	-
+sum_rows_240_avx2	sum_rows_240	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(16, AxisType.UPCAST)))	D736
 sum_rows_240_metal	sum_rows_240	metal		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)))	-
 sum_rows_240_cuda	sum_rows_240	cuda		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)))	-
 sum_rows_240_amd	sum_rows_240	amd		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)))	-
@@ -66,12 +66,12 @@ sum_rows_pair_metal	sum_rows_pair	metal		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, A
 sum_rows_pair_cuda	sum_rows_pair	cuda		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=3, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)))	-
 sum_rows_pair_amd	sum_rows_pair	amd		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=3, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)))	-
 sum_rows_eight_cpu	sum_rows_eight	cpu		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=9, arg=(4, AxisType.UPCAST)))	-
-sum_rows_eight_avx2	sum_rows_eight	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=9, arg=(4, AxisType.UPCAST)))	-
+sum_rows_eight_avx2	sum_rows_eight	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=9, arg=(16, AxisType.UPCAST)))	D736
 sum_rows_eight_metal	sum_rows_eight	metal		(Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=9, arg=(0, AxisType.UPCAST)))	D479 D487 D735
 sum_rows_eight_cuda	sum_rows_eight	cuda		(Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=9, arg=(0, AxisType.UPCAST)))	D479 D487 D735
 sum_rows_eight_amd	sum_rows_eight	amd		(Opt(op=OptOps.SPLIT, axis=1, arg=(32, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=9, arg=(0, AxisType.UPCAST)))	D479 D487 D735
 sum_rows_16384_cpu	sum_rows_16384	cpu		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)))	-
-sum_rows_16384_avx2	sum_rows_16384	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)))	-
+sum_rows_16384_avx2	sum_rows_16384	avx2		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(16, AxisType.UPCAST)))	D736
 sum_rows_16384_metal	sum_rows_16384	metal		(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL)))	-
 sum_rows_16384_cuda	sum_rows_16384	cuda		(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)))	D479 D735
 sum_rows_16384_amd	sum_rows_16384	amd		(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)))	D479 D735

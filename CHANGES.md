@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- On x86-64 with AVX2, a float sum that gives few values, such as the sums of
+  250 rows of squares, takes about half as long. Its last digits may differ from
+  those of an earlier version; the bound on its error does not grow.
 - With `MACHINE_CODE=1` on x86-64, a kernel whose computations are long runs as
   many of them beside each other as keep the processor busy, where it ran one
   after another. The 1,553 kernels among 7,219 of raven's that this changes take

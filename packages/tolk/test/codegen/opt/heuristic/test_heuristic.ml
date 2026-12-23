@@ -2283,7 +2283,8 @@ let partial_trips =
    AVX2's, NEON's, and AVX-512's at its full width. *)
 let files = [ (16, 16); (16, 32); (32, 16); (32, 64) ]
 let file_id (count, bytes) = Printf.sprintf "%dx%d" count bytes
-let registers (count, bytes) = { Renderer.count; bytes }
+let registers (count, bytes) =
+  { Renderer.count; bytes; chains = Some (count / 2) }
 
 let host file =
   let row =
@@ -3395,6 +3396,46 @@ let runs_unroll =
       let s = on_avx2 (widened_product dt rows depth cols) in
       equal int ~msg:"unrolled lanes" unrolled (unrolled_lanes s);
       equal int ~msg:"conversion lanes" converted (conversion_lanes s))
+
+(* One loop's sums: [o_s[i] = sum_j a[i, j] a[i, j + s]] for each [s] of [sums],
+   over [outputs] rows of [terms] products of [dt]. *)
+let sums_of_products dt ~sums ~outputs terms =
+  let open Ops.O in
+  let param slot size = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let row = Stdlib.(terms + sums) in
+  let a = param sums Stdlib.(outputs * row) in
+  let i = Ops.range ~axis_type:Weak (Ops.Int outputs) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int terms) [ 1 ] in
+  let at s = Ops.index a [ (i * int row) + j + int s ] in
+  let store s =
+    let sum = Ops.reduce (at 0 * at s) Add [ j ] in
+    Ops.store (Ops.index (param s outputs) [ i ]) sum
+  in
+  let stores = Ops.group (List.init sums store) in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ stores [ i ] ]
+
+(* 8 registers of AVX2 hold a loop's running values. 8 outputs fill a register:
+   floats then add 4 lanes in the trip, and integers the lanes of two
+   registers. *)
+let sums_unroll =
+  cases "on AVX2 a loop's sums unroll by two registers whose values fit"
+    ~id:(fun (dt, sums, outputs, terms, _) ->
+      Format.asprintf "%d of %d %a over %d terms" sums outputs Dtype.pp dt terms)
+    [
+      (Dtype.Float64, 1, 1, 256, 8);
+      (Float64, 1, 1, 260, 4);
+      (Float32, 1, 1, 256, 16);
+      (Float32, 1, 4, 256, 16);
+      (Float32, 2, 4, 256, 8);
+      (Float32, 4, 4, 256, 4);
+      (Float32, 1, 8, 256, 4);
+      (Int32, 1, 4, 256, 16);
+      (Int32, 2, 4, 256, 8);
+      (Int32, 1, 8, 256, 16);
+    ]
+    (fun (dt, sums, outputs, terms, lanes) ->
+      let s = on_avx2 (sums_of_products dt ~sums ~outputs terms) in
+      equal int lanes (unrolled_lanes s))
 
 let conversions_bounded =
   cases "on the host a conversion computes at most 64 lanes"
@@ -5994,6 +6035,7 @@ let () =
                  lanes_of_stores;
                  conversion_cases;
                  runs_unroll;
+                 sums_unroll;
                  conversions_bounded;
                  iterations_bounded;
                  room_for_unroll;

@@ -85,7 +85,8 @@
 ; each of 160 int64 numbers among 64 stored, identity_16 the identity matrix of
 ; 16 rows, first_of_2000 the greatest of a stored value and 1999 of -inf, 4
 ; times, take_or_own 1000 int32 values, each its own or, by a flag, the one at
-; a stored position, row_sums the sums of rows of 32 float32 values,
+; a stored position, row_sums the sums of rows of 32 float32 values, row_norms
+; the squared norms of 250 rows of 400 float64 values,
 ; rows_flagged whether a row of 3100 float64 values holds one above 0, for 100,
 ; sum_of_matmuls the sum of two products of float32 matrices, choose_by_flag
 ; one of two float64 matrices by one stored flag, log_prob_or_inf the log
@@ -155,6 +156,7 @@
    first_of_2000.graph
    take_or_own.graph
    row_sums.graph
+   row_norms.graph
    rows_flagged.graph
    sum_of_matmuls.graph
    choose_by_flag.graph

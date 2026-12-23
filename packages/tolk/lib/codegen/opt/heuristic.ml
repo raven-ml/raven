@@ -1309,11 +1309,12 @@ let upcast_more ~packed ~waste ~four_first k =
    another from 2.5 ms to 5.3: it spilled 646 times where it did 233. *)
 let long_lanes k axis =
   let is_alone = holds Sint.(K.upcast_size k <= Int 1) in
+  let r = List.nth (K.rngs k) axis in
   if not ((K.ren k).has_local && is_alone) then
-    List.filter (divisible (shape_at k axis)) (unrolled_lanes k)
+    List.filter (divisible (shape_at k axis)) (unrolled_lanes k r)
   else
     let most = row_in_flight k in
-    let divisor = divisor_at_most (List.nth (K.rngs k) axis) most in
+    let divisor = divisor_at_most r most in
     if divisor >= in_flight then [ divisor ]
     else
       let n = size_at k axis in

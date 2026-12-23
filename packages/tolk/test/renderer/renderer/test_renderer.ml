@@ -1274,8 +1274,9 @@ let fields (r : Renderer.t) =
     ( "registers",
       match r.registers with
       | None -> "none"
-      | Some { Renderer.count; bytes } ->
-          Printf.sprintf "%d of %d bytes" count bytes );
+      | Some { Renderer.count; bytes; chains } ->
+          Printf.sprintf "%d of %d bytes, %s of running values" count bytes
+            (Option.fold ~none:"unknown" ~some:i chains) );
     ("thread_registers", Option.fold ~none:"none" ~some:i r.thread_registers);
     ("vector_lanes", i r.vector_lanes);
     ("has_local", b r.has_local);
@@ -1403,7 +1404,7 @@ let seeds_text =
 let given () =
   Renderer.v ~name:"CUDA" ~suffix:"cu" ~supports_float4:false ~half8:true
     ~byte_words:true ~full_rate_subnormals:true
-    ~registers:{ Renderer.count = 32; bytes = 64 }
+    ~registers:{ Renderer.count = 32; bytes = 64; chains = Some 16 }
     ~thread_registers:255 ~vector_lanes:4 ~has_local:false ~has_shared:false
     ~global_max:[ 1; 2; 3 ] ~local_max:[ 4; 5; 6 ] ~local_threads_max:512
     ~simd_threads:64 ~global_prod_max:[ 7; 8; 9 ] ~shared_max:49152
@@ -1427,7 +1428,7 @@ let given_fields =
     ("half8", "true");
     ("byte_words", "true");
     ("full_rate_subnormals", "true");
-    ("registers", "32 of 64 bytes");
+    ("registers", "32 of 64 bytes, 16 of running values");
     ("thread_registers", "255");
     ("vector_lanes", "4");
     ("has_local", "false");

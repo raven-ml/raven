@@ -46,11 +46,16 @@ val registers : t -> Renderer.registers option
 
     On x86_64, 16 registers, of 32 bytes where [a] reaches AVX and of 16
     otherwise. [a] reaches AVX where its processor is [x86-64-v3] or
-    [x86-64-v4], or a feature among [avx], [avx2] and [avx512f] enables it, and
-    stops reaching it where [-avx] comes after, in the order written. A
+    [x86-64-v4], or a feature among [avx], [avx2], [fma] and [avx512f] enables
+    it, and stops reaching it where [-avx] comes after, in the order written. A
     processor model or [native] names nothing: every x86_64 processor has SSE's
     registers. AVX-512's 32 registers of 64 bytes are not counted: Clang before
     LLVM 23 compiles with AVX-512 off, and the plan must not spill there. On
     arm64, its 32 SIMD registers of 16 bytes. On riscv64, none without the
     feature [v], and with it 32 registers: of 64 bytes where [zvl512b] says they
-    have as many at least, of 32 where [zvl256b] does, and else of 16. *)
+    have as many at least, of 32 where [zvl256b] does, and else of 16.
+
+    The running values that keep a core's multiply-adds in flight take 8 of them
+    on x86_64 where [a] reaches the instruction, by its level or the features
+    [fma] and [avx512f]. A processor model or [native] tells nothing of it, as
+    of AVX. On arm64 and riscv64 they are not stated: no such core was timed. *)

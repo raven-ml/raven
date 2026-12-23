@@ -323,7 +323,7 @@ let renderer ?(wrap = Fun.id) m =
         ]
   in
   Renderer.v ~name:"TOY" ~code_for_op ~vector_lanes:max_int
-    ~registers:{ count = m.vector; bytes = 32 }
+    ~registers:{ count = m.vector; bytes = 32; chains = Some (m.vector / 2) }
     ~render:(fun _ -> "")
     ~isa:(wrap (isa m))
     ~has_local:false ~global_max:[]

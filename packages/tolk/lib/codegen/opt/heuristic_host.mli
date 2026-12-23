@@ -123,12 +123,13 @@ val unroll_vector :
     two that fills a vector beside the [unrolled] lanes and that [fits] admits.
 *)
 
-val unrolled_lanes : Postrange.Scheduler.t -> int list
-(** [unrolled_lanes k] is the lanes an unroll of a long reduce axis of [k] may
-    take, the most first: those of two registers or fewer, at least four, where
-    each reduce combines its lanes by halves ({!Unrolled.halves}), since no
-    compiler unrolls its loop again, and four elsewhere, as where the target's
-    registers are not known. *)
+val unrolled_lanes : Postrange.Scheduler.t -> Ops.t -> int list
+(** [unrolled_lanes k r] is the lanes an unroll of the long range [r] of [k]'s
+    reduces may take, the most first: 4, and those of two registers or fewer
+    where the reduces over [r] have a running value for each of them
+    ({!Unrolled.apart}), or where none has and each combines integers or
+    booleans in instructions that tolk selects ({!Unrolled.halves}), within the
+    trip. It is 4 alone where the target's registers are not known. *)
 
 val cut_long_reduce : Postrange.Scheduler.t -> unit
 (** [cut_long_reduce k] cuts the last reduce axis of [k]

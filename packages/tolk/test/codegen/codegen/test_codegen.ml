@@ -6339,12 +6339,12 @@ let tiled_product { dt; trips; unroll; shape = m, n; tile = tm, tn } =
     ~kernel:(Ops.kernel_info ~opts_to_apply ())
     [ Ops.end_ (Ops.store (Ops.index c [ (i * int n) + j ]) sum) [ i; j ] ]
 
+let pp_tiled ppf { dt; trips; unroll; shape = m, n; tile = tm, tn } =
+  Format.fprintf ppf "%a, %d trips of %d, %dx%d in tiles of %dx%d" Dtype.pp dt
+    trips unroll m n tm tn
+
 let tiled_gen =
-  let pp ppf { dt; trips; unroll; shape = m, n; tile = tm, tn } =
-    Format.fprintf ppf "%a, %d trips of %d, %dx%d in tiles of %dx%d" Dtype.pp dt
-      trips unroll m n tm tn
-  in
-  Gen.with_pp pp
+  Gen.with_pp pp_tiled
     Gen.(
       let* unroll = of_list [ 1; 2; 4; 8 ] in
       let* tm = int_range 1 4 in
@@ -6373,9 +6373,16 @@ let tiled_examples =
 let blocked_on_gpus { dt; tile = tm, tn; _ } =
   tm * tn * Dtype.itemsize dt <= 320
 
-(* Each output has the bits it has in a kernel that takes its outputs one by
-   one, whose launch hands them to the host's cores in other blocks. *)
-let same_in_any_tile ren compiled run t =
+(* The lanes of [t]'s tile that a register of [ren] holds, where [t]'s outputs
+   fill one: fewer give each unrolled lane a running sum of its own on a
+   host. *)
+let filled (ren : Renderer.t) { dt; tile = tm, tn; _ } =
+  let file = Option.get ren.registers and size = Dtype.itemsize dt in
+  if tm * tn * size < file.bytes then None else Some (file.bytes / size)
+
+(* Each output has the bits it has in a kernel that takes its outputs by
+   [alone], whose launch hands them to the host's cores in other blocks. *)
+let same_in_any_tile ~alone ren compiled run t =
   let k = tiled_product t in
   let prg = compiled k in
   let blocks = blocks_of (Codegen.full_rewrite_to_sink k ren) in
@@ -6392,8 +6399,110 @@ let same_in_any_tile ren compiled run t =
   in
   let inputs = [ (1, operand m); (2, operand n) ] in
   let outputs prg = List.assoc 0 (run prg inputs) in
-  let alone = compiled (tiled_product { t with tile = (1, 1) }) in
+  let alone = compiled (tiled_product { t with tile = alone }) in
   equal (array Dtypes.value) (outputs alone) (outputs prg)
+
+(* The outputs of the product [t] of [a] and [b], at most 256 terms each, by the
+   order {!Codegen} states on a host of the register file [file]: where a tile's
+   outputs leave part of a register empty, each unrolled lane adds its products
+   into a running sum of its own, and those are added by halves; elsewhere, and
+   where the file does not state how many a core keeps in flight, a trip's
+   products are added to each other, then to the running sum. *)
+let summed_in_order (file : Renderer.registers) t a b =
+  let { trips; unroll; shape = m, n; tile = tm, tn; _ } = t in
+  let bytes = tm * tn * Dtype.itemsize t.dt in
+  let in_flight chains = bytes * unroll <= chains * file.bytes in
+  let apart =
+    bytes < file.bytes && Option.fold ~none:false ~some:in_flight file.chains
+  in
+  let output i j =
+    let at trip lane =
+      let k = (trip * unroll) + lane in
+      (a.((i * trips * unroll) + k), b.((k * n) + j))
+    in
+    let add sum (x, y) = Float.fma x y sum in
+    let upto n = List.init n Fun.id in
+    let own lane =
+      List.fold_left (fun sum trip -> add sum (at trip lane)) 0. (upto trips)
+    in
+    let partial trip =
+      let x, y = at trip 0 in
+      let others = List.init (unroll - 1) (fun l -> at trip (l + 1)) in
+      List.fold_left add (x *. y) others
+    in
+    let rec by_halves = function
+      | [ x ] -> x
+      | l ->
+          let half = List.length l / 2 in
+          by_halves (List.map2 ( +. ) (List.take half l) (List.drop half l))
+    in
+    if apart || unroll = 1 then by_halves (List.init unroll own)
+    else List.fold_left (fun sum t -> sum +. partial t) 0. (upto trips)
+  in
+  Array.init (m * n) (fun o -> output (o / n) (o mod n))
+
+let in_order_gen =
+  let one_block t =
+    let trips = 2 + (t.trips mod ((256 / t.unroll) - 1)) in
+    { t with dt = Dtype.Float64; trips }
+  in
+  Gen.with_pp pp_tiled (Gen.map one_block tiled_gen)
+
+let in_order_examples =
+  let t =
+    { dt = Float64; trips = 31; unroll = 4; shape = (3, 4); tile = (1, 1) }
+  in
+  [
+    t;
+    { t with tile = (1, 2) };
+    { t with tile = (2, 1) };
+    { t with tile = (3, 1); shape = (6, 5) };
+    { t with tile = (1, 4); shape = (3, 8) };
+    { t with unroll = 8; tile = (2, 1) };
+  ]
+
+let adds_in_order ren t =
+  let ren = Lazy.force ren and { trips; unroll; shape = m, n; _ } = t in
+  let file = Option.get ren.Renderer.registers in
+  cover "outputs that leave a register part empty"
+    (unroll > 1 && Option.is_none (filled ren t));
+  cover "outputs that fill one" (unroll > 1 && Option.is_some (filled ren t));
+  let st = Random.State.make [| m; n; trips |] in
+  let operand size = nonzero_fractions ~dt:t.dt st (size * trips * unroll) in
+  let a = operand m in
+  let b = operand n in
+  let prg = Codegen.to_program (tiled_product t) ren in
+  equal (array Dtypes.value)
+    (float_values (summed_in_order file t a b))
+    (List.assoc 0
+       (Run.on_host prg [ (1, float_values a); (2, float_values b) ]))
+
+(* The kernel contract's [β(n)]: the most roundings a term of a float sum of [n]
+   terms passes. *)
+let most_roundings n = (((5 * min n 256) + 3) / 4) + ((n + 127) / 128)
+
+(* A sum of [1] and [n - 1] terms of half a unit in its last place, each of
+   which an addition to [1] loses: one running sum of a quarter of them, the
+   most a lane of 4 takes, errs by more than the bound from 1300 terms on. *)
+let within_bound ren (outputs, trips, unroll) =
+  let n = trips * unroll and m = outputs + 1 in
+  let t =
+    { dt = Float32; trips; unroll; shape = (m, 2); tile = (outputs, 1) }
+  in
+  let half = 0x1p-24 in
+  let a = Array.init (m * n) (fun i -> if i mod n = 0 then 1. else half) in
+  let b = Array.make (n * 2) 1. in
+  let prg = Codegen.to_program (tiled_product t) (Lazy.force ren) in
+  let exact = 1. +. (float_of_int (n - 1) *. half) in
+  let gamma k = float_of_int k *. half /. (1. -. (float_of_int k *. half)) in
+  let bound = (half +. gamma (most_roundings n)) *. exact in
+  let run = Run.on_host prg [ (1, float_values a); (2, float_values b) ] in
+  Array.iter
+    (function
+      | `Float x ->
+          Windtrap.at_most float_exact ~than:bound (Float.abs (x -. exact))
+      | _ -> fail "an output is no float")
+    (List.assoc 0 run)
 
 let muladd n =
   let out = Shape.param ~shape:[ Int n ] 0 Float32 in
@@ -6424,13 +6533,19 @@ let multiply_adds =
     [
       cases "a sum of products adds each into its running sum rounded once, of"
         ~id:string_of_int [ 2; 64 ] (fun n ->
+          (* The first term's sum adds [next] after it: the term 32 where each
+             of 64 terms' lanes, 16 at most, has a sum of its own. *)
+          let file = (Lazy.force host).registers in
+          let chains = Option.bind file (fun f -> f.Renderer.chains) in
+          let next = if n = 64 && Option.is_some chains then 32 else 1 in
           let k = dot n in
           let c = in_c k and prg = for_host k in
           contains ~sub:"__builtin_fmaf(" (source c);
           let x = 1. +. 0x1p-12 in
           let terms first second =
             Array.init n (fun i ->
-                `Float (match i with 0 -> first | 1 -> second | _ -> 0.))
+                `Float
+                  (if i = 0 then first else if i = next then second else 0.))
           in
           let out =
             Run.on_host prg
@@ -6443,14 +6558,14 @@ let multiply_adds =
           let rows = 8 and n = 16 in
           let k = matvec ~rows n in
           let c = in_c k and prg = for_host k in
-          (* the 4 running sums are one vector, which adds a product and 3
-             multiply-adds *)
-          equal int ~msg:"multiply-adds in the source" 3
+          (* each lane of each output has its running sum, all of them one
+             vector *)
+          equal int ~msg:"multiply-adds in the source" 1
             (occurrences "__builtin_elementwise_fma(" (source c));
           let x = 1. +. 0x1p-12 in
           let row first second =
             List.init n (fun k ->
-                `Float (match k with 0 -> first | 1 -> second | _ -> 0.))
+                `Float (match k with 0 -> first | 4 -> second | _ -> 0.))
           in
           let a =
             List.init rows (fun _ -> row (-.(1. +. 0x1p-11)) x)
@@ -6484,9 +6599,9 @@ let multiply_adds =
           let rows = 8 and n = 16 in
           let k = decoded_matvec ~rows n in
           let c = in_c k and prg = for_host k in
-          (* each step's 4 running sums are one vector, which adds a product and
-             3 multiply-adds of the decoded powers' vectors *)
-          equal int ~msg:"multiply-adds of vectors" 3
+          (* each lane of each output has its running sum, all of them one
+             vector, which adds a vector of the decoded powers *)
+          equal int ~msg:"multiply-adds of vectors" 1
             (occurrences "__builtin_elementwise_fma(" (source c));
           equal int ~msg:"multiply-adds of one lane" 0
             (occurrences "__builtin_fmaf(" (kernel_source c));
@@ -6506,16 +6621,42 @@ let multiply_adds =
         (Gen.int_range 0 0x3fffffff)
         padded_appended;
       prop ~count:24 ~examples:tiled_examples
-        "an output of a product has the same bits in any tile of outputs"
-        tiled_gen (fun t ->
+        "an output of a product has the same bits in any tile of outputs that \
+         fills a register"
+        (Gen.such_that
+           (fun t -> Option.is_some (filled (Lazy.force host) t))
+           tiled_gen)
+        (fun t ->
           let r = Lazy.force host in
           let compiled k = Codegen.to_program k r in
-          same_in_any_tile r compiled (fun prg -> Run.on_host prg) t);
+          let alone = (1, Option.get (filled r t)) in
+          same_in_any_tile ~alone r compiled (fun prg -> Run.on_host prg) t);
+      group "a sum of products adds its terms in the order stated"
+        (List.map
+           (fun (name, ren) ->
+             prop ~count:40 ~examples:in_order_examples name in_order_gen
+               (adds_in_order ren))
+           [ ("by the host's renderer", host); ("by Clang", host_clang) ]);
+      cases
+        "a sum of products of few outputs errs within the kernel contract's \
+         bound"
+        ~id:(fun ((name, _), (outputs, trips, unroll)) ->
+          Printf.sprintf "%s, %d outputs, %d trips of %d" name outputs trips
+            unroll)
+        (List.concat_map
+           (fun ren ->
+             List.map
+               (fun t -> (ren, t))
+               [ (1, 4096, 4); (2, 4096, 4); (1, 1023, 8); (3, 2000, 2) ])
+           [ ("the host's renderer", host); ("Clang", host_clang) ])
+        (fun ((_, ren), t) -> within_bound ren t);
       prop ~count:24 ~examples:tiled_examples
         "an output of a product has the same bits in any tile of outputs, on \
          CUDA" (Gen.such_that blocked_on_gpus tiled_gen) (fun t ->
           let d, r = on_cuda () in
-          same_in_any_tile r (compiled_for r) (fun prg -> Run.on d prg) t);
+          same_in_any_tile ~alone:(1, 1) r (compiled_for r)
+            (fun prg -> Run.on d prg)
+            t);
       test "a product and a sum outside a reduction are not fused" (fun () ->
           not_contains ~sub:"fma" (source (in_c (muladd 4))));
     ]

@@ -73,46 +73,52 @@ let win64_group =
 
 let register_file arch =
   Option.map
-    (fun (r : Renderer.registers) -> (r.count, r.bytes))
+    (fun (r : Renderer.registers) -> (r.count, r.bytes, r.chains))
     (Cpu_arch.registers (Cpu_arch.of_string arch))
 
 let registers_group =
   group "registers"
     [
-      cases "are the count and bytes the arch names:" ~id:fst
+      cases "are the count, bytes and running values the arch names:" ~id:fst
         [
-          ("x86_64,x86-64", Some (16, 16));
-          ("x86_64,x86-64-v2", Some (16, 16));
-          ("x86_64,x86-64-v3", Some (16, 32));
-          ("x86_64,x86-64-v3,tune=native", Some (16, 32));
-          ("x86_64-windows,x86-64-v3", Some (16, 32));
-          ("x86_64,x86-64-v4", Some (16, 32));
-          ("x86_64,znver4", Some (16, 16));
-          ("x86_64,native", Some (16, 16));
-          ("x86_64,x86-64,avx", Some (16, 32));
-          ("x86_64,x86-64,avx2", Some (16, 32));
-          ("x86_64,x86-64,avx512f", Some (16, 32));
-          ("x86_64,x86-64,avx,-avx", Some (16, 16));
-          ("x86_64,x86-64-v4,-avx512f", Some (16, 32));
-          ("x86_64,x86-64-v4,-avx2", Some (16, 32));
-          ("x86_64,x86-64-v4,-avx", Some (16, 16));
-          ("x86_64,x86-64,-avx,avx512f", Some (16, 32));
-          ("x86_64,znver2,avx,-avx512f", Some (16, 32));
-          ("x86_64,x86-64,avx10.1", Some (16, 16));
-          ("x86_64,x86-64-v4,-avx10.1-512", Some (16, 32));
-          ("arm64,apple-m1", Some (32, 16));
-          ("arm64,generic,fp16", Some (32, 16));
-          ("arm64,native", Some (32, 16));
+          ("x86_64,x86-64", Some (16, 16, None));
+          ("x86_64,x86-64-v2", Some (16, 16, None));
+          ("x86_64,x86-64-v3", Some (16, 32, Some 8));
+          ("x86_64,x86-64-v3,tune=native", Some (16, 32, Some 8));
+          ("x86_64-windows,x86-64-v3", Some (16, 32, Some 8));
+          ("x86_64,x86-64-v4", Some (16, 32, Some 8));
+          ("x86_64,znver4", Some (16, 16, None));
+          ("x86_64,native", Some (16, 16, None));
+          ("x86_64,x86-64,avx", Some (16, 32, None));
+          ("x86_64,x86-64,avx2", Some (16, 32, None));
+          ("x86_64,x86-64,avx512f", Some (16, 32, Some 8));
+          ("x86_64,x86-64,avx,-avx", Some (16, 16, None));
+          ("x86_64,x86-64-v4,-avx512f", Some (16, 32, Some 8));
+          ("x86_64,x86-64-v4,-avx2", Some (16, 32, Some 8));
+          ("x86_64,x86-64-v4,-avx", Some (16, 16, None));
+          ("x86_64,x86-64,-avx,avx512f", Some (16, 32, Some 8));
+          ("x86_64,znver2,avx,-avx512f", Some (16, 32, None));
+          ("x86_64,x86-64,avx10.1", Some (16, 16, None));
+          ("x86_64,x86-64-v4,-avx10.1-512", Some (16, 32, Some 8));
+          ("x86_64,x86-64,fma", Some (16, 32, Some 8));
+          ("x86_64,x86-64,fma,-fma", Some (16, 32, None));
+          ("x86_64,x86-64,fma,-avx", Some (16, 16, None));
+          ("x86_64,x86-64-v3,-fma", Some (16, 32, None));
+          ("arm64,apple-m1", Some (32, 16, None));
+          ("arm64,generic,fp16", Some (32, 16, None));
+          ("arm64,native", Some (32, 16, None));
           ("riscv64,rv64gc", None);
           ("riscv64,rv64gc,zvl256b", None);
-          ("riscv64,rv64gc,v", Some (32, 16));
-          ("riscv64,rv64gc,v,zvl128b", Some (32, 16));
-          ("riscv64,rv64gc,v,zvl128b,zvl256b", Some (32, 32));
-          ("riscv64,rv64gc,v,zvl256b,zvl512b", Some (32, 64));
-          ("riscv64,rv64gc,v,zvl512b,zvl1024b", Some (32, 64));
+          ("riscv64,rv64gc,v", Some (32, 16, None));
+          ("riscv64,rv64gc,v,zvl128b", Some (32, 16, None));
+          ("riscv64,rv64gc,v,zvl128b,zvl256b", Some (32, 32, None));
+          ("riscv64,rv64gc,v,zvl256b,zvl512b", Some (32, 64, None));
+          ("riscv64,rv64gc,v,zvl512b,zvl1024b", Some (32, 64, None));
         ]
         (fun (arch, expected) ->
-          equal (option (pair int int)) expected (register_file arch));
+          equal
+            (option (triple int int (option int)))
+            expected (register_file arch));
     ]
 
 let () =

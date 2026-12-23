@@ -274,10 +274,15 @@ let ready =
 
    Each runs in the toy instruction set and writes what it computes. *)
 
+(* A machine of few registers, whose kernels spill, and one of the registers
+   that the toy puts a vector of 16 lanes together from, one a lane. *)
 let machine = { Toy.general = 18; vector = 4 }
+let wide_machine = { machine with vector = 18 }
 
-let toy =
+let toy_of machine =
   Toy.renderer ~wrap:(Allocation.checked ~sets_flags:Toy.sets_flags) machine
+
+let toy = toy_of machine
 
 (* The last value stored at each element. *)
 let left stores =
@@ -288,17 +293,17 @@ let left stores =
 
 (* What [k] writes, which its order leaves alone: also with chains beside each
    other. *)
-let written k =
+let written ?(on = toy) k =
   let by r =
     let prg = Codegen.linearize k r in
     Toy.run ~inputs:(Kernel_opts.inputs k) (Ops.src (Ops.nth prg 1))
     |> List.map (fun (s : Toy.store) -> (s.slot, s.element, s.value))
     |> left
   in
-  let by_need = by toy in
+  let by_need = by on in
   equal (list Kernel_opts.write) ~msg:"listed for a processor that holds few"
     by_need
-    (by (Checked.holding_few toy));
+    (by (Checked.holding_few on));
   by_need
 
 let kernel ?(opts = []) loops =
@@ -321,17 +326,20 @@ let weighted dt opts =
 let sums =
   let opts =
     [
-      ("as it is", []);
-      ("four sums at once", [ split 0 4 Upcast ]);
-      ("four steps a trip", [ split 1 4 Upcast ]);
-      ("both", [ split 0 4 Upcast; split 1 4 Upcast ]);
+      ("as it is", toy, []);
+      ("four sums at once", toy, [ split 0 4 Upcast ]);
+      ("four steps a trip", toy, [ split 1 4 Upcast ]);
+      ("both", toy_of wide_machine, [ split 0 4 Upcast; split 1 4 Upcast ]);
     ]
   in
   let table dt =
-    cases (Format.asprintf "a sum of products of %a" Dtype.pp dt) ~id:fst opts
-      (fun (_, opts) ->
+    cases
+      (Format.asprintf "a sum of products of %a" Dtype.pp dt)
+      ~id:(fun (name, _, _) -> name)
+      opts
+      (fun (_, on, opts) ->
         let k = weighted dt opts in
-        equal (list Kernel_opts.write) (Kernel_opts.writes k) (written k))
+        equal (list Kernel_opts.write) (Kernel_opts.writes k) (written ~on k))
   in
   [ table Int32; table Float32 ]
 
