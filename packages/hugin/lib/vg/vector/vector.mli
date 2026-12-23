@@ -18,10 +18,16 @@ open Hugin_vg
 
 (** {1:numbers Numbers} *)
 
+val digits : float -> int
+(** [digits v] is the least [k] from [0] to [17] such that [v <= 10{^k}], or
+    [17] if there is none: a factor multiplied by at most [v] takes [digits v]
+    more decimals than the product. It is counted against powers of ten, so that
+    it is the same on every system, as a logarithm may not be. *)
+
 val decimals : float -> int
 (** [decimals k] is the number of decimals that keeps a number of a frame the
-    page magnifies [k] times within 0.0005 point once rounded: [3] for
-    [k <= 1.], and one more per power of ten above, at most [17]. *)
+    page magnifies [k] times within 0.0005 point once rounded: [3] and
+    [digits k] more, at most [17]. *)
 
 val finer : int -> int -> int
 (** [finer k d] is [k] decimals more than [d], at most [17]. Numbers whose
@@ -155,12 +161,12 @@ val page : y:[ `Up | `Down ] -> Renderable.t -> ctx
 
 val run_decimals : ctx -> float -> Run.t -> int
 (** [run_decimals ctx s run] is the decimals of the coefficients of the matrix
-    that turns [run], stretched [s] times, in the frame of [ctx]: [ctx.d], one
-    more per digit before the point of the run's extent in the frame, the width
-    plus the height of the box holding the origins and the ink of its glyphs and
-    the run's origin, and one more. Rounding the coefficients then moves no
-    point of the run by more than a tenth of a unit of a position's last
-    decimal, which adds to the rounding of the matrix's origin. *)
+    that turns [run], stretched [s] times, in the frame of [ctx]: [ctx.d], the
+    {!digits} more of the run's extent in the frame, the width plus the height
+    of the box holding the origins and the ink of its glyphs and the run's
+    origin, and one more. Rounding the coefficients then moves no point of the
+    run by more than a tenth of a unit of a position's last decimal, which adds
+    to the rounding of the matrix's origin. *)
 
 val box : ctx -> Picture.t -> Box2.t option
 (** [box ctx p] is a box of the frame holding what [p] paints there, grown by

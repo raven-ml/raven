@@ -1536,6 +1536,9 @@ let accuracy =
           in
           equal points_w []
             (points (content (pdf (twice (Picture.fill red square))))));
+      test "a page of any finite size is written, up to 1e15" (fun () ->
+          let doc = pdf ~w:max_float ~h:1. (Picture.fill red square) in
+          contains ~sub:"/MediaBox [0 0 1000000000000000 1]" (dicts doc));
       test "a width beyond 1e15 is written as 1e15" (fun () ->
           let p =
             Picture.stroke (Stroke.v 1e20) red
@@ -1605,6 +1608,24 @@ let determinism =
           let doc = pdf Vg_corpus.(Renderable.picture marks) in
           not_contains ~sub:"/CreationDate" doc;
           not_contains ~sub:"/ID" doc);
+      cases "a font's name is a name of PDF, for one" ~id:fst
+        [
+          ("with delimiters", ("A (b)/#1", "A#20#28b#29#2F#231"));
+          ("with NUL, which none holds", ("A\x00B", "AB"));
+          ( "past the 127 bytes one holds with its tag",
+            (String.make 200 'a', String.make 120 'a') );
+          ("empty", ("", "Font"));
+        ]
+        (fun (_, (name, written)) ->
+          let font =
+            let name = Build.(name_table [ (3, 1, 0x409, 6, utf16 name) ]) in
+            Build.tiny_file
+              ~tables:[ ("name", name) ]
+              [ ""; Build.simple [ Build.square ] ]
+            |> Font.of_string |> Result.get_ok
+          in
+          let d = dicts (pdf (typeset_at 50. ~font "A" 10.)) in
+          contains ~sub:("+" ^ written ^ " /Encoding") d);
       test "objects are numbered in the order of first use" (fun () ->
           let d =
             dicts

@@ -311,13 +311,7 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
     let t = Vector.unit lin and dc = Vector.run_decimals ctx s run in
     (* TJ adjustments are in thousandths of the size: the decimals that keep
        them within a tenth of the accuracy. *)
-    let dn =
-      Int.max 0
-        (Int.min 17
-           (4
-           + int_of_float (Float.ceil (Float.log10 (ctx.mag *. size /. 1000.)))
-           ))
-    in
+    let dn = Vector.(finer 1 (digits (ctx.mag *. size))) in
     let mapped = mapped u run in
     let actual = (not mapped) || Array.exists not shown in
     Buffer.add_string b "q\n";
@@ -591,22 +585,31 @@ let target doc =
 
 (* Fonts *)
 
+(* The bytes of a name of PDF, and those of a subset's tag and its [+]. *)
+let max_name = 127
+let tag_length = 7
+
+(* [pdf_name s] is [s] as the part after the tag of a font's name. No name holds
+   NUL. *)
 let pdf_name s =
   let b = Buffer.create (String.length s) in
-  String.iter
+  Seq.iter
     (fun c ->
       match c with
       | '!' .. '~' when not (String.contains "()<>[]{}/%#" c) ->
           Buffer.add_char b c
       | c -> Printf.bprintf b "#%02X" (Char.code c))
-    s;
+    (String.to_seq s
+    |> Seq.filter (fun c -> c <> '\000')
+    |> Seq.take (max_name - tag_length));
   if Buffer.length b = 0 then "Font" else Buffer.contents b
 
 (* [tag bytes] is the six capital letters that name a font subset, drawn from a
    digest of its [bytes] so that different subsets get different names. *)
 let tag bytes =
   let d = Digest.string bytes in
-  String.init 6 (fun i -> Char.chr (Char.code 'A' + (Char.code d.[i] mod 26)))
+  String.init (tag_length - 1) (fun i ->
+      Char.chr (Char.code 'A' + (Char.code d.[i] mod 26)))
 
 let add_font doc u =
   let f = u.font in

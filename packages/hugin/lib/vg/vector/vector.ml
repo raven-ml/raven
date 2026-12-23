@@ -11,15 +11,10 @@ open Hugin_vg_instances
 
 (* Numbers *)
 
-let decimals k =
-  if not (k > 1.) then 3
-  else if k >= 1e14 then 17
-  else 3 + int_of_float (Float.ceil (Float.log10 k))
-
 (* [limit v] is [v] within [±1e15], NaN taken as [1e15]. *)
 let limit v = if v < -1e15 then -1e15 else if v <= 1e15 then v else 1e15
-let pow10 = Array.init 18 (fun i -> 10. ** float i)
-let ipow10 = Array.init 18 (fun i -> int_of_float pow10.(i))
+let ipow10 = Array.init 18 (fun i -> int_of_string ("1" ^ String.make i '0'))
+let pow10 = Array.map float ipow10
 
 let trim_zeros s =
   if not (String.contains s '.') then s
@@ -43,7 +38,15 @@ let width n =
   let rec loop k = if k < 17 && n >= ipow10.(k) then loop (k + 1) else k in
   loop 1
 
+let digits v =
+  let k = ref 0 in
+  while !k < 17 && v > pow10.(!k) do
+    incr k
+  done;
+  !k
+
 let finer k d = Int.min 17 (d + k)
+let decimals k = finer (digits k) 3
 
 let add_fixed b d v =
   let v = limit v in
@@ -403,10 +406,7 @@ type ctx = {
 
 let page ~y r =
   let w = Renderable.w r and h = Renderable.h r in
-  let margin = Float.max w h in
-  let cut =
-    Box2.v (-.margin) (-.margin) (w +. (2. *. margin)) (h +. (2. *. margin))
-  in
+  let cut = grown (Box2.v 0. 0. w h) (Float.max w h) in
   let down =
     match y with
     | `Up -> Affine.id
@@ -426,16 +426,6 @@ let page ~y r =
     pen = 1.;
     pen_set = false;
   }
-
-(* [digits v] is the number of digits of [v] before its point: [0] below [1.],
-   at most [17]. Counted against [pow10], so that it is the same on every
-   system. *)
-let digits v =
-  let k = ref 0 in
-  while !k < 17 && v >= pow10.(!k) do
-    incr k
-  done;
-  !k
 
 let run_decimals ctx s run =
   let lox = ref 0. and hix = ref 0. and loy = ref 0. and hiy = ref 0. in

@@ -1746,6 +1746,9 @@ let accuracy =
           not_contains ~sub:"<path" (svg (twice (Picture.fill red square))));
       test "a number above 1e15 is written as 1e15" (fun () ->
           equal string "1000000000000000" (attr "stroke-width" (stroked 1e300)));
+      test "a page of any finite size is written" (fun () ->
+          let s = svg ~w:max_float ~h:1. (Picture.fill red square) in
+          contains ~sub:"viewBox=\"0 0 1.7976931348623157e+308 1\"" s);
       test "a number below -1e15 is written as -1e15" (fun () ->
           (* Nothing cuts a stamp's picture, written relative to its
              instances. *)
