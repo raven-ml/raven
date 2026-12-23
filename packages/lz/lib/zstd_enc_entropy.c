@@ -154,48 +154,30 @@ static uint32_t lg16(uint32_t x) {
   return (e << 16) | f;
 }
 
-/* [gain c k] and [loss c k] are the bits, in 16.16, that one more cell
-   saves a symbol counted [c] holding [k] cells, and that one fewer costs:
-   [c log2((k + 1) / k)] and [c log2(k / (k - 1))]. A symbol that cannot
-   lose a cell costs the most. */
-static uint64_t gain(unsigned c, unsigned k) {
-  return (uint64_t)c * (lg16(k + 1) - lg16(k));
-}
-
+/* [loss c k] is the bits, in 16.16, that one cell fewer costs a symbol
+   counted [c] holding [k] cells: [c log2(k / (k - 1))]. A symbol that
+   cannot lose a cell costs the most. */
 static uint64_t loss(unsigned c, unsigned k) {
   if (k < 2) return UINT64_MAX;
   return (uint64_t)c * (lg16(k) - lg16(k - 1));
 }
 
-/* [rebalance norm count max_sym diff] moves [norm] by [diff] cells, one
-   at a time, each where it changes the coded size least: given to the
-   symbol it saves the most bits, or taken from the one it costs the
-   fewest, the lowest symbol on a tie. "Less than 1" symbols keep their
-   cell; no symbol goes below one. It is false when no cell can be
-   taken. */
-static bool rebalance(int16_t *norm, const unsigned *count, unsigned max_sym,
-                      int diff) {
-  uint64_t up[256], down[256];
-  for (unsigned s = 0; s <= max_sym; s++) {
-    if (norm[s] <= 0) continue;
-    up[s] = gain(count[s], (unsigned)norm[s]);
-    down[s] = loss(count[s], (unsigned)norm[s]);
-  }
-  for (; diff != 0; diff += diff > 0 ? -1 : 1) {
+/* [rebalance norm count max_sym over] takes [over] cells from [norm], one
+   at a time, each from the symbol it costs the fewest bits, the lowest on
+   a tie. "Less than 1" symbols keep their cell; no symbol goes below one,
+   so there must be one that can lose each. */
+static void rebalance(int16_t *norm, const unsigned *count, unsigned max_sym,
+                      int over) {
+  uint64_t down[256];
+  for (unsigned s = 0; s <= max_sym; s++)
+    if (norm[s] > 0) down[s] = loss(count[s], (unsigned)norm[s]);
+  for (; over > 0; over--) {
     int best = -1;
-    for (unsigned s = 0; s <= max_sym; s++) {
-      if (norm[s] <= 0) continue;
-      if (diff > 0 ? best < 0 || up[s] > up[best]
-                   : down[s] != UINT64_MAX &&
-                         (best < 0 || down[s] < down[best]))
-        best = (int)s;
-    }
-    if (best < 0) return false;
-    norm[best] = (int16_t)(norm[best] + (diff > 0 ? 1 : -1));
-    up[best] = gain(count[best], (unsigned)norm[best]);
+    for (unsigned s = 0; s <= max_sym; s++)
+      if (norm[s] > 0 && (best < 0 || down[s] < down[best])) best = (int)s;
+    norm[best]--;
     down[best] = loss(count[best], (unsigned)norm[best]);
   }
-  return true;
 }
 
 /* Rounding thresholds, in 2^-20: a share of k cells and a fraction rounds
@@ -206,19 +188,22 @@ static const uint32_t tau[8] = {0,      473195, 504333, 520860,
 /* [fse_normalize norm log count total max_sym low] scales [count] to sum
    to 2^log. A symbol too rare for one cell gets [low]: -1, a cell at the
    table's end, or 1. Below 8 cells a value rounds up past a threshold
-   above one half, which favours the rare symbols. What rounding leaves
-   over goes to the largest share, unless it would take half of it; then
-   [rebalance] spreads it. */
-static bool fse_normalize(int16_t *norm, unsigned log, const unsigned *count,
+   above one half, which favours the rare symbols. The largest share takes
+   the cells left over, or loses those too many, unless that is half of it;
+   then [rebalance] takes them.
+
+   By [fse_log] there are more cells than counts, or at least two for each
+   symbol present. So not every symbol is rare, and when there are too many
+   cells some symbol has two or more to lose. */
+static void fse_normalize(int16_t *norm, unsigned log, const unsigned *count,
                           size_t total, unsigned max_sym, int16_t low) {
   uint32_t L = 1u << log;
   size_t rare = total >> log;
-  unsigned present = 0, big = 0;
+  unsigned big = 0;
   int sum = 0, most = 0;
   for (unsigned s = 0; s <= max_sym; s++) {
     norm[s] = 0;
     if (!count[s]) continue;
-    present++;
     if (count[s] <= rare) {
       norm[s] = low;
       sum++;
@@ -234,13 +219,11 @@ static bool fse_normalize(int16_t *norm, unsigned log, const unsigned *count,
       big = s;
     }
   }
-  if (present > L) return false;
   int diff = (int)L - sum;
-  if (most > 0 && -diff < most / 2) {
+  if (-diff < most / 2)
     norm[big] = (int16_t)(norm[big] + diff);
-    return true;
-  }
-  return rebalance(norm, count, max_sym, diff);
+  else
+    rebalance(norm, count, max_sym, -diff);
 }
 
 /* [fse_build ct norm max_sym log] builds the encoder's table: per symbol,
@@ -489,7 +472,7 @@ static size_t huf_weights(uint8_t *dst, size_t cap, const uint8_t *w,
                           unsigned m, const unsigned *count, unsigned top) {
   unsigned log = fse_log(WEIGHT_LOG, m, top, 2);
   int16_t norm[16];
-  if (!fse_normalize(norm, log, count, m, top, 1)) return 0;
+  fse_normalize(norm, log, count, m, top, 1);
   size_t d = fse_describe(dst, cap, norm, top, log);
   if (!d) return 0;
 
@@ -577,6 +560,9 @@ LZ_INLINE size_t huf_stream(uint8_t *dst, size_t cap, const uint8_t *s,
   return huf_loop(dst, cap, s, n, tab, true);
 }
 
+/* [huf_streams dst cap s n tab four] codes [s] as one stream, or as four
+   after their jump table: the length or 0. A quarter of a block takes 44
+   KiB at 11 bits a literal, within the table's 16-bit sizes. */
 LZ_INLINE size_t huf_streams(uint8_t *dst, size_t cap, const uint8_t *s,
                              size_t n, const uint32_t *tab, bool four) {
   if (!four) return huf_stream(dst, cap, s, n, tab);
@@ -587,10 +573,7 @@ LZ_INLINE size_t huf_streams(uint8_t *dst, size_t cap, const uint8_t *s,
     size_t len = k < 3 ? seg : n - 3 * seg;
     size_t c = huf_stream(dst + at, cap - at, s + k * seg, len, tab);
     if (!c) return 0;
-    if (k < 3) {
-      if (c > 0xFFFF) return 0;
-      lz_store_le16(dst + 2 * k, (uint16_t)c);
-    }
+    if (k < 3) lz_store_le16(dst + 2 * k, (uint16_t)c);
     at += c;
   }
   return at;
@@ -855,7 +838,7 @@ static int field_table(uint8_t *dst, size_t cap, unsigned max_log, size_t n,
     if (minus > lo && l == fse_log(max_log, n, max, minus - 1)) continue;
     int16_t t[64];
     uint8_t b[DESC_MAX + 8];
-    if (!fse_normalize(t, l, count, n, max, -1)) continue;
+    fse_normalize(t, l, count, n, max, -1);
     size_t k = fse_describe(b, DESC_MAX, t, max, l);
     c = 2048 * k + fse_bits(t, l, max, count, max);
     if (c >= best) continue;
