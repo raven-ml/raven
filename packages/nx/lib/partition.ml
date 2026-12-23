@@ -118,14 +118,8 @@ let read (type v s d) e (x : (v, s, d) Value.t) (here : d Devices.placement) w :
 
 let identity (type v s d) e ~by (here : d Devices.placement)
     (dt : (v, s) Value.dtype) shape : (v, s, d) Value.t =
-  let module D = Nx_array.Dtype in
   let module E = Nx_kernel.Prog.E in
-  let zero = E.const dt (D.zero dt) in
-  let x =
-    match D.kind dt with
-    | D.Float | D.Complex -> E.neg zero
-    | D.Signed | D.Unsigned | D.Boolean -> zero
-  in
+  let x = E.const dt (Nx_kernel.neutral Add dt) in
   let layout = L.contiguous (Iarray.of_array shape) in
   let prog = Nx_kernel.Prog.of_exprs ~ins:[||] [| E.any x |] in
   fst

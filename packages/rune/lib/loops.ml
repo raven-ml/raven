@@ -22,14 +22,8 @@ let row (V x) =
 
 (* Values *)
 
-let neg_zero (type v s) (dt : (v, s) D.t) : v =
-  match D.kind dt with
-  | Float -> -0.
-  | Complex -> { Complex.re = -0.; im = -0. }
-  | Signed | Unsigned | Boolean -> D.zero dt
-
 let filled ~zero (F f) =
-  let v = if zero then D.zero f.dtype else neg_zero f.dtype in
+  let v = if zero then D.zero f.dtype else Nx_kernel.neutral Add f.dtype in
   V (Nx.full_at f.placement f.dtype (shape_of f) v)
 
 let zeros_like (V x) = V (Nx.zeros_like x)

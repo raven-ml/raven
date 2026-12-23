@@ -358,6 +358,15 @@ val scan_refusal :
 type combine = Set | Add | Max | Min
 (** The type for how a scatter combines an element with its target's. *)
 
+val neutral : combine -> ('v, 's) Nx_array.Dtype.t -> 'v
+(** [neutral c dt] is the value that [c] combines with any [x] of [dt] into [x],
+    a zero of [x]'s sign and a NaN for a NaN. For [Add] it is [-0.] for a float,
+    [0] for an integer and [false] for a boolean, which no [Add] takes. For
+    [Max] it is [dt]'s least value and for [Min] its greatest. A complex number
+    holds a float's in both parts.
+
+    Raises [Invalid_argument] for [Set], which has none. *)
+
 (** {1:contraction Contraction}
 
     A contraction of [a] with [b] pairs axes of [a] with axes of [b] of one

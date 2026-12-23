@@ -1824,7 +1824,7 @@ let summed (type v s d) eng ~by (route : Route.t) rule
         own j (fun first here idx updates into ->
             let first =
               if first then E.any (E.cast c (E.input 0 dt))
-              else E.any (E.neg (E.const c (D.zero c)))
+              else E.any (E.const c (Nx_kernel.neutral Add c))
             in
             let target = map eng ~by here [ Value.Any into ] [ first ] in
             let into = Prim.expect c (List.hd target) in
