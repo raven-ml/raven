@@ -1,15 +1,17 @@
 # lz
 
 lz compresses and decompresses bytes from OCaml: deflate with its zlib and
-gzip wrappers, Zstandard, LZ4 and Snappy, TIFF's LZW, LZF, and CRC-32.
-Its formats are written in C inside the library and depend on nothing
-outside the OCaml distribution, so a program needs no system zlib or
-libzstd. Its
-calls work on byte bigarrays. A program decodes a whole buffer into a
-destination it sizes, or decodes and encodes in steps that lend each
-step's output from the decoder's or encoder's memory. A failed decode
-returns the reason and the offset of the first input byte of what is
-wrong, or the input's length when the input ends too soon.
+gzip wrappers, Zstandard, LZ4 and Snappy. It also decodes TIFF's LZW and
+LZF, and computes CRC-32. Its formats are written in C inside the library
+and depend on nothing outside the OCaml distribution, so a program needs
+no system zlib or libzstd.
+
+Its calls work on byte bigarrays. A program decodes a whole buffer into a
+destination it sizes. For deflate, zlib, gzip and Zstandard it may also
+decode and encode in steps, which lend each step's output from the
+decoder's or encoder's memory. A failed decode returns the reason and the
+offset of the first input byte of what is wrong, or the input's length
+when the input ends too soon.
 
 ## A first program
 
@@ -56,7 +58,8 @@ more is an error, `Too_long`, and the decode allocates no buffer of its own
 | Zlib | `Lz.Zlib` | PNG images, PDF streams |
 | Gzip | `Lz.Gzip` | `.gz` files and HTTP bodies |
 | Zstandard | `Lz.Zstd` | `.zst` files, Parquet pages, and data of your own |
-| LZ4 frames and blocks | `Lz.Lz4.Frame`, `Lz.Lz4.Block` | `.lz4` files, and blocks inside a container |
+| LZ4 frames | `Lz.Lz4.Frame` | frames whose decoded size, or a bound on it, the program knows |
+| LZ4 blocks | `Lz.Lz4.Block` | blocks inside a container |
 | Snappy blocks | `Lz.Snappy` | blocks inside a container, such as Parquet pages |
 | TIFF's LZW, decode only | `Lz.Lzw` | the strips and tiles of TIFF images |
 | LZF blocks, decode only | `Lz.Lzf` | the chunks of HDF5 files h5py compresses |

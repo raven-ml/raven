@@ -30,8 +30,8 @@ enum ze_strategy { ZE_FAST = 1, ZE_DFAST, ZE_GREEDY, ZE_LAZY, ZE_LAZY2 };
 
 /* A level's parameters, named as the reference's level table names them:
    log2 of the window, of the short hash (double-fast), of the hash table,
-   of the searches per position, the hashed match length, the step at
-   level 1 and 2, and the strategy. */
+   of the searches per position, the hashed match length, the step of the
+   fast strategy, and the strategy. */
 struct ze_params {
   uint8_t wlog, clog, hlog, slog, mls, tlen, strat;
 };

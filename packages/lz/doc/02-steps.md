@@ -1,8 +1,9 @@
 # Decoding and encoding in steps
 
-A decoder or an encoder takes its input in pieces, for input that arrives
-over time or whose size the program does not know. Each call is a step.
-This page follows steps through a decoder and an encoder, then feeds them
+A decoder or an encoder takes its input in pieces, for input that
+arrives over time or whose decoded size the program does not know.
+Deflate, zlib, gzip and Zstandard have them. Each call is a step. This
+page follows steps through a decoder and an encoder, then feeds them
 from channels and through bytesrw. The rules are in the preamble and the
 Decoders and encoders section of [`lz.mli`](../lib/lz.mli), and in its
 `Decoder` and `Encoder` modules.

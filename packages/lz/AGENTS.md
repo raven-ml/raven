@@ -1,9 +1,10 @@
 # lz
 
-lz moves bytes between bigarrays through a codec: deflate, zlib and gzip,
-Zstandard, LZ4 and Snappy, and CRC-32. Its C kernels are raven's own,
-held to the vendors' single-threaded speed on the recording machine,
-measured without linking them.
+lz moves bytes between bigarrays through a codec: deflate, zlib, gzip,
+Zstandard, LZ4, Snappy, and the decoding of TIFF's LZW and LZF; and it
+computes CRC-32. Its C kernels are raven's own, held to the vendors'
+single-threaded speed on the recording machine, measured without linking
+them.
 
 ## Structure
 

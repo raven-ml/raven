@@ -1,19 +1,20 @@
 # lz
 
-lz compresses and decompresses bytes from OCaml: deflate with its zlib and
-gzip wrappers, Zstandard, LZ4 and Snappy, TIFF's LZW, LZF, and CRC-32.
-Its formats are written in C inside the library, so a program needs no
-system zlib or libzstd. Its calls read and write byte bigarrays, whose bytes the
-collector never moves, so a long decode or encode lets the domain's other
-threads run during most of it (the Buffers and the domain lock section of
+lz compresses and decompresses bytes from OCaml: deflate with its zlib
+and gzip wrappers, Zstandard, LZ4 and Snappy. It also decodes TIFF's LZW
+and LZF, and computes CRC-32. Its formats are written in C inside the
+library, so a program needs no system zlib or libzstd. Its calls read
+and write byte bigarrays, whose bytes the collector never moves, so a
+long decode or encode lets the domain's other threads run during most of
+it (the Buffers and the domain lock section of
 [`lz.mli`](../lib/lz.mli)).
 
 A program uses lz in one of two ways. A *whole-buffer* call is given all
-of its input and writes into a *destination* the program allocated.
-A *decoder* or an *encoder* takes its input in pieces, one *step* at a
-time, and lends the output of each step, its *run*, to a function the
-program passes. The preamble of [`lz.mli`](../lib/lz.mli) defines these
-terms.
+of its input and writes into a *destination* the program allocated. A
+*decoder* or an *encoder*, which deflate, zlib, gzip and Zstandard have,
+takes its input in pieces, one *step* at a time, and lends the output of
+each step, its *run*, to a function the program passes. The preamble of
+[`lz.mli`](../lib/lz.mli) defines these terms.
 
 ## Install
 
@@ -81,7 +82,9 @@ Each call, in order:
   (String.length text)` is the destination, with room for the decoded
   bytes and no more. The program knows their number here. A file format
   that holds compressed pages usually states each page's decoded size in
-  a header, and a program that does not know it decodes in steps instead.
+  a header. A program that does not know it decodes deflate, zlib, gzip
+  and Zstandard in steps instead. The other formats have no steps, and
+  need a destination large enough.
 - `Lz.Gzip.decode src dst` decodes every member of `src` into `dst` from
   its start. A gzip input is read to its end, so `consumed` is the
   length of `src` (the type `progress` in [`lz.mli`](../lib/lz.mli)).

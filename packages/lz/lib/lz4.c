@@ -126,7 +126,7 @@ static void tell_ahead(struct told *t, const uint8_t *ip, uint8_t *op,
 /* A length that LZ_WORK_SPAN bytes of 255 make. */
 #define LONG_LENGTH (255 * LZ_WORK_SPAN)
 
-/* Copies the match of [len] bytes at [off] back, writing up to 31 bytes
+/* Copies the match of [len] bytes at [off] back, writing up to 15 bytes
    past its end. Each store's bytes are read only once written: a load
    that overlaps a store still in flight stalls. */
 static inline void wide_match(uint8_t *op, size_t off, size_t len) {

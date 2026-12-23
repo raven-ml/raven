@@ -65,7 +65,9 @@ static const struct cut_rule cut_rules[] = {
    search logs, hashed length, step and strategy, for inputs above 128 KiB
    or of unknown size, of at most 128 KiB and of at most 16 KiB. Its
    binary-tree strategies, at levels 9 to 12 for small inputs, are lazy2
-   here. */
+   here. A strategy reads its own columns: only ZE_DFAST the short hash's
+   log, only those from ZE_GREEDY on the search log, and only ZE_FAST the
+   step. The others hold the reference's values, to be read against it. */
 static const struct ze_params levels[3][12] = {
     {{19, 13, 14, 1, 7, 0, ZE_FAST},
      {20, 15, 16, 1, 6, 0, ZE_FAST},
