@@ -1331,7 +1331,10 @@ let do_linearize (ren : Renderer.t) info sink =
     if Renderer.selects ren then Linearizer.by_need ~registers lines else lines
   in
   let sink = last lines in
-  let allocate isa = allocate_registers ~threads:(threads info) isa lines in
+  let allocate isa =
+    Linearizer.by_wait isa lines
+    |> allocate_registers ~threads:(threads info) isa
+  in
   let lines = Option.fold ren.isa ~none:lines ~some:allocate in
   v Op.Program ~src:[ sink; v Op.Linear ~src:lines ] ~arg:(Program info)
 

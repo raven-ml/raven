@@ -297,11 +297,11 @@ covers files.
   NVIDIA GPUs of compute capability 8.0, 8.6, 8.7 and 8.9 without NVIDIA's
   compiler: `tolk` writes their machine code itself, as for a target that names
   the renderer (`CUDA:NVIDIA:sm_89`). It is off by default. It has run on a GPU
-  of 8.9 alone, where the few kernels timed took 1 to 4.6 times as long as
-  NVRTC's. A kernel of many divisions takes longer to compile than with NVRTC,
-  and more memory: on a loaded machine, 18 s and 0.9 GB against 11 to 15 s and
-  0.4 GB for `Nx.betaincinv` in float32, and 43 s and 2.6 GB against 21 s and
-  0.4 GB in float64.
+  of 8.9 alone, where 200 kernels take 1.17 times as long as NVRTC's in the
+  geometric mean, and one 7.2 times. A kernel of many divisions takes longer to
+  compile than with NVRTC, and more memory: on a loaded machine, 18 s and 0.9 GB
+  against 11 to 15 s and 0.4 GB for `Nx.betaincinv` in float32, and 43 s and
+  2.6 GB against 21 s and 0.4 GB in float64.
 - `tolk` no longer refuses a large kernel as a rewrite that never settles: the
   bound grows with the kernel. A rule that makes new nodes without end now
   raises where it is tried before a node's sources too, instead of hanging.

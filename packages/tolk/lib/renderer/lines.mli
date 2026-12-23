@@ -240,11 +240,13 @@ val isa :
   spill:(int -> Ops.t -> Ops.t) ->
   fill:(int -> Ops.t -> Ops.t) ->
   framed:(Isa.linear_ctx -> Ops.t list -> Ops.t list) ->
+  ?latency:(Ops.t -> int) ->
   asm:(Ops.t -> Ops.t list -> string) ->
   ('operand, 'code) set ->
   Isa.t
 (** [isa ~reads_lanes ~selection ~allocated ~from_memory ~guards ~meeting ~files
-     ~spill ~fill ~framed ~asm set] is the instruction set of a machine:
+     ~spill ~fill ~framed ~latency ~asm set] is the instruction set of a
+    machine:
     - the instructions of a kernel [sink] are those of
       [{!isel_matcher} (selection sink)], and its jumps [selection sink]'s;
     - [set]'s rules make the list ready and allocated ({!before_allocation},
@@ -253,6 +255,7 @@ val isa :
     - [reads_lanes], [from_memory] (defaults to none), [guards] (defaults to
       [false]), [meeting], [files], [spill], [fill] and [framed] are {!Isa.t}'s
       [reads_lanes], [from_memory], [guards], [meeting], [files], [spill],
-      [fill] and [insert_linearized];
+      [fill] and [insert_linearized], and [latency] is its [latency], [None] if
+      absent;
     - the object of the program [prg] is [asm prg lines], with [lines] its
       allocated lines. *)

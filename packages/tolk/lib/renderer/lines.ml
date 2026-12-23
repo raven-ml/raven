@@ -329,7 +329,7 @@ let code_for_op = List.map (fun o -> (o, fun _ _ -> "")) operations
 
 let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     ?(from_memory = fun _ _ _ -> None) ?(guards = false) ~meeting ~files ~spill
-    ~fill ~framed ~asm set =
+    ~fill ~framed ?latency ~asm set =
   let selection sink =
     let s = selection sink in
     { Isa.isel_matcher = isel_matcher s; jump = s.jump }
@@ -354,5 +354,6 @@ let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     from_memory;
     insert_linearized = framed;
     post_regalloc_matcher = each (fun _ -> after);
+    latency;
     asm = (fun prg lines -> asm prg (Ops.src lines));
   }

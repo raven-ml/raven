@@ -138,6 +138,10 @@ val label : Ops.t -> Ops.t
 val is_label : Ops.t -> bool
 (** [is_label u] is [true] iff [u] is a {!label}. *)
 
+val compare_of : Ops.t list -> Ops.t option
+(** [compare_of operands] is the compare whose flags the instruction on
+    [operands] reads, if it reads any. *)
+
 (** {1:lists Lists}
 
     Selected instructions are listed ({!Linearizer.linearize}), and the list is
@@ -345,6 +349,12 @@ type t = {
           {!copy} becomes a move, or nothing where its two registers are one,
           and each instruction that writes its first operand is preceded by a
           move where it needs one. {!after_allocation} applies them. *)
+  latency : (Ops.t -> int) option;
+      (** The cycles from the start of an instruction to that of the first that
+          can read what it returns, where a thread that reads it sooner waits
+          and does nothing else, or [None] where a processor runs other lines
+          meanwhile. An instruction whose time isn't fixed, as a load, has a
+          typical one. {!Linearizer.by_wait} orders lines by it. *)
   asm : Ops.t -> Ops.t -> string;
       (** [asm prg lin] is the machine code of the {!Op.Program} [prg], whose
           instructions are the {!Op.Linear} [lin]. *)

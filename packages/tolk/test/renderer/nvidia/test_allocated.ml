@@ -105,6 +105,7 @@ let isa general =
       from_memory = (fun _ _ _ -> None);
       insert_linearized = enter;
       post_regalloc_matcher = rules (fun _ u -> after_allocation u);
+      latency = None;
       asm = (fun _ _ -> "");
     } )
 

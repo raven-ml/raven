@@ -73,6 +73,23 @@ val by_need : registers:int -> Ops.t list -> Ops.t list
     Raises [Invalid_argument] if a line reads what only a branch that gives a
     value computes. *)
 
+val by_wait : Isa.t -> Ops.t list -> Ops.t list
+(** [by_wait isa lines] is [lines], instructions of [isa] each after its
+    sources, in an order that waits less, or [lines] if [isa] states no
+    {!Isa.t.latency}. Where the next line would wait for what it reads, the
+    first that would not, of the [n] lines from it on in [lines], comes up in
+    its place, with [n] the longest latency of [lines]: a wait ends within so
+    many lines. So at most [n] values more than in [lines] are held at a time.
+
+    Ranges, the ends of loops and branches and the sink keep their places, and
+    each line stays between the same two of them, where the wait for what an
+    earlier line computed is taken to be over. Between two of them, the
+    instructions of type [Void] but compares, which are there for their effects,
+    keep their order, as do those that write one register. Any other order is
+    the graph's to state: that a load or a register's read comes before the
+    store that replaces what it reads, or a load before a barrier
+    ({!Order.loads_first}). *)
+
 (** {1:alone Work of one reader} *)
 
 val readers : Ops.t list -> Ops.t -> Ops.t list

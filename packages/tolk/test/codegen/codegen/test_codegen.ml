@@ -1881,6 +1881,7 @@ let stores_only see =
     from_memory = (fun _ _ _ -> None);
     insert_linearized = (fun _ lines -> lines);
     post_regalloc_matcher = nothing;
+    latency = None;
     asm;
   }
 

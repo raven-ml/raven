@@ -508,6 +508,7 @@ type t = {
   from_memory : Ops.t -> int -> Ops.t -> Ops.t option;
   insert_linearized : linear_ctx -> Ops.t list -> Ops.t list;
   post_regalloc_matcher : lines;
+  latency : (Ops.t -> int) option;
   asm : Ops.t -> Ops.t -> string;
 }
 

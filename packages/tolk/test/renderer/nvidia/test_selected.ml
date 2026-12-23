@@ -195,6 +195,30 @@ let past_a_displacement kind =
       in
       equal (array Dtypes.value) [| value (n - 1) |] out)
 
+(* Each of [n] trips stores four values in turn, each at one of two places that
+   the kernel loads, so that some are at one place, where the last stays. Two of
+   them take longer to compute than those stored after them. *)
+let scattered n =
+  let i = range n in
+  let element slot dt k =
+    Ops.load (at (buffer slot (4 * n) dt) Ops.O.((i * int 4) + int k)) []
+  in
+  let store before k =
+    let place = Ops.O.(element 1 Dtype.Int32 k land i32 1) in
+    let x = element 2 Dtype.Float32 k in
+    let x =
+      if k mod 2 = 0 then Ops.alu x Op.Fdiv [ element 3 Float32 k ] else x
+    in
+    let out = Ops.after (buffer 0 (2 * n) Float32) before in
+    [ Ops.store (at out Ops.O.((i * int 2) + place)) x ]
+  in
+  let last = List.fold_left store [] [ 0; 1; 2; 3 ] in
+  {
+    name = "stores in turn that may be at one place";
+    sink = sink "scattered" [ Ops.end_ (List.hd last) [ i ] ];
+    sizes = [ (1, Int32, 4 * n); (2, Float32, 4 * n); (3, Float32, 4 * n) ];
+  }
+
 (* Each thread of a workgroup copies [n] elements into shared memory, or zeros
    where [gated] and its place is odd, and reads those of the next thread. The
    copies of 8 bytes and of 16 are asynchronous. *)
@@ -303,6 +327,7 @@ let () =
         Vendor.agrees kind (first Uint32);
         copies kind;
         past_a_displacement kind;
+        Vendor.agrees kind (scattered 64);
         group "shared memory" (copies_ahead kind);
         group "tensor cores" (tensor_products kind);
         group "floats of 8 bits" (small_floats kind);

@@ -325,6 +325,126 @@ let rec by_need ~registers lines =
   List.iter (fun u -> if is_last u then place u) lines;
   List.rev !order
 
+(* Waits *)
+
+module Places = Set.Make (Int)
+
+module Times = Set.Make (struct
+  type t = int * int
+
+  let compare (t0, i0) (t1, i1) =
+    match Int.compare t0 t1 with 0 -> Int.compare i0 i1 | c -> c
+end)
+
+(* [lines], none a bound, a line named by its place among them. An instruction
+   moves the clock by a cycle. A line goes from [left], the lines it has to
+   follow, to [coming], by the cycle at which it can read them, and once the
+   clock is there to [ready]. The [first] line not yet placed is always in one
+   of the two, so that waiting for what is coming ends. *)
+let spread ~ahead latency lines =
+  let lines = Array.of_list lines in
+  let count = Array.length lines in
+  let left = Array.make count 0 and cycle = Array.make count 0 in
+  let followers = Array.make count [] in
+  let follow i first =
+    left.(i) <- left.(i) + 1;
+    followers.(first) <- i :: followers.(first)
+  in
+  (* A compare is listed again before each of its readers. *)
+  let compares = Tbl.create 16 in
+  let find_compare u =
+    if is Op.Call u then
+      Isa.compare_of (src_without_body u)
+      |> Option.iter (fun c -> Tbl.replace compares c ())
+  in
+  Array.iter find_compare lines;
+  let is_effect u =
+    is Op.Call u && dtype u = Dtype.Void && not (Tbl.mem compares u)
+  in
+  let place_of = Tbl.create count and writer = Tbl.create 16 in
+  let last_effect = ref None in
+  let link i u =
+    let follow_source s = Option.iter (follow i) (Tbl.find_opt place_of s) in
+    List.iter follow_source (src_without_body u);
+    if is_effect u then begin
+      Option.iter (follow i) !last_effect;
+      last_effect := Some i
+    end;
+    let write r =
+      let r = match Isa.part_of r with Some (r, _, _) -> r | None -> r in
+      let earlier = Tbl.find_opt writer r in
+      if earlier <> Some i then Option.iter (follow i) earlier;
+      Tbl.replace writer r i
+    in
+    List.iter write (List.filter_map Isa.vdef (Isa.regs u));
+    Tbl.replace place_of u i
+  in
+  Array.iteri link lines;
+  let clock = ref 0 and order = ref [] in
+  let first = ref 0 and placed = Array.make count false in
+  let coming = ref Times.empty and ready = ref Places.empty in
+  let come i =
+    let at = if is Op.Call lines.(i) then cycle.(i) else 0 in
+    coming := Times.add (at, i) !coming
+  in
+  let place i =
+    let u = lines.(i) in
+    order := u :: !order;
+    placed.(i) <- true;
+    while !first < count && placed.(!first) do
+      incr first
+    done;
+    (* What a compare reads, or a line that is no instruction, is read by its
+       readers. *)
+    let read_at =
+      if is_effect u then !clock
+      else if is Op.Call u && dtype u <> Dtype.Void then !clock + latency u
+      else cycle.(i)
+    in
+    if is Op.Call u then incr clock;
+    let pass j =
+      cycle.(j) <- Int.max cycle.(j) read_at;
+      left.(j) <- left.(j) - 1;
+      if left.(j) = 0 then come j
+    in
+    List.iter pass followers.(i)
+  in
+  let rec go () =
+    match (Times.min_elt_opt !coming, Places.min_elt_opt !ready) with
+    | Some ((at, i) as next), _ when at <= !clock ->
+        coming := Times.remove next !coming;
+        ready := Places.add i !ready;
+        go ()
+    | _, Some i when i - !first < ahead ->
+        ready := Places.remove i !ready;
+        place i;
+        go ()
+    | Some (at, _), _ ->
+        clock := at;
+        go ()
+    | None, _ -> ()
+  in
+  Array.iteri (fun i n -> if n = 0 then come i) left;
+  go ();
+  List.rev !order
+
+let by_wait (isa : Isa.t) lines =
+  let order latency =
+    (* A line starts a cycle, so that no wait is longer than this many lines. *)
+    let longest n u =
+      if is Op.Call u && dtype u <> Dtype.Void then Int.max n (latency u) else n
+    in
+    let ahead = List.fold_left longest 1 lines in
+    let close (order, block) =
+      List.rev_append (spread ~ahead latency (List.rev block)) order
+    in
+    let add (order, block) u =
+      if is_bound u then (u :: close (order, block), []) else (order, u :: block)
+    in
+    List.rev (close (List.fold_left add ([], []) lines))
+  in
+  Option.fold isa.latency ~none:lines ~some:order
+
 (* Chaining loops *)
 
 (* There are three relationships between the loops x and y: nested, when ending

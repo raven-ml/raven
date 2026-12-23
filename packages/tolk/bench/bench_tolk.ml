@@ -34,10 +34,10 @@
    [chains] orders a kernel of one chain of 10,000 operations, whose steps tie
    in the linear order all down the chain, orders the accesses of a chain of
    4,000 registers and of 2,000 registers read after one loop, renders a flat
-   sum of 8,000 loads, written as several functions, and lowers a chain of 100
-   divisions to NVIDIA's instructions, each division a branch, and one whose
-   store has a gate, a branch around them all: their costs grow with the chain,
-   not its square.
+   sum of 8,000 loads, written as several functions, and lowers to NVIDIA's
+   instructions a chain of 100 divisions, each a branch, one whose store has a
+   gate, a branch around them all, and one block of 500 chains of 16 operations:
+   their costs grow with the chain or the block, not its square.
 
    [host] runs, on the host, kernels whose lanes the host's register budget and
    vector width decide, each with the hand-coded optimisations. [x86] runs some
@@ -1070,13 +1070,16 @@ let outputs =
    [lower-gated-divisions] those of a store with a gate, which has a branch
    around theirs. [compile-divisions-float64] makes the program of
    [wide_divisions] of float64, whose values are read by the halves of their
-   registers, and its text for the disk cache, as a first call does. *)
+   registers, and its text for the disk cache, as a first call does.
+   [lower-apart] lowers one block of [apart] chains of their own loads, whose
+   lines pass each other where one would wait. *)
 let chain_length = 10_000
 let summed_loads = 8_000
 let registers = 4_000
 let summed_registers = 2_000
 let divisions = 100
 let wide_divisions = 25
+let apart = 500
 
 let element ?gate ?(dt = Dtype.Float32) slot n i =
   let i = Ops.int ~dtype:Int32 i in
@@ -1135,6 +1138,15 @@ let through_loop () =
     ~kernel:(Ops.kernel_info ~name:"registers_after_loop" ())
     (List.init n read)
 
+let chains_apart () =
+  let open Ops.O in
+  let one i =
+    let x = Ops.load (element 1 apart i) [] in
+    let step y k = (y * x) + Ops.float ~dtype:Float32 (Float.of_int k) in
+    Ops.store (element 0 apart i) (List.fold_left step x (List.init 8 succ))
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ~name:"apart" ()) (List.init apart one)
+
 let summed () =
   let n = summed_loads in
   let x i = Ops.load (element 1 n i) [] in
@@ -1163,7 +1175,8 @@ let chains =
     @ staged ~setup:(chain ~dt:Float64 "divisions_float64" Fdiv wide_divisions)
         "compile-divisions-float64" (fun k ->
           Graph.to_string (Codegen.compile (Codegen.linearize k nvidia) nvidia))
-    )
+    @ staged ~setup:chains_apart "lower-apart" (fun k ->
+        Codegen.linearize k nvidia))
 
 (* These groups compile kernels in their setups. Warm the disk cache in
    Thumper's workers so each GPU setup owns its device and buffers. *)

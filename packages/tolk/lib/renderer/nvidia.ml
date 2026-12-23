@@ -2420,6 +2420,23 @@ module Make () : S = struct
     Rig_nv_abi.Cubin.of_code ~sm ~name:Compiled_text.symbol entry
       (assemble (settle lines))
 
+  (* What takes no fixed time has a typical one: that of global memory, or of
+     anything nearer. A copy is a move. 200 or 800 for [global] leave 200
+     recorded kernels as fast on an RTX 5000 Ada, within 1% in the mean. *)
+  let latency =
+    let global = 400 and nearer = 30 in
+    let is_global row = List.exists (fun (_, r) -> r == row) ldg in
+    fun u ->
+      let row = row_of u in
+      let time =
+        Option.fold row ~none:Alu ~some:(fun (r : row) -> r.code.time)
+      in
+      let use = if Dtype.is_bool (Ops.dtype u) then Flag time else Plain time in
+      match need Read_after_write use None with
+      | Settle.Cycles n -> n
+      | Finished _ when Option.fold row ~none:false ~some:is_global -> global
+      | Finished _ -> nearer
+
   let isa =
     let files threads =
       let most = registers_left ~threads in
@@ -2434,7 +2451,7 @@ module Make () : S = struct
     in
     Lines.isa ~reads_lanes:false ~selection ~guards:true
       ~meeting:(Some { enter; leave })
-      ~files ~spill ~fill ~framed ~asm set
+      ~files ~spill ~fill ~framed ~latency ~asm set
 
   let extra_matcher =
     Ops.Pattern_matcher.concat
