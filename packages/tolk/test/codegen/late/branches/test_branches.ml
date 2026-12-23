@@ -430,7 +430,7 @@ let sum_of_staged ?(closes = true) x =
   total (over j [ step ])
 
 type who = One | Each
-type gate = Always | Of_row | Of_element
+type gate = Always | Of_row | Of_element | Of_sum
 type value = Sum | Element | Both
 
 (* In each row, one thread stores at the row's number, or each at its cell: a
@@ -447,6 +447,7 @@ let threads_kernel (who, (to_out, to_other)) =
       | Always -> place
       | Of_row -> if_ in_row place
       | Of_element -> if_ O.(x < i32 2) place
+      | Of_sum -> if_ O.(total land i32 1 < i32 1) place
     in
     write buf place
       (match value with
@@ -465,6 +466,7 @@ let threads_stored (who, (to_out, to_other)) r =
       | Always -> true
       | Of_row -> r.a.(i) < 1
       | Of_element -> x < 2
+      | Of_sum -> total land 1 < 1
     in
     if holds then
       buf.(place) <-
@@ -527,7 +529,12 @@ let threads_write =
   let who = one_of [ (One, "one thread"); (Each, "each thread") ]
   and gate =
     one_of
-      [ (Always, "always"); (Of_row, "by row"); (Of_element, "by element") ]
+      [
+        (Always, "always");
+        (Of_row, "by row");
+        (Of_element, "by element");
+        (Of_sum, "by the sum");
+      ]
   and value = one_of [ (Sum, "the sum"); (Element, "it"); (Both, "both") ] in
   let store = Gen.pair gate value in
   prop "each store where its gate holds, of what all of them left"
@@ -540,12 +547,18 @@ let threads_write =
       cover "each thread's sum, gated"
         (who = Each && sums to_out && gated to_out);
       cover "a sum for both stores" (sums to_out && sums to_other);
+      cover "one thread's, gated by the sum" (who = One && fst to_out = Of_sum);
+      cover "each thread's, gated by the sum" (who = Each && fst to_out = Of_sum);
       let lines = listed (threads_kernel drawn) in
       stores ~threads lines (threads_stored drawn) given)
 
 (* What is in a branch *)
 
 let nodes k = Ops.toposort ~calls:Skip (Codegen.full_rewrite_to_sink k toy)
+
+(* Of a kernel whose store names a thread that the group's sum has closed, as
+   one that a plan groups does by then: a kernel to compile closes it after. *)
+let grouped_nodes k = Ops.toposort ~calls:Skip (Branches.split k)
 
 let branches nodes =
   List.filter (fun u -> Option.is_some (Isa.branch_condition u)) nodes
@@ -558,7 +571,7 @@ let gates nodes =
 
 let runs_in r u = Ops.Nodes.mem r (Ops.ranges u)
 
-let shape name k ~branches:n ~gates:left check =
+let shape ?(nodes = nodes) name k ~branches:n ~gates:left check =
   test name (fun () ->
       let nodes = nodes k in
       let found = branches nodes in
@@ -599,6 +612,16 @@ let of_one_thread () =
   equal int ~msg:"loops in the branch" 1
     (List.length (List.filter (runs_in (List.hd found)) loops))
 
+(* The sum of what [x] is in each thread, which every thread adds up. *)
+let sum_of_group x =
+  let shared =
+    Shape.placeholder ~slot:8 ~addrspace:Local [ threads ] Dtype.Int32
+  in
+  let left = over thread [ write shared thread x ] in
+  let shared = Ops.after shared [ Ops.barrier [ left ] ] in
+  let step, total = sum (scratch 1) ~around:[] j (read shared j) in
+  total (over j [ step ])
+
 let around =
   [
     test "a gate that threads share is around none of their ranges"
@@ -610,9 +633,37 @@ let around =
        let x = Ops.where is_low (busy (read b thread) thread) zero in
        kernel [ over thread [ write out thread x ] ])
       ~branches:2 ~gates:0 any;
+    shape "so is one that a single thread stores of its group's sum"
+      (let total = sum_of_group (read b thread) in
+       let is_low = O.(read a zero < i32 1) in
+       kernel
+         [ write out zero (Ops.where is_low (busy total (read a zero)) total) ])
+      ~branches:3 ~gates:0 any;
+    shape ~nodes:grouped_nodes
+      "a selection of what threads left behind a barrier leaves them none"
+      (let total = sum_of_group (busy (read b thread) thread) in
+       let is_low = O.(read a zero < i32 1) in
+       kernel [ write out thread (Ops.where is_low total zero) ])
+      ~branches:0 ~gates:0 any;
+    shape ~nodes:grouped_nodes
+      "a gate on the group's sum is the same for each thread"
+      (let total = sum_of_group (read b thread) in
+       kernel [ Ops.store ~gate:O.(total < i32 9) (at out thread) (i32 1) ])
+      ~branches:1 ~gates:0 any;
+    shape "a store of a selection that runs once stays"
+      (let is_low = O.(read a zero < i32 1) in
+       let x = Ops.where is_low (busy (read b zero) (read b (i32 1))) zero in
+       kernel [ write out zero x ])
+      ~branches:0 ~gates:0 any;
     shape "a gate that each thread loads selects the address"
       (let place = if_ O.(read b thread < i32 2) thread in
        kernel [ over thread [ write out place (i32 1) ] ])
+      ~branches:0 ~gates:1 any;
+    shape "a gate that threads load along the first of two axes selects too"
+      (let beside = Ops.range ~axis_type:Local ~dtype:Int32 (Int rows) [ 3 ] in
+       let place = O.((beside * i32 width) + thread) in
+       let gated = if_ O.(read b thread < i32 2) place in
+       kernel [ over beside [ over thread [ write out gated (i32 1) ] ] ])
       ~branches:0 ~gates:1 any;
     shape "a gate that a loop does not change is around the loop"
       (rowwise (adds in_row))

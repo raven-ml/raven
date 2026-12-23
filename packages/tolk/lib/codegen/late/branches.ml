@@ -9,10 +9,10 @@ open Shape
 (* Threads each run a range at a number of their own, which is no loop. *)
 let is_loop r = Axis_type.is_serial (axis_type r)
 
-(* Whether [u] runs in all of the loops among the ranges [rs]. *)
-let runs_in_all rs u =
-  let runs_in r = (not (is_loop r)) || Nodes.mem r (ranges u) in
-  Nodes.fold (fun r all -> all && runs_in r) rs true
+(* Whether [u] runs on each trip of [r], where that is a loop. *)
+let runs_in u r = (not (is_loop r)) || Nodes.mem r (ranges u)
+let runs_in_all rs u = Nodes.fold (fun r all -> all && runs_in u r) rs true
+let is_branch u = is Op.Range u && Option.is_some (Isa.branch_condition u)
 
 (* Effects *)
 
@@ -192,20 +192,47 @@ let is_whole nodes { members; owned; _ } =
    operations that wait for each other compute the value, or 110 that do not. *)
 let misprediction = 64
 
-(* The range that [u] runs in and no other is inside, branches aside: a loop, or
-   the threads' where [u] is in none. What is the same along it decides alike on
-   each trip, or for each thread, and those of a group then skip work
-   together. *)
-let innermost u =
-  let is_branch r = Option.is_some (Isa.branch_condition r) in
-  List.filter (Fun.negate is_branch) (Nodes.to_list (ranges u))
-  |> List.sort (fun r0 r1 -> compare_range_arg r1 r0)
-  |> fun rs -> List.nth_opt rs 0
+(* The ranges that tell the runs of [us] apart: their innermost loop, or, in no
+   loop, every axis that the threads of a group lie on, or else those of the
+   groups. What is the same along each of them decides alike on every trip, or
+   for every thread, and a group's threads then skip work together. *)
+let told_apart_by us =
+  let ranges =
+    List.filter (Fun.negate is_branch) (Nodes.to_list (ranges (group us)))
+    |> List.sort (fun r0 r1 -> compare_range_arg r1 r0)
+  in
+  let is_thread r = List.mem (axis_type r) Axis_type.[ Local; Warp ] in
+  match (List.find_opt is_loop ranges, List.filter is_thread ranges) with
+  | Some loop, _ -> [ loop ]
+  | None, [] -> ranges
+  | None, threads -> threads
+
+(* Whether a node decides, for one point of the ranges [apart], what those that
+   read it are. Two say when they run and nothing of a value. What is in a
+   branch waits for the branch's range, and so for all that the branch is in.
+   What reads memory after a loop over one of [apart], or after a group's
+   threads, reads what all of its points left. A register read after the threads
+   is each thread's own, and is taken to be the same in all: a wrong guess costs
+   time alone, as the stores keep their gates. *)
+let decides apart u =
+  let closes_apart () =
+    is Op.End u && List.exists (fun r -> List.memq r apart) (List.tl (src u))
+  in
+  not (is_branch u || closes_apart ())
 
 (* The loads that any of [us] is or computes from. *)
-let loads us =
-  Nodes.to_list (backward_slice_with_self ~calls:Skip (group us))
-  |> List.filter is_load
+let loads apart us =
+  toposort ~calls:Skip ~gate:(decides apart) (group us) |> List.filter is_load
+
+(* Whether a node may differ between two points of [apart]. Apply it to [apart]
+   once: the application makes the table it reads. *)
+let changes apart =
+  let seen = Tbl.create 64 in
+  let visit u =
+    List.memq u apart
+    || (decides apart u && List.exists (Tbl.find seen) (src_without_body u))
+  in
+  fun u -> topovisit u visit seen
 
 (* What says where the place [at] is in its storage. *)
 let rec offsets at =
@@ -219,21 +246,19 @@ let rec offsets at =
    the innermost loop, follows from its count, or tells whether the place stored
    to is in bounds, which it is as a rule. *)
 let pays nodes { members; clauses; skipped; _ } =
+  let apart = told_apart_by members in
   let places =
     List.filter (fun u -> is_store u && skipped u) nodes
     |> List.concat_map (fun st -> offsets (nth st 0))
-    |> loads
+    |> loads apart
   in
-  let is_unforeseen x =
-    let changes r = Nodes.mem r (ranges x) in
-    Option.fold (innermost (List.hd members)) ~none:false ~some:changes
-    && not (List.memq x places)
-  in
+  let changes = changes apart in
+  let is_unforeseen x = changes x && not (List.memq x places) in
   let is_operation u =
     Op.Set.mem (op u) Op.Set.elementwise || is_load u || is_store u
   in
   let count u = if is_operation u && skipped u then 1 else 0 in
-  (not (List.exists is_unforeseen (loads clauses)))
+  (not (List.exists is_unforeseen (loads apart clauses)))
   || List.exists (fun u -> ends_loop u && skipped u) nodes
   || List.fold_left (fun n u -> n + count u) 0 nodes >= misprediction
 
@@ -418,15 +443,15 @@ let values_of st =
   visit (nth st 1);
   values
 
-(* The stores [sts] of the innermost loop [r], each as a store of each side of
-   the selections in its value by some clauses that are the same on every trip,
-   where they hold and where they do not, if that leaves enough work out of the
-   loop's stores together. Of several, by those that leave out most. *)
-let unswitched readers nodes r sts =
+(* The stores [sts], whose runs the ranges [apart] tell apart, each as a store
+   of each side of the selections in its value by some clauses that are the same
+   along those ranges, where they hold and where they do not, if that leaves
+   enough work out of these stores together. Of several, by those that leave out
+   most. *)
+let unswitched readers nodes apart sts =
   let sts = List.map (fun st -> (st, values_of st)) sts in
-  let is_fixed c =
-    shape c = [] && (not (is_literal c)) && not (Nodes.mem r (ranges c))
-  in
+  let changes = changes apart in
+  let is_fixed c = shape c = [] && (not (is_literal c)) && not (changes c) in
   let fixed u =
     if is Op.Where u then List.filter is_fixed (clauses_of u) else []
   in
@@ -436,13 +461,14 @@ let unswitched readers nodes r sts =
       List.exists (fun (_, values) -> Tbl.mem values u) sts
     in
     let selects u = is_chosen_in u && same (fixed u) clauses in
-    let owned =
-      Linearizer.read_only_by ~stays:(Fun.const false) ~readers nodes selects
-    in
+    (* The clauses are computed for either side, and no branch skips what the
+       threads run together. *)
+    let stays u = List.memq u clauses || Uniform.is_collective u in
+    let owned = Linearizer.read_only_by ~stays ~readers nodes selects in
     let is_skipped u =
       owned u
       && (is_load u || Op.Set.mem (op u) Op.Set.elementwise)
-      && Nodes.mem r (ranges u)
+      && List.for_all (runs_in u) apart
     in
     List.length (List.filter is_skipped nodes)
   in
@@ -482,12 +508,13 @@ let unswitch sink =
   let nodes = toposort ~calls:Skip sink in
   let readers = Linearizer.readers nodes in
   let is_memory st = is_store st && addrspace (nth st 0) <> Some Dtype.Reg in
-  let of_loop (r, sts) =
-    Option.fold r ~none:[] ~some:(fun r -> unswitched readers nodes r sts)
+  (* A store that runs once has no trips to spare work on. *)
+  let of_ranges (apart, sts) =
+    if apart = [] then [] else unswitched readers nodes apart sts
   in
   List.filter is_memory nodes
-  |> Helpers.group_by innermost (Option.equal ( == ))
-  |> List.concat_map of_loop
+  |> Helpers.group_by (fun st -> told_apart_by [ st ]) (List.equal ( == ))
+  |> List.concat_map of_ranges
   |> substitute ~calls:Skip ~pass:Fixed_point sink
 
 let split sink =

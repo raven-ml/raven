@@ -11377,13 +11377,14 @@ folded to another value.
 - **Differs:** a gated store of memory runs in a loop of one trip where its gate
   holds and none elsewhere, with what computes for it alone, if that is a loop
   or 64 operations, or if the gate reads from memory in the innermost loop only
-  what the store's address does. A loop that every thread of a workgroup runs
-  alike is in the branch of the one thread that stores its result. Other stores
-  select their address as tinygrad's. The stores of a loop share the branch of
-  what their gates have in common, which goes around the loop where it does not
-  change there. The branch is listed and given registers as any other loop, as
-  an `If`, a jump and an `Endif`, without a counter. What only a branch reads is
-  placed in it, constants included.
+  what the store's address does. In no loop, that is asked of a workgroup's
+  threads: whether the gate is the same for each. A loop that every thread of a
+  workgroup runs alike is in the branch of the one thread that stores its
+  result. Other stores select their address as tinygrad's. The stores of a loop
+  share the branch of what their gates have in common, which goes around the
+  loop where it does not change there. The branch is listed and given registers
+  as any other loop, as an `If`, a jump and an `Endif`, without a counter. What
+  only a branch reads is placed in it, constants included.
 - **Reason:** (d): a trip whose gate fails did all the work of one whose gate
   holds, for a store that writes nothing. A branch a processor predicts costs no
   more than the selection, and one it does not up to ten times a lone store.
@@ -11412,9 +11413,11 @@ folded to another value.
 - **tinygrad:** nothing. Its compilers take the selection out of the loop.
 - **tolk:** `Branches.split`.
 - **Differs:** a store to memory whose value selects by clauses that its
-  innermost loop does not change becomes a store of each side, in a branch each,
-  if that leaves 8 operations of the loop's stores out, loads included. Of
-  several such selections the one that leaves out most alone splits the store.
+  innermost loop does not change, or in no loop the threads of its workgroup,
+  becomes a store of each side, in a branch each, if that leaves out 8
+  operations of the loop's stores, or of the threads', loads included, not
+  counting what the threads run together. Of several such selections the one
+  that leaves out most alone splits the store.
 - **Reason:** (d): both sides were computed on every trip, for one of them. A
   solver's kernels compute a step's 40 terms where a row has not converged and
   copy it where it has. `x86/gather_or_nan`, `x86/choose_by_flag` and

@@ -28,7 +28,8 @@ val split : Ops.t -> Ops.t
     - the clauses are those that are the same on every trip of the store's
       innermost loop;
     - the two sides of the loop's stores that select by them leave out, between
-      them, at least 8 operations of that loop, loads included.
+      them, at least 8 operations of that loop, loads included, not counting
+      what a workgroup's threads run together.
 
     What may trap keeps the guard that its own operands state, unless a branch
     that is made holds it: no side is chosen in the place or the gate of a load,
@@ -51,7 +52,12 @@ val split : Ops.t -> Ops.t
     trips.
 
     A range that threads run, each at a number of its own, is no loop: it starts
-    before every branch.
+    before every branch. Where a store is in no loop, what is said here of the
+    trips of its innermost loop is asked of the threads of its workgroup, along
+    every axis they lie on, or of the workgroups where it names no thread:
+    whether a clause or a gate is the same for each. The operations left out are
+    then those that each thread runs. A store that runs once keeps its
+    selections.
 
     {b What runs in a branch.} What computes for its stores alone, other loops
     included. What leaves something behind does not: a store of memory, a store
