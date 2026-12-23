@@ -10,22 +10,19 @@
 #include <stdint.h>
 
 /* One bit for each build, set where the CPU has all that build needs. On
-   x86-64: SSE2, which every CPU has, for deflate's rebase alone, since
-   Zstandard's row_mask takes its SSE2 form from the compiler; BMI1, BMI2
-   and LZCNT (compiler.h); PCLMULQDQ and SSE4.1; AVX2; VPCLMULQDQ with the
-   two before; AVX-VNNI and AVX2. The last three also need the operating
-   system to save the 256-bit registers. On arm64: the CRC32 instructions;
-   those and PMULL.
+   x86-64: BMI1, BMI2 and LZCNT (compiler.h); PCLMULQDQ and SSE4.1; AVX2;
+   VPCLMULQDQ with the two before; AVX-VNNI and AVX2. The last three also
+   need the operating system to save the 256-bit registers. On arm64: the
+   CRC32 instructions; those and PMULL.
    The bits are in the order of lz.ml's [Cpu.extension]. */
 enum {
-  LZ_CPU_SSE2 = 1 << 0,
-  LZ_CPU_BMI2 = 1 << 1,
-  LZ_CPU_PCLMUL = 1 << 2,
-  LZ_CPU_AVX2 = 1 << 3,
-  LZ_CPU_VPCLMUL = 1 << 4,
-  LZ_CPU_VNNI = 1 << 5,
-  LZ_CPU_CRC32 = 1 << 6,
-  LZ_CPU_PMULL = 1 << 7,
+  LZ_CPU_BMI2 = 1 << 0,
+  LZ_CPU_PCLMUL = 1 << 1,
+  LZ_CPU_AVX2 = 1 << 2,
+  LZ_CPU_VPCLMUL = 1 << 3,
+  LZ_CPU_VNNI = 1 << 4,
+  LZ_CPU_CRC32 = 1 << 5,
+  LZ_CPU_PMULL = 1 << 6,
 };
 
 /* 0 until lz_init sets it to [lz_cpu_read ()], before any kernel can run.

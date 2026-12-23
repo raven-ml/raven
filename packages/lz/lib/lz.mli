@@ -723,27 +723,19 @@ val xxh32 : int32 -> bigbytes -> int32
 val xxh64 : int64 -> bigbytes -> int64
 
 (* For the tests, which hold lz to the same results on every CPU. An [extension]
-   names the builds lz has for it: [Sse2]'s is deflate's rebase. [has x] is
-   whether lz takes those of [x] now, and [without xs f] is [f ()] with lz
-   taking none of [xs]'s, until [f] returns or raises. It takes away those
-   alone: without [Avx2], lz still takes [Vnni]'s, though a CPU that lacks the
-   first has neither. The builds are the whole program's: a call that runs in
-   another domain or thread meanwhile changes build too, and its results stay
-   the same. Two [without] may nest and not otherwise overlap.
+   names the builds lz has for it. [has x] is whether lz takes those of [x] now,
+   and [without xs f] is [f ()] with lz taking none of [xs]'s, until [f] returns
+   or raises. It takes away those alone: without [Avx2], lz still takes
+   [Vnni]'s, though a CPU that lacks the first has neither. The builds are the
+   whole program's: a call that runs in another domain or thread meanwhile
+   changes build too, and its results stay the same. Two [without] may nest and
+   not otherwise overlap.
 
    A checksum takes the last build the CPU has, CRC-32 of [Pclmul], [Vpclmul],
    [Crc32] and [Pmull], and Adler-32 of [Avx2] and [Vnni]. *)
 
 module Cpu : sig
-  type extension =
-    | Sse2
-    | Bmi2
-    | Pclmul
-    | Avx2
-    | Vpclmul
-    | Vnni
-    | Crc32
-    | Pmull
+  type extension = Bmi2 | Pclmul | Avx2 | Vpclmul | Vnni | Crc32 | Pmull
 
   val has : extension -> bool
   val without : extension list -> (unit -> 'a) -> 'a

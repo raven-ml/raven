@@ -401,7 +401,7 @@ let masked =
       let before = held () in
       Lz.Cpu.without Lz_support.extensions (fun () ->
           lacks_all ();
-          Lz.Cpu.without [ Sse2 ] lacks_all;
+          Lz.Cpu.without [ Bmi2 ] lacks_all;
           lacks_all ());
       equal (list bool) before (held ());
       raises Exit (fun () ->

@@ -18,7 +18,7 @@ _Atomic uint32_t lz_cpu;
    vol. 1, section 14.3. */
 static uint32_t read_cpu(void) {
   unsigned a, b, c, d;
-  uint32_t w = LZ_CPU_SSE2;
+  uint32_t w = 0;
   if (!__get_cpuid(1, &a, &b, &c, &d)) return w;
   bool pclmul = ((c >> 1) & 1) && ((c >> 19) & 1);
   if (pclmul) w |= LZ_CPU_PCLMUL;

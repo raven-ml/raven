@@ -385,15 +385,7 @@ external xxh64 : int64 -> bigbytes -> int64 = "lz_xxh64_ba"
 
 module Cpu = struct
   (* In the order of cpu.h's bits, so that a constructor is its bit's index. *)
-  type extension =
-    | Sse2
-    | Bmi2
-    | Pclmul
-    | Avx2
-    | Vpclmul
-    | Vnni
-    | Crc32
-    | Pmull
+  type extension = Bmi2 | Pclmul | Avx2 | Vpclmul | Vnni | Crc32 | Pmull
 
   external index : extension -> int = "%identity"
   external word : unit -> int = "lz_cpu_word" [@@noalloc]

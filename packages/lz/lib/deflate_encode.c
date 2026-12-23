@@ -42,12 +42,7 @@
 
 #include "byteorder.h"
 #include "checksum.h"
-#include "cpu.h"
 #include "deflate_format.h"
-
-#if defined(__SSE2__)
-#include <emmintrin.h>
-#endif
 
 /* The format (RFC 1951) */
 
@@ -239,8 +234,6 @@ struct ht {
 _Static_assert(sizeof(struct hc) == HC_ENTRIES * sizeof(mpos) &&
                    sizeof(struct ht) == HT_ENTRIES * sizeof(mpos),
                "the positions are one array");
-_Static_assert(HC_HEADS % 32 == 0 && WSIZE % 32 == 0 && HT_ENTRIES % 32 == 0,
-               "rebase's SSE2 loop takes 32 entries at a time");
 
 static void mf_fill(mpos *t, size_t n) {
   for (size_t i = 0; i < n; i++) t[i] = NIL;
@@ -268,36 +261,13 @@ static void ht_clear(struct ht *mf, const uint8_t *buf, size_t from,
   }
 }
 
-/* [rebase t s n] writes to [t] the [n] entries at [s] moved down
-   by WSIZE. SSE2, the x86-64 baseline, subtracts with saturation 8
-   entries an instruction; the scalar loop gives the same values, which
-   the tests hold. One loop in place over 16-bit values, which
-   compilers vectorize, could replace both, but with clang on x86-64 it
-   slows level 1 by 5.4 % on columns. */
-static void rebase(mpos *t, const mpos *s, size_t n) {
-#if defined(__SSE2__)
-  /* Adding -32768 with signed saturation in 16-bit lanes is the scalar
-     map: v - WSIZE for v >= 0, and NIL for v < 0, where it saturates. */
-  if (lz_cpu_has(LZ_CPU_SSE2)) {
-    const __m128i down = _mm_set1_epi16((short)NIL);
-    for (size_t i = 0; i < n; i += 32) {
-      const __m128i *u = (const __m128i *)(s + i);
-      __m128i *v = (__m128i *)(t + i);
-      __m128i a = _mm_loadu_si128(u), b = _mm_loadu_si128(u + 1),
-              c = _mm_loadu_si128(u + 2), d = _mm_loadu_si128(u + 3);
-      _mm_storeu_si128(v, _mm_adds_epi16(a, down));
-      _mm_storeu_si128(v + 1, _mm_adds_epi16(b, down));
-      _mm_storeu_si128(v + 2, _mm_adds_epi16(c, down));
-      _mm_storeu_si128(v + 3, _mm_adds_epi16(d, down));
-    }
-    return;
-  }
-#endif
-  /* v + (-WSIZE) saturated: v - WSIZE for v >= 0, NIL for v < 0. */
-  for (size_t i = 0; i < n; i++) {
-    int v = s[i];
-    t[i] = (mpos)((v < 0 ? 0 : v) - WSIZE);
-  }
+/* [rebase t s n] writes to [t] the [n] entries at [s] moved down by
+   WSIZE, saturating at NIL. The compiler vectorizes it, at the library's
+   -O3. It is inlined so that Clang sees that [t] is [s] or lies wholly
+   apart: out of line, Clang tests for overlap, finds it where [t] is [s],
+   and takes the entries one at a time. */
+LZ_INLINE void rebase(mpos *t, const mpos *s, size_t n) {
+  for (size_t i = 0; i < n; i++) t[i] = (mpos)((s[i] < 0 ? 0 : s[i]) - WSIZE);
 }
 
 /* [hc_rebase mf] rebases the heads in place and the upper links into the

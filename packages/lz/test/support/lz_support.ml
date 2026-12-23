@@ -681,8 +681,7 @@ let decoder = function
 
 (* CPUs *)
 
-let extensions =
-  Lz.Cpu.[ Sse2; Bmi2; Pclmul; Avx2; Vpclmul; Vnni; Crc32; Pmull ]
+let extensions = Lz.Cpu.[ Bmi2; Pclmul; Avx2; Vpclmul; Vnni; Crc32; Pmull ]
 
 let on_lesser x f =
   if not (Lz.Cpu.has x) then

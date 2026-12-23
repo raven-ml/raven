@@ -395,24 +395,6 @@ let gzip_trailer =
       equal int ~msg:"CRC32" (Lz.Crc32.string s) (le32 z t);
       equal int ~msg:"ISIZE" (String.length s land 0xffffffff) (le32 z (t + 4)))
 
-(* CPUs *)
-
-(* The match finders' positions rebase every 32 KiB of input, so an input past
-   64 KiB rebases with a full window behind it. *)
-let cpus =
-  prop "a CPU without SSE2 writes the same bytes"
-    ~examples:
-      (List.map (fun (r, _, l) -> (r, l)) kinds
-      @ [ (Lz_support.Corpus (Columns, (128 * kib) + 1), 6) ])
-    (Gen.pair Lz_support.recipe level)
-    (fun (r, level) ->
-      let s = Lz_support.build r in
-      let past = String.length s > 2 * 32 * kib in
-      cover "a rebase at level 1, the hash table" (past && level = 1);
-      cover "a rebase at levels 2 to 9, hash chains" (past && level >= 2);
-      let encode () = encode (module Lz.Deflate) ~level s in
-      equal stream (encode ()) (Lz_support.on_lesser Sse2 encode))
-
 let sizes =
   test "the bytes each level writes" (fun () ->
       expect (Lz_support.size_table ~levels (encode (module Lz.Deflate)))
@@ -442,6 +424,5 @@ let () =
          group "Deflate" [ levels_outside; default_level ];
          group "Zlib" [ zlib_adler ];
          group "Gzip" [ gzip_header; gzip_trailer ];
-         group "CPUs" [ cpus ];
          group "sizes" [ sizes ];
        ])
