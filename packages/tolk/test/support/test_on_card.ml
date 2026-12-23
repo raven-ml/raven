@@ -64,6 +64,24 @@ let () =
              not_contains ~msg:"the kernel" ~sub:"sent" shown;
              Sys.remove file;
              passes ());
+         test "a wrong value is told by its buffer, its size and its place"
+           (fun () ->
+             let floats f = Array.init 4096 (fun i -> `Float (f i)) in
+             let given = [ (1, floats Float.of_int) ] in
+             let want =
+               [ (0, floats Float.of_int); (1, floats Float.of_int) ]
+             in
+             let off i = Float.of_int (if i < 4090 then i else i + 1) in
+             let got = [ (0, floats off); (1, floats Float.of_int) ] in
+             equal (list string) [] (Vendor.differences ~given want want);
+             equal (list string)
+               [
+                 "slot 0, 6 of 4096 elements differ: [4090] is 4091. for \
+                  4090., [4091] is 4092. for 4091., [4092] is 4093. for 4092., \
+                  [4093] is 4094. for 4093.";
+                 "slot 1 was given 4096 elements: 0., 1., 2., 3., ...";
+               ]
+               (Vendor.differences ~given want got));
          test "a loss between runs fails one test, and names the suspect"
            (fun () ->
              let env = [ ("XDG_CACHE_HOME", Some (temp_dir ())) ] in

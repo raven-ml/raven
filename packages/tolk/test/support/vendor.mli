@@ -19,7 +19,19 @@ val machine :
     in its own instructions, each list it allocates checked
     ({!Allocation.checked}). It skips as {!Gpus.without_compiler} does. *)
 
+val differences :
+  given:(int * Tolk.Dtype.value array) list ->
+  (int * Tolk.Dtype.value array) list ->
+  (int * Tolk.Dtype.value array) list ->
+  string list
+(** [differences ~given want got] is how [got], buffers by their slots, differs
+    from [want]: a line for each buffer that does, with its size, how many of
+    its elements differ and the first of them, then a line for each buffer
+    [given], with its size and first elements. It is empty where none differs.
+*)
+
 val agrees : string -> Selection_kernels.kernel -> Windtrap.test
 (** [agrees kind k] is the test that [k], in the instructions of the first GPU
     of [kind], writes the values that the code of its vendor's compiler does, on
-    drawn buffers. It skips as {!Gpus.gpu} does. *)
+    buffers made from drawn seeds. It fails with the {!differences}. It skips as
+    {!Gpus.gpu} does. *)
