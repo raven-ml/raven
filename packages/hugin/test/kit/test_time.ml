@@ -26,7 +26,7 @@ let ns_per_s = 1_000_000_000
 let with_ns t k = if k = 0 then t else Time.add (ns k) 1 t
 
 (* [fdiv a b] is the floor of [a / b], for [b > 0]. *)
-let fdiv a b = if a >= 0 then a / b else -((b - 1 - a) / b)
+let fdiv a b = if a >= 0 then a / b else lnot (lnot a / b)
 let sign c = Int.compare c 0
 let leap y = (y mod 4 = 0 && y mod 100 <> 0) || y mod 400 = 0
 
@@ -154,7 +154,7 @@ let units =
       Time.hours,
       Gen.of_list [ 1; 3; 6; 12; 5 ] );
     ("days", Fixed (86_400 * ns_per_s), Time.days, Gen.of_list [ 1; 2; 3 ]);
-    ("weeks", Weeks, Time.weeks, Gen.of_list [ 1; 2 ]);
+    ("weeks", Weeks, Time.weeks, Gen.of_list [ 1; 2; 5000 ]);
     ("months", Months, Time.months, Gen.of_list [ 1; 2; 3; 6; 7 ]);
     ("years", Years, Time.years, Gen.of_list [ 1; 2; 5; 10; 100; 1000 ]);
   ]
@@ -508,8 +508,9 @@ let intervals =
         (fun (_, f) -> invalid f);
       (* The largest stride of each unit within 2^62 ns is floor (2^62 / unit),
          as no unit but the nanosecond divides 2^62. The nanosecond's is
-         max_int, 2^62 - 1, since 2^62 is not an [int]. *)
-      cases "constructors take a stride of up to 2^62 ns" ~id:fst
+         max_int, 2^62 - 1, since 2^62 is not an [int]. Years are counted in
+         months: 384 307 168 202 282 325 is floor (max_int / 12). *)
+      cases "constructors take a stride whose length is an int" ~id:fst
         [
           ("nanoseconds", fun () -> ns 4_611_686_018_427_387_903);
           ("microseconds", fun () -> Time.microseconds 4_611_686_018_427_387);
@@ -519,9 +520,11 @@ let intervals =
           ("hours", fun () -> Time.hours 1_281_023);
           ("days", fun () -> Time.days 53_375);
           ("weeks", fun () -> Time.weeks 7_625);
+          ("months", fun () -> Time.months max_int);
+          ("years", fun () -> Time.years 384_307_168_202_282_325);
         ]
         (fun (_, f) -> ignore (f ()));
-      cases "constructors raise on a stride past 2^62 ns" ~id:fst
+      cases "constructors raise on a longer stride" ~id:fst
         [
           ("microseconds", fun () -> Time.microseconds 4_611_686_018_427_388);
           ("milliseconds", fun () -> Time.milliseconds 4_611_686_018_428);
@@ -530,6 +533,7 @@ let intervals =
           ("hours", fun () -> Time.hours 1_281_024);
           ("days", fun () -> Time.days 53_376);
           ("weeks", fun () -> Time.weeks 7_626);
+          ("years", fun () -> Time.years 384_307_168_202_282_326);
         ]
         (fun (_, f) -> invalid f);
     ]
@@ -546,8 +550,24 @@ let floor =
           satisfies instant ~claim:"a boundary" (boundary tz_offset_s u) f;
           at_most instant ~than:t f;
           less instant ~than:(Time.add ~tz_offset_s i 1 f) t);
-      test "raises when the boundary is not representable" (fun () ->
-          invalid (fun () -> Time.floor (Time.days 1) (Time.v S Int64.min_int)));
+      test "of a stride of 95 years is its boundary" (fun () ->
+          equal instant
+            (Time.of_date (1969, 12, 29))
+            (Time.floor (Time.weeks 5000) (Time.of_date (2026, 1, 1))));
+      test "keeps a boundary within the least second" (fun () ->
+          let least = Time.v S Int64.min_int in
+          equal instant
+            (with_ns least 500_000_000)
+            (Time.floor (Time.milliseconds 500) (with_ns least 900_000_000)));
+      cases "raises when the boundary is not representable" ~id:fst
+        [
+          ( "days 1 of the least instant",
+            fun () -> Time.floor (Time.days 1) (Time.v S Int64.min_int) );
+          ( "the longest months before year 0",
+            fun () -> Time.floor (Time.months max_int) (Time.of_date (-1, 1, 1))
+          );
+        ]
+        (fun (_, f) -> invalid f);
     ]
 
 let ceil =
@@ -576,8 +596,8 @@ let ceil =
           ( "years 1 of the greatest instant",
             fun () -> Time.ceil (Time.years 1) (Time.v S Int64.max_int) );
           (* Strides whose day count overflows an [int]. *)
-          ( "years 4116195793225948401",
-            fun () -> Time.ceil (Time.years 4116195793225948401) Time.epoch );
+          ( "years 25252734927766557",
+            fun () -> Time.ceil (Time.years 25252734927766557) Time.epoch );
           ( "months 1515164095665993602",
             fun () -> Time.ceil (Time.months 1515164095665993602) Time.epoch );
         ]
@@ -623,6 +643,11 @@ let add =
             fun () -> Time.add (ns 999_999_999) (-(1 lsl 61)) Time.epoch );
         ]
         (fun (_, expected, f) -> equal instant expected (f ()));
+      test "crosses the whole range of instants" (fun () ->
+          equal instant (Time.v S Int64.max_int)
+            (Time.add (Time.seconds 14)
+               (Int64.to_int (Int64.div Int64.max_int 7L))
+               (Time.v S (Int64.succ Int64.min_int))));
       test "reaches the last nanosecond of the greatest second" (fun () ->
           equal fields
             (Int64.max_int, 999_999_999)
@@ -688,7 +713,7 @@ let add =
             fun () -> Time.add (ns 1) (-1) (Time.v S Int64.min_int) );
           ("many years", fun () -> Time.add (Time.years 1) max_int Time.epoch);
           ( "a huge year stride",
-            fun () -> Time.add (Time.years max_int) 1 Time.epoch );
+            fun () -> Time.add (Time.years (max_int / 12)) 1 Time.epoch );
           ("many days", fun () -> Time.add (Time.days 53_375) max_int Time.epoch);
         ]
         (fun (_, f) -> invalid f);

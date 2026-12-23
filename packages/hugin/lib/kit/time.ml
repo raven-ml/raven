@@ -10,6 +10,7 @@ type resolution = S | Ms | Us | Ns
 
 let ns_per_s = 1_000_000_000
 let s_per_day = 86_400
+let ns_per_day = s_per_day * ns_per_s
 
 let per_second = function
   | S -> 1
@@ -21,23 +22,13 @@ let epoch = { sec = 0L; nsec = 0 }
 
 exception Unrepresentable
 
-(* Overflow-checked int64 arithmetic, raising [Unrepresentable]. *)
-
+(* [add64 a b] is [a + b], or raises [Unrepresentable] if it overflows. *)
 let add64 a b =
   let s = Int64.add a b in
   (* The sum overflowed iff [a] and [b] have one sign and [s] the other. *)
   if Int64.compare (Int64.logand (Int64.logxor a s) (Int64.logxor b s)) 0L < 0
   then raise_notrace Unrepresentable
   else s
-
-let mul64 a k =
-  (* [k > 0]. *)
-  let k = Int64.of_int k in
-  if
-    Int64.compare a (Int64.div Int64.max_int k) > 0
-    || Int64.compare a (Int64.div Int64.min_int k) < 0
-  then raise_notrace Unrepresentable
-  else Int64.mul a k
 
 (* [split64 n k] is [(q, r)] with [n = q k + r] and [r] in \[[0];[k - 1]\]. *)
 let split64 n k =
@@ -46,18 +37,9 @@ let split64 n k =
   if Int64.compare r 0L < 0 then (Int64.pred q, Int64.to_int (Int64.add r k))
   else (q, Int64.to_int r)
 
-(* [mul_add64 a k b] is [a × k + b] for [k > 0]. With [b = q k + r], it is [(a +
-   q) × k + r], or [(a + q + 1) × k + (r - k)] below zero, whose product fits
-   whenever the result does. *)
-let mul_add64 a k b =
-  let q, r = split64 (Int64.of_int b) k in
-  let a = add64 a q in
-  if Int64.compare a 0L >= 0 then add64 (mul64 a k) (Int64.of_int r)
-  else add64 (mul64 (Int64.succ a) k) (Int64.of_int (r - k))
-
 (* [fdiv a b] and [fmod a b] are the floor division of [a] by [b > 0] and its
    remainder, in \[[0];[b - 1]\]. *)
-let fdiv a b = if a >= 0 then a / b else -((b - 1 - a) / b)
+let fdiv a b = if a >= 0 then a / b else lnot (lnot a / b)
 let fmod a b = a - (b * fdiv a b)
 
 let v r n =
@@ -67,17 +49,29 @@ let v r n =
 
 let to_int64 r t =
   let k = per_second r in
-  match mul_add64 t.sec k (t.nsec / (ns_per_s / k)) with
-  | n -> Some n
-  | exception Unrepresentable -> None
+  let ns = Int64.of_int (t.nsec / (ns_per_s / k)) in
+  (* A count that overflowed is of another second. *)
+  let n = Int64.add (Int64.mul t.sec (Int64.of_int k)) ns in
+  if Int64.equal (v r n).sec t.sec then Some n else None
 
-(* [add_ns t s ns] is [t] moved by [s] seconds and [ns] nanoseconds, [ns] in
-   \[[0];[10^9 - 1]\]. *)
-let add_ns t s ns =
-  let nsec = t.nsec + ns in
-  if nsec >= ns_per_s then
-    { sec = add64 (add64 t.sec s) 1L; nsec = nsec - ns_per_s }
-  else { sec = add64 t.sec s; nsec }
+(* [move t s ns] is [t] moved by [s] seconds and [ns] nanoseconds, [|s| <= 2^61]
+   and [|ns| <= 10^18]. *)
+let move t s ns =
+  let ns = t.nsec + ns in
+  {
+    sec = add64 t.sec (Int64.of_int (s + fdiv ns ns_per_s));
+    nsec = fmod ns ns_per_s;
+  }
+
+(* [strides t n period] is [t] moved by [n] times [period] nanoseconds. A move
+   too long for the seconds of one is made in halves: each instant on the way
+   lies between [t] and the result, so all are representable if it is. *)
+let rec strides t n period =
+  let s = period / ns_per_s and ns = period mod ns_per_s in
+  let most = (1 lsl 60) / (s + 1) in
+  if n > most || n < -most then
+    strides (strides t (n / 2) period) (n - (n / 2)) period
+  else move t ((n * s) + (n / ns_per_s * ns)) (n mod ns_per_s * ns)
 
 (* Civil dates and times *)
 
@@ -130,8 +124,7 @@ let check_year y =
 
 (* [instant ~tz days s] is the instant [s] seconds into day [days] at offset
    [tz]. *)
-let instant ~tz days s =
-  { sec = mul_add64 (Int64.of_int days) s_per_day (s - tz); nsec = 0 }
+let instant ~tz days s = strides (move epoch (s - tz) 0) days ns_per_day
 
 (* [local ~tz t] is the day and the second of that day of [t] at [tz]. *)
 let local ~tz t =
@@ -166,23 +159,18 @@ let to_date_time ?(tz_offset_s = 0) t =
 (* Intervals *)
 
 (* An interval of fixed duration has the boundaries whose local time in
-   nanoseconds is [phase] modulo [period], [phase] in \[[0];[period - 1]\];
-   months and years are counted as their units' indices. [Months k] never has
-   [k] a multiple of 12, which is [Years]. *)
-type interval =
-  | Fixed of { period : int; phase : int }
-  | Months of int
-  | Years of int
+   nanoseconds is [origin] plus a multiple of [period]; months and years are
+   counted in months. *)
+type interval = Fixed of { period : int; origin : int } | Months of int
 
-let ns_per_day = s_per_day * ns_per_s
-
-let fixed fn unit k =
+(* [length fn unit k] is [k] times [unit], for the constructor [fn]. *)
+let length fn unit k =
   if k < 1 then invalid_arg (Printf.sprintf "Time.%s: stride %d below 1" fn k);
   if k > max_int / unit then
-    invalid_arg
-      (Printf.sprintf "Time.%s: stride %d spans more than 2^62 ns" fn k);
-  Fixed { period = k * unit; phase = 0 }
+    invalid_arg (Printf.sprintf "Time.%s: stride %d is too long" fn k);
+  k * unit
 
+let fixed fn unit k = Fixed { period = length fn unit k; origin = 0 }
 let nanoseconds k = fixed "nanoseconds" 1 k
 let microseconds k = fixed "microseconds" 1_000 k
 let milliseconds k = fixed "milliseconds" 1_000_000 k
@@ -192,17 +180,11 @@ let hours k = fixed "hours" (3600 * ns_per_s) k
 let days k = fixed "days" ns_per_day k
 
 let weeks k =
-  match fixed "weeks" (7 * ns_per_day) k with
-  | Fixed { period; _ } -> Fixed { period; phase = period - (3 * ns_per_day) }
-  | Months _ | Years _ -> assert false
+  (* Monday 1969-12-29 is three days before the epoch. *)
+  Fixed { period = length "weeks" (7 * ns_per_day) k; origin = -3 * ns_per_day }
 
-let months k =
-  if k < 1 then invalid_arg (Printf.sprintf "Time.months: stride %d below 1" k);
-  if k mod 12 = 0 then Years (k / 12) else Months k
-
-let years k =
-  if k < 1 then invalid_arg (Printf.sprintf "Time.years: stride %d below 1" k);
-  Years k
+let months k = Months (length "months" 1 k)
+let years k = Months (length "years" 12 k)
 
 (* [addmod a b p] is [(a + b) mod p] for [a] and [b] in \[[0];[p - 1]\], [p <=
    2^62]: the sum may wrap around [max_int], and subtracting [p] wraps it
@@ -217,20 +199,16 @@ let rec mulmod a b p =
     let h = mulmod (addmod a a p) (b lsr 1) p in
     if b land 1 = 1 then addmod h a p else h
 
-(* [offset ~tz period phase t] is the nanoseconds by which [t] follows the
-   latest boundary of [Fixed { period; phase }] at [tz], in \[[0];[period -
+(* [offset ~tz period origin t] is the nanoseconds by which [t] follows the
+   latest boundary of [Fixed { period; origin }] at [tz], in \[[0];[period -
    1]\]. *)
-let offset ~tz period phase t =
+let offset ~tz period origin t =
   let _, s = split64 t.sec period in
   let x = mulmod s (ns_per_s mod period) period in
-  let c = fmod ((tz * ns_per_s) + t.nsec) period in
-  addmod x (fmod (c - phase) period) period
+  addmod x (fmod ((tz * ns_per_s) + t.nsec - origin) period) period
 
-(* [sub_ns t r] is [t] moved back by [r >= 0] nanoseconds. *)
-let sub_ns t r =
-  let s = r / ns_per_s and ns = r mod ns_per_s in
-  if ns = 0 then { t with sec = add64 t.sec (Int64.of_int (-s)) }
-  else add_ns t (Int64.of_int (-s - 1)) (ns_per_s - ns)
+(* [shift t ns] is [t] moved by [ns] nanoseconds. *)
+let shift t ns = move t (ns / ns_per_s) (ns mod ns_per_s)
 
 (* [month_index ~tz t] is [12 y + m - 1] for the month [m] of year [y] of [t] at
    [tz], and whether [t] starts that month. *)
@@ -244,10 +222,6 @@ let month_start ~tz i =
   check_year y;
   instant ~tz (days_from_civil y (fmod i 12 + 1) 1) 0
 
-let year_start ~tz y =
-  check_year y;
-  instant ~tz (days_from_civil y 1 1) 0
-
 let unrepresentable fn =
   invalid_arg (Printf.sprintf "Time.%s: the boundary is not representable" fn)
 
@@ -256,13 +230,10 @@ let floor ?(tz_offset_s = 0) i t =
   let tz = tz_offset_s in
   match
     match i with
-    | Fixed { period; phase } -> sub_ns t (offset ~tz period phase t)
+    | Fixed { period; origin } -> shift t (-offset ~tz period origin t)
     | Months k ->
         let m, _ = month_index ~tz t in
         month_start ~tz (k * fdiv m k)
-    | Years k ->
-        let m, _ = month_index ~tz t in
-        year_start ~tz (k * fdiv (fdiv m 12) k)
   with
   | b -> b
   | exception Unrepresentable -> unrepresentable "floor"
@@ -272,32 +243,15 @@ let ceil ?(tz_offset_s = 0) i t =
   let tz = tz_offset_s in
   match
     match i with
-    | Fixed { period; phase } ->
-        let r = offset ~tz period phase t in
-        if r = 0 then t
-        else
-          let r = period - r in
-          add_ns t (Int64.of_int (r / ns_per_s)) (r mod ns_per_s)
+    | Fixed { period; origin } ->
+        let r = offset ~tz period origin t in
+        if r = 0 then t else shift t (period - r)
     | Months k ->
         let m, start = month_index ~tz t in
         if start && fmod m k = 0 then t else month_start ~tz (k * (fdiv m k + 1))
-    | Years k ->
-        let m, start = month_index ~tz t in
-        let y = fdiv m 12 in
-        if start && fmod m 12 = 0 && fmod y k = 0 then t
-        else year_start ~tz (k * (fdiv y k + 1))
   with
   | b -> b
   | exception Unrepresentable -> unrepresentable "ceil"
-
-(* [mul_ns n period] is [n × period] nanoseconds as seconds and nanoseconds in
-   \[[0];[10^9 - 1]\]. *)
-let mul_ns n period =
-  let ps = period / ns_per_s and pn = period mod ns_per_s in
-  let q = n / ns_per_s and r = n mod ns_per_s in
-  let rn = r * pn in
-  let s = if ps = 0 then 0L else mul64 (Int64.of_int n) ps in
-  (add64 s (Int64.of_int ((q * pn) + fdiv rn ns_per_s)), fmod rn ns_per_s)
 
 (* [add_months ~tz months n t] moves the civil date of [t] at [tz] by [n]
    strides of [months] months, clamping the day. *)
@@ -316,14 +270,8 @@ let add ?(tz_offset_s = 0) i n t =
   let tz = tz_offset_s in
   match
     match i with
-    | Fixed { period; _ } ->
-        let s, ns = mul_ns n period in
-        add_ns t s ns
+    | Fixed { period; _ } -> strides t n period
     | Months k -> add_months ~tz k n t
-    | Years k ->
-        if n = 0 then t
-        else if k > 2 * max_year then raise_notrace Unrepresentable
-        else add_months ~tz (12 * k) n t
   with
   | t -> t
   | exception Unrepresentable ->
@@ -354,18 +302,18 @@ let range ?(tz_offset_s = 0) i t t' =
 
 let equal_interval i i' =
   match (i, i') with
-  | Fixed f, Fixed f' -> f.period = f'.period && f.phase = f'.phase
-  | Months k, Months k' | Years k, Years k' -> k = k'
-  | (Fixed _ | Months _ | Years _), _ -> false
+  | Fixed f, Fixed f' -> f.period = f'.period && f.origin = f'.origin
+  | Months k, Months k' -> k = k'
+  | (Fixed _ | Months _), _ -> false
 
 let pp_interval ppf i =
   let pp n unit =
     Format.fprintf ppf "%d %s%s" n unit (if n = 1 then "" else "s")
   in
   match i with
+  | Months k when k mod 12 = 0 -> pp (k / 12) "year"
   | Months k -> pp k "month"
-  | Years k -> pp k "year"
-  | Fixed { period; phase } when phase <> 0 ->
+  | Fixed { period; origin } when origin <> 0 ->
       pp (period / (7 * ns_per_day)) "week"
   | Fixed { period; _ } ->
       let units =

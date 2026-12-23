@@ -112,9 +112,9 @@ type interval
     every offset are equal: [seconds 60] is [minutes 1] and [hours 24] is
     [days 1], but [days 7] is not [weeks 1].
 
-    The constructors raise [Invalid_argument] if the stride is below [1] or, for
-    units up to weeks, the stride spans more than 2{^ 62} nanoseconds, about 146
-    years. *)
+    The constructors raise [Invalid_argument] if the stride is below [1] or its
+    length does not fit an [int], counted in nanoseconds for units up to weeks,
+    about 146 years, and in months for months and years. *)
 
 val nanoseconds : int -> interval
 (** [nanoseconds k] is the interval of [k] nanoseconds. *)
