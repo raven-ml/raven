@@ -43,6 +43,23 @@ val asm : machine:int -> (Ops.t list -> string) -> Ops.t -> Ops.t list -> string
     [machine] ({!Rig_elf.of_code}), with [assemble lines] the machine code of
     allocated lines. *)
 
+val extra_matcher :
+  emulated:Dtype.t list ->
+  own:(unit, Ops.t) Ops.Pattern_matcher.t ->
+  shifts:(unit, Ops.t) Ops.Pattern_matcher.t ->
+  split:(Ops.t -> Ops.t option) ->
+  (unit, Ops.t) Ops.Pattern_matcher.t
+(** [extra_matcher ~emulated ~own ~shifts ~split] is {!renderer}'s
+    [extra_matcher] for a host that computes the floats of [emulated], none of 8
+    bits, in float32. First come the signs of floats: a negation of one of
+    [emulated] changes its bits ({!Selection.negate_bits}), and one written so
+    of any other is a negation ({!Selection.negation_of_bits}). The host's own
+    rewrites [own] come next, then [shifts], which keeps shifts and divisions to
+    what its instructions define ({!Cstyle.pm_defined_shift},
+    {!Cstyle.pm_defined_div_shift}). At last [split u] is the operation [u] in
+    vectors that its registers hold ({!Selection.in_registers}), or [None] if
+    they hold [u]. *)
+
 val renderer :
   name:string ->
   registers:Renderer.registers option ->

@@ -1037,10 +1037,6 @@ module Make () : S = struct
       Some (Ops.bitcast (Ops.where (nth u 0) (as_bits a) (as_bits b)) dt)
 
   let extra_matcher cpu =
-    let emulated, native =
-      List.partition (is_emulated cpu)
-        Dtype.[ Float16; Bfloat16; Float32; Float64 ]
-    in
     let on ?dtype ops f =
       rule
         (Ops.Upat.v ?dtype ~op:(Op.Set.of_list ops) ~name:"u" ())
@@ -1053,32 +1049,22 @@ module Make () : S = struct
       if is_emulated cpu (dtype u) then None else Some (truncated (nth u 0))
     in
     let split u =
-      if cpu.vector_bits = 0 then None
+      let on_bits = is Op.Cast u && not cpu.zfhmin in
+      let converted = if on_bits then converted_bits u else None in
+      if Option.is_some converted || cpu.vector_bits = 0 then converted
       else in_registers ~in_vector ~joins_masks:false cpu.vector_bits u
     in
-    Ops.Pattern_matcher.concat
-      [
-        Ops.Pattern_matcher.v (fun () ->
-            [
-              on ~dtype:emulated [ Op.Neg ] (fun u -> Some (negate_bits u));
-              on ~dtype:native [ Op.Bitcast ] negation_of_bits;
-              on ~dtype:Dtype.ints [ Op.Mulacc ] added;
-              on [ Op.Trunc ] truncated;
-              on [ Op.Where ] (selected_bits cpu);
-              on [ Op.Cast ] (fun u -> steps u (nth u 0));
-            ]);
-        Cstyle.pm_defined_shift;
-        Cstyle.create_non_native_float_pats emulated;
-        Cstyle.pm_manual_bf16_cast;
-        Ops.Pattern_matcher.v (fun () ->
-            [
-              on [ Op.Cast ] (fun u ->
-                  if cpu.zfhmin then None else converted_bits u);
-              rule (Ops.Upat.v ~op:Op.Set.elementwise ~name:"u" ()) (fun m ->
-                  split (m "u"));
-            ]);
-        pm_stacked_lanes;
-      ]
+    Host.extra_matcher
+      ~emulated:(List.filter (is_emulated cpu) Dtype.[ Float16; Bfloat16 ])
+      ~own:
+        (Ops.Pattern_matcher.v (fun () ->
+             [
+               on ~dtype:Dtype.ints [ Op.Mulacc ] added;
+               on [ Op.Trunc ] truncated;
+               on [ Op.Where ] (selected_bits cpu);
+               on [ Op.Cast ] (fun u -> steps u (nth u 0));
+             ]))
+      ~shifts:Cstyle.pm_defined_shift ~split
 
   (* Selected instructions *)
 

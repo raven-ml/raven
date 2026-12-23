@@ -909,34 +909,19 @@ module Make () : S = struct
     | _ -> None
 
   let extra_matcher ~fp16 =
-    let emulated = Dtype.(if fp16 then [ Bfloat16 ] else [ Float16; Bfloat16 ])
-    and native =
-      Dtype.(
-        if fp16 then [ Float16; Float32; Float64 ] else [ Float32; Float64 ])
-    in
     let on ?dtype op f =
       rule (Ops.Upat.v ?dtype ~op ~name:"u" ()) (fun m -> f (m "u"))
     in
-    Ops.Pattern_matcher.concat
-      [
-        Ops.Pattern_matcher.v (fun () ->
-            [
-              on ~dtype:emulated (Op.Set.of_list [ Op.Neg ]) (fun u ->
-                  Some (negate_bits u));
-              on ~dtype:native (Op.Set.of_list [ Op.Bitcast ]) negation_of_bits;
-              on ~dtype:Dtype.ints Op.Set.alu composed;
-              on (Op.Set.of_list [ Op.Cast ]) (fun u -> steps u (nth u 0));
-            ]);
-        Cstyle.pm_defined_shift;
-        Cstyle.create_non_native_float_pats emulated;
-        Cstyle.pm_manual_bf16_cast;
-        Ops.Pattern_matcher.v (fun () ->
-            [
-              on Op.Set.elementwise
-                (in_registers ~in_vector ~joins_masks:true vector_bits);
-            ]);
-        pm_stacked_lanes;
-      ]
+    Host.extra_matcher
+      ~emulated:Dtype.(if fp16 then [ Bfloat16 ] else [ Float16; Bfloat16 ])
+      ~own:
+        (Ops.Pattern_matcher.v (fun () ->
+             [
+               on ~dtype:Dtype.ints Op.Set.alu composed;
+               on (Op.Set.of_list [ Op.Cast ]) (fun u -> steps u (nth u 0));
+             ]))
+      ~shifts:Cstyle.pm_defined_shift
+      ~split:(in_registers ~in_vector ~joins_masks:true vector_bits)
 
   (* Selected instructions *)
 

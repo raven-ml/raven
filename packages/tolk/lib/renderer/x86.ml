@@ -1150,32 +1150,17 @@ module Make () : S = struct
     | _ -> None
 
   let extra_matcher =
-    let narrow_floats = Dtype.[ Float16; Bfloat16 ] in
-    let on ?dtype op f =
-      rule (Ops.Upat.v ?dtype ~op ~name:"u" ()) (fun m -> f (m "u"))
+    let on_ints f =
+      let u = Ops.Upat.v ~dtype:Dtype.ints ~op:Op.Set.alu ~name:"u" () in
+      rule u (fun m -> f (m "u"))
     in
-    Ops.Pattern_matcher.concat
-      [
-        Ops.Pattern_matcher.v (fun () ->
-            on ~dtype:narrow_floats (Op.Set.of_list [ Op.Neg ]) (fun u ->
-                Some (negate_bits u))
-            :: on
-                 ~dtype:Dtype.[ Float32; Float64 ]
-                 (Op.Set.of_list [ Op.Bitcast ])
-                 negation_of_bits
-            :: on ~dtype:Dtype.ints Op.Set.alu composed
-            :: on ~dtype:Dtype.ints Op.Set.alu widened
-            :: steps);
-        Cstyle.pm_defined_div_shift;
-        Cstyle.create_non_native_float_pats narrow_floats;
-        Cstyle.pm_manual_bf16_cast;
-        Ops.Pattern_matcher.v (fun () ->
-            [
-              on Op.Set.elementwise
-                (in_registers ~in_vector ~joins_masks:true (8 * vector_bytes));
-            ]);
-        pm_stacked_lanes;
-      ]
+    Host.extra_matcher
+      ~emulated:Dtype.[ Float16; Bfloat16 ]
+      ~own:
+        (Ops.Pattern_matcher.v (fun () ->
+             on_ints composed :: on_ints widened :: steps))
+      ~shifts:Cstyle.pm_defined_div_shift
+      ~split:(in_registers ~in_vector ~joins_masks:true (8 * vector_bytes))
 
   (* Selected instructions *)
 

@@ -75,7 +75,10 @@ type ('operand, 'code) selection = {
     given a node whose sources are not selected, and gives instructions or nodes
     to select in turn, which are in the register file of the node they replace.
     An operation among these reads no instruction: to select it is to count its
-    lanes, and registers have no shape to count them by. *)
+    lanes, and registers have no shape to count them by.
+
+    What a set would rather be given in another form is rewritten before, by
+    {!Renderer.t.extra_matcher}: for a host, {!Host.extra_matcher} makes it. *)
 
 val isel_matcher :
   ('operand, 'code) selection -> (unit, Ops.t) Ops.Pattern_matcher.t

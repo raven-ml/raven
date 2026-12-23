@@ -77,6 +77,30 @@ let own c ~general ~pointer u =
 let asm ~machine assemble _ lines =
   Rig_elf.of_code ~machine ~symbol:Compiled_text.symbol (assemble lines)
 
+let extra_matcher ~emulated ~own ~shifts ~split =
+  let is_native dt = not (Dtype.mem dt emulated) in
+  let native =
+    List.filter is_native Dtype.[ Float16; Bfloat16; Float32; Float64 ]
+  in
+  let on u f = Pattern_matcher.rule u (fun m -> f (m "u")) in
+  let negation = Upat.op ~dtype:emulated ~name:"u" Op.Neg in
+  let bits = Upat.op ~dtype:native ~name:"u" Op.Bitcast in
+  let operation = Upat.v ~op:Op.Set.elementwise ~name:"u" () in
+  Pattern_matcher.concat
+    [
+      Pattern_matcher.v (fun () ->
+          [
+            on negation (fun u -> Some (Selection.negate_bits u));
+            on bits Selection.negation_of_bits;
+          ]);
+      own;
+      shifts;
+      Cstyle.create_non_native_float_pats emulated;
+      Cstyle.pm_manual_bf16_cast;
+      Pattern_matcher.v (fun () -> [ on operation split ]);
+      Selection.pm_stacked_lanes;
+    ]
+
 let renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target =
   let computes_vectors = Option.is_some registers in
   Renderer.v ~name ?registers
