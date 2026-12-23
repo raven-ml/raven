@@ -648,17 +648,11 @@ let select_ranges ~jump ~parting sink =
   let counts r =
     is Op.Range r && dtype r <> Dtype.Void && Option.is_none (condition r)
   in
-  (* The branch stays a range here, and is selected when the walk reaches it,
-     after what reads it. *)
   let lower r =
     let n = nth r 0 and zero = cconst (dtype r) (`Int Bigint.zero) in
-    let lower_branch () =
-      let once = where (lt zero (without_after n)) (i32 1) (i32 0) in
-      let b = with_first r (ordered_as n once) in
-      if meets r then Tbl.replace parting b ();
-      b
+    let branch =
+      if is_sure r then None else Some (branch r (lt zero (without_after n)))
     in
-    let branch = if is_sure r then None else Some (lower_branch ()) in
     let count = storage slots Dtype.Reg 1 (dtype r) in
     let empty =
       match branch with

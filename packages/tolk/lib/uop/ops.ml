@@ -1059,10 +1059,12 @@ let walked_srcs ~calls u =
 
 let src_without_body u = walked_srcs ~calls:Skip u
 
-(* The sources that give [u] its value. What an {!Op.After} waits for gives it
-   none. *)
-let value_srcs u =
-  match (u.op, u.src) with Op.After, x :: _ :: _ -> [ x ] | _ -> u.src
+(* The sources a walk enters that give [u] its value: what an {!Op.After} waits
+   for gives it none. *)
+let value_srcs ~calls u =
+  match (u.op, u.src) with
+  | Op.After, x :: _ :: _ -> [ x ]
+  | _ -> walked_srcs ~calls u
 
 (* Nodes no graph holds. Making an array of more than 256 words filled with a
    young value forces a minor collection, so the arrays below are filled with
@@ -3207,12 +3209,7 @@ let value_nodes u =
     if Tbl.mem seen u then acc
     else begin
       Tbl.replace seen u ();
-      let srcs =
-        match u.op with
-        | Op.After -> [ first u.op u.src ]
-        | _ -> src_without_body u
-      in
-      List.fold_left walk (u :: acc) srcs
+      List.fold_left walk (u :: acc) (value_srcs ~calls:Skip u)
     end
   in
   walk [] u
@@ -5266,8 +5263,11 @@ let pm_flatten_linear =
 
 (* Memos *)
 
+(* The sources whose shapes give [u] its own: a call has its body's. *)
+let shape_srcs u = value_srcs ~calls:Enter u
+
 let memoized_shape ~compute u =
-  memoized ~srcs:value_srcs ~unset:unset_shape
+  memoized ~srcs:shape_srcs ~unset:unset_shape
     ~get:(fun n -> n.memos.shape_memo)
     ~set:(fun n s -> (own_memos n).shape_memo <- s)
     ~compute u
