@@ -1685,10 +1685,12 @@ let warm_rows () =
       ~setup:(fun () -> ignore (Rune.jit' chain x))
       (fun () -> synced (Rune.jit' chain x));
     (* The same after a full collection, which leaves no node of an earlier
-       lowering for the hash-consing to find: its words move little between
-       runs, where the row above's move with the collector's timing. *)
+       lowering for the hash-consing to find, where the words of the row above
+       move with the collector's timing. Only the minor heap's are counted: the
+       table of nodes goes to the major one, and how often it grows depends on
+       the ids that earlier calls used up. *)
     Thumper.bench_with_setup "chain-100-fresh"
-      ~metrics:[ Thumper.Metric.alloc_words ]
+      ~metrics:[ Thumper.Metric.minor_alloc_words ]
       ~setup:(fun () -> ignore (Rune.jit' chain x))
       (fun () ->
         Gc.full_major ();
