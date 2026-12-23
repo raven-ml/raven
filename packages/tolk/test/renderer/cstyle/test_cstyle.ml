@@ -2394,10 +2394,17 @@ let writes_as_instructions draw row =
   let prg = lazy (program in_instructions uops) in
   let stored = List.map (fun (s, a) -> (s, Array.map Run.stored a)) in
   prop ~count:10 (row "case") (draw uops) (fun ((buffers, vars) as inputs) ->
+      let ran = Run.on_host ~vars (Lazy.force prg) buffers in
+      (* A buffer whose reads all fold is no parameter of the program, which
+         leaves it as it was. *)
+      let left =
+        List.filter (fun (s, _) -> not (List.mem_assoc s ran)) buffers
+      in
+      let by_slot = List.sort (fun (s, _) (s', _) -> Int.compare s s') in
       equal
         (list (pair int values))
-        (stored (interpreted_writes uops inputs))
-        (stored (Run.on_host ~vars (Lazy.force prg) buffers)))
+        (stored (by_slot (interpreted_writes uops inputs)))
+        (stored (by_slot (ran @ left))))
 
 let instructions_group =
   let again = List.filter (fun row -> not (recorded_gated row)) in

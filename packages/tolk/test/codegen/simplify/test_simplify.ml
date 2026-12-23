@@ -1468,6 +1468,17 @@ let load_collapsing =
           equal int 0 (count Reduce u);
           equal Dtypes.const (`Float 12.)
             (Interpreter.eval ~vars:[ ("k", i 3) ] ~params:[ (0, `Float 2.) ] u));
+      cases "an element selected twice by one condition is one element" ~id:fst
+        (let other = Ops.O.(label <> r) and element = Ops.index table [ r ] in
+         [
+           ("zero outside", Ops.where other zero (Ops.where other zero element));
+           ( "one outside, then zero",
+             Ops.where other zero (Ops.where other (f32 1.) element) );
+         ])
+        (fun (_, picked) ->
+          let u = load_collapse (sum picked [ r ]) in
+          equal int 0 (count Reduce u);
+          equal (list Dtypes.const) (selected_values table_size) (at_labels u));
       test "a sum whose index is read at its range adds each trip it selects"
         (fun () ->
           let id = Ops.index (buf ~slot:1 ~size:10 Int32) [ r ] in

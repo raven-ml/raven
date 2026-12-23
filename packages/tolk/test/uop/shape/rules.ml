@@ -1047,6 +1047,9 @@ let selections =
               (var ~dtype:Float16 "h" 0 3),
             Ops.float ~dtype:Float16 0. );
           ("int32", Ops.where (Ops.bool true) (Ops.int 0) x, int32 0);
+          ( "of a value that is no constant",
+            raw Where [ Ops.bool true; b; x ],
+            Ops.cast b Int32 );
         ]
         folds;
       (let lanes slot = Shape.param ~shape:[ Int 4 ] slot Dtype.Bool in
@@ -1218,7 +1221,7 @@ let symbolic_selections =
             Ops.where c (Ops.where c x (Ops.where c y x)) y );
           ( "a condition reaching an index",
             let c = Ops.O.(Ops.index buf [ a ] < float 1.) in
-            Ops.where c (Ops.where c f g) (Shape.param 3 Dtype.Float32) );
+            Ops.where c Ops.O.(Ops.where c f g + f) g );
           ( (* The access memory coalescing makes of four loads: its address is
                a shrink of the buffer, where one load's is an index. *)
             "a condition reaching a load of several elements",
@@ -1227,20 +1230,75 @@ let symbolic_selections =
             in
             let lanes u = Ops.broadcast u 4 in
             let c = Ops.O.(load < lanes (float 1.)) in
-            Ops.where c (Ops.where c (lanes f) (lanes g)) load );
+            Ops.where c Ops.O.(Ops.where c (lanes f) (lanes g) + lanes f) load
+          );
           ( "branches reaching a load of several elements",
             let load =
               Ops.load (Ops.v Op.Shrink ~src:[ buf; a; Ops.int 4 ]) []
             in
             let c = Ops.broadcast cond 4 in
             let inner = Ops.where c load (Ops.broadcast f 4) in
-            Ops.where c Ops.O.(inner + load) inner );
+            Ops.where c Ops.O.(inner + load) (Ops.broadcast g 4) );
           ( "a guard of a conversion of a float to an integer",
             let near = Ops.O.(f < float 4096.) in
             let q = Ops.cast (Ops.where near f (Ops.O.float 0.)) Dtype.Int32 in
             Ops.where near q x );
         ]
         (fun (_, sel) -> equal uop sel (symbolic sel));
+      cases
+        "a branch that is a selection by the same condition is the branch that \
+         one picks, whatever is read"
+        ~id
+        (let read = Ops.load (Ops.index buf [ a ]) [] in
+         let far = Shape.param 3 Dtype.Float32 in
+         let by_read = Ops.O.(read < float 1.) in
+         let inside = Ops.where other a Ops.invalid in
+         let gated = Ops.load (Ops.index buf [ inside ]) [] in
+         [
+           ( "the true branch",
+             Ops.where cond (Ops.where cond read f) g,
+             Ops.where cond read g );
+           ( "the false branch",
+             Ops.where cond f (Ops.where cond g read),
+             Ops.where cond f read );
+           ( "both branches",
+             Ops.where cond (Ops.where cond read f) (Ops.where cond g far),
+             Ops.where cond read far );
+           ( "a condition that reads",
+             Ops.where by_read (Ops.where by_read f g) far,
+             Ops.where by_read f far );
+           ( "a load whose address has a gate of its own",
+             Ops.where cond (Ops.where cond gated f) g,
+             Ops.where cond gated g );
+         ])
+        simplifies;
+      cases "the branch it picks keeps the selection's type and shape" ~id:fst
+        (let wide = Shape.param ~shape:[ Ops.Int 16 ] 0 Dtype.Float64 in
+         let x = Ops.load (Ops.index wide [ a ]) [] in
+         let row = Shape.param ~shape:[ Ops.Int 4 ] 0 Dtype.Float32 in
+         let read = Ops.load (Ops.index buf [ a ]) [] in
+         let sel ?(x = x) t f =
+           raw Where [ cond; raw Where [ cond; t; x ]; f ]
+         in
+         let weak u = Ops.cast u Weak_float in
+         [
+           ( "a weak constant beside a committed value",
+             sel (Ops.float 1.) (Ops.float 0.) );
+           ("weak values beside a committed one", sel (weak a) (weak b));
+           ( "weak values beside a committed one that reads nothing",
+             sel ~x:(Shape.param 0 Dtype.Float64) (weak a) (weak b) );
+           ( "a scalar beside a row",
+             Ops.where cond (Ops.where cond read row) (Ops.float 0.) );
+         ])
+        (fun (_, sel) ->
+          let folded = symbolic sel in
+          let is_selection u = Ops.op u = Op.Where in
+          let selections =
+            List.filter is_selection (Ops.toposort ~calls:Skip folded)
+          in
+          equal int 1 (List.length selections);
+          equal Dtypes.dtype (Ops.dtype sel) (Ops.dtype folded);
+          equal (list int) (Shape.max_shape sel) (Shape.max_shape folded));
       test "where g x 0 <> 0 is g land (x <> 0)" (fun () ->
           by_symbolic
             Ops.O.(Ops.where cond b (int 0) <> int 0)

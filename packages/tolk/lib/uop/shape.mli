@@ -855,15 +855,17 @@ val symbolic : (unit, Ops.t) Ops.Pattern_matcher.t
       one node for every use of that constant, [c], [t] or [f] reaches an
       {!Op.Index} or an {!Op.Load}, or [c] reaches the operand of a conversion
       of a float to an integer in a branch, where it may be the guard of a value
-      that conversion is undefined for; a range's bound keeps [c] whatever the
-      branch, since a loop is one loop wherever it is read; [where g x 0 <> 0]
-      is [g land (x <> 0)]; nested selections sharing a branch merge their
-      conditions with [land] or [lor], or with [land] of the inner one's
-      negation where the outer's other branch is the inner's first; an operation
-      on two selections by the same condition, one of whose branch pairs is
-      constant, selects between the operations on the branches, also as the last
-      two terms of an integer sum; for integers, [where c t 0 + where c 0 f] is
-      [where c t f];
+      that conversion is undefined for; where [c] is no such constant, a [t] or
+      [f] that is itself a selection by [c] is the branch [c] picks, whatever is
+      read, in that selection's type and shape; a range's bound keeps [c]
+      whatever the branch, since a loop is one loop wherever it is read;
+      [where g x 0 <> 0] is [g land (x <> 0)]; nested selections sharing a
+      branch merge their conditions with [land] or [lor], or with [land] of the
+      inner one's negation where the outer's other branch is the inner's first;
+      an operation on two selections by the same condition, one of whose branch
+      pairs is constant, selects between the operations on the branches, also as
+      the last two terms of an integer sum; for integers,
+      [where c t 0 + where c 0 f] is [where c t f];
     - {b bounds}: an integer maximum of two operands whose bounds, as it reads
       them ({!Ops.operand_bounds}), do not overlap is the greater, committed to
       its type; an integer selection that computes a maximum is {!Ops.maximum}:

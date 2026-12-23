@@ -2486,10 +2486,14 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     the set of the operations of itself and of the nodes it reaches outside
     call bodies; a node whose set is a source's shares it.
     `op_in_backward_slice_with_self` reads that set, where tinygrad walks the
-    slice on each call.
+    slice on each call;
+  - a branch that is itself a selection by the condition: it folds to the arm
+    the condition picks whatever is read, an `INDEX` or a `LOAD` included, and
+    keeps the selection's type and shape. Deeper in the branch the condition
+    stays, as above.
 
-  But for loads, the rule folds the same selections, and the answers are
-  the same.
+  But for loads and those branches, the rule folds the same selections, and
+  the answers are the same.
 - **Reason:** (d): compile time. Without the load gate the rule assumed a
   condition read from memory down through every link of a jitted chain of
   `Nx.betainc`, copying the links: 4 links compiled cold in 172 s, and
@@ -2498,10 +2502,20 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   and whole slices make that row 8.05 and 7.75 s against 2.99 and 2.70 s,
   and they grow with the square of a chain of `Nx.sin`. A condition built
   before a long chain of selections still makes each search walk the chain
-  below it, which the gate spares when the branches read memory.
+  below it, which the gate spares when the branches read memory. (d) too for a
+  branch that is a selection by the condition: rune sets a piece in an array by
+  padding it with 0 and choosing it where the padding is not, and a piece always
+  reads memory. An arm in its selection's place changes no address, which
+  tinygrad's gate is there for, and walks no branch. The kernel of rune's bench
+  row `Jit/set-row-of-1024x1024-summed` takes 70 us instead of 245 in x86-64
+  machine code, on one core of a loaded Core Ultra 5 235.
 - **Pinned by:** rune's compile bench row `special/betainc-chain-f32`; the
   Shape suite: `symbolic › selections › the condition is not assumed in the
-  branches`, its cases over a load of several elements; the Symbolic suite:
+  branches`, its cases over a load of several elements, `› a branch that is a
+  selection by the same condition is the branch that one picks, whatever is
+  read` and `› the branch it picks keeps the selection's type and shape`; the
+  Rangeify suite's `pad_reduce_safe_kernels.tolk` and
+  `pad_reduce_unsafe_kernels.tolk`; the Symbolic suite:
   `sym › work › is linear in a chain of selections`, `› is linear in a chain of
   selections under one condition` and `› is linear in a chain of selections
   under one condition read from memory without an index` and tinygrad's
@@ -11815,19 +11829,26 @@ folded to another value.
   instruction; the Riscv64 suite, `refuses a result over an operand where the
   manual does`, which each kernel of the selection suites passes.
 
-## D645. A selection or a boolean that folds keeps its shape
+## D645. A selection or a boolean that folds keeps its shape and type
 
 - **tinygrad:** `uop/symbolic.py` `symbolic_simple`, where a selection between
-  equal values is that value, one by a constant the branch it picks, and
-  `x & c` or `x | c` the constant `c` where it decides.
-- **tolk:** `Shape.symbolic_simple` (`Shape.in_shape_of`).
+  equal values is that value, one by a constant the branch it picks
+  (`fold_const_where`), and `x & c` or `x | c` the constant `c` where it
+  decides.
+- **tolk:** `Shape.symbolic_simple` (`Shape.in_shape_of`,
+  `Shape.fold_const_where`).
 - **Differs:** a value that lacks lanes the selection or the boolean operation
   has is expanded to its shape, so that a sum over those lanes still adds each
-  of them, and a reshape of them still has them.
+  of them, and a reshape of them still has them. The branch that a constant
+  picks from a selection of a committed type is committed to that type, whatever
+  it is, where tinygrad commits a constant only.
 - **Reason:** (e): where only the condition or the other branch indexed by an
   expanded axis, such a sum was wrong, or its kernel refused; a condition that
-  folded to its constant in lanes refused (`cannot reshape () to (16, 1)`).
-- **Pinned by:** the Shape suite, `a selection that folds keeps its shape` and
+  folded to its constant in lanes refused (`cannot reshape () to (16, 1)`). A
+  weak value left in a committed selection's place has no width, which a bitcast
+  of it needs.
+- **Pinned by:** the Shape suite, `a selection that folds keeps its shape`, `a
+  selection by a constant keeps the selection's type` and
   `a boolean that folds to its constant keeps its shape`, and the Selection
   suite, `a sum selected by a load of no element` and `a condition that
   folds`.

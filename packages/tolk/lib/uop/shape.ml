@@ -2239,13 +2239,11 @@ let pm_data_invalid =
 let in_shape_of w u =
   if equal_shape (shape u) (shape w) then u else expand u (shape w)
 
-(* A selection by a constant is the branch it picks; a weak constant picked by a
+(* A selection by a constant is the branch it picks; a weak branch picked by a
    committed selection is committed to the selection's type. *)
 let fold_const_where gate c0 c1 w =
   let ret = if Value.to_bool (num gate) then c0 else c1 in
-  in_shape_of w
-    (if is_const ret && weak ret && not (weak w) then ccast ret (dtype w)
-     else ret)
+  in_shape_of w (if weak ret && not (weak w) then ccast ret (dtype w) else ret)
 
 (* A scalar computed from values ordered after effects is computed from the
    values, after the effects: a fold of the computation, such as [x * 0] to [0],
@@ -2742,14 +2740,26 @@ let guards_partial cond u =
          | None -> false)
        (toposort ~calls:Skip u)
 
+(* [u], or the branch it picks where it is a selection by [cond] and [cond] is
+   [b]. *)
+let picked cond b u =
+  match (op u, src u) with
+  | Op.Where, [ c; t; f ] when c == cond -> fold_const_where (bool b) t f u
+  | _ -> u
+
 (* In [where cond t f], [cond] is true within [t] and false within [f]. *)
 let fold_where_closure cond t f =
+  let t' = picked cond true t and f' = picked cond false f in
   if not (Dtype.equal (dtype cond) Dtype.Bool) then None
   else if
     (* A constant condition, broadcast or not, assumes nothing: the same node is
        every other use of that constant. *)
     is_const (base cond)
   then None
+  else if t' != t || f' != f then
+    (* Whatever they read: a branch takes its selection's place, and no address
+       changes. *)
+    Some (where cond t' f')
   else if
     (* The gates of accesses belong to the rules of valids and of coalesced
        stores. Asked before the search below, which walks the branches. *)
