@@ -23,11 +23,8 @@ let rec add_span first last spans =
         (Spans.remove first' spans)
   | _ -> Spans.add first last spans
 
-(* A list refused at a line of the list a file is allocated in, which [allocate]
-   names by its line in the list it was given. *)
-exception Refused_at of int * string
-
-let refuse i fmt = Printf.ksprintf (fun s -> raise (Refused_at (i, s))) fmt
+(* Refuses a list at its line [i]. *)
+let refuse i fmt = Printf.ksprintf (invalid_argf "line %d of a list %s" i) fmt
 let slot r = (param_arg_of r).slot
 
 let is_physical r =
@@ -42,11 +39,16 @@ let units_of r = List.init (Isa.units r) (Isa.part r)
    reads the range, which ends it. A branch is the lines from its If to its
    Endif, a loop that may run no trip and runs no second.
 
-   Each file is allocated in turn. [read_lines] finds the units of its registers
-   and [find_lives] the lines of each and where it is live, [merge_copies] makes
-   some of them one, [scan] gives each a physical unit line by line, and
-   [rewrite] writes the lines anew. The units of a register are read, written,
-   live and stored apart. Only where each goes is one choice. *)
+   [read_lines] finds the units of the registers that each line names, each unit
+   of one file. Each file is then allocated in turn: [find_lives] finds the
+   lines of its units and where each is live, [merge_copies] makes some of them
+   one, and [scan] gives each a physical unit line by line. The moves beside a
+   line, which fill units before it and store them after it, are of the line, so
+   that the lines and their numbers stay. Where a file moves a unit from or to a
+   later one, that file's allocation takes the move for what the line reads or
+   writes, in its turn. [rewrite] then writes the list. The units of a register
+   are read, written, live and stored apart. Only where each goes is one
+   choice. *)
 
 type loop = {
   first : int;
@@ -54,13 +56,6 @@ type loop = {
   outer : loop option;
   is_branch : bool; (* a loop that is none runs once at least *)
 }
-
-(* Where the value of a unit is found once another takes its place: in a slot,
-   in what the instruction that made it makes again, or in a register of a file
-   allocated later. *)
-type home = Slot of int | Made of t | Register of t
-
-let is_made = function Some (Made _) -> true | _ -> false
 
 (* A unit of a register of the list. A step that finds something of each unit
    keeps it in an array by [id]. Physical units are numbered by their slots, and
@@ -70,37 +65,52 @@ type register = {
   mutable run : run;
   mutable at : int; (* its place in the run *)
   mutable merged : register option; (* the unit it became one with *)
+  mutable home : home option;
 }
+
+(* Where the value of a unit is found once another takes its place: in a slot,
+   in what the instruction that made it makes again, or in a unit of a file
+   allocated later. *)
+and home = Slot of int | Made of t | Unit of register
 
 (* Units in a row, and where the first may be. *)
 and run = { choices : choices; mutable units : register array }
 
 (* The first units of the choices that the file holds whole, one record for
    equal lists, numbered by [key], and whether each physical unit is one. *)
-and choices = { firsts : int array; key : int; member : bool array }
+and choices = {
+  file : int; (* its place among the files, or -1 if none holds a unit *)
+  firsts : int array;
+  key : int;
+  member : bool array;
+}
 
 type line = {
   node : t;
   operands : register list list;
-      (* the units of each operand it reads, none for another file's *)
+      (* the units of each operand it reads, none for what no line writes *)
   results : register list list; (* those of each register it writes *)
-  reads_others : bool; (* whether it reads what another file's lines write *)
+  loads : register list;
+  stores : register list;
+      (* the units that the moves of the files before read and write beside
+         it *)
+  is_constant : bool; (* whether it reads nothing that a line writes *)
   loop : loop option;
       (* the innermost around it, a range being outside its own *)
   opens : loop option; (* the loop a range or an If starts *)
-  is_gone : bool; (* a copy whose registers became one *)
 }
 
 (* The units that a line reads, and those that it writes. *)
-let uses l = List.concat l.operands
-let defs l = List.concat l.results
+let uses l = l.loads @ List.concat l.operands
+let defs l = List.concat l.results @ l.stores
 let rec root r = match r.merged with Some r -> root r | None -> r
+let is_made r = match (root r).home with Some (Made _) -> true | _ -> false
 let opens_loop u = is Op.Range u || is Op.If u
 
-(* A copy between two units that became one. *)
+(* A copy from a unit to itself, as one between two that became one is. *)
 let is_merged l =
-  match (uses l, defs l) with
-  | [ s ], [ d ] -> Isa.is_copy l.node && root s == root d
+  match (l.operands, l.results) with
+  | [ [ s ] ], [ [ d ] ] -> Isa.is_copy l.node && root s == root d
   | _ -> false
 
 (* Whether [r] is one of [units], or became one with it. *)
@@ -110,11 +120,12 @@ let is_among r units = List.exists (fun r' -> root r' == root r) units
    it does, and those whose registers the result may not take. The first may be
    one of them. *)
 let written_over (isa : Isa.t) l =
+  let read = List.concat l.operands in
   match (isa.writes l.node, l.operands) with
   | Over_first, first :: _ ->
-      (first, List.filter (fun r -> not (is_among r first)) (uses l))
+      (first, List.filter (fun r -> not (is_among r first)) read)
   | Over_first_alone, first :: others -> (first, List.concat others)
-  | Apart, _ -> ([], uses l)
+  | Apart, _ -> ([], read)
   | _ -> ([], [])
 
 let ends_loop i l = match l.loop with Some l -> l.last = i | None -> false
@@ -154,57 +165,72 @@ let loops nodes =
       end)
     nodes
 
-(* The choices of a register in the file of [size] units where [has] holds, one
-   record for equal lists. Where none is whole in the file but one meets it, the
-   line [i] is refused. Where none meets it, the register is another file's. Few
-   lists are met. *)
-let choices_where ~size has =
-  let lists = ref [] in
-  let is_whole c = List.for_all has (units_of c) in
-  let meets c = List.exists has (units_of c) in
-  fun i choices ->
-    match List.assq_opt choices !lists with
-    | Some c -> c
-    | None ->
-        let firsts =
-          Array.of_list (List.map slot (List.filter is_whole choices))
-        in
-        if firsts = [||] && List.exists meets choices then
-          refuse i "writes a register that its file holds no choice of whole";
-        let c =
-          match List.find_opt (fun (_, c) -> c.firsts = firsts) !lists with
-          | Some (_, c) -> c
-          | None ->
-              let member = Array.make size false in
-              Array.iter (fun p -> member.(p) <- true) firsts;
-              { firsts; key = List.length !lists; member }
-        in
-        lists := (choices, c) :: !lists;
-        c
+let is_of file = function r :: _ -> r.run.choices.file = file | [] -> false
 
-(* The lines of a list and how many units they have. A register goes by its
-   name: a virtual one by its own, an instruction's by the instruction, and a
-   physical one by those of its units. *)
-let read_lines (isa : Isa.t) ~size has nodes =
-  let nodes = Array.of_list nodes in
-  let choices_where = choices_where ~size has in
-  (* The units of each register, none for another file's. *)
-  let named = Tbl.create (Array.length nodes) and count = ref 0 in
-  let new_run i choices =
-    let ({ firsts; _ } as own) = choices_where i choices in
-    if firsts = [||] then []
-    else begin
-      let run = { choices = own; units = [||] } in
-      let unit at =
-        incr count;
-        { id = !count - 1; run; at; merged = None }
-      in
-      run.units <- Array.init (Isa.units (List.hd choices)) unit;
-      Array.to_list run.units
-    end
+(* How many physical units the numbers of [file]'s reach over. *)
+let size (file : Isa.file) =
+  List.fold_left (fun n r -> Int.max n (slot r + 1)) 0 file.registers
+
+(* A maker of the units of registers, numbered by [count]. A register is of the
+   first of [files] that one of its choices meets. Where that file holds none
+   whole, the line [i] is refused. Few lists of choices are met, and equal ones
+   have one record. *)
+let units_in files count =
+  let held file =
+    let size = size file in
+    let in_file = Array.make size false in
+    List.iter (fun r -> in_file.(slot r) <- true) file.registers;
+    (size, fun r -> slot r < size && in_file.(slot r))
   in
+  let files = List.map held files and lists = ref [] in
+  let record file ~size firsts =
+    let is_it (_, c) = c.file = file && c.firsts = firsts in
+    match List.find_opt is_it !lists with
+    | Some (_, c) -> c
+    | None ->
+        let member = Array.make size false in
+        Array.iter (fun p -> member.(p) <- true) firsts;
+        { file; firsts; key = List.length !lists; member }
+  in
+  let find i choices =
+    let meets (_, has) =
+      List.exists (fun c -> List.exists has (units_of c)) choices
+    in
+    match List.find_index meets files with
+    | None -> record (-1) ~size:0 [||]
+    | Some file ->
+        let size, has = List.nth files file in
+        let is_whole c = List.for_all has (units_of c) in
+        let firsts = List.map slot (List.filter is_whole choices) in
+        if firsts = [] then
+          refuse i "writes a register that its file holds no choice of whole";
+        record file ~size (Array.of_list firsts)
+  in
+  fun i choices ->
+    let own =
+      match List.assq_opt choices !lists with
+      | Some c -> c
+      | None ->
+          let c = find i choices in
+          lists := (choices, c) :: !lists;
+          c
+    in
+    let run = { choices = own; units = [||] } in
+    let unit at =
+      incr count;
+      { id = !count - 1; run; at; merged = None; home = None }
+    in
+    run.units <- Array.init (Isa.units (List.hd choices)) unit;
+    Array.to_list run.units
+
+(* The lines of a list, [new_units] making the units of each register. A
+   register goes by its name: a virtual one by its own, an instruction's by the
+   instruction, and a physical one by those of its units. *)
+let read_lines (isa : Isa.t) new_units nodes =
+  let named = Tbl.create (Array.length nodes) in
   let state i name choices =
-    if not (Tbl.mem named name) then Tbl.replace named name (new_run i choices)
+    if not (Tbl.mem named name) then
+      Tbl.replace named name (new_units i choices)
   in
   let define i { Isa.name; choices } =
     match Isa.part_of name with
@@ -213,50 +239,48 @@ let read_lines (isa : Isa.t) ~size has nodes =
         List.iter (fun p -> state i p [ p ]) (units_of name)
     | None -> state i name choices
   in
-  (* The units that [name] stands for, [None] if no line writes it. *)
+  (* The units that [name] stands for, none if no line writes it. *)
   let units i name =
     match Isa.part_of name with
     | Some (whole, first, k) ->
-        let part units =
-          if units <> [] && first + k > List.length units then
-            refuse i "names a part past its register";
-          List.take k (List.drop first units)
-        in
-        Option.map part (Tbl.find_opt named whole)
-    | None when is_physical name -> (
-        match List.filter_map (Tbl.find_opt named) (units_of name) with
-        | [] -> None
-        | units -> Some (List.concat units))
-    | None -> Tbl.find_opt named name
+        let units = Option.value (Tbl.find_opt named whole) ~default:[] in
+        if units <> [] && first + k > List.length units then
+          refuse i "names a part past its register";
+        List.take k (List.drop first units)
+    | None when is_physical name ->
+        List.concat (List.filter_map (Tbl.find_opt named) (units_of name))
+    | None -> Option.value (Tbl.find_opt named name) ~default:[]
   in
   let defined = Array.map (Isa.defined isa) nodes in
   Array.iteri (fun i -> List.iter (define i)) defined;
   let read i s =
     match Isa.vdef s with
-    | None -> None
+    | None -> []
     | Some name ->
         let units = units i name in
-        if Option.is_none units && not (is_physical name) then
+        if units = [] && not (is_physical name) then
           refuse i "reads a register no line writes";
         units
   in
   let loops = loops nodes in
   let line i node =
-    let read =
+    let operands =
       if is Op.Call node then List.map (read i) (src_without_body node) else []
     in
-    let operands = List.map (Option.value ~default:[]) read in
-    let write (d : Isa.defined) = Option.get (units i d.name) in
+    let write (d : Isa.defined) = units i d.name in
     let results = List.map write defined.(i) in
-    let is_others = function Some [] -> true | _ -> false in
-    let reads_others = List.exists is_others read and is_gone = false in
+    let is_constant = List.for_all (( = ) []) operands in
     let loop, opens = loops.(i) in
-    let l = { node; operands; results; reads_others; loop; opens; is_gone } in
-    if ends_loop i l && (uses l <> [] || defs l <> []) then
+    let loads = [] and stores = [] in
+    let l =
+      { node; operands; results; loads; stores; is_constant; loop; opens }
+    in
+    let is_in_file r = r.run.choices.file >= 0 in
+    if ends_loop i l && List.exists is_in_file (uses l @ defs l) then
       refuse i "ends a loop and has registers";
     l
   in
-  (Array.mapi line nodes, !count)
+  Array.mapi line nodes
 
 (* Lives
 
@@ -321,14 +345,12 @@ let read_first lines =
           (loop.is_branch, Registers.empty) :: live
       | _ -> live
     in
-    match live with
-    | [] -> []
-    | _ -> (
-        let live = List.fold_right write (defs l) live in
-        let live = List.fold_right read (uses l) live in
-        match (l.opens, live) with
-        | Some loop, (_, own) :: around -> leave loop own around
-        | _ -> live)
+    let live =
+      match (l.opens, live) with
+      | Some loop, (_, own) :: around -> leave loop own around
+      | _ -> live
+    in
+    List.fold_right read (uses l) (List.fold_right write (defs l) live)
   in
   let live = ref [] in
   for i = Array.length lines - 1 downto 0 do
@@ -433,9 +455,10 @@ let most_taken lines =
   let most, widest = Array.fold_left count (1, 1) lines in
   (most - 1) * widest
 
-(* The lines with their copies merged, and whether any two units became one. *)
+(* The lines with their copies merged, and whether any copy is gone. *)
 let merge_copies (isa : Isa.t) lines lives =
-  let webs = Hashtbl.create 16 and is_any = ref false in
+  let webs = Hashtbl.create 16
+  and is_any = ref (Array.exists is_merged lines) in
   let taken = lazy (most_taken lines) in
   let web r =
     match Hashtbl.find_opt webs r.id with
@@ -568,7 +591,7 @@ let merge_copies (isa : Isa.t) lines lives =
   Array.iter (merge is_step) lines;
   let is_renamed r = Option.is_some r.merged in
   let merged l =
-    if is_merged l then { l with is_gone = true; operands = []; results = [] }
+    if is_merged l then { l with operands = []; results = [] }
     else if
       not (List.exists is_renamed (uses l) || List.exists is_renamed (defs l))
     then l
@@ -581,11 +604,10 @@ let merge_copies (isa : Isa.t) lines lives =
 
 (* The scan *)
 
-(* The home of each unit whose instruction can be run again for what it holds:
-   it reads none that a line writes, it is a register of one unit, and no other
-   line writes it. *)
+(* Gives a home to each unit whose instruction can be run again for what it
+   holds: it reads none that a line writes, it is a register of one unit, and no
+   other line writes it. *)
 let find_made lines lives =
-  let homes = Array.make (Array.length lives.writes) None in
   let is_constant s =
     let s = without_after s in
     is_literal s || is Op.Binary s || is Op.Buffer s
@@ -593,18 +615,15 @@ let find_made lines lives =
   let find l =
     match l.results with
     | [ [ r ] ]
-      when is Op.Call l.node
-           && uses l = []
+      when is Op.Call l.node && l.is_constant
            && Array.length r.run.units = 1
            && List.compare_length_with lives.writes.(r.id) 1 = 0
            && (not (Isa.is_copy l.node))
-           && (not l.reads_others)
            && List.for_all is_constant (src_without_body l.node) ->
-        homes.(r.id) <- Some (Made l.node)
+        r.home <- Some (Made l.node)
     | _ -> ()
   in
-  Array.iter find lines;
-  homes
+  Array.iter find lines
 
 (* Counts as a unit's mentions the lines that read or write it, by which the
    scan orders evictions. The end of each loop that reads it before writing it
@@ -614,26 +633,37 @@ let count_mentions lines lives =
   let mentioned i l = defs l @ uses l @ lives.read_first.(i) in
   lines_of (Array.length lives.live) lines mentioned
 
-(* The physical unit of each unit a line reads and of each it writes, and the
-   units filled before the line, in order. *)
-type allocated = {
+(* A unit put in the physical unit [into] from its home. Where that is a unit of
+   a later file, [from] is the physical one it is in, once that file has it. *)
+type fill = { unit : register; into : int; from : int }
+
+(* What the files allocated so far leave of a line for those after them and for
+   [rewrite], with the homes of its units and the units they became one with. *)
+type placed = {
   mutable read : (register * int) list;
-  mutable written : (register * int) list;
-  mutable filled : (register * int) list;
+      (* the physical unit of each unit that the node reads *)
   mutable from_memory : (register * int) option;
-      (* the one read from its home, and which operand it is *)
+      (* the one that it reads from its home, and which operand it is *)
+  mutable fills : fill list; (* before the line, in order *)
+  mutable written : (register * int) list;
+      (* the physical unit of each unit that the node writes, and of each home
+         that is a unit after what it keeps, in the order they are stored *)
 }
 
 (* The instruction that puts what [home] holds in the physical register [p]. *)
-let fill_of (isa : Isa.t) home p =
-  match Option.get home with
+let fill_of (isa : Isa.t) home ~from p =
+  match home with
   | Slot slot -> isa.fill slot p
   | Made u ->
       let operands = List.map without_after (src_without_body u) in
       let code = Option.get (Isa.code u) in
       ins ~dtype:(dtype u) ~regs:[ p ] (List.hd operands) code
         (List.tl operands)
-  | Register r -> Isa.copy ~reg:p r
+  | Unit _ -> Isa.copy ~reg:p (Isa.reg from)
+
+(* The unit of [file] that is [r]'s home. *)
+let home_in file r =
+  match r.home with Some (Unit u) when is_of file [ u ] -> Some u | _ -> None
 
 (* [units] by the run they are of, in the order the first of each is. *)
 let rec by_run = function
@@ -642,21 +672,19 @@ let rec by_run = function
       let own, others = List.partition (fun r' -> r'.run == r.run) units in
       own :: by_run others
 
-(* What each line was given, and each unit's home, of a file of [size] units.
-   [new_home ~restoring i p] is a home for what the physical unit [p] holds at
-   the line [i], which ends a loop and puts registers back if [restoring]. *)
-let scan (isa : Isa.t) ~size ~new_home lines lives =
+(* Gives the units of [file] that the lines name physical ones, of [size], in
+   [placed]. Some units then have homes: [new_home ~restoring i p] is one for
+   what the physical unit [p] holds at the line [i], which ends a loop and puts
+   registers back if [restoring]. *)
+let scan (isa : Isa.t) ~file ~size ~new_home placed lines lives =
   let n = Array.length lines and count = Array.length lives.live in
-  let result =
-    Array.init n (fun _ ->
-        { read = []; written = []; filled = []; from_memory = None })
-  in
   (* The physical unit that holds each unit, and the unit in each physical
      one. *)
   let real = Array.make count (-1) in
   let held = Array.make size None in
-  (* The home of each unit, and those with one. *)
-  let homes = find_made lines lives and housed = ref [] in
+  (* The units with a home whose lines were passed. *)
+  let housed = ref [] in
+  find_made lines lives;
 
   (* Lines before the scan's are dropped from what is asked of a unit, so that
      each is passed once: the mentions and the spans ahead, and the last mention
@@ -715,9 +743,9 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
     if p >= 0 then held.(p) <- Some r
   in
   let give_home r p =
-    if Option.is_none homes.(r.id) then begin
+    if Option.is_none r.home then begin
       let restoring = ends_loop !now lines.(!now) in
-      homes.(r.id) <- Some (new_home ~restoring !now p);
+      r.home <- Some (new_home ~restoring !now p);
       housed := r :: !housed
     end
   in
@@ -824,61 +852,76 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
     if Array.length all > 1 then
       Array.iter (fun r -> if is_kept r then enter r) all
   in
-  let fill_at i p units =
+  (* Fills those of [units] that are not where their run starts from [p]. *)
+  let fill i p units =
     let absent = List.filter (fun r -> real.(r.id) <> p + r.at) units in
     put i p units;
-    let fill r =
+    let filled r =
       give_home r (p + r.at);
-      result.(i).filled <- result.(i).filled @ [ (r, p + r.at) ]
+      { unit = r; into = p + r.at; from = -1 }
     in
-    List.iter fill absent
+    placed.(i).fills <- placed.(i).fills @ List.map filled absent
   in
   let is_absent r = real.(r.id) < 0 in
   let places units = List.map (fun r -> real.(r.id)) units in
+  let with_real r = (r, real.(r.id)) in
 
   (* By the fewest units that a register may take, those of a run together. *)
   let room run = Array.length run.choices.firsts * Array.length run.units in
   let order r = (room r.run, r.run.units.(0).id, r.at) in
   let in_order r0 r1 = Stdlib.compare (order r0) (order r1) in
 
+  (* A fill of a file before runs in its turn, ahead of what the line reads: it
+     needs the unit it copies until then. *)
+  let take_turn i f =
+    let load r =
+      if is_absent r then fill i (take_or_refuse i ~taken:[] [ r ]) [ r ];
+      real.(r.id)
+    in
+    let from = Option.fold (home_in file f.unit) ~none:f.from ~some:load in
+    placed.(i).fills <- placed.(i).fills @ [ { f with from } ]
+  in
+
   (* The operands that may take the fewest units come first, so that each leaves
      the next what it needs. *)
   let read i l =
-    let now = result.(i) in
+    let now = placed.(i) and taken = ref [] in
+    let before = now.fills in
+    now.fills <- [];
+    List.iter (take_turn i) before;
     (* An operand of one unit that no register holds is read from its home, if
        the instruction can, where each register it could take holds one wanted
        before it is again. *)
-    let from_memory r ~taken =
+    let from_memory r =
       let is_it s = List.memq r s in
-      let is_sooner again p = List.mem p taken || until i p <= again in
+      let is_sooner again p = List.mem p !taken || until i p <= again in
       let places = Array.map (fun p -> p + r.at) r.run.choices.firsts in
-      match (homes.(r.id), List.find_index is_it l.operands) with
-      | (Some (Slot _ | Made _) as home), Some k
+      match (r.home, List.find_index is_it l.operands) with
+      | Some ((Slot _ | Made _) as home), Some k
         when Option.is_none now.from_memory
              && Array.for_all (is_sooner (wanted r (i + 1))) places
              && List.compare_length_with (List.filter is_it l.operands) 1 = 0
              && List.compare_length_with (List.nth l.operands k) 1 = 0
              && Option.is_some
                   (isa.from_memory l.node k
-                     (fill_of isa home (Isa.reg places.(0)))) ->
+                     (fill_of isa home ~from:(-1) (Isa.reg places.(0)))) ->
           Some (r, k)
       | _ -> None
     in
     let operand units =
-      let taken = List.map snd now.read in
       let from =
-        match units with
-        | [ r ] when is_absent r -> from_memory r ~taken
-        | _ -> None
+        match units with [ r ] when is_absent r -> from_memory r | _ -> None
       in
       if Option.is_some from then now.from_memory <- from
       else begin
         if List.exists is_absent units then
-          fill_at i (take_or_refuse i ~taken units) units;
-        now.read <- List.map (fun r -> (r, real.(r.id))) units @ now.read
+          fill i (take_or_refuse i ~taken:!taken units) units;
+        now.read <- List.map with_real units @ now.read;
+        taken := places units @ !taken
       end
     in
-    List.iter operand (by_run (List.sort_uniq in_order (uses l)))
+    List.concat l.operands |> List.sort_uniq in_order |> by_run
+    |> List.iter operand
   in
 
   (* What a line writes may take the registers it reads last. What a register
@@ -888,9 +931,10 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
      first operand takes that operand's if it can, and no other's; one that
      writes apart takes none's, and a copy its operand's. One that can be run
      again is, where its result is read. The units of a physical register are
-     each a run. *)
+     each a run. The stores of the files before then run in turn, and a home
+     that is a unit of this file is stored in its own before the next. *)
   let write i l =
-    let now = result.(i) in
+    let now = placed.(i) and own = ref [] in
     let first, others =
       match l.operands with
       | [ s ] when Isa.is_copy l.node -> (s, [])
@@ -899,28 +943,37 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
     let others = places others in
     let over_first = match places first with p :: _ -> p | [] -> -1 in
     let release k units =
-      let own = start_of (List.hd units).run in
+      let kept = start_of (List.hd units).run in
       List.iter (fun r -> hold r (-1)) units;
-      (units, k, own)
+      (units, k, kept)
     in
-    let order (units, k, own) = (room (List.hd units).run, own < 0, k) in
+    let order (units, k, kept) = (room (List.hd units).run, kept < 0, k) in
     let in_order d0 d1 = Stdlib.compare (order d0) (order d1) in
     let result = match l.results with d :: _ -> d | [] -> [] in
-    let define (units, _, own) =
+    let define (units, _, kept) =
       let is_result = List.exists (fun r -> List.memq r result) units in
       let over =
         if over_first < 0 then -1 else over_first - (List.hd units).at
       in
-      let preferred = if is_result && own < 0 then over else own in
-      let taken = List.map snd now.written @ if is_result then others else [] in
+      let preferred = if is_result && kept < 0 then over else kept in
+      let taken = List.map snd !own @ if is_result then others else [] in
       put (i + 1) (take_or_refuse (i + 1) ~preferred ~taken units) units;
-      now.written <- List.map (fun r -> (r, real.(r.id))) units @ now.written
+      own := List.map with_real units @ !own
     in
-    match defs l with
-    | [ r ] when is_made homes.(r.id) -> housed := r :: !housed
-    | defs ->
-        by_run defs |> List.mapi release |> List.sort in_order
-        |> List.iter define
+    let store (r, p) =
+      match home_in file r with
+      | None -> [ (r, p) ]
+      | Some home ->
+          let units, _, preferred = release 0 [ home ] in
+          put (i + 1) (take_or_refuse (i + 1) ~preferred ~taken:[] units) units;
+          [ (r, p); with_real home ]
+    in
+    (match List.concat l.results with
+    | [ r ] when is_made r -> housed := r :: !housed
+    | results ->
+        by_run results |> List.mapi release |> List.sort in_order
+        |> List.iter define);
+    now.written <- !own @ List.concat_map store now.written
   in
 
   (* Before a loop, what it mentions is given a register where one is left by
@@ -928,25 +981,24 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
      that of the fewest units. No trip fills what one fill before the loop can
      hold. *)
   let start i loop =
-    let order r = (next r i, order r) in
+    let order r = (next r (i + 1), order r) in
     let in_order r0 r1 = Stdlib.compare (order r0) (order r1) in
     let keep taken units =
       let is_own p = List.exists (fun r -> real.(r.id) = p) units in
       let others = List.filter (Fun.negate is_own) taken in
       if List.exists is_absent units then begin
         let p = take i ~taken:others units in
-        if p >= 0 then fill_at i p units
+        if p >= 0 then fill i p units
       end;
       places units @ others
     in
     let is_wanted r =
-      (not loop.is_branch) && next r i < loop.last && is_live i r
+      (not loop.is_branch) && next r (i + 1) < loop.last && is_live (i + 1) r
     in
     let held_now () = List.filter_map Fun.id (Array.to_list held) in
     held_now () @ !housed
     |> List.filter is_wanted |> List.sort_uniq in_order |> by_run
-    |> List.fold_left keep (List.map snd result.(i).read)
-    |> ignore;
+    |> List.fold_left keep [] |> ignore;
     List.map (fun r -> (r, real.(r.id))) (held_now ())
     |> List.sort (fun (r0, _) (r1, _) -> Int.compare r0.id r1.id)
   in
@@ -960,12 +1012,8 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
     let is_unneeded r = List.memq r unneeded.(i) in
     let restore (r, p) =
       pass r;
-      if
-        mentioned.(r.id) >= loop.first
-        && is_live i r
-        && real.(r.id) <> p
-        && not (is_unneeded r)
-      then fill_at i (p - r.at) [ r ]
+      if is_live i r && real.(r.id) <> p && not (is_unneeded r) then
+        fill i (p - r.at) [ r ]
     in
     let leave p r =
       if not (List.exists (fun (r', p') -> r' == r && p' = p) entered) then
@@ -983,28 +1031,29 @@ let scan (isa : Isa.t) ~size ~new_home lines lives =
     Option.iter (fun loop -> entered.(loop.last) <- start i loop) l.opens;
     if ends_loop i l then finish i
   in
-  Array.iteri step lines;
-  (result, homes)
+  Array.iteri step lines
 
 (* Rewriting *)
 
-(* The lines of a file's allocation, each followed by the line of the list given
-   to [allocate] that it comes of. *)
-let rewrite (isa : Isa.t) (ctx : Isa.linear_ctx) lines allocated homes origins =
+(* What the allocation of [file] sees of a line that the files before left [now]
+   of: the file's own, of the units it names and of those that the moves beside
+   it do. *)
+let seen_by file now l =
+  let own units = if is_of file units then units else [] in
+  {
+    l with
+    operands = List.map own l.operands;
+    results = List.map own l.results;
+    loads = List.filter_map (fun f -> home_in file f.unit) now.fills;
+    stores = List.filter_map (fun (r, _) -> home_in file r) now.written;
+  }
+
+(* The list on the registers that the files gave its lines, in [placed]. *)
+let rewrite (isa : Isa.t) lines placed =
   let replaced = Tbl.create (Array.length lines) in
-  (* Each physical register is made once. *)
-  let made = Hashtbl.create 32 in
-  let reg ?(units = 1) p =
-    match Hashtbl.find_opt made (units, p) with
-    | Some r -> r
-    | None ->
-        let r = Isa.reg ~units p in
-        Hashtbl.replace made (units, p) r;
-        r
-  in
-  (* What a line reads for its source [u], but for a register of this file. A
-     part, an order, a cast or a place that names a line that was replaced is of
-     the new line, as the next file's lines name its registers so. *)
+  (* What a line reads for its source [u], but for a register. A part, an order,
+     a cast or a place that names a line that was replaced is of the new
+     line. *)
   let rec operand_of u =
     match Tbl.find_opt replaced u with
     | Some u' -> u'
@@ -1021,128 +1070,96 @@ let rewrite (isa : Isa.t) (ctx : Isa.linear_ctx) lines allocated homes origins =
             u'
         | _ -> u)
   in
-  (* The physical register of [units], a run that starts with their first. *)
-  let real held units =
-    let p = List.assq (List.hd units) held in
-    reg ~units:(List.length units) p
+  (* The physical register of [units], a run that starts with their first, if
+     they were given one. *)
+  let given held = function
+    | [] -> None
+    | r :: _ as units ->
+        List.assq_opt (root r) held
+        |> Option.map (Isa.reg ~units:(List.length units))
   in
-  (* The instruction [l] on the registers it was given. *)
-  let instruction { read; written; from_memory; _ } l =
+  let instruction i l ~real ~put =
     let u = l.node in
     let operand units s =
-      match units with
-      | r :: _ when List.mem_assq r read -> cast (real read units) (dtype s)
-      | _ -> operand_of s
+      match real units with Some r -> cast r (dtype s) | None -> operand_of s
     in
-    let srcs = List.map2 operand l.operands (src_without_body u) in
-    let define r = function
-      | [] -> r
+    let define r units =
+      match put units with
       | _ when is_physical r -> r
-      | units -> real written units
+      | Some r -> r
+      | None -> refuse i "writes a register no file holds"
     in
-    (* A register that goes by its instruction, and that a later file places, is
-       named: two instructions that read one physical register at two times
-       would be one node. *)
-    let own = function
-      | [] -> Isa.vreg (ctx.vregs ()) (dtype u) (isa.choices u)
-      | units -> real written units
-    in
-    let u =
-      match (l.results, srcs) with
-      | _ :: _, first :: rest ->
-          let regs =
-            match Isa.regs u with
-            | [] -> List.map own l.results
-            | stated -> List.map2 define stated l.results
-          in
-          ins ~dtype:(dtype u) ~regs first (Option.get (Isa.code u)) rest
-      | _ -> replace u ~src:(body u :: srcs)
-    in
-    match from_memory with
-    | Some (r, k) ->
-        let at = r.run.choices.firsts.(0) + r.at in
-        let load = fill_of isa homes.(r.id) (reg at) in
-        Option.get (isa.from_memory u k load)
-    | None -> u
+    match (l.results, List.map2 operand l.operands (src_without_body u)) with
+    | _ :: _, first :: rest ->
+        let regs = match Isa.regs u with [] -> [ u ] | regs -> regs in
+        let regs = List.map2 define regs l.results in
+        ins ~dtype:(dtype u) ~regs first (Option.get (Isa.code u)) rest
+    | _, srcs -> replace u ~src:(body u :: srcs)
   in
   let gone = v Op.Noop in
   (* What the readers of the line [i] take for it, and the lines in its
      place. *)
   let line i l =
-    let u = l.node and now = allocated.(i) in
-    let fill (r, p) = fill_of isa homes.(r.id) (reg p) in
-    let fills = List.map fill now.filled in
-    let spill (r, p) =
-      match homes.(r.id) with
-      | Some (Slot slot) -> Some (isa.spill slot (reg p))
-      | Some (Register home) -> Some (Isa.copy ~reg:home (reg p))
-      | _ -> None
+    let u = l.node and now = placed.(i) in
+    let real = given now.read and put = given now.written in
+    let fill { unit; into; from } =
+      fill_of isa (Option.get unit.home) ~from (Isa.reg into)
     in
-    let placed u = (u, fills @ (u :: List.filter_map spill now.written)) in
+    let store (r, p) =
+      match r.home with
+      | Some (Slot slot) -> Some (isa.spill slot (Isa.reg p))
+      | Some (Unit home) ->
+          Some (Isa.copy ~reg:(Option.get (put [ home ])) (Isa.reg p))
+      | Some (Made _) | None -> None
+    in
+    let in_memory u (r, k) =
+      let into = r.run.choices.firsts.(0) + r.at in
+      Option.get (isa.from_memory u k (fill { unit = r; into; from = -1 }))
+    in
+    let placed u =
+      let u = Option.fold now.from_memory ~none:u ~some:(in_memory u) in
+      (u, List.map fill now.fills @ (u :: List.filter_map store now.written))
+    in
     let u', lines =
-      if l.is_gone then (operand_of (List.hd (src_without_body u)), [ gone ])
-      else if List.exists (fun r -> is_made homes.(r.id)) (defs l) then
-        (gone, [ gone ])
-      else if is Op.Call u then placed (instruction now l)
+      if is_merged l then (operand_of (List.hd (src_without_body u)), [ gone ])
+      else if List.exists is_made (defs l) then (gone, [ gone ])
+      else if is Op.Call u then placed (instruction i l ~real ~put)
       else placed (replace u ~src:(List.map operand_of (src u)))
     in
     if u' != u then Tbl.replace replaced u u';
-    List.map (fun u -> (u, origins.(i))) lines
+    lines
   in
-  let lines = List.concat (List.mapi line (Array.to_list lines)) in
-  (List.map fst lines, Array.of_list (List.map snd lines))
+  List.concat (List.mapi line (Array.to_list lines))
 
 (* Files *)
 
-(* A home for what the physical unit [p] of [file] holds at the line [i]. *)
-let new_home (isa : Isa.t) (ctx : Isa.linear_ctx) (file : Isa.file) ~restoring i
-    p =
-  match file.overflow with
-  | Frame -> Slot (isa.assign_spill_slot ctx (Isa.reg p))
-  | Into next -> Register (Isa.vreg (ctx.vregs ()) Dtype.Uint64 next.registers)
-  | Refused when restoring ->
-      refuse i
-        "ends a loop or a branch whose ways leave a register in two places, \
-         and its file overflows nowhere"
-  | Refused -> refuse i "needs more registers than its file has"
-
-let allocate_file (isa : Isa.t) (ctx : Isa.linear_ctx) (nodes, origins)
-    (file : Isa.file) =
-  let size =
-    List.fold_left (fun n r -> Int.max n (slot r + 1)) 0 file.registers
+let allocate ~threads (isa : Isa.t) ctx nodes =
+  let files = isa.files threads and count = ref 0 in
+  let new_units = units_in files count in
+  (* A home for what the physical unit [p] of [file] holds at the line [i]. *)
+  let new_home (file : Isa.file) ~restoring i p =
+    match file.overflow with
+    | Frame -> Slot (isa.assign_spill_slot ctx (Isa.reg p))
+    | Into next -> Unit (List.hd (new_units i next.registers))
+    | Refused when restoring ->
+        refuse i
+          "ends a loop or a branch whose ways leave a register in two places, \
+           and its file overflows nowhere"
+    | Refused -> refuse i "needs more registers than its file has"
   in
-  let in_file = Array.make size false in
-  List.iter (fun r -> in_file.(slot r) <- true) file.registers;
-  let has r = slot r < size && in_file.(slot r) in
-  let new_home = new_home isa ctx file in
-  try
-    let lines, count = read_lines isa ~size has nodes in
+  let lines = read_lines isa new_units (Array.of_list nodes) in
+  let unplaced _ =
+    { read = []; from_memory = None; fills = []; written = [] }
+  in
+  let placed = Array.map unplaced lines in
+  let allocate_file index file =
+    let lines = Array.map2 (seen_by index) placed lines and count = !count in
     let lives = find_lives lines count in
     let lines, is_merged = merge_copies isa lines lives in
     (* A copy that is gone reads nothing. *)
     let lives = if is_merged then find_lives lines count else lives in
-    let allocated, homes = scan isa ~size ~new_home lines lives in
-    rewrite isa ctx lines allocated homes origins
-  with Refused_at (i, s) -> raise (Refused_at (origins.(i), s))
-
-(* Whether a line writes a register that no file gave a physical one. *)
-let is_left u =
-  is Op.Call u
-  &&
-  match Isa.regs u with
-  | [] -> Isa.code u <> None && dtype u <> Dtype.Void
-  | regs -> not (List.for_all is_physical regs)
-
-let allocate ~threads (isa : Isa.t) ctx nodes =
-  let origins = Array.init (List.length nodes) Fun.id in
-  try
-    let nodes, origins =
-      List.fold_left (allocate_file isa ctx) (nodes, origins)
-        (isa.files threads)
-    in
-    List.iteri
-      (fun i u ->
-        if is_left u then refuse origins.(i) "writes a register no file holds")
-      nodes;
-    nodes
-  with Refused_at (i, s) -> invalid_argf "line %d of a list %s" i s
+    let new_home = new_home file in
+    scan isa ~file:index ~size:(size file) ~new_home placed lines lives
+  in
+  List.iteri allocate_file files;
+  rewrite isa lines placed

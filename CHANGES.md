@@ -245,6 +245,9 @@ covers files.
 - On a GPU, a kernel given to `Codegen` that repeats a loop while a value in
   workgroup memory says so no longer hangs or runs a wrong number of trips where
   each trip writes that value again: every thread reads it before the next trip.
+- `tolk` compiles in less time and memory with `GPU_RENDERERS=NVIDIA`: lowering
+  and assembling `Nx.betainc` in `float64` takes 4.0 s where it took 5.0, and
+  the heap reaches 580 MB where it reached 739.
 - With `MACHINE_CODE=1`, a kernel that reads or writes consecutive elements at
   an unsigned index reaches the first element again where the index wraps inside
   the buffer, as a `uint8` one over 256 elements does. It went past the buffer.

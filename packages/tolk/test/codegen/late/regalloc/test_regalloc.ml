@@ -777,9 +777,11 @@ let moved_in_loop () =
         (Isa.linear_ctx lines) lines)
 
 (* The machine whose predicates overflow into integers. *)
-let with_predicates o =
+let with_predicates ?(registers = 4) o =
   let isa = Toy.with_others o few in
-  let general : Isa.file = { registers = general 4; overflow = Frame } in
+  let general : Isa.file =
+    { registers = general registers; overflow = Frame }
+  in
   let predicates : Isa.file =
     { registers = Toy.predicates o; overflow = Into general }
   in
@@ -974,6 +976,30 @@ let filled_for_jump () =
   let lines = [ x; a; b ] @ Toy.counted few ~id:(-4) 3 trip in
   equal (list int) (List.init 9 (fun _ -> 1)) (all_stored ~isa lines)
 
+(* Five predicates that each trip of a loop reads before five of its own take
+   their registers, so that its end puts them back, by way of a file of three
+   registers. *)
+let put_back_in_turn () =
+  let o = { Toy.predicates = 5; scalars = 0; tokens = 0 } in
+  let m = { few with general = 3 } in
+  let ks = List.init 5 Fun.id in
+  let made_of x slot k =
+    let p = vreg ~choices:(Toy.predicates o) (slot - k) in
+    Ops.ins ~regs:[ p ] x "ADD" [ i32 k ]
+  in
+  let x = made ~choices:(general 3) (-1) 10 in
+  let kept = List.map (made_of x (-10)) ks in
+  let trip count =
+    let own = List.map (made_of count (-20)) ks in
+    List.map store_of kept @ own @ List.map store_of own
+  in
+  let lines = (x :: kept) @ Toy.counted m ~id:(-4) 3 trip in
+  equal (list int)
+    (List.concat_map
+       (fun trip -> List.map (( + ) 10) ks @ List.map (( + ) trip) ks)
+       [ 0; 1; 2 ])
+    (all_stored ~isa:(with_predicates ~registers:3 o) lines)
+
 let units_of_runs =
   group "runs"
     [
@@ -1006,6 +1032,8 @@ let units_of_runs =
         (fun (x, stored) -> equal (list int) stored (written_in_branch x));
       test "what a branch's jump reads is filled before the branch"
         filled_for_jump;
+      test "a loop puts back more registers than the file they go through has"
+        put_back_in_turn;
     ]
 
 (* Lists of runs
@@ -1344,6 +1372,7 @@ let runs_compute_the_same name machine ?(isa = Toy.isa machine) files =
 
 let runs_law =
   let o = { Toy.predicates = 2; scalars = 2; tokens = 0 } in
+  let narrow = { Toy.predicates = 3; scalars = 1; tokens = 0 } in
   let few = { few with general = 12 } and more = { few with general = 20 } in
   group "lists of runs"
     [
@@ -1356,6 +1385,10 @@ let runs_law =
       runs_compute_the_same "a list of runs through files computes the same" few
         ~isa:(Toy.with_others o few)
         { units = 12; others = [ Toy.predicates o; Toy.scalars o ] };
+      runs_compute_the_same
+        "a list of runs through a smaller file computes the same" few
+        ~isa:(Toy.with_others narrow few)
+        { units = 12; others = [ Toy.predicates narrow ] };
     ]
 
 (* Lists refused *)
