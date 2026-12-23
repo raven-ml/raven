@@ -191,8 +191,8 @@ val create_schedule : scope -> Ops.t -> Ops.t
     storage ({!numbered}): each call gets it back in its own. It serves the same
     scope, the same values of the settings and variables that shape what
     compilation makes ({!Setting.shaping}), the same cores of each device, and
-    the same sources of this library. An entry that does not read as a schedule
-    is made anew and replaced. *)
+    the same sources of this library. An entry damaged on disk is made anew and
+    replaced. *)
 
 type numbering = {
   key : string;  (** The graph's key under that numbering. *)

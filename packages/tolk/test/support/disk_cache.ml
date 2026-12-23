@@ -83,12 +83,6 @@ let entry key value =
     (Digest.to_hex (Digest.string (key ^ value)))
     key value
 
-let not_a_graph e =
-  let key, v = parts e in
-  let n = String.length v in
-  let last = String.rindex_from v (n - 2) '\n' in
-  entry key (String.sub v 0 (last + 1) ^ String.make (n - last - 1) ' ')
-
 let restated f e =
   let key, v = parts e in
   match String.split_on_char ' ' (String.sub e 0 (header e - 1)) with

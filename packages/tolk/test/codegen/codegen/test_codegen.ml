@@ -2168,10 +2168,10 @@ let misses_on env () =
   equal int ~msg:"programs kept" 2
     (List.length (Disk_cache.entries ~table:"to_program" db))
 
-let recovers damage () =
+let recovers () =
   let db = Disk_cache.fresh () in
   equal outcome ~msg:"made" (the_program ()) (made db);
-  Disk_cache.damage ~table:"to_program" db damage;
+  Disk_cache.damage ~table:"to_program" db Disk_cache.truncated;
   equal outcome ~msg:"made again" (the_program ()) (made db);
   equal outcome ~msg:"then read back" (the_program ()) (read_from_disk db)
 
@@ -2321,11 +2321,7 @@ let on_disk =
         reads_instructions;
       test "a program read back takes its binary from its compiler's table"
         takes_its_binary;
-      group "a damaged entry is made anew, and replaced"
-        [
-          test "truncated" (recovers Disk_cache.truncated);
-          test "holding no program" (recovers Disk_cache.not_a_graph);
-        ];
+      test "a damaged entry is made anew, and replaced" recovers;
       test "an entry of another build of the library is not read back"
         ignores_other_builds;
       test "a program of a compiler that caches no binaries is not kept"

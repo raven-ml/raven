@@ -301,12 +301,11 @@ val to_program :
     ({!Renderer.Compiler.cachekey}), which names the compiler and its options,
     and the same sources of this library, and its binary is then the one that
     table keeps for its source ({!Renderer.Compiler.compile_cached}). A program
-    read back is not checked against {!Spec.program} again. An entry that does
-    not read as a program up to its source is made anew and replaced. A program
-    in instructions is encoded again when it is read back. A program is kept on
-    disk only while its compiler keeps its binaries there, and the program of a
-    kernel that asks for a beam search, or of a launch one of whose members
-    does, is not.
+    read back is not checked against {!Spec.program} again. An entry damaged on
+    disk is made anew and replaced. A program in instructions is encoded again
+    when it is read back. A program is kept on disk only while its compiler
+    keeps its binaries there, and the program of a kernel that asks for a beam
+    search, or of a launch one of whose members does, is not.
 
     When the setting {!Setting.debug} is [3] or more, the optimisations applied
     are printed on standard output, from [4] the source too, and from [7] the

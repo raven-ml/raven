@@ -10,7 +10,10 @@
 
 val to_string : Ops.t -> string
 (** [to_string sink] is the graph under [sink]. A node comes after its sources,
-    visited in order, and after the nodes its argument holds. *)
+    visited in order, and after the nodes its argument holds.
+
+    Raises [Invalid_argument] if a node's argument is not one its operation
+    takes ({!Ops.type-arg}). *)
 
 val of_string : string -> Ops.t
 (** [of_string text] is the sink of the graph [text], the node of its last line.
@@ -30,18 +33,7 @@ val of_string : string -> Ops.t
 
 (** {1:disk Disk} *)
 
-val cached :
-  table:string ->
-  key:string ->
-  valid:(Ops.t -> bool) ->
-  (unit -> Ops.t) ->
-  Ops.t * bool
-(** [cached ~table ~key ~valid make] is the graph that the {!Helpers.Diskcache}
-    holds for [key] in [table], and [true], if its entry reads as a graph that
-    [valid] accepts; otherwise it is [make ()], which replaces the entry, and
-    [false]. An entry that does not read, or cannot be read, is made anew, as
-    one that is missing. While the disk cache is disabled
-    ({!Setting.cachelevel}), it is [make ()] and [false].
-
-    Raises [Sys_error] if the entry cannot be written, and [Invalid_argument] if
-    {!Setting.cachesize} is negative. *)
+val cached : table:string -> key:string -> (unit -> Ops.t) -> Ops.t * bool
+(** [cached ~table ~key make] is {!Helpers.Diskcache.cached} of a graph as its
+    text: the graph kept for [key] in [table], and [true], or [make ()], then
+    kept, and [false]. *)

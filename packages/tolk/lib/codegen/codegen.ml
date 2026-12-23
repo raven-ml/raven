@@ -1533,8 +1533,6 @@ let kept_on_disk ast (ren : Renderer.t) =
   && Setting.value Setting.ccache
   && Option.is_some (Renderer.Compiler.cachekey ren.compiler)
 
-let is_rendered prg = is Op.Program prg && List.length (src prg) = 3
-
 (* Raised by a making that only reads ([only_read]) and finds no program or no
    binary kept on disk. *)
 exception Unkept
@@ -1550,7 +1548,7 @@ let rendered_program ?beam ?samples ?lowered ~program ~only_read ast ren =
   if not (kept_on_disk ast ren) then render ()
   else
     let key = Program_key.v ast ren in
-    fst (Graph.cached ~table:"to_program" ~key ~valid:is_rendered render)
+    fst (Graph.cached ~table:"to_program" ~key render)
 
 let programs_made = Atomic.make 0
 let programs () = Atomic.get programs_made
@@ -1614,8 +1612,8 @@ let threads_and_bytes (ren : Renderer.t) low =
 let pair_of u =
   match List.map arg (src u) with
   | [ Const (`Int threads); Const (`Int bytes) ] when is Op.Sink u ->
-      Some (Bigint.to_int threads, Bigint.to_int bytes)
-  | _ -> None
+      (Bigint.to_int threads, Bigint.to_int bytes)
+  | _ -> invalid_arg "a workgroup is a sink of two constants"
 
 (* [only_read] raises [Unkept] where the disk keeps none. [lowered] keeps a
    lowering that reads nothing but its kernel: that of one that calls nothing
@@ -1632,8 +1630,7 @@ let workgroup_of ?lowered ~only_read ast ren =
     sink [ int threads; int bytes ]
   in
   let key = Program_key.v ast ren in
-  let valid u = Option.is_some (pair_of u) in
-  Option.get (pair_of (fst (Graph.cached ~table:"workgroup" ~key ~valid make)))
+  pair_of (fst (Graph.cached ~table:"workgroup" ~key make))
 
 let workgroup ?lowered ast ren = workgroup_of ?lowered ~only_read:false ast ren
 

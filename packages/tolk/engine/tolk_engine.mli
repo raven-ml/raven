@@ -379,8 +379,8 @@ val compile :
     {!Tolk.Setting.debug} or {!Tolk.Setting.check_oob}, whose checks a hit would
     skip, while {!Tolk.Compile.kernels} collects, with {!Tolk.Setting.ccache}
     off or {!Tolk.Setting.scache} below [2], or for a device without a renderer
-    or a compiler that names itself. An entry that does not read back is made
-    anew and replaced.
+    or a compiler that names itself. An entry damaged on disk is made anew and
+    replaced.
 
     Raises [Invalid_argument] if [sink] names a buffer that is neither one of
     [inputs] nor held, and as {!Tolk.Schedule.create_linear} and

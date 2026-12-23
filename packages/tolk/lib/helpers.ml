@@ -637,6 +637,25 @@ module Diskcache = struct
         write (entry_path name key) ~key entry
       end
     end
+
+  let unread table key reason =
+    Printf.ksprintf invalid_arg
+      "%s: tolk kept this and cannot read it: %s. This is raven's fault, not \
+       your program's: please report it. Without the file, or with \
+       CACHELEVEL=0, it is made anew."
+      (entry_path (table_name table) key)
+      reason
+
+  let cached ~table ~key ~read ~write make =
+    match get ~table key with
+    | Some value -> (
+        match read value with
+        | x -> (x, true)
+        | exception (Failure e | Invalid_argument e) -> unread table key e)
+    | None | (exception (Failure _ | Sys_error _)) ->
+        let x = make () in
+        if enabled () then put ~table key (write x);
+        (x, false)
 end
 
 (* Memos *)

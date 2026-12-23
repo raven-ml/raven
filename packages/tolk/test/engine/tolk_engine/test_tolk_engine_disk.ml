@@ -1,8 +1,8 @@
 (* Tests of Tolk_engine.compile over the disk cache: a later process that
    compiles an equal sink reads its schedule back whole, runs no compiler and
    computes what the sink computes; nothing is kept where a hit would skip what
-   the call asks for; and an entry that does not read back is made anew. Each
-   process is a part of this executable, played in a child. *)
+   the call asks for; and a damaged entry is made anew. Each process is a part
+   of this executable, played in a child. *)
 
 open Windtrap
 open Tolk
@@ -290,25 +290,6 @@ let renumbering () =
 
 (* Damage *)
 
-(* Replaces every [Ops.] by [Opz.]: a whole entry, but not a graph. *)
-let not_a_graph =
-  let garbled v =
-    let b = Buffer.create (String.length v) in
-    let n = String.length v and i = ref 0 in
-    while !i < n do
-      if !i + 4 <= n && String.sub v !i 4 = "Ops." then begin
-        Buffer.add_string b "Opz.";
-        i := !i + 4
-      end
-      else begin
-        Buffer.add_char b v.[!i];
-        incr i
-      end
-    done;
-    Buffer.contents b
-  in
-  Disk_cache.restated garbled
-
 (* An entry whose lengths sum to its size only by wrapping past [max_int], with
    its digest stated anew: whole to the disk cache, no schedule. *)
 let wrapping e =
@@ -335,6 +316,15 @@ let recovers damage () =
   greater ~msg:"programs made anew" ~than:0 int healed.programs;
   equal ~msg:"values" values (expected "arithmetic") healed.values;
   equal ~msg:"programs made after" int 0 (output "arithmetic" db).programs
+
+(* A whole entry that is no schedule is a fault of tolk's, which the message
+   says. *)
+let refuses_no_schedule () =
+  let db = Disk_cache.fresh () in
+  ignore (output "arithmetic" db);
+  Disk_cache.damage ~table:compiled db wrapping;
+  equal Disk_cache.outcome (Error "This is raven's fault")
+    (Disk_cache.child ~cachedb:db "arithmetic")
 
 (* Nothing is kept *)
 
@@ -388,9 +378,8 @@ let () =
          group "a damaged entry is made anew, and replaced"
            [
              test "truncated" (recovers Disk_cache.truncated);
-             test "holding no graph" (recovers not_a_graph);
              test "of another value"
                (recovers (Disk_cache.restated (fun v -> v ^ "garbage")));
-             test "whose lengths wrap" (recovers wrapping);
            ];
+         test "a whole entry that is no schedule is refused" refuses_no_schedule;
        ])

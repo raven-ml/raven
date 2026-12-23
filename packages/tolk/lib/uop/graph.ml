@@ -739,56 +739,112 @@ let wmma : Ops.wmma codec =
   in
   { write; read }
 
-let arg_value : Ops.arg -> value option = function
-  | No_arg -> None
-  | Const c -> Some (const.write c)
-  | Dtype d -> Some (dtype.write d)
-  | Param p -> Some (param_arg.write p)
-  | Range r -> Some (range_arg.write (r.axis_type, r.axis_id))
-  | Reduce r -> Some ((pair op int).write (r.op, r.num_axes))
-  | Device d -> Some (device.write d)
-  | String s -> Some (str.write s)
-  | Bytes s -> Some (bytes.write s)
-  | Stage s -> Some (stage_opts.write s)
-  | Kernel k -> Some (kernel_info.write k)
-  | Program p -> Some (program_info.write p)
-  | Native n -> Some (native.write n)
-  | Call c -> Some (call_info.write c)
-  | Wmma w -> Some (wmma.write w)
-  | Disjoint -> Some (bool.write true)
+(* Raised for an argument that an operation does not take. *)
+exception Untaken
 
-let arg_of (o : Op.t) v : Ops.arg =
-  match o with
-  | Const -> Const (const.read v)
-  | Cast | Bitcast -> Dtype (dtype.read v)
-  | Param | Refparam | Buffer | Alloc | Extern -> Param (param_arg.read v)
-  | Range | Noop ->
-      let axis_type, axis_id = range_arg.read v in
-      Range { axis_type; axis_id }
-  | Reduce ->
-      let op, num_axes = (pair op int).read v in
-      Reduce { op; num_axes }
-  | Copy -> Device (device.read v)
-  | Special | Source | Load | Store | Linear -> String (str.read v)
-  | Native -> Native (native.read v)
-  | Binary -> Bytes (bytes.read v)
-  | Stage -> Stage (stage_opts.read v)
-  | Sink -> Kernel (kernel_info.read v)
-  | Program -> Program (program_info.read v)
-  | Call -> Call (call_info.read v)
-  | Wmma -> Wmma (wmma.read v)
-  | After ->
-      if bool.read v then Disjoint
-      else fail "an after's argument states its stores are disjoint"
-  | Add ->
-      if String.equal (str.read v) "fusable" then String "fusable"
-      else fail "an addition's argument marks a sum whose products fuse into it"
-  | o -> fail "%s takes no argument" (Format.asprintf "%a" Op.pp o)
+(* The argument each operation takes, if any. What writes a graph and what reads
+   it both go by this, so an argument that is written reads back. *)
+let argument : Op.t -> Ops.arg codec =
+  let arg c (into : _ -> Ops.arg) (from : Ops.arg -> _ option) =
+    let write a =
+      match from a with Some x -> c.write x | None -> raise_notrace Untaken
+    in
+    { write; read = (fun v -> into (c.read v)) }
+  in
+  let const =
+    arg const (fun c -> Const c) (function Const c -> Some c | _ -> None)
+  and dtype =
+    arg dtype (fun d -> Dtype d) (function Dtype d -> Some d | _ -> None)
+  and param =
+    arg param_arg (fun p -> Param p) (function Param p -> Some p | _ -> None)
+  and range =
+    arg range_arg
+      (fun (axis_type, axis_id) -> Range { axis_type; axis_id })
+      (function Range r -> Some (r.axis_type, r.axis_id) | _ -> None)
+  and reduce =
+    arg (pair op int)
+      (fun (op, num_axes) -> Reduce { op; num_axes })
+      (function Reduce r -> Some (r.op, r.num_axes) | _ -> None)
+  and device =
+    arg device (fun d -> Device d) (function Device d -> Some d | _ -> None)
+  and string =
+    arg str (fun s -> String s) (function String s -> Some s | _ -> None)
+  and native =
+    arg native (fun n -> Native n) (function Native n -> Some n | _ -> None)
+  and bytes =
+    arg bytes (fun s -> Bytes s) (function Bytes s -> Some s | _ -> None)
+  and stage =
+    arg stage_opts (fun s -> Stage s) (function Stage s -> Some s | _ -> None)
+  and kernel =
+    arg kernel_info
+      (fun k -> Kernel k)
+      (function Kernel k -> Some k | _ -> None)
+  and program =
+    arg program_info
+      (fun p -> Program p)
+      (function Program p -> Some p | _ -> None)
+  and call =
+    arg call_info (fun c -> Call c) (function Call c -> Some c | _ -> None)
+  and wmma =
+    arg wmma (fun w -> Wmma w) (function Wmma w -> Some w | _ -> None)
+  and disjoint =
+    arg bool
+      (function
+        | true -> Disjoint
+        | false -> fail "an after's argument states its stores are disjoint")
+      (function Disjoint -> Some true | _ -> None)
+  and fusable =
+    arg str
+      (function
+        | "fusable" as s -> String s
+        | _ ->
+            fail
+              "an addition's argument marks a sum whose products fuse into it")
+      (function String ("fusable" as s) -> Some s | _ -> None)
+  and none =
+    let untaken _ = raise_notrace Untaken in
+    { write = untaken; read = untaken }
+  in
+  function
+  | Const -> const
+  | Cast | Bitcast -> dtype
+  | Param | Refparam | Buffer | Alloc | Extern -> param
+  | Range | Noop -> range
+  | Reduce -> reduce
+  | Copy -> device
+  | Special | Source | Load | Store | Linear -> string
+  | Native -> native
+  | Binary -> bytes
+  | Stage -> stage
+  | Sink -> kernel
+  | Program -> program
+  | Call -> call
+  | Wmma -> wmma
+  | After -> disjoint
+  | Add -> fusable
+  | _ -> none
+
+let arg_value u =
+  match Ops.arg u with
+  | No_arg -> None
+  | a -> (
+      match (argument (Ops.op u)).write a with
+      | v -> Some v
+      | exception Untaken ->
+          invalid_arg
+            (Format.asprintf "Graph.to_string: %a does not take the argument %a"
+               Op.pp (Ops.op u) Ops.pp_arg a))
+
+let arg_of o v =
+  match (argument o).read v with
+  | a -> a
+  | exception Untaken ->
+      fail "%s takes no argument" (Format.asprintf "%a" Op.pp o)
 
 (* Graphs *)
 
-(* The nodes an argument holds, in the order it is written. *)
-let arg_nodes arg =
+(* The nodes [u]'s argument holds, in the order it is written. *)
+let arg_nodes u =
   let rec nodes acc = function
     | Node u -> u :: acc
     | Tuple l -> List.fold_left nodes acc l
@@ -796,7 +852,7 @@ let arg_nodes arg =
         List.fold_left (fun acc (_, v) -> nodes acc v) acc fields
     | _ -> acc
   in
-  match arg_value arg with None -> [] | Some v -> List.rev (nodes [] v)
+  match arg_value u with None -> [] | Some v -> List.rev (nodes [] v)
 
 (* Sources come before the nodes of the argument, each list in order, so that a
    graph whose arguments hold no node is in {!Ops.toposort} order. *)
@@ -813,7 +869,7 @@ let toposort sink =
         order := u :: !order)
       else (
         Stack.push (u, true) stack;
-        let children = Ops.src u @ arg_nodes (Ops.arg u) in
+        let children = Ops.src u @ arg_nodes u in
         List.iter (fun v -> Stack.push (v, false) stack) (List.rev children))
   done;
   (index, List.rev !order)
@@ -836,7 +892,7 @@ let to_string sink =
       (fun v ->
         Buffer.add_char b ' ';
         add_value b index v)
-      (arg_value (Ops.arg u));
+      (arg_value u);
     Buffer.add_char b '\n'
   in
   List.iter line order;
@@ -922,20 +978,5 @@ let of_string text =
 
 (* Disk *)
 
-let cached ~table ~key ~valid make =
-  let read text =
-    match of_string text with
-    | g when valid g -> Some g
-    | _ | (exception (Failure _ | Invalid_argument _)) -> None
-  in
-  let kept =
-    match Helpers.Diskcache.get ~table key with
-    | Some text -> read text
-    | None | (exception (Failure _ | Sys_error _)) -> None
-  in
-  match kept with
-  | Some g -> (g, true)
-  | None ->
-      let g = make () in
-      Helpers.Diskcache.put ~table key (to_string g);
-      (g, false)
+let cached ~table ~key make =
+  Helpers.Diskcache.cached ~table ~key ~read:of_string ~write:to_string make

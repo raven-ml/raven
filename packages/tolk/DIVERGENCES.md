@@ -325,8 +325,8 @@ messages.
   value put`, `Tolk.Helpers › Diskcache › behaves as a table of entries per
   table` and `Tolk.Helpers › Diskcache › behaves as a table of entries on
   two domains, whatever the order of the calls`, which run with `CACHEDB`
-  set, as dune runs them, and `Tolk.Graph › cached › an entry
-  that does not read is made anew`; for what an entry reads from,
+  set, as dune runs them, and `Tolk.Graph › cached › a
+  damaged entry is made anew`; for what an entry reads from,
   `Tolk.Helpers › open_owned` (every test) and `Tolk.Helpers › Diskcache ›
   an entry reached through a link reads as none`, `› an entry moved from
   another key reads as none` and `› an entry moved from another table reads as
@@ -1469,11 +1469,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     result again. tinygrad's keys take the settings `to_program_config` and
     `schedule_config` list. The compile cache's table names the compiler `CC`
     runs, where tinygrad's names Clang alone.
-  - An entry that does not read as a program or a schedule is a miss, and is
-    replaced. The program of a kernel that asks for a beam search is not kept.
-    A kernel's name holds no colour, where tinygrad colours it unless
-    `NO_COLOR` is set. A program read back shows its source and instructions
-    at `DEBUG` 4 and 7, as a compiled one does.
+  - An entry damaged on disk is a miss, and is replaced. A whole one that is no
+    graph raises `Invalid_argument`: tolk wrote it. The program of a kernel that
+    asks for a beam search is not kept. A kernel's name holds no colour, where
+    tinygrad colours it unless `NO_COLOR` is set. A program read back shows its
+    source and instructions at `DEBUG` 4 and 7, as a compiled one does.
   - `lower_and_compile` reads the programs the disk keeps on the calling
     domain (`Codegen.read`) and hands only the others to `Worker.map`, where a
     tinygrad worker reads its compile cache. A compiled schedule is kept whole
@@ -1490,10 +1490,10 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `programs are kept on disk › a program made by one process is read back by
   the next`, `› read reads back a program and its binary, and is none
   without`, `› a program made under one setting is not read back under
-  another ›` each setting, `› a damaged entry is made anew, and replaced ›
-  truncated` and `› holding no program`, `› an entry of another build of the
-  library is not read back`, and `› processes making one program at once all
-  get it`; the `Schedule` suite (`test/codegen/schedule`):
+  another ›` each setting, `› a damaged entry is made anew, and replaced`,
+  `› an entry of another build of the library is not read back`, and
+  `› processes making one program at once all get it`; the
+  `Schedule` suite (`test/codegen/schedule`):
   `create_linear_with_vars › schedules a body once › a body scheduled under
   one setting is scheduled again under another ›` each setting, a setting its
   caller declares among them, `create_linear_with_vars › keeps schedules on
@@ -8542,8 +8542,8 @@ folded to another value.
   compiling an equal sink ›` each of its tests, `an entry of other sources is
   made anew, and replaced ›` the engine's digest is its own, of another engine
   and of another tolk, `nothing is kept ›` each of its tests, and `a damaged
-  entry is made anew, and replaced ›` truncated, holding no graph, of another
-  value and whose lengths wrap.
+  entry is made anew, and replaced ›` truncated and of another value, and `a
+  whole entry that is no schedule is refused`.
 
 ## D465. A store's destination is read through no stage
 

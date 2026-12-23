@@ -243,6 +243,28 @@ module Diskcache : sig
 
       Raises [Sys_error] if the entry cannot be written, and [Invalid_argument]
       if {!Setting.cachesize} is negative. *)
+
+  val cached :
+    table:string ->
+    key:string ->
+    read:(string -> 'a) ->
+    write:('a -> string) ->
+    (unit -> 'a) ->
+    'a * bool
+  (** [cached ~table ~key ~read ~write make] is [read] of the value of [key] in
+      [table], and [true], or, without one, [make ()], whose [write] it then
+      puts there, and [false]. An entry that {!get} fails on, or that this
+      process may not read, is made anew and replaced. While the cache is
+      disabled it is [make ()] and [false], and nothing is written.
+
+      [key] states what wrote the entry, as by the digest of its sources, so
+      [read] takes all that [write] gives.
+
+      Raises [Invalid_argument] if [read] raises [Failure] or
+      [Invalid_argument]: a whole entry that does not read is a fault of the
+      library, which making it anew would hide. The message names the entry's
+      file, gives the reason and asks for a report. Raises also as [make],
+      [write] and {!put} do. *)
 end
 
 (** {1:exec Programs} *)

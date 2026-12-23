@@ -912,11 +912,7 @@ let lower_sink_to_linear ~cores ~scope call =
       in
       let read_or_make () =
         if setting Setting.scache < 2 then make ()
-        else
-          fst
-            (Graph.cached ~table:"schedule_cache" ~key:cache_key
-               ~valid:(fun l -> op l = Op.Linear)
-               make)
+        else fst (Graph.cached ~table:"schedule_cache" ~key:cache_key make)
       in
       let linear =
         if setting Setting.scache < 1 then read_or_make ()

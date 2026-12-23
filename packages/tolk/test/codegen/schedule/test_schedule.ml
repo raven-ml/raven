@@ -3053,10 +3053,10 @@ let misses_on env =
   ignore (made_anew db);
   equal int ~msg:"under another value" 1 (fst (scheduled ~env db))
 
-let recovers damage () =
+let recovers () =
   let db = Disk_cache.fresh () in
   let graph = made_anew db in
-  Disk_cache.damage db damage;
+  Disk_cache.damage db Disk_cache.truncated;
   equal string ~msg:"made again" graph (made_anew db);
   equal string ~msg:"then read back" graph (read_back db)
 
@@ -3113,12 +3113,7 @@ let on_disk =
         "a schedule made under one setting is not read back under another"
         (other_values ())
         (fun setting -> misses_on [ setting ]);
-      cases ~id:fst "a damaged entry is made anew, and replaced"
-        [
-          ("a truncated entry", Disk_cache.truncated);
-          ("an entry holding no schedule", Disk_cache.not_a_graph);
-        ]
-        (fun (_, damage) -> recovers damage ());
+      test "a damaged entry is made anew, and replaced" recovers;
       test "an entry of another build of the library is not read back"
         ignores_other_builds;
       test "processes making one schedule at once all get it" races;

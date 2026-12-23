@@ -59,6 +59,16 @@ let written_arg u =
       String.sub line (i + 2) (String.length line - i - 2)
   | _ -> ""
 
+(* An argument beside an operation that takes none, or another. *)
+let untaken =
+  let string s = Ops.String s in
+  [
+    Ops.v ~src:[ x ] ~arg:(string "a") Neg;
+    Ops.v ~src:[ x; x ] ~arg:(string "a") Add;
+    Ops.v ~arg:(string "a") Noop;
+    Ops.v ~arg:(string "a") Sink;
+  ]
+
 (* Each value as the format's table in test/README.md writes it. *)
 let values =
   [
@@ -117,6 +127,11 @@ let to_string =
             (Graph.to_string (Ops.v ~src:[ x; x ] Add)));
       (* "A node comes after its sources and after the nodes that its arg
          holds", written as [%] and its index. *)
+      cases "raises Invalid_argument on an argument its operation takes not"
+        ~id:(Format.asprintf "%a" Ops.pp) untaken (fun u ->
+          raises_match
+            (Exn.invalid_arg ~sub:(Op.name (Ops.op u)))
+            (fun () -> Graph.to_string u));
       test "writes an argument's nodes before the node that holds them"
         (fun () ->
           equal Windtrap.text
@@ -531,21 +546,6 @@ let of_string =
 let clear table =
   List.iter Sys.remove (Disk_cache.entries ~table Helpers.cachedb)
 
-(* What [valid] accepts. *)
-type validity = Every | No | Constants
-
-let valid = function
-  | Every -> fun _ -> true
-  | No -> fun _ -> false
-  | Constants -> fun u -> Ops.op u = Const
-
-let pp_validity ppf v =
-  Format.pp_print_string ppf
-    (match v with
-    | Every -> "every graph"
-    | No -> "no graph"
-    | Constants -> "constants")
-
 let graphs = [ ("3", int 3); ("x", x); ("buffer", buffer); ("n", n) ]
 
 let a_graph =
@@ -554,22 +554,15 @@ let a_graph =
        ~pp:(fun ppf (name, _) -> Format.pp_print_string ppf name)
        graphs)
 
-(* The model of a table: each key's graph, and whether it was made anew in place
-   of a graph [valid] refused. *)
-type entry = { graph : Ops.t; replaced : bool }
-
-let model_cached (m : (string, entry) Hashtbl.t) key v g =
+(* The model of a table: each key's graph. *)
+let model_cached (m : (string, Ops.t) Hashtbl.t) key g =
   let kept = Hashtbl.find_opt m key in
-  let hit = match kept with Some e -> valid v e.graph | None -> false in
-  cover "a hit" hit;
-  cover "a miss of an absent key" (Option.is_none kept);
-  cover "a miss that valid refused" (Option.is_some kept && not hit);
-  classify "a hit after a replacement"
-    (match kept with Some e -> hit && e.replaced | None -> false);
+  cover "a hit" (Option.is_some kept);
+  cover "a miss" (Option.is_none kept);
   match kept with
-  | Some e when hit -> (e.graph, true)
-  | _ ->
-      Hashtbl.replace m key { graph = g; replaced = Option.is_some kept };
+  | Some g -> (g, true)
+  | None ->
+      Hashtbl.replace m key g;
       (g, false)
 
 let tables = ref 0
@@ -593,18 +586,10 @@ let model_commands =
       (cache
       ^-> Gen.with_pp Format.pp_print_string
             (Gen.frequency [ (3, Gen.constant "a"); (1, Gen.constant "b") ])
-      @-> Gen.with_pp pp_validity
-            (Gen.frequency
-               [
-                 (3, Gen.constant Every);
-                 (1, Gen.constant No);
-                 (1, Gen.constant Constants);
-               ])
       @-> Gen.with_pp Ops.pp a_graph
       @-> returns (pair node bool))
       model_cached
-      (fun table key v g ->
-        Graph.cached ~table ~key ~valid:(valid v) (fun () -> g));
+      (fun table key g -> Graph.cached ~table ~key (fun () -> g));
   ]
 
 (* A graph whose entry on disk is damaged reads back as itself, or is made anew.
@@ -615,7 +600,7 @@ let damaged_entry_table = "test_graph_damaged"
 let made_anew_if_damaged (u, d) =
   classify_damage d;
   let table = damaged_entry_table in
-  let cached make = Graph.cached ~table ~key:"k" ~valid:(fun _ -> true) make in
+  let cached make = Graph.cached ~table ~key:"k" make in
   clear table;
   ignore (cached (fun () -> u));
   let entry = List.hd (Disk_cache.entries ~table Helpers.cachedb) in
@@ -640,8 +625,6 @@ let mode_bound () =
   if Sys.win32 then skip ~reason:"no file mode forbids access" ();
   if Unix.geteuid () = 0 then skip ~reason:"root reads and writes any file" ()
 
-let accept_all _ = true
-
 (* A graph whose entry the process may not read, as in a cache another user
    shares, is made anew. *)
 let unreadable_entry () =
@@ -649,13 +632,13 @@ let unreadable_entry () =
   mode_bound ();
   let table = "test_graph_unreadable" in
   clear table;
-  ignore (Graph.cached ~table ~key:"k" ~valid:accept_all (fun () -> x));
+  ignore (Graph.cached ~table ~key:"k" (fun () -> x));
   List.iter
     (fun e -> Unix.chmod e 0)
     (Disk_cache.entries ~table Helpers.cachedb);
   let made = Ops.sink [] in
   equal (pair node bool) (made, false)
-    (Graph.cached ~table ~key:"k" ~valid:accept_all (fun () -> made))
+    (Graph.cached ~table ~key:"k" (fun () -> made))
 
 (* A first put makes the table's directory, which then takes no new entry. *)
 let unwritable_entry () =
@@ -663,7 +646,7 @@ let unwritable_entry () =
   mode_bound ();
   let table = "test_graph_unwritable" in
   clear table;
-  ignore (Graph.cached ~table ~key:"kept" ~valid:accept_all (fun () -> x));
+  ignore (Graph.cached ~table ~key:"kept" (fun () -> x));
   let dir =
     Filename.dirname (List.hd (Disk_cache.entries ~table Helpers.cachedb))
   in
@@ -672,29 +655,28 @@ let unwritable_entry () =
     ~finally:(fun () -> Unix.chmod dir 0o700)
     (fun () ->
       raises_match (Exn.sys_error ?sub:None) (fun () ->
-          Graph.cached ~table ~key:"new" ~valid:accept_all (fun () -> x)))
+          Graph.cached ~table ~key:"new" (fun () -> x)))
 
-(* "make (), which replaces the entry": a later call reads the graph made. *)
-let replaced () =
-  needs_cachedb ();
-  let table = "test_graph_replaced" in
+(* An entry as it was written, of a text that is no graph's. *)
+let no_graph () =
+  let table = "test_graph_no_graph" in
   clear table;
-  let cached valid g = Graph.cached ~table ~key:"k" ~valid (fun () -> g) in
-  ignore (cached accept_all x);
-  equal (pair node bool) (buffer, false) (cached (fun _ -> false) buffer);
-  equal (pair node bool) (buffer, true) (cached accept_all n)
+  Helpers.Diskcache.put ~table "k" "0 Ops.NEG dtypes.weakint [0]\n";
+  raises_match (Exn.invalid_arg ~sub:"is not an earlier line") (fun () ->
+      Graph.cached ~table ~key:"k" (fun () -> x))
 
+(* The graph is one that [Graph.to_string] refuses: no text is made of it. *)
 let disabled () =
   needs_cachedb ();
   let table = "test_graph_disabled" in
   clear table;
-  ignore (Graph.cached ~table ~key:"k" ~valid:accept_all (fun () -> x));
-  let made = Ops.sink [] in
+  ignore (Graph.cached ~table ~key:"k" (fun () -> x));
+  let made = List.hd untaken in
   Setting.context
     [ B (Setting.cachelevel, 0) ]
     (fun () ->
       equal (pair node bool) (made, false)
-        (Graph.cached ~table ~key:"k" ~valid:accept_all (fun () -> made)))
+        (Graph.cached ~table ~key:"k" (fun () -> made)))
 
 let negative_size () =
   needs_cachedb ();
@@ -704,17 +686,15 @@ let negative_size () =
     [ B (Setting.cachesize, -1) ]
     (fun () ->
       raises_match (Exn.invalid_arg ?sub:None) (fun () ->
-          Graph.cached ~table ~key:"k" ~valid:accept_all (fun () -> x)))
+          Graph.cached ~table ~key:"k" (fun () -> x)))
 
 let cached =
   group "cached"
     [
-      stateful ~count:60
-        "is the kept graph and true where valid accepts it, else made anew and \
-         false"
+      stateful ~count:60 "is the kept graph and true, else made and false"
         model_commands;
-      test "a graph made anew replaces the entry" replaced;
-      prop "an entry that does not read is made anew" case made_anew_if_damaged;
+      prop "a damaged entry is made anew" case made_anew_if_damaged;
+      test "raises Invalid_argument on a whole entry that is no graph" no_graph;
       test "an entry that cannot be read is made anew" unreadable_entry;
       test "raises Sys_error if the entry cannot be written" unwritable_entry;
       test "is made anew and false while the disk cache is disabled" disabled;

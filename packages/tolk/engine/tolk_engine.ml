@@ -1698,7 +1698,6 @@ let time ?(vars = []) ?(scrub = []) t slots =
 let source_digest = Engine_digest.digest
 
 let compiled_table = "compiled"
-let binary_index = function Ops.Bytes i -> int_of_string_opt i | _ -> None
 
 (* [prg] reduced to what linking reads: its information, the kernel's arguments,
    its parameters, and as binary the index [i] among the binaries. *)
@@ -1747,56 +1746,33 @@ let encode text binaries =
   let lengths = List.map (fun s -> string_of_int (String.length s)) parts in
   String.concat "" ((String.concat " " lengths ^ "\n") :: parts)
 
-(* The entry's text and binaries, or [None] if it is not one. *)
+(* The entry's text and binaries. *)
 let decode entry =
-  (* Each length is checked against the bytes left before it is added, so that
-     no sum wraps. *)
   let rec parts pos = function
-    | [] -> if pos = String.length entry then Some [] else None
-    | None :: _ -> None
-    | Some n :: rest ->
-        if n < 0 || n > String.length entry - pos then None
-        else
-          let part = String.sub entry pos n in
-          Option.map (List.cons part) (parts (pos + n) rest)
+    | [] when pos = String.length entry -> []
+    | [] -> failwith "bytes are left past its parts"
+    | n :: rest ->
+        let part = String.sub entry pos n in
+        part :: parts (pos + n) rest
   in
-  match String.index_opt entry '\n' with
-  | None -> None
-  | Some eol -> (
-      let header = String.split_on_char ' ' (String.sub entry 0 eol) in
-      match parts (eol + 1) (List.map int_of_string_opt header) with
-      | Some (text :: binaries) -> Some (text, binaries)
-      | Some [] | None -> None)
+  let eol = Option.value (String.index_opt entry '\n') ~default:0 in
+  let lengths = String.split_on_char ' ' (String.sub entry 0 eol) in
+  match parts (eol + 1) (List.map int_of_string lengths) with
+  | text :: binaries -> (text, binaries)
+  | [] -> failwith "it has no text"
 
-(* [restored binaries linear] is [linear] with each binary's index replaced by
-   its bytes, or [None] if an index is out of range or a call runs no reduced
-   program. *)
+(* [linear] with each binary's index replaced by its bytes among [binaries]. *)
 let restored binaries linear =
-  let by_index = Array.of_list binaries in
-  let nodes = Ops.toposort ~calls:Enter linear in
-  let ok =
-    Ops.op linear = Op.Linear
-    && List.for_all
-         (fun u ->
-           Ops.op u <> Op.Program || List.compare_length_with (Ops.src u) 4 = 0)
-         nodes
+  let binaries = Array.of_list binaries in
+  let restored u =
+    match (Ops.op u, Ops.arg u) with
+    | Op.Binary, Ops.Bytes i ->
+        let bytes = Ops.Bytes binaries.(int_of_string i) in
+        Some (u, Ops.v Op.Binary ~arg:bytes)
+    | _ -> None
   in
-  if not ok then None
-  else
-    let subs =
-      List.filter_map
-        (fun u ->
-          if Ops.op u <> Op.Binary then None
-          else
-            match binary_index (Ops.arg u) with
-            | Some i when i >= 0 && i < Array.length by_index ->
-                Some (u, Ops.v Op.Binary ~arg:(Ops.Bytes by_index.(i)))
-            | _ -> raise Exit)
-        nodes
-    in
-    match Ops.substitute ~calls:Enter ~pass:Once linear subs with
-    | linear -> Some linear
-    | exception Exit -> None
+  Ops.substitute ~calls:Enter ~pass:Once linear
+    (List.filter_map restored (Ops.toposort ~calls:Enter linear))
 
 (* The devices of the storage and copies of the function [fn]. *)
 let devices_of fn =
@@ -1880,7 +1856,7 @@ let compile ?beam ?search ~devices ~held_bufs ~inputs sink =
   let linear =
     match if kept ?beam () then device_keys ~targets fn else None with
     | None -> make ()
-    | Some devices -> (
+    | Some devices ->
         let n = Schedule.numbered fn in
         let key =
           String.concat "\n"
@@ -1889,24 +1865,14 @@ let compile ?beam ?search ~devices ~held_bufs ~inputs sink =
             @ List.map Ops.key (Array.to_list table)
             @ List.map (fun (k, v) -> k ^ "=" ^ v) (Jit.shaping ?beam ()))
         in
-        let read () =
-          match Helpers.Diskcache.get ~table:compiled_table key with
-          | None | (exception (Failure _ | Sys_error _)) -> None
-          | Some entry -> (
-              match decode entry with
-              | None -> None
-              | Some (text, binaries) -> (
-                  match restored binaries (Graph.of_string text) with
-                  | linear -> Option.map n.restore linear
-                  | exception (Failure _ | Invalid_argument _) -> None))
+        let read entry =
+          let text, binaries = decode entry in
+          n.restore (restored binaries (Graph.of_string text))
+        and write linear =
+          let thin, binaries = reduced linear in
+          encode (Graph.to_string (n.place thin)) binaries
         in
-        match read () with
-        | Some kept -> kept
-        | None ->
-            let linear = make () in
-            let thin, binaries = reduced linear in
-            Helpers.Diskcache.put ~table:compiled_table key
-              (encode (Graph.to_string (n.place thin)) binaries);
-            linear)
+        fst
+          (Helpers.Diskcache.cached ~table:compiled_table ~key ~read ~write make)
   in
   (Schedule.bind_externs externs linear, vars)

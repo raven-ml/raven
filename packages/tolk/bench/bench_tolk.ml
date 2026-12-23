@@ -172,9 +172,8 @@ let kept name =
 let warm keys =
   List.map
     (fun key ->
-      Graph.cached ~table:"bench" ~key
-        ~valid:(fun _ -> true)
-        (fun () -> failwith ("bench: no entry " ^ key)))
+      Graph.cached ~table:"bench" ~key (fun () ->
+          failwith ("bench: no entry " ^ key)))
     keys
 
 (* A stage whose allocation the collector decides is two cases: its time, and

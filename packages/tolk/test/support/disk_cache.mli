@@ -48,10 +48,6 @@ val damage : ?table:string -> string -> (string -> string) -> unit
 val truncated : string -> string
 (** [truncated e] is the first half of the entry [e]. *)
 
-val not_a_graph : string -> string
-(** [not_a_graph e] is the entry [e] whole, its value's last line blanked, so
-    that it does not read as a graph. *)
-
 val restated : (string -> string) -> string -> string
 (** [restated f e] is the entry [e] with its value replaced by [f] of it and
     the value's length stated anew, the rest of [e] kept: damage that the
