@@ -332,9 +332,12 @@ let merged : type d. d Scale.kind -> string -> d member list -> d Scale.t =
       | m :: rest -> (
           match List.find_opt (fun m' -> sort m' <> sort m) rest with
           | Some m' ->
+              let l, i = if sort m then (m, m') else (m', m) in
               err "resolve"
-                "%a and %a read labelled and indexed categories on the scale %S"
-                pp_id m.m_occ.mid pp_id m'.m_occ.mid name
+                "on the scale %S, %a names categories by text, as strings and \
+                 cat ~labels do, and %a by index, as dim and cat without \
+                 ~labels do: name both the same way"
+                name pp_id l.m_occ.mid pp_id i.m_occ.mid
           | None -> ())
       | [] -> ());
       match (Scale.domain spec, ms) with
@@ -342,11 +345,12 @@ let merged : type d. d Scale.kind -> string -> d member list -> d Scale.t =
           let domain_labelled =
             match c with Scale.Labels _ -> true | Scale.Indices _ -> false
           in
+          let by labelled = if labelled then "text" else "index" in
           if domain_labelled <> sort m then
             err "resolve"
-              "the domain of the scale %S and %a identify categories \
-               differently"
-              name pp_id m.m_occ.mid
+              "the domain of the scale %S names categories by %s and %a by %s"
+              name (by domain_labelled) pp_id m.m_occ.mid
+              (by (sort m))
       | _ -> ())
   | Quantitative | Temporal -> ());
   spec
@@ -567,11 +571,15 @@ let shown c reads on =
    independent per panel, so every panel of the cell reads it. *)
 let facet_index scales c pid on = shown c (reads_in scales pid pid c.occs) on
 
-let category_names (s : string Scale.t) =
+(* The name of each category of [s], and the text it is shown by. *)
+let categories (s : string Scale.t) =
   match Scale.domain s with
-  | Scale.Categories (Scale.Labels l) -> Array.to_list l
+  | Scale.Categories (Scale.Labels l) ->
+      List.map (fun l -> (l, l)) (Array.to_list l)
   | Scale.Categories (Scale.Indices ix) ->
-      List.map (fun (i, _) -> string_of_int i) (Array.to_list ix)
+      List.map (fun (i, text) -> (string_of_int i, text)) (Array.to_list ix)
+
+let category_names s = List.map fst (categories s)
 
 (* [panels_of pid fx fy] is the panels of the cell [pid] whose facets read [fx]
    and [fy], by [fy] category then [fx] category. *)
@@ -613,15 +621,22 @@ let facet_of o (role : (string, string) Role.t) s =
         (constant b.ch, data b.ch, Role.equal_range b.role.range Role.Panels)
       with
       | Some v, _, Some Type.Equal -> (
-          let names = Option.fold ~none:[] ~some:category_names s in
-          match List.find_index (String.equal v) names with
+          let cats = Option.fold ~none:[] ~some:categories s in
+          match List.find_index (fun (name, _) -> String.equal v name) cats with
           | Some k -> (One (Some k), [])
           | None ->
+              let shown =
+                match List.find_opt (fun (_, t) -> String.equal v t) cats with
+                | Some (name, _) ->
+                    Printf.sprintf ": the category shown as %S is %S" v name
+                | None -> ""
+              in
               ( One None,
                 [
                   ( o.mid,
-                    Format.asprintf "the facet constant %S of %s names no panel"
-                      v role.name );
+                    Printf.sprintf
+                      "the facet constant %S of %s names no panel%s" v role.name
+                      shown );
                 ] ))
       | None, Some d, _ -> (
           match (kind d.lift, s) with

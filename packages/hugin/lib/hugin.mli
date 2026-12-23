@@ -454,7 +454,10 @@ val edges : ?axis:int -> ('d, float) channel -> ('d, float) channel
     both cells it bounds, and the others still tile. [c] keeps its scale and
     title, and its scale is fitted to the edges of the cells not dropped.
     Likewise for [y] and [y2]. A histogram's bins are cells:
-    [rect ~x:(edges (num h.edges)) ~y:(num h.count) ()] ({!Stats.bins}).
+    [rect ~x:(edges (num h.edges)) ~y:(num h.count) ()] ({!Stats.bins}). The
+    rows of a heatmap are cells along its first axis:
+    [rect ~x:(edges (num ex)) ~y:(edges ~axis:0 (num ey)) ~fill:(num z) ()],
+    with [ex] and [ey] both of rank [1].
 
     The mark's shape has at least the axes that [axis] names. A channel of
     length [1] along [axis] grows to [n]. The mark warns, and {!rect} draws each
@@ -764,11 +767,13 @@ val rule :
 
     A position given by {!edges} or {!centers} has both its ends, so
     [rule ~x:(edges (num h.edges)) ~y:(num h.count) ()] draws a histogram's
-    steps. One on a band scale is the centre of its band. [rule] implies [zero]
-    on the scale of a length, as {!rect} does, so stems are proportional to
-    their values. The segment is stroked with [stroke], the ink by default, at
-    [width], the theme's line width by default, with butt caps, broken by
-    [dash], {!Dash.solid} by default:
+    steps. On a band scale, a position is the centre of its band and an extent
+    covers its bands whole: [rule ~x ~x2 ~y ()] runs from the outer edge of one
+    band to that of the other, and with a [y2] equal to [y] from centre to
+    centre. [rule] implies [zero] on the scale of a length, as {!rect} does, so
+    stems are proportional to their values. The segment is stroked with
+    [stroke], the ink by default, at [width], the theme's line width by default,
+    with butt caps, broken by [dash], {!Dash.solid} by default:
     [rule ~y:(floats [| 0. |]) ~dash:(const Dash.dashed) ()] is a dashed
     reference line.
 
@@ -1154,9 +1159,11 @@ val isoline :
     layer, so a reference line layered over facets is drawn in each. A facet
     constant draws its mark in the panel of its category only, and nowhere, with
     a warning, if there is no such panel; its rows still fit the other scales
-    its channels read. [Scale.band ~wrap] on the ["fx"] scale wraps its panels
-    into rows of that many panels; a [wrap] with an ["fy"] scale in the same
-    scope raises [Invalid_argument] in {!resolve}. Facet panels share every
+    its channels read. An indexed category is named by its integer in decimal,
+    whatever text shows it: [~fx:(const "1")] is the panel of index 1 of
+    [~fx:(dim ~labels 0)]. [Scale.band ~wrap] on the ["fx"] scale wraps its
+    panels into rows of that many panels; a [wrap] with an ["fy"] scale in the
+    same scope raises [Invalid_argument] in {!resolve}. Facet panels share every
     scale of their scope. *)
 
 (** {1:coordinates Coordinate systems} *)

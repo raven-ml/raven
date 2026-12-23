@@ -1456,6 +1456,23 @@ let warning_cases =
         the view sets "k", which no key of its sort reads
         |}
     );
+    ( "a facet constant that is the text of an index names that category",
+      (let one fx = dot1 [| 0.; 1. |] [| 0.; 0. |] ~fx in
+       layer
+         [
+           one (dim ~labels:[| "north"; "south" |] 0);
+           one (const "south");
+           one (const "1");
+           one (const "west");
+         ]),
+      View.empty,
+      [ path [ index 1 ]; path [ index 3 ] ],
+      __POS_OF__
+        {|
+        the facet constant "south" of fx names no panel: the category shown as "south" is "1"
+        the facet constant "west" of fx names no panel
+        |}
+    );
     ( "a mark repeated over the cells of a grid is warned about once",
       layer [ grid [ [ layer []; layer [] ] ]; bad_log ],
       View.empty,
@@ -1683,7 +1700,31 @@ let errors =
                dot ~x:(num x) ~y:(num x) ~fill:(dim 0) ();
              ])),
       __POS_OF__
-        {| Hugin.resolve: 0 and 1 read labelled and indexed categories on the scale "color" |}
+        {| Hugin.resolve: on the scale "color", 0 names categories by text, as strings and cat ~labels do, and 1 by index, as dim and cat without ~labels do: name both the same way |}
+    );
+    ( "indexed and labelled categories on one scale",
+      (fun () ->
+        resolve
+          (layer
+             [
+               dot ~x:(dim ~labels:[| "a"; "b" |] 0) ~y:(num x) ();
+               dot ~x:(strings [| "a"; "b" |]) ~y:(num x) ();
+             ])),
+      __POS_OF__
+        {| Hugin.resolve: on the scale "x", 1 names categories by text, as strings and cat ~labels do, and 0 by index, as dim and cat without ~labels do: name both the same way |}
+    );
+    ( "categories of codes without labels beside texts",
+      (fun () ->
+        resolve
+          (layer
+             [
+               dot
+                 ~x:(cat (Nx.create Nx.int32 [| 2 |] [| 0l; 1l |]))
+                 ~y:(num x) ();
+               dot ~x:(strings [| "a"; "b" |]) ~y:(num x) ();
+             ])),
+      __POS_OF__
+        {| Hugin.resolve: on the scale "x", 1 names categories by text, as strings and cat ~labels do, and 0 by index, as dim and cat without ~labels do: name both the same way |}
     );
     ( "a labelled domain read by indexed categories",
       (fun () ->
@@ -1693,7 +1734,7 @@ let errors =
                (dim ~scale:(Scale.band ~domain:(Scale.Labels [| "a" |]) ()) 0)
              ())),
       __POS_OF__
-        {| Hugin.resolve: the domain of the scale "color" and root identify categories differently |}
+        {| Hugin.resolve: the domain of the scale "color" names categories by text and root by index |}
     );
     ( "two texts for one index",
       (fun () ->
