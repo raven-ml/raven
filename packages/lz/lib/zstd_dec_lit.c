@@ -11,7 +11,6 @@
    symbols cost a larger table and pay off on large, compressible
    sections. */
 
-#include "cpu.h"
 #include "zstd_dec.h"
 
 #define HUF_CELLS (1 << HUF_LOG)
@@ -314,9 +313,8 @@ LZ_INLINE size_t bursts(const struct lane l[4], uint8_t *const o[4],
    each regenerating a quarter of the [n] literals, rounded up, but the
    last. Every stream must end where its bits do. It is 0, or -1 with [f]
    set. */
-LZ_INLINE int four_body(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
-                        const uint8_t *s, size_t len,
-                        struct lz_zstd_fail *f) {
+static int four_streams(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
+                        const uint8_t *s, size_t len, struct lz_zstd_fail *f) {
   const bool x2 = st->huf == 2;
   size_t size[4];
   size[0] = lz_load_le16(s);
@@ -368,27 +366,6 @@ LZ_INLINE int four_body(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
       return lz_zstd_malformed(f, first[k], stream_inexact);
   }
   return 0;
-}
-
-static int four_base(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
-                     const uint8_t *s, size_t len, struct lz_zstd_fail *f) {
-  return four_body(st, out, n, s, len, f);
-}
-
-#if LZ_BMI2
-LZ_TARGET_BMI2 static int four_bmi2(const struct lz_zstd_dec *st,
-                                    uint8_t *out, size_t n, const uint8_t *s,
-                                    size_t len, struct lz_zstd_fail *f) {
-  return four_body(st, out, n, s, len, f);
-}
-#endif
-
-static int four_streams(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
-                        const uint8_t *s, size_t len, struct lz_zstd_fail *f) {
-#if LZ_BMI2
-  if (lz_cpu_has(LZ_CPU_BMI2)) return four_bmi2(st, out, n, s, len, f);
-#endif
-  return four_base(st, out, n, s, len, f);
 }
 
 /* Section 3.1.1.3.1.6: one stream; as four_streams. */

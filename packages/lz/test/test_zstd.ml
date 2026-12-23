@@ -1060,7 +1060,7 @@ let changed k change =
 let golden_index =
   Gen.int_range 0 (List.length (Lz_support.goldens_of "zstd") - 1)
 
-(* The hot loops' two builds give the same result and output, into a destination
+(* The sequences' two builds give the same result and output, into a destination
    of the decoded size, where the literals share the output's last bytes, or
    with room past it. *)
 let cpus =
