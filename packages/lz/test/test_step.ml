@@ -1334,6 +1334,29 @@ let encoder_refused =
     ~id:(fun a -> a.row)
     encoder_allocating (refusals unit)
 
+(* The allocations outside the heap of a step that writes the whole stream of
+   [n] bytes of text. Past 128 KiB a Zstandard stream has its level's whole
+   window (lz.mli, Encoder). *)
+let encoder_reused =
+  let past = 300_000 in
+  cases "an encoder allocates for its next stream only what must be larger"
+    ~id:(fun enc -> enc.name)
+    encodings
+    (fun enc ->
+      let stream e n =
+        let src = Lz_support.of_string (Lz_support.corpus Text n) in
+        let before = Lz.allocs () in
+        Lz.Encoder.step e ~last:true src ignore;
+        Lz.allocs () - before
+      in
+      let e = enc.encoder () in
+      at_least int ~msg:"the first stream" ~than:1 (stream e 5);
+      equal int ~msg:"one of the same length" 0 (stream e 5);
+      ignore (stream e past : int);
+      equal int ~msg:"one of the longer length" 0 (stream e past);
+      equal int ~msg:"a shorter one" 0 (stream e 5);
+      equal int ~msg:"the longer length again" 0 (stream e past))
+
 (* The refused step changes nothing: the held step writes the stream of its
    input, and after its last step it writes the same stream again. *)
 let encoder_other_step =
@@ -1460,6 +1483,7 @@ let () =
               encoder_empty_map;
               encoder_lent;
               encoder_refused;
+              encoder_reused;
               encoder_other_step;
             ]
            @ List.map

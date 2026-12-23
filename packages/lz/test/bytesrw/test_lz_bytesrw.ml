@@ -636,6 +636,46 @@ let encoded fmt ~level s =
   Lz.Encoder.step e ~last:true (Lz_support.of_string s) f;
   Buffer.contents b
 
+(* A reader whose read past the middle of its bytes raises once: the exception
+   propagates from the filter, whose next read reads it again, and no byte is
+   lost. *)
+exception Not_ready
+
+let read_again fmt =
+  test fmt.name (fun () ->
+      let check name (filter : Bytes.Reader.filter) data expected =
+        let bytes = Bytes.Reader.of_string ~slice_length:7 data in
+        let raised = ref false in
+        let r =
+          Bytes.Reader.make ~slice_length:7 (fun () ->
+              if
+                (not !raised) && 2 * Bytes.Reader.pos bytes > String.length data
+              then begin
+                raised := true;
+                raise Not_ready
+              end;
+              Bytes.Reader.read bytes)
+        in
+        let d = filter r and out = Buffer.create kib in
+        let rec read () =
+          let s = Bytes.Reader.read d in
+          if not (Bytes.Slice.is_eod s) then begin
+            add out s;
+            read ()
+          end
+        in
+        raises ~msg:name Not_ready read;
+        read ();
+        equal ~msg:(name ^ ", read again") Lz_support.decoded (Ok expected)
+          (Ok (Buffer.contents out))
+      in
+      let g = text_100 fmt and level = fst fmt.levels in
+      check "decompress_reads" fmt.reads (data g) (raw g);
+      check "compress_reads"
+        (Lz_bytesrw.compress_reads (fmt.encoder ~level))
+        (raw g)
+        (encoded fmt ~level (raw g)))
+
 (* [spread n k] adds [n / most_slices] bytes to a slice length [k], so that a
    filter over [n] bytes takes at most [most_slices] slices, and drawn lengths
    stay distinct. Slices are unchanged on inputs below 4 KiB, more than half the
@@ -822,6 +862,8 @@ let () =
          each "a later read or write raises the error again" error_again formats;
          each "an exception from w propagates, and is raised again" raised_again
            formats;
+         each "an exception from r propagates, and the next read reads r again"
+           read_again formats;
          each
            "a decompressing filter yields each golden's decoded bytes at any \
             slice lengths"
