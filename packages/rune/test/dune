@@ -3,7 +3,6 @@
 (tests
  (package rune)
  (names
-  test_jit
   test_jit_devices
   test_arguments
   test_constructs
@@ -29,7 +28,6 @@
   test_linalg)
  (modules
   compose
-  test_jit
   test_jit_devices
   test_arguments
   test_constructs
@@ -59,10 +57,8 @@
   nx_array
   nx_array_support
   nx_kernel
-  nx_kernel_cases
   nx_kernels_support
   nx_quant
-  nx_rows_support
   nx_support
   nx_wide
   rig
@@ -72,6 +68,35 @@
   threads.posix
   tolk
   windtrap))
+
+; A test spends its time tracing, scheduling and checking on one core: four run
+; at once, in processes that together held at most 0.8 GiB, the compiler's
+; included.
+
+(test
+ (package rune)
+ (name test_jit)
+ (modules test_jit)
+ (libraries
+  nx
+  nx_array
+  nx_array_support
+  nx_kernel
+  nx_kernel_cases
+  nx_quant
+  nx_rows_support
+  nx_support
+  rig
+  rune
+  rune_support
+  threads.posix
+  tolk
+  windtrap)
+ (action
+  (setenv
+   WINDTRAP_JOBS
+   4
+   (run %{test}))))
 
 ; Matrix routines again, where the host writes its programs itself: PATH names
 ; no directory, so that none of them may need a compiler.
