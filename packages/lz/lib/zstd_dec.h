@@ -74,7 +74,9 @@ LZ_INLINE uint64_t lz_bits_read(struct lz_bits *b, unsigned n) {
 }
 
 /* [lz_bits_reload b] moves the window down so that it holds at least 56
-   unread bits, or all that are left. */
+   unread bits, or all that are left. No more than 56 may be read before
+   the next: bits read past [c] short of the stream's start have no meaning
+   either, and the next reload hides that they were. */
 LZ_INLINE void lz_bits_reload(struct lz_bits *b) {
   if (b->p == b->start) return;
   size_t n = b->used >> 3;

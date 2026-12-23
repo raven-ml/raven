@@ -52,9 +52,11 @@ static inline unsigned fse_cells(int16_t v) {
 /* [fse_spread sym norm max log] sets [sym] to the symbol of each of the
    [1 << log] cells of the FSE table of [norm], whose symbols go up to
    [max], as its decoder and its encoder must both have them (section
-   4.1.1). Symbols of count -1 take the cells of the table's end, from the
-   last. The others are spread in their order, every cell [step] after the
-   previous one modulo the table, skipping those of the end. */
+   4.1.1). The symbols' cells ([fse_cells]) must number [1 << log]: else
+   some stay unset, or are written twice or outside the table. Symbols of
+   count -1 take the cells of the table's end, from the last. The others
+   are spread in their order, every cell [step] after the previous one
+   modulo the table, skipping those of the end. */
 static inline void fse_spread(uint8_t *sym, const int16_t *norm, unsigned max,
                               unsigned log) {
   uint32_t size = 1u << log;

@@ -221,7 +221,8 @@ struct lz_error {
   const char *msg;
 };
 
-/* [lz_alloc n] is [n] bytes or NULL. Safe with the runtime lock released. */
+/* [lz_alloc n] is [n] bytes or NULL; [lz_free p] frees them, and does
+   nothing when [p] is NULL. Both are safe with the runtime lock released. */
 void *lz_alloc(size_t n);
 void lz_free(void *p);
 
