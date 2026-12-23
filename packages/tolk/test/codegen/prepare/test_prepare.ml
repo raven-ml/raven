@@ -473,6 +473,21 @@ let mop_index =
       prop ~count:300
         "is the index Indexing.apply_movement_op gives, through one movement"
         one_movement moves_as_apply_movement_op;
+      test "the condition a movement drops reads the loop of the index"
+        (fun () ->
+          (* The loop's bound asks one condition of storage twice. The index is
+             valid in its first trip alone, under a division. *)
+          let counts = Shape.param ~shape:[ Int 2 ] 2 Uint8 in
+          let count k = Ops.cast (Ops.index counts [ Ops.int k ]) Weak_int in
+          let some = Ops.O.(Ops.int 0 < count 0) in
+          let other = Ops.where some (count 1) (count 0) in
+          let n = Ops.where some Ops.O.(count 0 + other) (Ops.int 0) in
+          let r = Ops.range ~axis_type:Loop (Sym n) [ 1 ] in
+          let at = Ops.O.(Shape.valid r (r < Ops.int 1) // Ops.int 2) in
+          let one = stored [ 1; 1 ] in
+          match Prepare.mop_index (Ops.index one [ Ops.int 0; at ]) with
+          | None -> fail "the index of a movement moves"
+          | Some u -> equal (list uop) [ r ] (Ops.Nodes.to_list (Ops.ranges u)));
     ]
 
 (* Rewritten twice with one memo, fresh, then filled by the first rewrite. *)

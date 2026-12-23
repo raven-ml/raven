@@ -118,12 +118,7 @@ let forward_call_outputs sink =
    are lifted out first: an element at an Invalid index is Invalid. *)
 let conditions i =
   let inner = Nodes.to_list (backward_slice ~calls:Skip (get_idx i)) in
-  let i =
-    if List.exists is_invalid inner then
-      graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() i
-        (After_sources Shape.symbolic)
-    else i
-  in
+  let i = if List.exists is_invalid inner then simplify i else i in
   split_uop (get_valid i) Op.And
 
 (* The conditions of [idxs] that [moved], the same index moved through a

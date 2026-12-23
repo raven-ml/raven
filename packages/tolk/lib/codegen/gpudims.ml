@@ -150,7 +150,7 @@ let indices axis dims limited =
     match axis with `Global -> Axis_type.Global | `Local -> Axis_type.Local
   in
   let hw =
-    List.mapi (fun i s -> range ~axis_type (Sym (node s)) [ i ]) limited
+    List.mapi (fun i s -> range ~axis_type (ssimplify (node s)) [ i ]) limited
   in
   let flat =
     List.fold_left2

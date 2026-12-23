@@ -26,8 +26,9 @@ val uop_given_valid : ?try_simplex:bool -> Ops.t -> Ops.t -> Ops.t
     [try_simplex] (default [true]), a clause stating that a sum, which does not
     wrap, of irreducible terms other than constants is at least [1] also tries
     each term at least [1] in turn, and keeps the result they all agree on. A
-    loop's range stays as it is, its bound included: assumed inside the bound, a
-    clause would make another loop. The result has [u]'s values wherever [valid]
+    loop's range stays as it is, its bound included: a loop is one loop wherever
+    it is read, and a clause assumed in the bound, or the bound simplified, in
+    [u] alone would make another. The result has [u]'s values wherever [valid]
     holds. *)
 
 val simplify_valid : Ops.t -> Ops.t option

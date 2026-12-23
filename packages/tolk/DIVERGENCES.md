@@ -12176,3 +12176,35 @@ folded to another value.
   barrier that the other never reaches.
 - **Pinned by:** the linearizer suite's `ends a trip once its condition read
   what the next one writes`.
+
+## D732. An expression simplified for one reader leaves its loops whole
+
+- **tinygrad:** `uop/ops.py` `simplify`; `uop/symbolic.py` `uop_given_valid`,
+  which assumes nothing inside a range (`pm_keep_range`), then calls `simplify`;
+  `codegen/indexing.py` `apply_movement_op`, a pad's and a reshape's index. Each
+  rewrites the bounds of the ranges it meets.
+- **tolk:** `Shape.simplify`, which `Symbolic.uop_given_valid`,
+  `Indexing.apply_movement_op`, `Prepare.move_index`, the tiles of `Stage` and
+  every movement's sizes simplify with; `Simplify.pm_simplify_ranges`.
+- **Differs:** the simplification leaves each range whole, its bound included,
+  but a range of the constant bound 1, which is 0. `pm_simplify_ranges`, which
+  simplifies a kernel whole, rewrites with `Shape.symbolic` itself, bounds
+  included. `Gpudims` simplifies the sizes of a launch as it makes its ranges.
+- **Reason:** (e): the expression came to read a range of one bound where the
+  rest of the graph and the end of the loop read another. A kernel whose offset
+  did so held two loops of one identity, and was refused. A sum over a reshape
+  or a pad did not vary with the range it ended, so it became a product by the
+  size, in no kernel: the kernel graph was refused, or with `SPEC=0` the sum was
+  not written. Both hold reads as variables or parameters while they simplify,
+  so `Shape.fold_where_closure`, which declines where memory is read, rewrote a
+  loaded bound (D220) for the expression alone. tinygrad returns the second
+  range too: for `r + a // 5` where `a < 3` and `r` is below `(a * 4 + 4) // 4`,
+  and from a reshape or a pad of a range below a selection that asks one
+  condition twice.
+- **Pinned by:** the Shape suite's `the loop whose count is read is the loop
+  read in`; the Symbolic suite's `uop_given_valid › leaves the bound of a loop's
+  range as it is where it simplifies u`; the Indexing suite's `apply_movement_op
+  › leaves the loops of its index whole through`; the Rangeify suite's
+  `get_kernel_graph › a sum of as many rows as storage says`; the Codegen
+  suite's `a loop whose loaded bound selects twice by one condition`, both
+  tests.

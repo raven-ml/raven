@@ -293,6 +293,20 @@ let given_valid =
             Ops.range ~axis_type:Loop (Sym Ops.O.((a // int 4) + int 1)) [ 9 ]
           in
           equal uop r (Symbolic.uop_given_valid Ops.O.(a < int 3) r));
+      cases "leaves the bound of a loop's range as it is where it simplifies u,"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ("assuming a clause", Ops.O.(a < int 3), Ops.O.(a // int 5));
+          ( "trying each term of a sum",
+            Ops.O.(lnot (a + b < int 1)),
+            Ops.(where O.((a < int 1) land (b < int 1)) (int 1) (int 0)) );
+        ]
+        (fun (_, valid, zero) ->
+          (* [zero] is 0 where [valid] holds. The bound alone would simplify to
+             [a + 1]. *)
+          let bound = Ops.O.((((a * int 4) + int 4) // int 4) + int 0) in
+          let r = Ops.range ~axis_type:Loop (Sym bound) [ 9 ] in
+          equal uop r (Symbolic.uop_given_valid valid Ops.O.(r + zero)));
       prop "has u's values wherever valid holds" ~examples:[ wrapping_sum ]
         given_valid_case keeps_value_where_valid;
     ]

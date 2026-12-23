@@ -43,9 +43,6 @@ let pm_reshape =
   Pattern_matcher.concat
     Symbolic.[ symbolic; pm_simplify_valid; pm_drop_and_clauses ]
 
-let simplified pm u =
-  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u (After_sources pm)
-
 (* Memos of moved indices: a devectorized kernel moves the same lane index
    through the same movement of many sources, and a reshape or a pad simplifies
    each. A key is the source's shape, the movement's sizes in a row, two an axis
@@ -120,7 +117,7 @@ let split_index in_shape out_shape idxs =
     split @ moved
   in
   let runs = runs in_shape (List.combine out_shape idxs) in
-  src (simplified pm_reshape (Ops.sink (List.fold_left split [] runs)))
+  src (simplify ~rules:pm_reshape (Ops.sink (List.fold_left split [] runs)))
 
 (* Simplification orders operands by the numbers of their ranges. So that the
    result depends on the places of the ranges alone, placeholders numbered by
@@ -149,7 +146,7 @@ let pad_index in_shape b idxs =
       in
       (* Simplified on its own, so that the index's selection wraps the new
          validity alone. *)
-      valid (sub i (sint start)) (simplified pm_pad inside)
+      valid (sub i (sint start)) (simplify ~rules:pm_pad inside)
   in
   List.map2 shifted (List.combine idxs in_shape) b
 

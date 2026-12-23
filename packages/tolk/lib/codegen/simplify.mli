@@ -50,8 +50,11 @@ val pm_simplify_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
       closes, is shrunk to the least of its size and the greatest such [c] when
       the kernel's {!Op.Sink} is reached. Reads take no part.
 
-    Only a sink carrying kernel information is shrunk. The context keeps the
-    guards recorded until the rewrite ends. *)
+    Only a sink carrying kernel information is shrunk, and then simplified. That
+    is a pass over a whole graph: it rewrites with {!Shape.val-symbolic}, the
+    bounds of ranges included, since every reader changes with it, where
+    {!Shape.simplify}, for an expression, leaves its ranges whole, since others
+    read them. The context keeps the guards recorded until the rewrite ends. *)
 
 val pm_split_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
 (** [pm_split_ranges] splits a range of constant size [n] whose remainder by a

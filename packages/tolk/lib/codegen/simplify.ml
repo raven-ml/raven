@@ -224,7 +224,13 @@ let do_substitute ctx x sub =
                if Nodes.mem k within then (k, sub k v) :: acc else acc)
              ctx [])
       in
-      if ret == x then None else Some (simplify ret)
+      if ret == x then None
+      else
+        (* A pass over the whole kernel: every reader of a range changes with
+           it, so the new ranges' bounds simplify too. *)
+        Some
+          (graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() ret
+             (After_sources Shape.symbolic))
 
 let pm_simplify_ranges =
   Pattern_matcher.v (fun () ->

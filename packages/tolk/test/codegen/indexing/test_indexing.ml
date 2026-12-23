@@ -341,6 +341,17 @@ let mixed_movements =
       (let* kind = of_list [ `Shrink; `Permute; `Expand; `Pad; `Reshape ] in
        one kind))
 
+(* An index along a loop whose bound simplifies: it selects twice by one
+   condition. *)
+let leaves_loops_whole (_, in_shape, m) =
+  let c = Ops.variable "c" (z 0) (z 4) and d = Ops.variable "d" (z 0) (z 4) in
+  let some = Ops.O.(int 0 < c) in
+  let n = Ops.where some Ops.O.(c + Ops.where some d c) (Ops.int 0) in
+  let loop = range (Sym n) 0 in
+  let moved = Indexing.apply_movement_op (ints in_shape) m [ loop ] in
+  equal (list Uops.uop) [ loop ]
+    (Ops.Nodes.to_list (Ops.ranges (Ops.sink moved)))
+
 let apply_movement_op =
   group "apply_movement_op"
     [
@@ -358,6 +369,13 @@ let apply_movement_op =
       prop "the indices of two expands compose" (two `Expand) composition_law;
       prop "the indices of two pads compose" (two `Pad) composition_law;
       prop "the indices of two reshapes compose" (two `Reshape) composition_law;
+      cases "leaves the loops of its index whole through"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ("a reshape", [ 4; 4 ], Ops.Reshape (ints [ 16 ]));
+          ("a pad", [ 8 ], Ops.Pad [ (Int 1, Int 11) ]);
+        ]
+        leaves_loops_whole;
       prop
         "with a memo, each index is the one without it, at a first call and a \
          repeat"

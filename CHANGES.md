@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- A loop as long as loaded values say compiles where that count selects twice by
+  one condition, and the loop is read by a gate or through a reshape or a pad.
+  It was refused: `Shape.simplify` rewrote the bound for one reader alone, which
+  made a second loop. With `SPEC=0` the result of a sum was not written.
 - On a GPU, a kernel given to `Codegen` that repeats a loop while a value in
   workgroup memory says so no longer hangs or runs a wrong number of trips where
   each trip writes that value again: every thread reads it before the next trip.

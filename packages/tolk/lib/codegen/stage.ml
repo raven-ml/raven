@@ -555,10 +555,7 @@ let copyable t =
          match d.rows with Some (c, _) -> whole c | None -> whole d.stride)
        (List.tl t.dims)
 
-(* [u] with {!Symbolic.sym}'s rules applied until none does. *)
-let simplified u =
-  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u
-    (After_sources Symbolic.sym)
+let simplified = Shape.simplify ~rules:Symbolic.sym
 
 (* The loads of global memory through which the operand [x] reads the threads
    and lanes, if [x] computes elementwise on them. The walk stops at loads and

@@ -68,6 +68,9 @@ val apply_movement_op :
       [in_shape], simplified with the symbolic rules and the validity rules
       ({!Shape.val-symbolic}, {!Symbolic.pm_simplify_valid}).
 
+    The ranges the result reads are ranges [idxs], [m] and [in_shape] read, each
+    whole ({!Shape.simplify}).
+
     With [memo], the result for each [in_shape], [m] and [idxs], compared node
     by node, is computed once and read from [memo] after that. *)
 

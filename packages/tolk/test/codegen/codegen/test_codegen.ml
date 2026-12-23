@@ -10777,6 +10777,70 @@ let memory_bounds =
       equal int ~msg:"threads" 0 (count Special uops);
       equal int ~msg:"loops" 1 (count Range uops))
 
+(* [out[i] = sum of x[4 r + i]] over the rows [r < n] whose element lies among
+   the first 10 of [x]. [n] is [counts[0] + counts[1]] where [counts[0]] is not
+   0, else 0: its selections ask one condition twice, and read memory. *)
+let gated_by_loaded_rows =
+  let count k =
+    let counts = Shape.param ~shape:[ Int 2 ] 1 Uint8 in
+    Ops.cast (Ops.load (Ops.index counts [ Ops.int k ]) []) Int32
+  in
+  let some = Ops.lt (Ops.int ~dtype:Int32 0) (count 0) in
+  let other = Ops.where some (count 1) (count 0) in
+  let n = Ops.where some (Ops.add (count 0) other) (Ops.int ~dtype:Int32 0) in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+  let r = Ops.range ~axis_type:Loop ~dtype:Int32 (Sym n) [ 1 ] in
+  let at = Ops.O.((Ops.cast r Weak_int * int 4) + i) in
+  let inside = Shape.valid at Ops.O.(at < int 10) in
+  let term =
+    Ops.where
+      Ops.O.(at < int 10)
+      (Ops.load (Ops.index (float_param 16 2) [ inside ]) [])
+      (Ops.float ~dtype:Float32 0.)
+  in
+  let sum = Ops.reduce term Op.Add [ r ] in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~name:"loaded_rows" ~opts_to_apply:[] ())
+    [ Ops.end_ (Ops.store (Ops.index (float_param 4 0) [ i ]) sum) [ i ] ]
+
+let loaded_bounds_stay_one =
+  let expected (n0, n1) =
+    let n = if n0 = 0 then 0 else n0 + n1 in
+    let element i r =
+      if (4 * r) + i < 10 then float_of_int ((4 * r) + i) else 0.
+    in
+    Array.init 4 (fun i -> List.fold_left ( +. ) 0. (List.init n (element i)))
+  in
+  group "a loop whose loaded bound selects twice by one condition"
+    [
+      cases "stays one loop, for" ~id:fst
+        [
+          ("the host", host_renderer);
+          ("CUDA", fun () -> sm_89);
+          ("HIP", fun () -> renderer_for (target "AMD" "HIP" "gfx1100"));
+        ]
+        (fun (_, ren) ->
+          let sink =
+            Codegen.full_rewrite_to_sink gated_by_loaded_rows (ren ())
+          in
+          let loops = List.filter (is Range) (Ops.toposort ~calls:Skip sink) in
+          let ids = List.map Ops.axis_id loops in
+          equal
+            (list (list int))
+            (List.sort_uniq compare ids)
+            (List.sort compare ids));
+      cases "sums the rows its counts say, on the host,"
+        ~id:(fun (n0, n1) -> Printf.sprintf "%d and %d" n0 n1)
+        [ (0, 3); (1, 0); (1, 1); (2, 2) ]
+        (fun (n0, n1) ->
+          let counts = ints [| n0; n1 |] in
+          let x = floats (Array.init 16 float_of_int) in
+          let prg = Codegen.to_program gated_by_loaded_rows (Lazy.force host) in
+          equal (array Dtypes.value)
+            (floats (expected (n0, n1)))
+            (List.assoc 0 (Run.on_host prg [ (1, counts); (2, x) ])));
+    ]
+
 let blocks =
   group "host programs in blocks"
     [
@@ -14829,6 +14893,7 @@ let () =
            lowering;
            reduces_under_gates;
            memory_bounds;
+           loaded_bounds_stay_one;
            threads_of_workgroups;
            map_threads;
            test "a head transpose's lid.x threads store 16 bytes together"

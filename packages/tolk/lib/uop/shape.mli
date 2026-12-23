@@ -84,9 +84,14 @@ val resolve : ?default:bool -> Ops.t -> bool
 
     Raises [Invalid_argument] if [u] is not boolean. *)
 
-val simplify : Ops.t -> Ops.t
-(** [simplify u] is [u] rewritten with {!val-symbolic} to a fixed point. A
-    constant is itself, and so is a sink of constants and stacks of constants,
+val simplify : ?rules:(unit, Ops.t) Ops.Pattern_matcher.t -> Ops.t -> Ops.t
+(** [simplify ~rules u] is the expression [u] rewritten with [rules] (default
+    {!val-symbolic}) to a fixed point, its ranges left whole, their bounds
+    included, since others read them. A pass over a whole graph rewrites with
+    {!val-symbolic} itself, since every reader changes with it. A range of the
+    constant bound 1 is 0. [rules] must build no range from one in [u].
+
+    A constant is itself, and so is a sink of constants and stacks of constants,
     which the rules leave as they are. *)
 
 val ssimplify : Ops.t -> Ops.sint

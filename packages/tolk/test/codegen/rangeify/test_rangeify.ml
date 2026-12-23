@@ -3076,6 +3076,60 @@ let bound name k =
   let int k = `Int (Bigint.of_int k) in
   Ops.Sym (Shape.bind (Ops.variable name (int 0) (int 3)) (int k))
 
+(* Sums of the rows [r < n] of storage, seen through a movement, [n] read from
+   storage: [counts[0] + counts[1]] where [counts[0]] is not 0, else 0. Its
+   selections ask one condition twice. *)
+let sums_loaded_rows =
+  let n =
+    let counts = Shape.param ~device:cpu ~shape:[ Int 2 ] 2 Uint8 in
+    let count k = Ops.cast (Ops.index counts [ Ops.int k ]) Weak_int in
+    let some = Ops.O.(Ops.int 0 < count 0) in
+    let other = Ops.where some (count 1) (count 0) in
+    Ops.where some Ops.O.(count 0 + other) (Ops.int 0)
+  in
+  let rows = (Ops.Int 0, Ops.Sym n) in
+  let first shape =
+    let x = Shape.param ~device:cpu ~shape:(ints shape) 1 Float32 in
+    Shape.shrink x (Some rows :: List.map (fun _ -> None) (List.tl shape))
+  in
+  let sums v = Shape.rop v Add (List.init (Shape.ndim v) Fun.id) in
+  let written v (n0, n1) =
+    let out = output 0 (Shape.reshape (sums v) [ Ops.Int 1 ]) in
+    let u8 k = `Int (Bigint.of_int k) in
+    let x = Array.init 1024 (fun k -> `Float (float_of_int k)) in
+    Kernel_graphs.writes
+      ~buffers:[ (1, x); (2, [| u8 n0; u8 n1 |]) ]
+      (schedule (Ops.sink [ out ]))
+  in
+  let views =
+    [
+      ("as they are", 1, fun () -> first [ 1024 ]);
+      ( "with an axis of one element",
+        1,
+        fun () -> Shape.reshape (first [ 1024 ]) [ Ops.Sym n; Int 1 ] );
+      ( "of four elements, flattened",
+        4,
+        fun () -> Shape.reshape (first [ 256; 4 ]) [ Sym Ops.O.(n * int 4) ] );
+      ( "padded",
+        1,
+        fun () -> Shape.pad (first [ 1024 ]) [ Some (Ops.Int 1, Ops.Int 2) ] );
+    ]
+  in
+  group "get_kernel_graph › a sum of as many rows as storage says"
+    (List.map
+       (fun (name, width, view) ->
+         cases
+           ("reads the rows, " ^ name ^ ", for the counts")
+           ~id:(fun (n0, n1) -> Printf.sprintf "%d and %d" n0 n1)
+           [ (0, 3); (1, 0); (2, 2) ]
+           (fun (n0, n1) ->
+             let elements = width * if n0 = 0 then 0 else n0 + n1 in
+             let sum = float_of_int (elements * (elements - 1) / 2) in
+             equal (list write)
+               [ (0, 0, `Float sum) ]
+               (written (view ()) (n0, n1))))
+       views)
+
 let self_reads =
   group "get_kernel_graph › stores that read their destination"
     [
@@ -4185,6 +4239,7 @@ let () =
          selected_and_broadcast;
          shared_scalars;
          self_reads;
+         sums_loaded_rows;
          made_storage;
          elements;
          invalid_writes;

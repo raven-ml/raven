@@ -821,7 +821,9 @@ let pm_not_simple =
 
 (* [x] simplified down to the nodes of [simple], which are simple already.
    Inlining a value gives its arithmetic the indices it is read at, and its
-   reader the value: read at [i = 256 * o + k], [i % 2] is [k % 2]. *)
+   reader the value: read at [i = 256 * o + k], [i % 2] is [k % 2]. A loop [x]
+   reads that is not in [simple] yet stays the same loop, its bound being
+   simple: the graph was simplified whole. *)
 let pm_to_simple =
   let after = Pattern_matcher.with_ctx Shape.symbolic in
   Around_sources { before = pm_not_simple; after }

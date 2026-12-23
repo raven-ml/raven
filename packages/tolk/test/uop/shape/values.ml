@@ -268,6 +268,15 @@ let shapes =
 let a = var "a" 0 8
 let b = var "b" 0 8
 
+(* A loop whose bound simplifies: it selects twice by one condition. *)
+let loop_of_bound_to_simplify () =
+  let c = var "c" 0 4 and d = var "d" 0 4 in
+  let some = Ops.O.(int 0 < c) in
+  let n = Ops.where some Ops.O.(c + Ops.where some d c) (Ops.int 0) in
+  Ops.range ~axis_type:Loop (Sym n) [ 1 ]
+
+let loops_read u = Ops.Nodes.to_list (Ops.ranges u)
+
 let resolving =
   let u = var "i" 1 10 in
   group "resolve"
@@ -319,6 +328,28 @@ let resolving =
             (Ops.value (Shape.simplify (Ops.log2 (Ops.float (-1.)))));
           equal uop (Ops.float Float.infinity)
             (Shape.simplify (Ops.reciprocal (Ops.float 0.))));
+      cases "the loop whose count is read is the loop read in" ~id:fst
+        [
+          ("a simplification", fun r -> Shape.simplify Ops.O.(r + a + a));
+          ( "a movement that starts at it",
+            fun r ->
+              Shape.shrink
+                (Shape.param ~shape:(ints [ 64 ]) 0 Float32)
+                [ Some (Sym r, Sym Ops.O.(r + int 1)) ] );
+          ( "the greatest of two sizes",
+            fun r -> Ops.sint_to_uop (Shape.smax [ Sym r; Int 3 ]) );
+        ]
+        (fun (_, read) ->
+          let r = loop_of_bound_to_simplify () in
+          equal (list uop) [ r ] (loops_read (read r)));
+      test "simplify divides by a loop's count" (fun () ->
+          let r = loop_of_bound_to_simplify () and k = var "k" 1 4 in
+          equal uop
+            Ops.O.((a + b) // k)
+            (Shape.simplify Ops.O.(((r * a) + (r * b)) // (r * k))));
+      test "simplify makes a loop of one trip its count" (fun () ->
+          let r = Ops.range ~axis_type:Loop (Int 1) [ 1 ] in
+          equal uop a (Shape.simplify Ops.O.(r + a)));
       test "ssimplify is an integer constant as an Int" (fun () ->
           equal shape [ Int 3; Int 3; Int 6 ]
             (List.map Shape.ssimplify

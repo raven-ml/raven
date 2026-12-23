@@ -25,9 +25,30 @@ let rec cartesian = function
    [simplify]. The end of this module sets them. *)
 let simplify_rules = ref (Pattern_matcher.v (fun () -> []))
 
+(* A range of one value is that constant. A bound that is no constant may be 0,
+   and then the loop runs no trip. *)
+let range_of_one_value =
+  Pattern_matcher.rule
+    (Upat.op Op.Range ~src:[ Upat.or_casted (Upat.op Op.Const) ] ~name:"r")
+    (fun m ->
+      let r = m "r" in
+      if Value.(vmin r = vmax r) then
+        Some (const ~dtype:(dtype r) (vmin r :> Dtype.const))
+      else None)
+
+(* A loop is one loop wherever it is read: a range whose bound is simplified for
+   one reader is another. *)
+let pm_whole_ranges =
+  Pattern_matcher.(
+    v (fun () ->
+        [
+          range_of_one_value;
+          rule (Upat.op Op.Range) (fun _ -> raise Bottom_up_gate);
+        ]))
+
 (* The rules leave a graph of constants as it is: a constant, and a sink of
    constants and of stacks of constants, are themselves without a rewrite. *)
-let simplify u =
+let simplify ?rules u =
   let constant s =
     op s = Op.Const
     || (op s = Op.Stack && List.for_all (fun c -> op c = Op.Const) (src s))
@@ -35,7 +56,11 @@ let simplify u =
   if op u = Op.Const || (op u = Op.Sink && List.for_all constant (src u)) then u
   else
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u
-      (After_sources !simplify_rules)
+      (Around_sources
+         {
+           before = pm_whole_ranges;
+           after = Option.value rules ~default:!simplify_rules;
+         })
 
 (* The least and the greatest value of [u]'s simplification. *)
 let simplified_bounds u =
@@ -2607,17 +2632,9 @@ let symbolic_simple =
                     && Value.(vmin x = vmax x)
                   then Some (const_v x (vmin x))
                   else None);
-              (* A range of one value is that constant, and an end or a
-                 reduction closes only the ranges that are left: a loop of one
-                 trip around a call is that call. *)
-              rule
-                (Upat.op Op.Range
-                   ~src:[ Upat.or_casted (Upat.op Op.Const) ]
-                   ~name:"x")
-                (fun m ->
-                  let x = m "x" in
-                  if Value.(vmin x = vmax x) then Some (const_v x (vmin x))
-                  else None);
+              (* An end or a reduction closes only the ranges that are left: a
+                 loop of one trip around a call is that call. *)
+              range_of_one_value;
               rule
                 (Upat.v ~op:(ops [ Op.End; Op.Reduce ]) ~name:"x" ())
                 (fun m ->

@@ -50,7 +50,9 @@ let kernels_reading readers =
 let inside v x = x == v || not (op x = Op.Stage || op x = Op.After)
 
 (* The value [v] as its kernel computes it: a value computed where it is read
-   takes the read's index, and the two simplify together. *)
+   takes the read's index, and the two simplify together. The ranges [v] shares
+   with the rest of the graph are settled: the graph was simplified whole, and
+   no read is held here. *)
 let simplified v =
   let opaque =
     Pattern_matcher.v (fun () ->
