@@ -8,14 +8,14 @@
    Each sample runs this executable again as [--cold case] over an empty disk
    cache, so a sample is a fresh process's whole first call of a compiled
    function: tracing, lowering, tolk's passes and the kernel compiler, and the
-   process's start. A warm process cannot hold this cost: tolk's disk cache
-   serves a program after its first compile. A case takes three samples. The
-   cases are those whose compile time rune's lowering, tolk's vectors, a
-   library's stores of its intermediates or the number of devices a program
-   spans decide. The [cuda/] cases run on CUDA's first GPU, whose driver also
-   loads each binary, the [amd/] cases on AMD's first GPU, through Linux's
-   amdgpu driver, and the [metal/] cases on the Mac's GPU, whose pipelines
-   Metal builds: each is left out without its GPU.
+   process's start, on a GPU that is awake. A warm process cannot hold this
+   cost: tolk's disk cache serves a program after its first compile. A case
+   takes three samples. The cases are those whose compile time rune's lowering,
+   tolk's vectors, a library's stores of its intermediates or the number of
+   devices a program spans decide. The [cuda/] cases run on CUDA's first GPU,
+   whose driver also loads each binary, the [amd/] cases on AMD's first GPU,
+   through Linux's amdgpu driver, and the [metal/] cases on the Mac's GPU, whose
+   pipelines Metal builds: each is left out without its GPU.
 
    A [warm/] case's sample is a later process's first call: the case's setup
    compiles it into a disk cache, which each sample's process reads its
@@ -761,12 +761,12 @@ let temp_dir () = Filename.temp_dir "bench-compile" ""
 
 (* One sample: a fresh process compiling [id] over an empty disk cache.
 
-   A GPU left alone for some seconds lowers its clocks, and the first process
-   that opens it then takes 70 to 140 ms longer on an RTX 5000 Ada. A user's
-   first compile pays that too. These rows leave it out: they are here to show
-   what a change does to compiling, and which rows ran before one would move its
-   few samples. So a child opens the GPU before them. The call that primes a
-   warm case does so there. *)
+   A GPU left alone for some seconds may lower its clocks: the first process
+   that opens an RTX 5000 Ada then takes 70 to 140 ms longer. A user's first
+   compile pays that too. These rows leave it out: they are here to show what a
+   change does to compiling, and which rows ran before one would move its few
+   samples. So a child opens the GPU before them. The call that primes a warm
+   case does so there. *)
 let cold ?(parallel = false) id =
   let env = if parallel then [||] else [| "PARALLEL=1" |] in
   let wake () = Option.iter (fun gpu -> ignore (opens gpu)) (gpu_of id) in
