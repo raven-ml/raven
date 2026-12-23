@@ -5448,11 +5448,12 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   before LLVM 23; for the register file, `Tolk.Cpu_arch › registers › are
   the count and bytes the arch names:` at `x86_64,x86-64-v4`.
 
-## D191. A loop bounded by a load outside any range counts its greatest trips
+## D191. A count reads no load, and leaves out no work an index waits for
 
-- **tinygrad:** `renderer/__init__.py` (`Estimates.from_uops`'s range
-  multiplier), which counts a bound that reads no range as the bound
-  itself.
+- **tinygrad:** `renderer/__init__.py` (`Estimates.from_uops`): its range
+  multiplier, which counts a bound that reads no range as the bound
+  itself, and `ignore_indexing`, which leaves out every node that an index
+  reaches.
 - **tolk:** `Renderer.Estimates.of_uops`.
 - **Differs:** a bound that reads a load and no range, as `j < x[0]`,
   counts at its greatest value, as one that reads a range does; tinygrad's
@@ -5460,12 +5461,16 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   variables alone, before the kernel reads memory: the search's compute
   filter, the DEBUG=2 report, and a host launch's blocks (D80). On a count
   that reads a load, tinygrad's `sym_infer` raises, and so did tolk's
-  `Shape.sym_compile`.
+  `Shape.sym_compile`. Without the arithmetic of indices, a count keeps what
+  an `AFTER` orders an index after: a store in a branch (D563) indexes its
+  buffer after the work it waits for, which tinygrad's walk leaves out.
 - **Reason:** (c): a host launch takes its blocks from the count (D80),
-  when it is linked, before the kernel reads memory.
+  when it is linked, before the kernel reads memory; work left out takes
+  blocks from it.
 - **Pinned by:** the Renderer suite: `Estimates.of_uops › counts a range
   bounded by a value loaded outside any range at its greatest
-  trips`; the Tolk_engine suite: `a kernel whose estimates fit no int ›
+  trips` and `› ignore_indexing counts the work that an index is ordered
+  after`; the Tolk_engine suite: `a kernel whose estimates fit no int ›
   splits and runs, its loop bounded by a value loaded outside it`; the Search
   suite: `beam_search times › times candidates whose estimated operations fit
   no int`.

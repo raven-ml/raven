@@ -429,6 +429,17 @@ let an_index_after_a_loop () =
   equal sint ~msg:"a loop" (Int 1)
     (ops (Ops.backedge (update (Ops.int 1)) ~loop ~cond:(Ops.bool false)))
 
+(* A thread's product stored in shared memory, and a store after the barrier, in
+   a branch: its address waits for the product and computes nothing with it. *)
+let an_index_ordered_after_work () =
+  let smem = Shape.alloc ~addrspace:Local [ Int 1 ] Dtype.Float32 in
+  let x = load (buffer 1 1) (Ops.int 0) in
+  let met = Ops.barrier [ Ops.store (at smem (Ops.int 0)) Ops.O.(x * x) ] in
+  let place = Ops.after (Ops.int 0) [ met ] in
+  let read = Ops.load (at (Ops.after smem [ met ]) (Ops.int 0)) [] in
+  let stored = Ops.store (at (buffer 0 1) place) read in
+  equal (pair sint sint) (Int 1, Int 1) (both (Ops.sink [ stored ]))
+
 (* Estimates.of_uops of symbolic kernels *)
 
 let symbolic_trip_count () =
@@ -587,6 +598,8 @@ let estimating =
         shrink_indexing;
       test "ignore_indexing counts a loop whose result an index reads"
         an_index_after_a_loop;
+      test "ignore_indexing counts the work that an index is ordered after"
+        an_index_ordered_after_work;
       test "counts bytes past an int where the trips fit one"
         a_count_past_an_int_after_its_ranges;
       group "estimates each recorded kernel as its golden states"

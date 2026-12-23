@@ -75,7 +75,8 @@ module Estimates : sig
       parameter's part of [mem] are simplified. With [ignore_indexing] (default
       [false]), the operations that compute the indices of {!Op.Index} and
       {!Op.Shrink} nodes, up to the {!Op.End} or {!Op.Backedge} of any loop they
-      read, are not counted.
+      read, are not counted. What an {!Op.After} orders an index after is none
+      of them.
 
       The counts are exact: an integer count that does not fit an [int], as of a
       loop bounded by a value loaded from memory, is a node of constants, which

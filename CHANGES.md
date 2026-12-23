@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- `DEBUG=2` counts all the operations of a kernel that `tolk` writes in the
+  GPU's instructions. It left out those that a store in a branch waits for,
+  more than half of them in 517 of 25,032 recorded kernels on NVIDIA GPUs.
 - In the machine code `tolk` writes (`MACHINE_CODE=1`, `GPU_RENDERERS`), a
   kernel with a branch, as a loop that may run no trip has, is read from the
   disk cache. A program that shared such kernels with an earlier one compiled

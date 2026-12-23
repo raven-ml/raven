@@ -66,17 +66,25 @@ module Estimates = struct
     | s :: _ when not (Op.Set.mem (op u) Op.Set.defines) -> storage s
     | _ -> u
 
-  (* The nodes that compute the indices of [uops]' INDEX and SHRINK nodes. The
-     walk stops at an END or BACKEDGE, so that a loop whose result an index
-     reads still counts its body. *)
+  (* The nodes that compute the indices of [uops]' INDEX and SHRINK nodes. An
+     index computes nothing with what an AFTER orders it after, as the work that
+     a branch's store waits for. The walk stops at an END or BACKEDGE, so that a
+     loop whose result an index reads still counts its body. *)
   let indexing uops =
+    let excluded = Tbl.create 16 in
+    let rec walk u =
+      if not (Tbl.mem excluded u) then begin
+        Tbl.add excluded u ();
+        match op u with
+        | Op.End | Op.Backedge -> ()
+        | Op.After -> walk (nth u 0)
+        | _ -> List.iter walk (src u)
+      end
+    in
     let indices u =
       if is Op.Index u || is Op.Shrink u then List.tl (src u) else []
     in
-    let gate x = not (is Op.End x || is Op.Backedge x) in
-    let excluded = Tbl.create 16 in
-    toposort ~calls:Skip ~gate (sink (List.concat_map indices uops))
-    |> List.iter (fun x -> Tbl.replace excluded x ());
+    List.iter (fun u -> List.iter walk (indices u)) uops;
     excluded
 
   let of_uops ?(ignore_indexing = false) uops =
