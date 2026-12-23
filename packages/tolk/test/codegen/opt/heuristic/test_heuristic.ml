@@ -4708,6 +4708,9 @@ let live_registers =
               Heuristic.live_registers sink));
     ]
 
+let v3 = "CPU:CLANG:x86_64,x86-64-v3"
+let arm64 = "CPU:CLANG:arm64,generic"
+
 (* The upcasts of [k] once optimised on [t]: each split's axis and amount, [0]
    for an axis taken whole. *)
 let upcasts_on t k =
@@ -4780,6 +4783,46 @@ let long_padded =
         if grouped then long_sums 1 (32 * terms) else long_sums 3001 terms
       in
       equal (list int) [ lanes ] (List.map snd (upcasts_on "CUDA:CUDA:sm_89" k)))
+
+(* [flagged ~apart small] is, of each of 1024 rows, a float32 sum of 4000 values
+   of which one counts where a flag of [small] of its own is set, or, [apart],
+   where a flag of [small] of its row is. The flags' range is numbered before
+   the sum's, as rune numbers it, so the sum's takes its lanes first. *)
+let flagged ~apart small =
+  let range size axis = Ops.range ~axis_type:Weak (Ops.Int size) [ axis ] in
+  let i = range 1024 0 and k = range small 1 and j = range 4000 2 in
+  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let values = 1024 * 4000 in
+  let row = Ops.O.((i * int 4000) + j) in
+  let place = if apart then i else row in
+  let flags = param 2 (values * small) Dtype.Float32 in
+  let flag = Ops.index flags [ Ops.O.((place * int small) + k) ] in
+  let set = Ops.ne flag (Ops.O.int 0) in
+  let any = Ops.reduce set Op.Max [ k ] in
+  let x = Ops.index (param 1 values Dtype.Float32) [ row ] in
+  let sum = Ops.reduce (Ops.where any x (Ops.O.int 0)) Op.Add [ j ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [
+      Ops.end_
+        (Ops.store (Ops.index (param 0 1024 Dtype.Float32) [ i ]) sum)
+        [ i ];
+    ]
+
+(* Whether the few terms are written out, beside the long sum's lanes. *)
+let few_inside =
+  cases "a reduce of a few terms inside a long one's loop"
+    ~id:(fun (name, _, _, _) -> name)
+    [
+      ("of 3 is written out on a host", v3, flagged ~apart:false 3, true);
+      ("of 4 stays a loop", v3, flagged ~apart:false 4, false);
+      ( "of 3 stays a loop on a GPU",
+        "CUDA:CUDA:sm_89",
+        flagged ~apart:false 3,
+        false );
+      ("of 3 in a loop of its own stays one", v3, flagged ~apart:true 3, false);
+    ]
+    (fun (_, t, k, written) ->
+      equal bool written (List.mem 0 (List.map snd (upcasts_on t k))))
 
 (* The greatest of each of 32 rows of 16 values, which 16 threads share: each
    has one value, and the threads' own axis is no loop to unroll. *)
@@ -4955,9 +4998,6 @@ let windows ?(gate = fun n _ j k -> Ops.O.(j + k < int (Stdlib.pred n)))
   let ranges = if one_row then [ i; j ] else [ row; i; j ] in
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index out [ place stored ]) s) ranges ]
-
-let v3 = "CPU:CLANG:x86_64,x86-64-v3"
-let arm64 = "CPU:CLANG:arm64,generic"
 
 (* The output axes left as loops, by their first id: [0] the chunks', [1] the
    elements', [3] the rows'. An upcast takes at most 16 of an axis, a conversion
@@ -6082,6 +6122,7 @@ let () =
              chunks_whole;
              shares_unrolled;
              whole_groups;
+             few_inside;
              long_padded;
              mapped_within_registers;
              mapped_short;

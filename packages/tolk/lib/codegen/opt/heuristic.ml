@@ -1325,6 +1325,20 @@ let long_lanes k axis =
       let trips = Bigint.ceildiv n (Bigint.of_int most) in
       [ Bigint.to_int (Bigint.ceildiv n trips) ]
 
+(* Those of [axes] of at most 3 terms that a reduce of [k] inside the loop over
+   [r] closes, such as a test of a row's 3 values within a sum over the rows. *)
+let small_inside k axes r =
+  let runs_inside red =
+    List.exists (fun u -> axis_id u = axis_id r) (Nodes.to_list (ranges red))
+  in
+  let inside = List.filter runs_inside (K.reduceops k) in
+  let closed = List.concat_map (fun red -> List.tl (src red)) inside in
+  let is_small axis =
+    List.memq (List.nth (K.rngs k) axis) closed
+    && Bigint.(leq (size_at k axis) (of_int 3))
+  in
+  List.filter is_small axes
+
 (* if last reduce dim is small(ish), loop unroll the reduce. NOTE: this can fail
    on multireduce with mismatching dimensions, this is okay *)
 let unroll k =
@@ -1351,7 +1365,7 @@ let unroll k =
           ignore (try_split k axis 0 Opt.Upcast)
         else if divisible (shape_at k axis) 4 && fits held axis 4 then
           ignore (try_split k axis 4 Opt.Upcast)
-    | None ->
+    | None -> (
         let axis = last (unrollable ()) and held = thread k in
         let s = size_at k axis in
         if at_most unroll_whole s then (
@@ -1368,8 +1382,16 @@ let unroll k =
                 else if on_host k then
                   unroll_vector k ~fits:(fits held next) (Bigint.to_int s) next)
         else
+          let r = List.nth (K.rngs k) axis in
           let taken n = fits held axis n && split_padded k axis n Opt.Upcast in
-          ignore (List.exists taken (long_lanes k axis))
+          if List.exists taken (long_lanes k axis) && on_host k then
+            (* a reduce of a few terms inside the loop starts a running value on
+               every trip *)
+            match small_inside k (unrollable ()) r with
+            | [] -> ()
+            | dims ->
+                let next = last dims and held = thread k in
+                if fits held next 0 then ignore (try_split k next 0 Opt.Upcast))
 
 (* if nothing at all is upcasted and it's easy to, do an upcast *)
 let upcast_one k =

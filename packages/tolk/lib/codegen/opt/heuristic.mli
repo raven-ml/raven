@@ -274,8 +274,10 @@
       at most 32 (and a second one if both are at most 3), or else by 4, when at
       most 4 lanes are upcast or no reduce axis is, and fewer than 64. On a host
       that knows its registers, a contraction's axis can take its place
-      ({{!section-budget}the budget}). On a renderer with local indices, where
-      no output axis is upcast, as in a grouped kernel, a longer axis is
+      ({{!section-budget}the budget}). A host that takes lanes of a longer axis
+      also unrolls whole the last unrollable axis of size at most 3 that a
+      reduce inside that axis's loop closes. On a renderer with local indices,
+      where no output axis is upcast, as in a grouped kernel, a longer axis is
       unrolled by its largest divisor up to the loads that a thread of a stream
       without reuse keeps in flight, 8 to 32, in place of the 4. Where that
       divisor is less than 8, the axis is padded and unrolled by the fewest
