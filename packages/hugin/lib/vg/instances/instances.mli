@@ -30,17 +30,21 @@ val far : Box2.t
     renderers promise leaves the phase free past it in the raster, and the
     vector renderers state it. *)
 
-val bounds : Picture.t -> Box2.t option
-(** [bounds p] is [Picture.bounds p], or {!everywhere} if the bounds lie beyond
-    the range of floats, so that a picture that far is taken to show everywhere.
-*)
+val mapped : Affine.t -> (unit -> Box2.t option) -> Box2.t option
+(** [mapped m box] is the box [box ()] mapped through [m], or [None] if [box ()]
+    is [None]. It is {!everywhere} if either box lies beyond the range of
+    floats, for which [box] raises [Invalid_argument]: what reaches that far is
+    taken to show everywhere. *)
 
-val uncut : Picture.t -> Picture.t
-(** [uncut p] is [p] without its clips and tags. Unlike the bounds of [p], which
-    a clip cuts at the scale and pens [p] has, its bounds, scaled by an
-    instance's scale and grown by the {!reach} of the pens the instance keeps,
-    hold what that instance paints: a stroke that misses a clip at scale [1.]
-    may meet it at another, with the pen an instance keeps. *)
+val extent : scaled:bool -> pen:float -> Affine.t -> Picture.t -> Box2.t option
+(** [extent ~scaled ~pen m p] is a box holding what [p] paints under [m], as
+    {!mapped}, or [None] if it paints nothing. Its strokes have the pens of [p]:
+    a caller grows the box by the {!reach} of those it paints with, [pen] times
+    as wide.
+
+    The clips of [p] cut the box only if [p] is painted neither [scaled], as by
+    a stamp that scales its instances, nor with wider pens: a stroke that misses
+    a clip may meet it at another scale, or with a wider pen. *)
 
 val meets : Box2.t -> Box2.t -> Box2.t option
 (** [meets a b] is the box of the points in both [a] and [b], or [None] if they

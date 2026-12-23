@@ -96,8 +96,9 @@ val overlaps : Box2.t -> float -> float -> float -> float -> bool
     meets [cut], and [false] if a bound is NaN. *)
 
 val run_meets : Box2.t -> Affine.t -> Run.t -> bool
-(** [run_meets cut m r] is [true] iff the ink of [r] mapped through [m], or its
-    origin if it has none, is finite and meets [cut]. *)
+(** [run_meets cut m r] is [true] iff the box of the ink of [r] mapped through
+    [m] ({!Hugin_vg_instances.Instances.mapped}), or its origin if it has none,
+    meets [cut]. *)
 
 val ems : Font.t -> float
 (** [ems f] is how far, in ems, the outline of a glyph of [f] reaches from its

@@ -1746,6 +1746,11 @@ let accuracy =
           not_contains ~sub:"<path" (svg (twice (Picture.fill red square))));
       test "a number above 1e15 is written as 1e15" (fun () ->
           equal string "1000000000000000" (attr "stroke-width" (stroked 1e300)));
+      cases "a run that reaches beyond the range of floats is written:" ~id:fst
+        Vg_corpus.far_runs (fun (_, p) ->
+          let s = svg p in
+          contains ~sub:"<text" s;
+          numbers_finite s);
       test "a page of any finite size is written" (fun () ->
           let s = svg ~w:max_float ~h:1. (Picture.fill red square) in
           contains ~sub:"viewBox=\"0 0 1.7976931348623157e+308 1\"" s);

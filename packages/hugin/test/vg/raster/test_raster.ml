@@ -1774,6 +1774,19 @@ let stamps =
              apart. *)
           agree_off_lines ~w:60 ~h:60 s (fun s ->
               (render 60. 60. (instances s), render 60. 60. s)));
+      test "a stamp within a stamp is clipped at its own scale" (fun () ->
+          (* At scale 1 the ink of the line spans 10 to 38 and misses the clip,
+             which ends at 8. At a quarter, with the same pen, it spans -8 to 20
+             and covers the clip, which spans -2 to 2. *)
+          let line =
+            Picture.stroke (Stroke.v 28.) red
+              (Path.polyline [| 24.; 24. |] [| -80.; 80. |])
+          in
+          let p = Picture.clip (rect (-8.) (-8.) 16. 16.) line in
+          let inner = Picture.stamp ~scales:[| 0.25 |] [| 0. |] [| 0. |] p in
+          same_image
+            (render 60. 60. (Picture.fill red (rect 28. 28. 4. 4.)))
+            (render 60. 60. (Picture.stamp [| 30. |] [| 30. |] inner)));
       test "a stamp under a clip draws the group of its instances under it"
         (fun () ->
           (* The second fill of the instance at (5, 5) misses the clip's box,

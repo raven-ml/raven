@@ -311,14 +311,11 @@ let overlaps r minx miny maxx maxy =
   && maxy >= Box2.miny r
 
 let run_meets r m run =
-  match Run.bounds run with
+  match Instances.mapped m (fun () -> Run.bounds run) with
   | None ->
       let o = P2.transform m (P2.v 0. 0.) in
       inside r (P2.x o) (P2.y o)
-  | Some b -> (
-      match Box2.transform m b with
-      | b -> overlaps r (Box2.minx b) (Box2.miny b) (Box2.maxx b) (Box2.maxy b)
-      | exception Invalid_argument _ -> false)
+  | Some b -> overlaps r (Box2.minx b) (Box2.miny b) (Box2.maxx b) (Box2.maxy b)
 
 let ems font =
   let b = Font.bounds font in
@@ -436,7 +433,7 @@ let run_decimals ctx s run =
     if y < !loy then loy := y;
     if y > !hiy then hiy := y
   done;
-  (match Run.bounds run with
+  (match Instances.mapped Affine.id (fun () -> Run.bounds run) with
   | Some b ->
       lox := Float.min !lox (Box2.minx b);
       hix := Float.max !hix (Box2.maxx b);
@@ -448,9 +445,7 @@ let run_decimals ctx s run =
   finer (1 + digits (s *. (!hix -. !lox +. (!hiy -. !loy)))) ctx.d
 
 let box ctx p =
-  (* A pen wider than the picture's may meet a clip its own misses. *)
-  let measured = if ctx.pen > 1. then Instances.uncut p else p in
-  match Instances.bounds (Picture.transform ctx.m measured) with
+  match Instances.extent ~scaled:false ~pen:ctx.pen ctx.m p with
   | None -> None
   | Some b ->
       Box2.inter (grown b (Instances.reach ctx.m ctx.pen p +. 1.)) ctx.cut
@@ -591,14 +586,7 @@ let rec walk t ctx b (p : Picture.t) =
          out. Paths and images keep the cut: cropped at the clip's edge, a
          fill's antialiased edge would be covered twice there. A box beyond the
          range of floats narrows nothing. *)
-      let clip_box =
-        match Path.bounds path with
-        | None -> None
-        | Some c -> (
-            match Box2.transform ctx.m c with
-            | c -> Some c
-            | exception Invalid_argument _ -> Some ctx.seen)
-      in
+      let clip_box = Instances.mapped ctx.m (fun () -> Path.bounds path) in
       match Option.bind clip_box (Box2.inter ctx.seen) with
       | None -> t.clip b ctx rule path (fun _ -> ())
       | Some seen ->
@@ -620,11 +608,8 @@ let rec walk t ctx b (p : Picture.t) =
 
 and stamp t ctx b ~rows p xs ys scales fills strokes =
   let lin = Affine.linear ctx.m in
-  (* The picture's clips cut every instance alike only where instances differ
-     by a translation and keep the picture's pens. *)
-  let alike = Option.is_none scales && ctx.pen <= 1. in
-  let measured = if alike then p else Instances.uncut p in
-  match Instances.bounds (Picture.transform lin measured) with
+  let scaled = Option.is_some scales in
+  match Instances.extent ~scaled ~pen:ctx.pen lin p with
   | None -> ()
   | Some extent ->
       let n = Array.length xs in
@@ -635,7 +620,6 @@ and stamp t ctx b ~rows p xs ys scales fills strokes =
         && Float.is_finite ys.(i)
         && Float.is_finite s && s > 0.
       in
-      let scaled = Option.is_some scales in
       let pens = if scaled then pens lin ctx.pen p else [] in
       (* Instances keep the pens of [p], which reach this far around them. *)
       let kept = Instances.reach ctx.m ctx.pen p in

@@ -14,6 +14,21 @@ let rect x y w h = Path.rect (Box2.v x y w h)
 let paper w h = Picture.fill Color.white (rect 0. 0. w h)
 let page w h ps = Renderable.v w h (Picture.group (paper w h :: ps))
 
+(* Runs whose ink reaches beyond the range of floats, once mapped, each with a
+   glyph on a page of 100 by 100. *)
+let far_runs =
+  let glyph c = Font.glyph Font.regular (Uchar.of_char c) in
+  let run size text glyphs xs =
+    Picture.glyphs Color.red (P2.v 0. 0.)
+      (Run.v ~font:Font.regular ~size ~text ~glyphs ~xs ())
+  in
+  [
+    ("by its size", run 1.7e308 "ab" [| glyph 'a'; glyph 'b' |] [| 0.; 1e308 |]);
+    ( "by a position under a scale",
+      Picture.transform (Affine.scale 2. 2.)
+        (run 10. "ab" [| glyph 'a'; glyph 'b' |] [| 20.; 1.7e308 |]) );
+  ]
+
 (* [typeset text size] sets [text] in Inter Regular, kerned. *)
 let typeset ?(font = Font.regular) text size =
   let chars = ref [] in

@@ -1536,6 +1536,11 @@ let accuracy =
           in
           equal points_w []
             (points (content (pdf (twice (Picture.fill red square))))));
+      cases "a run that reaches beyond the range of floats is written:" ~id:fst
+        Vg_corpus.far_runs (fun (_, p) ->
+          let doc = pdf p in
+          contains ~sub:"TJ" (content doc);
+          numbers_finite doc);
       test "a page of any finite size is written, up to 1e15" (fun () ->
           let doc = pdf ~w:max_float ~h:1. (Picture.fill red square) in
           contains ~sub:"/MediaBox [0 0 1000000000000000 1]" (dicts doc));

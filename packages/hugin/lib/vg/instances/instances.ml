@@ -12,8 +12,11 @@ let far =
   let e = Float.ldexp 1. 1000 in
   Box2.v (-.e) (-.e) (2. *. e) (2. *. e)
 
-let bounds p = try Picture.bounds p with Invalid_argument _ -> Some everywhere
+let mapped m box =
+  try Option.map (Box2.transform m) (box ())
+  with Invalid_argument _ -> Some everywhere
 
+(* [uncut p] is [p] without its clips and tags. *)
 let rec uncut (p : Picture.t) =
   match p with
   | Empty | Fill _ | Stroke _ | Glyphs _ | Image _ -> p
@@ -24,6 +27,10 @@ let rec uncut (p : Picture.t) =
   | Tag { picture; _ } -> uncut picture
   | Stamp { picture; xs; ys; scales; fills; strokes } ->
       Picture.stamp ?fills ?strokes ?scales xs ys (uncut picture)
+
+let extent ~scaled ~pen m p =
+  let p = if scaled || pen > 1. then uncut p else p in
+  mapped Affine.id (fun () -> Picture.bounds (Picture.transform m p))
 
 let rec exists f (p : Picture.t) =
   f p

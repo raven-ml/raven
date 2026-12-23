@@ -335,14 +335,9 @@ let pixel_rect m path =
       else None
   | _ -> None
 
-(* [device m b] is the box [b ()] mapped through [m], or [None] if it has none
-   or lies beyond the range of floats. *)
-let device m b =
-  try Option.map (Box2.transform m) (b ()) with Invalid_argument _ -> None
-
 let clip_by ctx target (clip : Surface.clip) m rule path : Surface.clip =
   let box =
-    match (device m (fun () -> Path.bounds path), clip.box) with
+    match (Instances.mapped m (fun () -> Path.bounds path), clip.box) with
     | Some b, Some c -> Instances.meets b c
     | (Some _ as b), None | None, b -> b
   in
@@ -382,9 +377,7 @@ let clip_by ctx target (clip : Surface.clip) m rule path : Surface.clip =
 (* [extent clip m ~pen p] is the device box of [p] under [m] within [clip], with
    a pixel of margin, its pens' widths multiplied by [pen]. *)
 let extent (clip : Surface.clip) m ~pen p =
-  (* A pen wider than the picture's may meet a clip its own misses. *)
-  let measured = if pen > 1. then Instances.uncut p else p in
-  match Instances.bounds (Picture.transform m measured) with
+  match Instances.extent ~scaled:false ~pen m p with
   | None -> None
   | Some b ->
       let within lo hi v =
@@ -410,16 +403,16 @@ let misses (clip : Surface.clip) m pen (p : Picture.t) =
   | Some c -> (
       let box =
         match p with
-        | Fill { path; _ } -> device m (fun () -> Path.bounds path)
+        | Fill { path; _ } -> Instances.mapped m (fun () -> Path.bounds path)
         | Stroke { stroke; path; _ } ->
-            device m (fun () ->
+            Instances.mapped m (fun () ->
                 Option.map
                   (Box2.grow (pen *. Stroke.reach stroke))
                   (Path.bounds path))
         | Glyphs { at; run; _ } ->
             let at = Affine.translate (P2.x at) (P2.y at) in
-            device Affine.(m * at) (fun () -> Run.bounds run)
-        | Image { box; _ } -> device m (fun () -> Some box)
+            Instances.mapped Affine.(m * at) (fun () -> Run.bounds run)
+        | Image { box; _ } -> Instances.mapped m (fun () -> Some box)
         | Empty | Group _ | Clip _ | Transform _ | Opacity _ | Stamp _ | Tag _
           ->
             None
@@ -547,12 +540,8 @@ let rec draw ctx target clip m ~far style (p : Picture.t) =
 
 and stamp ctx target clip m ~far style picture xs ys scales fills strokes =
   let lin = Affine.linear m in
-  (* Instances that a tile can hold differ by a translation, under which the
-     picture's clips cut each alike. The others may differ in scale or pen, so
-     culling them must not rely on those cuts. *)
-  let tiles = Option.is_none scales && style.pen <= 1. && planar picture in
-  let measured = if tiles then picture else Instances.uncut picture in
-  match Instances.bounds (Picture.transform lin measured) with
+  let scaled = Option.is_some scales in
+  match Instances.extent ~scaled ~pen:style.pen lin picture with
   | None -> ()
   | Some extent -> (
       let instance i s =
@@ -616,7 +605,7 @@ and stamp ctx target clip m ~far style picture xs ys scales fills strokes =
          first, since the extent's size may overflow an [int]. *)
       let tile =
         if
-          (not tiles)
+          scaled || style.pen > 1. || (not rounds)
           || (Box2.w extent +. 3.) *. (Box2.h extent +. 3.) > float max_tile
         then None
         else
