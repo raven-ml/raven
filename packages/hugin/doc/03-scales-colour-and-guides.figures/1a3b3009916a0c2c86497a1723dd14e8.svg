@@ -6,21 +6,21 @@
 </defs>
 <path d="M0 248L372 248L372 0L0 0Z" fill="#ffffff" class="hdf-1a1a1a"/>
 <g data-id="[]">
-<g data-id="[0]" data-cells="16.677734375 10.44482421875 307.62744140625 215.66552734375 2 2">
-<image x="16.678" y="10.445" width="307.627" height="215.665" class="hd-light" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAG0lEQVR4nGN4+kTyv7tA8n8GD5XS/3vvq/0HAFFTCTxsxy0WAAAAAElFTkSuQmCC"/>
-<image x="16.678" y="10.445" width="307.627" height="215.665" class="hd-dark" display="none" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAG0lEQVR4nGN8/1T+v+XMfAYGlba+/zcfSf8HAFFECUHm389WAAAAAElFTkSuQmCC"/>
+<g data-id="[0]" data-cells="16.677734375 10.44482421875 310.46630859375 215.66552734375 2 2">
+<image x="16.678" y="10.445" width="310.466" height="215.665" class="hd-light" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAG0lEQVR4nGN4+kTyv7tA8n8GD5XS/3vvq/0HAFFTCTxsxy0WAAAAAElFTkSuQmCC"/>
+<image x="16.678" y="10.445" width="310.466" height="215.665" class="hd-dark" display="none" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAG0lEQVR4nGN8/1T+v+XMfAYGlba+/zcfSf8HAFFECUHm389WAAAAAElFTkSuQmCC"/>
 </g>
 <g data-id="[1]" data-rows="0 1 2 3">
-<text x="87.261 93.721" y="67.999" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="10" fill="#000000" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">48</text>
-<text x="244.349" y="67.999" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="10" fill="#ffffff" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">2</text>
-<text x="90.618" y="175.832" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="10" fill="#ffffff" class="hdf-000000" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">5</text>
-<text x="241.202 247.662" y="175.832" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="10" fill="#000000" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">45</text>
+<text x="87.971 94.431" y="67.999" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="10" fill="#000000" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">48</text>
+<text x="246.478" y="67.999" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="10" fill="#ffffff" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">2</text>
+<text x="91.328" y="175.832" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="10" fill="#ffffff" class="hdf-000000" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">5</text>
+<text x="243.331 249.791" y="175.832" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="10" fill="#000000" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">45</text>
 </g>
 </g>
 <g opacity="0.6">
 <g data-id="[&quot;axis&quot;,&quot;x&quot;]">
-<path d="M16.678 226.11L324.305 226.11" fill="none" stroke="#1a1a1a" class="hds-ebebeb" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
-<path d="M93.585 226.11L93.585 229.61M247.398 226.11L247.398 229.61" fill="none" stroke="#1a1a1a" class="hds-ebebeb" stroke-width="0.8" stroke-linejoin="round"/>
+<path d="M16.678 226.11L327.144 226.11" fill="none" stroke="#1a1a1a" class="hds-ebebeb" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
+<path d="M94.294 226.11L94.294 229.61M249.527 226.11L249.527 229.61" fill="none" stroke="#1a1a1a" class="hds-ebebeb" stroke-width="0.8" stroke-linejoin="round"/>
 </g>
 <g data-id="[&quot;axis&quot;,&quot;y&quot;]">
 <path d="M16.678 10.445L16.678 226.11" fill="none" stroke="#1a1a1a" class="hds-ebebeb" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
@@ -31,8 +31,8 @@
 </g>
 </g>
 <g data-id="[&quot;axis&quot;,&quot;x&quot;]">
-<text x="90.746" y="240.829" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" class="hdf-ebebeb" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0</text>
-<text x="245.568" y="240.829" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" class="hdf-ebebeb" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">1</text>
+<text x="91.455" y="240.829" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" class="hdf-ebebeb" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0</text>
+<text x="247.697" y="240.829" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" class="hdf-ebebeb" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">1</text>
 </g>
 <g data-id="[&quot;axis&quot;,&quot;y&quot;]">
 <text x="7.017" y="175.468" font-family="hf7f77cc489e7ffd5e,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" class="hdf-ebebeb" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">1</text>

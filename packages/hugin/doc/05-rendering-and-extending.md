@@ -232,4 +232,4 @@ and fit their x and y scales.
 let () = List.iter Sys.remove [ "smoothed.png"; "zoomed.png" ]
 ```
 
-<!-- quill 9420c2452afd6180f430092d7d722cde -->
+<!-- quill 3783ec569c86c3416b8646a3cf00fe90 -->

@@ -62,7 +62,7 @@ let dots =
 val dots : Hugin.t =
 ```
 
-![Figure of dot marks](02-marks.figures/d6aae72465f3668d7045ec298fdd8d76.svg)
+![Figure of dot marks](02-marks.figures/16291a9296249a3282d40d7588bf182a.svg)
 
 `~fill` reads the `"color"` scale and `~size` the `"size"` scale, and each
 yields a legend. `~symbol` changes the dots' shape, by category or with a
@@ -123,7 +123,7 @@ let dashes =
 val dashes : Hugin.t =
 ```
 
-![Figure of line marks](02-marks.figures/d236ae314e1604b43e4bb894379bec53.svg)
+![Figure of line marks](02-marks.figures/8225c7365fa010bb5c3ccec3ec2af03f.svg)
 
 `Dash` has the patterns `solid`, `dashed`, `dotted` and `dash_dot`, and
 `Dash.v` makes one from alternating dash and gap lengths, in multiples of the
@@ -177,7 +177,7 @@ let bars =
 val bars : Hugin.t =
 ```
 
-![Figure of rect marks](02-marks.figures/fea50c345d337e4f8eaf00de0240a78c.svg)
+![Figure of rect marks](02-marks.figures/1321836567b47b48186506f9b3b7f70c.svg)
 
 A matrix is a heatmap: its rows and columns read through `dim`, its values
 through `~fill`, and a continuous colour scale yields a colour bar:
@@ -192,7 +192,7 @@ let heatmap =
 val heatmap : Hugin.t =
 ```
 
-![Figure of rect marks](02-marks.figures/1c114dfa534047af1713115c2d4c7406.svg)
+![Figure of rect marks](02-marks.figures/9c7f7e6b98fd9d5bfe9c3c1db0a6b6ca.svg)
 
 `Stats.histogram` counts values into bins and gives their `n + 1` edges.
 `edges` reads them as the bounds of `n` cells along the mark's last axis, so a
@@ -209,7 +209,7 @@ let histogram_figure =
 val histogram_figure : Hugin.t =
 ```
 
-![Figure of rect marks](02-marks.figures/c00aa0bad54d0a33582394ba5b82adf9.svg)
+![Figure of rect marks](02-marks.figures/8e7db1ee8d999530b72aacb1ad34c748.svg)
 
 `centers` reads the points where a field is sampled as the centres of cells,
 whose edges lie halfway between them. The axes are then in the units of the
@@ -256,7 +256,7 @@ let stacked =
 val stacked : Hugin.t =
 ```
 
-![Figure of rect marks](02-marks.figures/17e38f891af99bd5dda7b2cf23603d28.svg)
+![Figure of rect marks](02-marks.figures/8a8673ef6fdfc131f32bf9e321b718b6.svg)
 
 `within c outer` stands bars side by side instead: it divides each band of
 `outer` into the bands of `c`. A mark given the same x, such as the bars'
@@ -455,7 +455,7 @@ let contour_figure =
 val contour_figure : Hugin.t =
 ```
 
-![Figure of contour marks](02-marks.figures/c7bdf72a63f8861034e40d11374b254a.svg)
+![Figure of contour marks](02-marks.figures/c12800a06164220ff74b788415ee8fbb.svg)
 
 `~steps:(`At levels)` on the colour scale sets the levels apart from the
 ticks, so many levels keep a bar of few labels. `isoline` strokes the lines
@@ -482,7 +482,7 @@ let isolines =
 val isolines : Hugin.t =
 ```
 
-![Figure of contour and isoline marks](02-marks.figures/faaba1d452c25612b7bf6b943c66fabc.svg)
+![Figure of contour and isoline marks](02-marks.figures/e5a2ebea2569d47356416c9847f79615.svg)
 
 Without `~levels`, lines lie at the steps of the scale, so
 `isoline ~x ~y ~stroke:(const Color.white) ~z ()` outlines every step, and

@@ -45,7 +45,7 @@ let log_figure =
 val log_figure : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/565989364ac376c50b97bb583022a973.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/daa69b14f2a43bede644881f4d603686.svg)
 
 The marks of a panel read one x and one y scale, and the scale's domain is
 fitted to the values of every channel that reads it. A `layer` of a line and
@@ -99,7 +99,7 @@ let domain_figure =
 val domain_figure : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/45c55b8add916f2ac2dbe06824b7e9b7.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/b8071b634cc87204b94f94bd41fb9a0c.svg)
 
 Ticks are chosen to be round numbers whose labels do not overlap. `~ticks`
 replaces that choice, and `~notation` the way labels are written:
@@ -145,7 +145,7 @@ let time_figure =
 val time_figure : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/eae45d23695f6bb538d534ec145f4946.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/bfbfa27c9c9dcfa025429a1c31e919a3.svg)
 
 Marks imply properties too: a bar implies `~zero:true` on its length's scale
 and padding on its band scale. A property set on a channel overrides what a
@@ -178,7 +178,7 @@ let shared_scale =
 val shared_scale : Hugin.t =
 ```
 
-![Figure of line and dot marks](03-scales-colour-and-guides.figures/199c193029c14c77ab948db8370828d3.svg)
+![Figure of line and dot marks](03-scales-colour-and-guides.figures/57b8d991e061aa0bc592d86b32ffd4c2.svg)
 
 The second panel reads `"lr"` on its x axis as well, so its axis and the
 colour bar show the same domain.
@@ -223,7 +223,7 @@ let diverging =
 val diverging : Hugin.t =
 ```
 
-![Figure of rect marks](03-scales-colour-and-guides.figures/677a3118b321564997a6853a90c98504.svg)
+![Figure of rect marks](03-scales-colour-and-guides.figures/6f09164d062c3b95820d315cd5996bfe.svg)
 
 Without a scheme, a continuous scale takes the theme's scheme, viridis by
 default, and a band scale the theme's palette. The default theme's palette
@@ -249,7 +249,7 @@ let contrast_figure =
 val contrast_figure : Hugin.t =
 ```
 
-![Figure of rect and text marks](03-scales-colour-and-guides.figures/f475cb3810cd266bd0ba5db13e7f1945.svg)
+![Figure of rect and text marks](03-scales-colour-and-guides.figures/1a3b3009916a0c2c86497a1723dd14e8.svg)
 
 A channel read through `map_range` still sets its scale's domain, but its
 mark draws no key in the scale's legend. `unkeyed c` does that alone: in
@@ -320,4 +320,4 @@ val inside_legend : Hugin.t =
 
 ![Figure of line marks](03-scales-colour-and-guides.figures/87a2cb07f0f38b00b9506b8bbd886683.svg)
 
-<!-- quill 334d3c9d35be09cf3fafa97e25931a59 -->
+<!-- quill 6b4f05c4cd03aeee27bc42f2830b5565 -->
