@@ -568,7 +568,7 @@ DeepChain/chain-jvp	alloc_words	exact	26367
 DeepChain/chain-jvp	wall_time	batch=64	n=20	9.638e-05	9.588e-05 9.591e-05 9.591e-05 9.592e-05 9.601e-05 9.602e-05 9.608e-05 9.611e-05 9.615e-05 9.624e-05 9.653e-05 9.662e-05 9.669e-05 9.671e-05 9.690e-05 9.718e-05 9.744e-05 9.770e-05 9.791e-05 9.960e-05
 DeepChain/scaled-chain-jvp	alloc_words	exact	29367
 DeepChain/scaled-chain-jvp	wall_time	batch=32	n=20	1.074e-04	1.059e-04 1.059e-04 1.060e-04 1.061e-04 1.061e-04 1.061e-04 1.062e-04 1.064e-04 1.072e-04 1.073e-04 1.074e-04 1.074e-04 1.076e-04 1.076e-04 1.077e-04 1.077e-04 1.077e-04 1.077e-04 1.083e-04 1.100e-04
-Jacobians/jacfwd-64	alloc_words	exact	98532
+Jacobians/jacfwd-64	alloc_words	exact	106772
 Jacobians/jacfwd-64	wall_time	batch=1	n=20	5.137e-04	4.952e-04 4.961e-04 4.978e-04 5.016e-04 5.044e-04 5.061e-04 5.064e-04 5.100e-04 5.111e-04 5.126e-04 5.149e-04 5.171e-04 5.188e-04 5.205e-04 5.307e-04 5.368e-04 5.435e-04 5.493e-04 5.584e-04 1.757e-03
 Jacobians/jacrev-64	alloc_words	exact	79335
 Jacobians/jacrev-64	wall_time	batch=8	n=20	5.155e-04	4.817e-04 4.838e-04 4.915e-04 4.926e-04 4.960e-04 5.023e-04 5.097e-04 5.110e-04 5.111e-04 5.142e-04 5.168e-04 5.186e-04 5.266e-04 5.272e-04 5.331e-04 5.339e-04 5.350e-04 5.409e-04 5.437e-04 5.501e-04
@@ -798,7 +798,7 @@ Loops/scan-jvp-100x100	alloc_words	exact	1922719
 Loops/scan-jvp-100x100	wall_time	batch=1	n=20	7.995e-03	7.910e-03 7.911e-03 7.922e-03 7.927e-03 7.932e-03 7.933e-03 7.961e-03 7.980e-03 7.984e-03 7.993e-03 7.997e-03 8.015e-03 8.026e-03 8.034e-03 8.059e-03 8.087e-03 8.091e-03 8.118e-03 8.120e-03 8.129e-03
 Loops/vmap-newton-256-lanes-eager	alloc_words	exact	42188
 Loops/vmap-newton-256-lanes-eager	wall_time	batch=1	n=20	1.876e-04	1.807e-04 1.824e-04 1.828e-04 1.838e-04 1.844e-04 1.853e-04 1.861e-04 1.871e-04 1.873e-04 1.876e-04 1.876e-04 1.888e-04 1.928e-04 2.059e-04 2.167e-04 2.218e-04 2.335e-04 2.449e-04 2.513e-04 2.590e-04
-Maps/vmap-scan-capture-64-lanes	alloc_words	exact	775
+Maps/vmap-scan-capture-64-lanes	alloc_words	exact	815
 Maps/vmap-scan-capture-64-lanes	wall_time	batch=1024	n=20	7.328e-06	7.235e-06 7.248e-06 7.279e-06 7.282e-06 7.283e-06 7.284e-06 7.286e-06 7.311e-06 7.316e-06 7.325e-06 7.331e-06 7.346e-06 7.349e-06 7.357e-06 7.371e-06 7.384e-06 7.505e-06 8.037e-06 8.409e-06 1.133e-05
 MlpGrad/mlp-forward-nx-eager	alloc_words	exact	1567
 MlpGrad/mlp-forward-nx-eager	wall_time	batch=32	n=20	9.765e-05	9.120e-05 9.123e-05 9.153e-05 9.355e-05 9.459e-05 9.466e-05 9.521e-05 9.542e-05 9.587e-05 9.597e-05 9.934e-05 1.025e-04 1.028e-04 1.049e-04 1.064e-04 1.093e-04 1.224e-04 1.806e-04 2.487e-04 2.525e-04
