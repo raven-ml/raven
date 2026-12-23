@@ -202,21 +202,8 @@ module Compiler = struct
     disassemble : string -> unit;
   }
 
-  (* [once f] is [f ()], computed at the first call that returns, by one domain
-     at a time. *)
-  let once f =
-    let lock = Mutex.create () and value = ref None in
-    fun () ->
-      Mutex.protect lock @@ fun () ->
-      match !value with
-      | Some v -> v
-      | None ->
-          let v = f () in
-          value := Some v;
-          v
-
   let batch ?cachekey ?(disassemble = ignore) compile =
-    { cachekey = Option.map once cachekey; compile; disassemble }
+    { cachekey = Option.map Helpers.once cachekey; compile; disassemble }
 
   let v ?cachekey ?disassemble compile =
     batch ?cachekey ?disassemble (List.map compile)

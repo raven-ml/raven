@@ -2622,8 +2622,7 @@ module Make () : S = struct
       ~output:(Instructions isa) target
 end
 
-let made = Helpers.Memo.create ()
-let set () = Helpers.Memo.get made () (fun () -> (module Make () : S))
+let set = Helpers.once (fun () : (module S) -> (module Make ()))
 
 let rows () =
   let (module Set) = set () in
