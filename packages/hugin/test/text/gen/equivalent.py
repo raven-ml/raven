@@ -32,7 +32,7 @@ FACES = [
     "NotoSansMath-Regular.otf",
 ]
 
-BASES = "aeouAαω"
+BASES = "aeiouAαωj"
 
 # Marks above (class 230), the horn (216), marks below (220, 202) and the
 # iota subscript (240), alone and in the pairs that Latin and Greek letters

@@ -1204,9 +1204,93 @@ let some l = Gen.list ~size:(Gen.int_range 0 3) (Gen.of_list l)
    covers. *)
 let stack = Gen.map (fun (a, b) -> a @ b) (Gen.pair (some above) (some below))
 
+(* Letters with a dot, a face that draws them, and the letter whose glyph they
+   take under a mark above: i, j and yot in Inter, the italic i and j of
+   mathematics in Noto Sans Math. *)
+let dotted =
+  List.concat_map
+    (fun (bold, italic) ->
+      List.map
+        (fun (c, dotless) -> ((bold, italic), c, dotless))
+        [ (0x69, 0x131); (0x6A, 0x237); (0x3F3, 0x237) ])
+    [ (false, false); (true, false); (false, true); (true, true) ]
+  @ [ (plain, 0x1D456, 0x1D6A4); (plain, 0x1D457, 0x1D6A5) ]
+
+let places l = List.map (fun g -> (g.font, g.id, g.x, g.y, g.s)) (glyphs l)
+
+let places_w =
+  let near a b = Testable.equal close a b in
+  Testable.make
+    ~pp:
+      (Format.pp_print_list (fun ppf (f, id, x, y, s) ->
+           Format.fprintf ppf "%a %d at %g,%g size %g" Font.pp f id x y s))
+    ~equal:
+      (List.equal (fun (f, id, x, y, s) (f', id', x', y', s') ->
+           Font.equal f f' && id = id' && near x x' && near y y' && near s s'))
+
 let marks =
   group "marks"
     [
+      cases "above a letter with a dot stand on the dotless letter"
+        ~id:(fun ((bold, italic), c, _) ->
+          Printf.sprintf "U+%04X%s%s" c
+            (if bold then " bold" else "")
+            (if italic then " italic" else ""))
+        dotted
+        (fun ((bold, italic), c, dotless) ->
+          let set c marks =
+            let t = Text.v (enc ((0x78 :: c :: marks) @ [ 0x78 ])) in
+            let t = if bold then Text.bold t else t in
+            lay ~fonts:bundled (if italic then Text.italic t else t)
+          in
+          List.iter
+            (fun marks ->
+              let l = set c marks in
+              equal places_w (places (set dotless marks)) (places l);
+              equal string
+                (enc ((0x78 :: c :: marks) @ [ 0x78 ]))
+                (String.concat "" (texts l)))
+            [ [ 0x20D7 ]; [ 0x20D7; 0x0350 ]; [ 0x0307; 0x20D7 ] ]);
+      cases "leave a letter its dot"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ("below it", bundled, "i\u{0323}");
+          ("across it", bundled, "i\u{0338}");
+          ("that join it to the next", bundled, "i\u{0361}");
+          ( "if only another face has the dotless letter",
+            [ face [ 0x69 ]; Font.regular; Font.math ],
+            "i\u{20D7}" );
+          ("if no face has the letter", bundled, "\u{0456}\u{20D7}");
+          ("if no face has the dotless letter", bundled, "\u{1D422}\u{20D7}");
+        ]
+        (fun (_, fonts, s) ->
+          let c = List.hd (decode s) in
+          let first = List.hd (glyphs (lay ~fonts (Text.v s))) in
+          let alone = List.hd (glyphs (lay ~fonts (Text.v (enc [ c ])))) in
+          equal (pair font_w int) (alone.font, alone.id) (first.font, first.id));
+      test "take the dot off a letter of another colour" (fun () ->
+          let l =
+            lay ~fonts:bundled
+              Text.(concat [ color Color.red (v "i"); v "\u{20D7}" ])
+          in
+          equal int (Font.glyph Font.regular (u 0x131)) (List.hd (glyphs l)).id);
+      cases "take the dot off a letter over a mark below"
+        ~id:(Printf.sprintf "%S")
+        [
+          "i\u{0323}\u{20D7}";
+          "i\u{20D7}\u{0323}";
+          "i\u{0328}\u{20D7}";
+          "\u{012F}\u{20D7}";
+        ] (fun s ->
+          (* U+012F is i with an ogonek, and no character is it without a
+             dot. *)
+          let l = lay ~fonts:bundled (Text.v s) in
+          equal (list string) [ "i"; "\u{20D7}" ]
+            (List.filter
+               (fun s -> s <> "\u{0323}" && s <> "\u{0328}")
+               (texts l));
+          equal int (Font.glyph Font.regular (u 0x131)) (List.hd (glyphs l)).id;
+          equal int 3 (List.length (glyphs l)));
       prop "lie within the height of their line's box, as their base does"
         (Gen.pair
            (Gen.pair Gen.bool Gen.bool)
@@ -1829,7 +1913,7 @@ let pp =
              ((-27.6328, -7.27539) -
               (run (font "Inter" 400 normal) 10 "step size η" 85@0,0#0 86@5.27832,0#1
                71@8.45215,0#2 82@14.2822,0#3 2@20.4053,0#4 85@23.2178,0#5 75@28.4961,0#6
-               92@30.918,0#7 71@36.2939,0#8 2@42.124,0#9 442@44.9365,0#10))
+               92@30.918,0#7 71@36.2939,0#8 2@42.124,0#9 443@44.9365,0#10))
              ((23.2168, -9.27539) - (run (font "Inter" 400 normal) 7 "0" 18@0,0#0)))
             |});
       test "formats each run's face and colour" (fun () ->

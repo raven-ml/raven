@@ -232,6 +232,13 @@ module Layout : sig
       descent only as far as its ink passes them ({!section-placing}), as a
       stack of marks over a capital can.
 
+      A mark above (combining class [230]) takes the place of its base's dot: i
+      and the Cyrillic і are drawn with the glyph of ı, j, ϳ and the Cyrillic ј
+      with that of ȷ, and the mathematical 𝑖 and 𝑗 with those of 𝚤 and 𝚥, if the
+      base's face has it. The run's text keeps the letter, and the marks already
+      below it stay where they are. So that [v "\u{012F}\u{0301}"] loses its dot
+      too, į does not compose where a mark above follows it.
+
       The mark is placed from the ink boxes ({!Hugin_font.Font.ink}) of its
       glyph and its base's, in em. Let [top] and [depth] be how far the ink of
       the base and of its marks placed so far reaches above and below the

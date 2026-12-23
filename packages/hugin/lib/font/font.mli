@@ -50,7 +50,9 @@ type slant = [ `Normal | `Italic | `Oblique ]
     program ships those files with it.
 
     The Inter faces draw Latin and Greek letters, digits, punctuation, combining
-    marks and common symbols, the same characters in each style. {!math} draws
+    marks and common symbols, the same characters in each style. Their digits
+    differ in width, so numbers set above each other do not line up digit by
+    digit: a 1 of {!regular} advances by 0.41 and a 4 by 0.65. {!math} draws
     mathematical notation that Inter lacks. No bundled face has Cyrillic or CJK.
     Glyph [0] of each is a visible placeholder, and their combining marks
     advance by [0.].

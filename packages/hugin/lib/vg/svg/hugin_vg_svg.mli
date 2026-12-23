@@ -34,9 +34,10 @@
       they are not regular and upright. A run is written as text only if each of
       its glyphs renders one character of the Basic Multilingual Plane, which
       XML can hold and which the font maps to that glyph, other than glyph [0],
-      which stands for the characters the font lacks. Any other run is written
-      as the filled outlines of its glyphs, in a group whose [aria-label] is the
-      run's text, its characters that XML cannot hold replaced by U+FFFD.
+      which stands for the characters the font lacks. Any other run, such as one
+      whose i is drawn without its dot under an arrow, is written as the filled
+      outlines of its glyphs, in a group whose [aria-label] is the run's text,
+      its characters that XML cannot hold replaced by U+FFFD.
     - An image is an [image] element holding a PNG data URI of its pixels,
       stretched over its box and drawn with [image-rendering: pixelated].
     - A clip is a [clipPath] element and a group that refers to it; a transform

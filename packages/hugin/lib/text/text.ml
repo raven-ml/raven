@@ -298,6 +298,20 @@ let ccc u =
   | Some i -> Compose.classes.(i + 2)
   | None -> 0
 
+(* A mark above, of this class, takes the place of a letter's dot. *)
+let above = 230
+
+(* [dotless u] is the letter drawn as [u] without its dot, for Latin, Greek and
+   Cyrillic i and j and the italic ones of mathematics. Unicode's other letters
+   with such a dot have none. *)
+let dotless u =
+  match Uchar.to_int u with
+  | 0x69 | 0x456 -> Some (Uchar.of_int 0x131)
+  | 0x6A | 0x3F3 | 0x458 -> Some (Uchar.of_int 0x237)
+  | 0x1D456 -> Some (Uchar.of_int 0x1D6A4)
+  | 0x1D457 -> Some (Uchar.of_int 0x1D6A5)
+  | _ -> None
+
 (* [decompose ~has u] is the characters [u] decomposes to canonically, if a face
    has each of them, as [has] tells. It runs only for a character a mark follows
    or no face has, so its search is linear. *)
@@ -341,9 +355,17 @@ let normalize ~has us =
     end;
     i := Int.max (!i + 1) !j
   done;
+  (* [accented i] is [true] iff a mark above follows [us.(i)], with only marks
+     between them. *)
+  let rec accented i =
+    i + 1 < n
+    &&
+    let c = ccc us.(i + 1) in
+    c = above || (c > 0 && accented (i + 1))
+  in
   let out = Dynarray.create () and starter = ref (-1) in
-  Array.iter
-    (fun u ->
+  Array.iteri
+    (fun i u ->
       let n = Dynarray.length out in
       let blocked () =
         !starter <> n - 1 && ccc (Dynarray.get out (n - 1)) >= ccc u
@@ -351,8 +373,16 @@ let normalize ~has us =
       let composed =
         if !starter < 0 || blocked () then None
         else
-          match compose (Dynarray.get out !starter) u with
-          | Some c when has c -> Some c
+          let a = Dynarray.get out !starter in
+          (* į has no dotless letter, so under an acute it stays i, which has
+             one, and an ogonek. *)
+          let keeps_dot () =
+            ccc u < above
+            && accented i
+            && Option.fold ~none:false ~some:has (dotless a)
+          in
+          match compose a u with
+          | Some c when has c && not (keeps_dot ()) -> Some c
           | _ -> None
       in
       match composed with
@@ -482,8 +512,8 @@ module Layout = struct
     in
     let items = Dynarray.create () and ends = ref [] and missing = ref [] in
     let after_cr = ref false in
-    (* The reach of the last base and its marks, above and below the baseline,
-       in em. *)
+    (* The reach of the marks on the last base, above and below the baseline, in
+       em. *)
     let top = ref 0. and depth = ref 0. in
     let has u = Array.exists (fun f -> Font.glyph f u <> 0) faces in
     let rec set st s e u =
@@ -540,12 +570,26 @@ module Layout = struct
             }
         | Some (base, b, mb) ->
             let bf = faces.(b.face) in
+            let b =
+              match
+                if b.glyph <> 0 && ccc u = above then dotless b.u else None
+              with
+              | Some d when Font.glyph bf d <> 0 ->
+                  { b with glyph = Font.glyph bf d }
+              | _ -> b
+            in
+            Dynarray.set items base b;
             let bb = body bf b.glyph in
             if base = n - 1 then begin
-              top := Box2.maxy bb;
-              depth := 0. -. Box2.miny bb
+              top := neg_infinity;
+              depth := neg_infinity
             end;
-            let dx, up = stand ~top:!top ~depth:!depth bf bb faces.(face) mb in
+            let dx, up =
+              stand
+                ~top:(Float.max !top (Box2.maxy bb))
+                ~depth:(Float.max !depth (0. -. Box2.miny bb))
+                bf bb faces.(face) mb
+            in
             top := Float.max !top (Box2.maxy mb +. up);
             depth := Float.max !depth (0. -. (Box2.miny mb +. up));
             let s = b.s and scripts = b.scripts in
