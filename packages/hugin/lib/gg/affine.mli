@@ -50,8 +50,9 @@ val invert : t -> t option
     determinant [xx *. yy -. xy *. yx] of [m] is non-zero and every coefficient
     of [m'] is finite, and [None] otherwise. The determinant is computed on the
     coefficients [xx], [yx], [xy] and [yy] divided by the largest of their
-    magnitudes, so it neither overflows nor underflows: [scale 1e-200 1e-200]
-    inverts to [scale 1e200 1e200]. *)
+    magnitudes, so [scale 1e-200 1e-200] inverts to [scale 1e200 1e200].
+    Coefficients some [1e308] apart are beyond that:
+    [invert (scale 1e160 1e-160)] is [None]. *)
 
 (** {1:measures Measures} *)
 
