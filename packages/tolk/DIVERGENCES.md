@@ -11792,7 +11792,8 @@ folded to another value.
 ## D648. Where tolk fills vector registers, every reduction runs along its lanes
 
 - **tinygrad:** `codegen/__init__.py` `lower_reduce`, which combines the lanes
-  of each element of the output apart.
+  one by one, each a value of the output's shape, and `do_devectorize`, which
+  then makes each operation one for each element of the output.
 - **tolk:** `Unrolled.reduce`, `Unrolled.widest` (`Unrolled.in_vectors`).
 - **Differs:** what D188 has a sum of products do on vectors, any reduction to at
   least 4 lanes does: each step combines a vector of them, along their widest
