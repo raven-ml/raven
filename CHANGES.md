@@ -242,6 +242,11 @@ covers files.
 
 ### Tolk (new)
 
+- A reduction inside another's loop is computed first and stored where the
+  outer one has too few results to fill the device, as in a loss computed
+  without its gradient. On an RTX 5000 Ada the mean squared error of a linear
+  model over 128 rows goes from 348 us to 13, and on a CPU a sum of squared row
+  sums of 2048 x 2048 from 529 us to 25. It takes a buffer for the inner result.
 - With `GPU_RENDERERS=NVIDIA`, a loop that sums, multiplies or finds an extremum
   loads the values of up to 32 of its trips at once, where it waited for each
   trip's. On an RTX 5000 Ada, 73 of 200 recorded kernels change and take 0.85

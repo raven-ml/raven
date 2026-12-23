@@ -10,6 +10,9 @@
     the host's cores ({!Ops.type-split}): each block runs the iterations from
     one parameter, its first, up to another. *)
 
+val fill : int
+(** [fill] is the blocks that fill a host: [32]. *)
+
 val can_split : Ops.t list -> Ops.t -> bool
 (** [can_split nodes r] is [true] iff the kernel of [nodes] can run its loop [r]
     in blocks:

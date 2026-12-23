@@ -1997,6 +1997,7 @@ type cores = {
   shared_bytes : int;
   thread_registers : int option;
   private_bytes : int option;
+  fill : int;
 }
 
 let cores (ren : Renderer.t) =
@@ -2008,6 +2009,7 @@ let cores (ren : Renderer.t) =
     shared_bytes = ren.shared_max;
     thread_registers = ren.thread_registers;
     private_bytes = ren.private_max;
+    fill = (if ren.has_local then ren.stream_threads else Blocks.fill);
   }
 
 let find_cores cores u =

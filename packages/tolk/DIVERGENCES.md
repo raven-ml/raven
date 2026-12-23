@@ -8925,32 +8925,40 @@ folded to another value.
   a product by 4-bit codes, the core on their bytes and a byte's two codes
   unrolled, is the exact result`; gpt-oss's `prefill/512`.
 
-## D472. A large reduction another reduces over is stored
+## D472. A reduction another reduces over is stored where its kernel is starved
 
 - **tinygrad:** `codegen/rangeify.py` `count_uses`, which stages a reduction
   that several uses or a broadcast read; one another reduction alone reads runs
   inside its loop.
 - **tolk:** `Loops.store_reductions`, through `Loops.nested`.
-- **Differs:** a reduction of at least `2^21` terms (`nested_terms`, its
-  operand's elements, a symbolic size at its largest) and of more than 32 terms
-  an element (`inline_terms`), which runs inside a range that another reduction
-  closes, is kept stored (`Whole`) with ranges of its own, where tinygrad runs
-  its terms inside the reading reduction's loop. The host is not told apart, since that would
-  take the target into rangeify, which names devices without kinds.
-- **Reason:** (d): the inlined reduction runs a loop inside one that no
-  thread split, tile or tensor core takes. On fudge's RTX 5000 Ada, rune's
-  `Cuda/sum-of-contraction-4096x512x4096` takes 46.8 ms inlined and 1.0
-  stored. Below `2^21` terms the inlined loop takes about a launch's 10 us.
+- **Differs:** a reduction of more than 32 terms an element
+  (`Heuristic_host.unroll_whole`, the longest that is written out whole), which
+  runs inside a range that another reduction of its kernel closes, is kept
+  stored (`Whole`) with ranges of its own where that kernel has fewer outputs
+  than fill its device: the threads that hide its loads on a GPU, 32 blocks on a
+  host (`Heuristic.cores.fill`). The kernel of a reduction so stored is asked
+  the same, by its own outputs. tinygrad runs the terms inside the reading
+  reduction's loop.
+- **Reason:** (d): a kernel of few outputs runs its loops in few threads. Its
+  inner reduction stored has an output for each of its elements. On an RTX 5000
+  Ada the mean squared error of a linear model, 128 x 32 outputs of sums over
+  256, takes 475 us inlined and 14.5 stored in tolk's own instructions, and 348
+  and 12.8 in NVRTC's code. On the host the sum of the squared row sums of
+  2048 x 2048 takes 529 us and 25. What it costs is the inner result's buffer:
+  the gradient of a residual layer's summed loss holds up to 1.38 times the
+  storage where that result is as wide as the layer.
   A short reduction costs little inlined: Q8_0's sums of blocks of 32 codes,
   stored, took kaun's former `GptOss/prefill-512-Q8_0` (random weights) from 86
-  ms to 250. On the host storing gained 4x on the row sums of 2048 x 2048 and
-  lost 1.4x on a sum over 64 of squared sums.
+  ms to 250. A kernel that fills its device gains nothing sure.
+  Of 25,038 recorded kernels 26 hold such a nest. In rune programs of their
+  shapes storing it pays from about 2,900 terms an output, by both compilers.
+  The smaller ones gain nothing sure and lose 2 us at most.
 - **Pinned by:** the Rangeify suite's `get_kernel_graph › a reduction inside
   another's loop`; rune's `Rune.jit on a GPU › a reduction another reads › holds
   its bound` and `› over a broadcast stores no broadcast`; the rows
-  `Cuda/sum-of-contraction-4096x512x4096`,
-  `Cuda/attention/jit-jvp-bf16-8x2048x64-full` and
-  `Cuda/sum-of-row-sums-4096x4096`, and gpt-oss's `prefill-q8_0/512`.
+  `Cuda/sum-of-contraction-4096x512x4096`, `Cuda/squared-error-128x256x32`,
+  `Cuda/levels-summed-float64-9x45x8` and `Cuda/sum-of-row-sums-4096x4096`, and
+  gpt-oss's `prefill-q8_0/512`.
 
 ## D473. Effects are ordered by the states they name
 

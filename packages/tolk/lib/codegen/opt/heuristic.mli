@@ -430,6 +430,10 @@ type cores = {
   private_bytes : int option;
       (** The bytes of a thread's private memory, if stated
           ({!Renderer.t.private_max}). *)
+  fill : int;
+      (** The outputs of a kernel that fill the device: the threads that hide
+          its loads ({!Renderer.t.stream_threads}) where [at_once], and the
+          blocks of a loop ({!Blocks.fill}) elsewhere. *)
 }
 (** The type for what a device's renderer tells a schedule of its kernels. *)
 

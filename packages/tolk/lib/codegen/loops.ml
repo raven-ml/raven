@@ -133,33 +133,54 @@ let products ~cores nodes =
   List.iter split (stored_values nodes);
   apart
 
-(* A reduction of [nested_terms] terms or more that another reduction reads
-   inside the ranges it closes is stored. Inlined, its terms run inside the
-   enclosing reduction's loop, which no thread split, tile or tensor core takes:
-   on an RTX 5000 Ada the sum of a weighted 4096 x 512 x 4096 float32
-   contraction took 46.8 ms inlined and 1.0 stored, the sum of the squared row
-   sums of 4096 x 4096 5.4 and 0.12. Storing costs a kernel and a buffer of the
-   result's shape; [2{^21}] terms at the inlined rate take about a launch's 10
-   us. A reduction of at most [inline_terms] terms an element costs little
-   inside the other's loop and stays: Q8_0's sum of each block of 32 codes,
-   stored, took gpt-oss's 512-token prefill from 86 ms to 250. On a host, whose
-   few threads lose less inside the loop, storing gained 4x on the row sums of
-   2048 x 2048 and lost 1.4x on a sum over 64 of 4096 x 64 x 64. A reduction in
-   a loop a back edge repeats stays in its kernel. *)
-let nested_terms = 2097152. (* 2^21 *)
-let inline_terms = 32.
+(* Adds to [apart] the reductions that a kernel of too few outputs to fill its
+   device runs inside another's loop. There one thread or few run them, where
+   apart each element of theirs is an output. On an RTX 5000 Ada the sum of the
+   squared row sums of 2048 x 2048 takes 816 us inlined and 21 stored; on a host
+   529 and 25.
 
-let nested nodes =
-  let reductions = List.filter (fun u -> op u = Op.Reduce) nodes in
-  let reduced = dedup_nodes (List.concat_map closed reductions) in
-  List.filter
-    (fun u ->
-      let inside = Nodes.to_list (ranges u) in
-      List.exists (fun r -> List.memq r reduced) inside
-      && (not (in_backedge u))
-      && extent (closed u) > inline_terms
-      && extent (closed u @ inside) >= nested_terms)
-    reductions
+   A kernel that fills its device keeps them, and so does one that writes them
+   out, as Q8_0's sums of blocks of 32 codes: stored, they took gpt-oss's
+   512-token prefill from 86 ms to 250. A reduction in a loop that a back edge
+   repeats stays in its kernel.
+
+   The kernel of a reduction that is cut is itself one that others may be cut
+   from, by its own outputs. *)
+let nested ~cores apart nodes =
+  let is_loop u =
+    op u = Op.Reduce
+    && (not (in_backedge u))
+    && extent (closed u) > Float.of_int Heuristic_host.unroll_whole
+  in
+  let is_starved value outputs =
+    match Heuristic.find_cores cores value with
+    | Some c -> extent (Nodes.to_list outputs) < Float.of_int c.fill
+    | None -> false
+  in
+  let rec cut value =
+    let outputs = ranges value in
+    let is_output r = Nodes.mem r outputs in
+    let goes u =
+      is_loop u
+      && (not (Tbl.mem apart u))
+      && not (List.for_all is_output (Nodes.to_list (ranges u)))
+    in
+    let stays u =
+      (not (kernel_boundary u || is_removable u))
+      && (u == value || not (Tbl.mem apart u || goes u))
+    in
+    let store u =
+      if goes u then begin
+        Tbl.replace apart u ();
+        cut u
+      end
+    in
+    if is_starved value outputs then
+      toposort ~calls:Skip ~gate:stays value
+      |> List.concat_map src |> dedup_nodes |> List.iter store
+  in
+  let products = List.filter (Tbl.mem apart) nodes in
+  List.iter cut (stored_values nodes @ products)
 
 let store_reductions ~cores fresh tsink =
   let nodes = toposort ~calls:Skip tsink in
@@ -167,7 +188,7 @@ let store_reductions ~cores fresh tsink =
   let apart =
     if List.exists has_tensor cores then products ~cores nodes else Tbl.create 4
   in
-  List.iter (fun u -> Tbl.replace apart u ()) (nested nodes);
+  nested ~cores apart nodes;
   let store u x =
     if Tbl.mem apart u then stage_apart ?device:(device tsink) fresh x else x
   in

@@ -931,10 +931,10 @@ let schedule_key ~makes ~frees ~cores fn_key =
   let device (d, (c : Heuristic.cores)) =
     let stated = Option.fold ~none:"-" ~some:string_of_int in
     let workgroup =
-      Printf.sprintf "threads=%d/%d shared=%d registers=%s private=%s"
+      Printf.sprintf "threads=%d/%d shared=%d registers=%s private=%s fill=%d"
         c.local_threads c.simd_threads c.shared_bytes
         (stated c.thread_registers)
-        (stated c.private_bytes)
+        (stated c.private_bytes) c.fill
     in
     String.concat " "
       ((d :: List.map core c.tensor)

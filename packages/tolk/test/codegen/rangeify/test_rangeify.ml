@@ -1339,16 +1339,42 @@ let squared_row_sums rows k =
   in
   Ops.sink [ Ops.after out [ Ops.store out sum ] ]
 
+(* For each of [outputs], the sum over [rows] of the squared sums of [k]
+   elements. *)
+let squared_sums ~outputs ~rows k =
+  let x = input ~shape:[ outputs; rows; k ] 1 in
+  let sums = Shape.rop x Add [ 2 ] in
+  let out = Shape.param ~device:cpu ~shape:[ Int outputs ] 0 Float32 in
+  let sum = Shape.rop Ops.O.(sums * sums) Add [ 1 ] in
+  Ops.sink [ Ops.after out [ Ops.store out sum ] ]
+
+(* The sum over [n] of the squared sums over [m] of the squared sums over 64. *)
+let three_deep n m =
+  let square u = Ops.O.(u * u) in
+  let x = input ~shape:[ n; m; 64 ] 1 in
+  let inner = square (Shape.rop x Add [ 2 ]) in
+  let middle = square (Shape.rop inner Add [ 1 ]) in
+  let out = Shape.param ~device:cpu ~shape:[ Int 1 ] 0 Float32 in
+  let sum = Shape.reshape (Shape.rop middle Add [ 0 ]) (ints [ 1 ]) in
+  Ops.sink [ Ops.after out [ Ops.store out sum ] ]
+
+(* 32 outputs fill the host. *)
 let nested_reductions =
   group "get_kernel_graph › a reduction inside another's loop"
     [
-      test "of 2^21 terms is stored" (fun () ->
-          equal int 2 (kernels_of (squared_row_sums 2048 1024)));
-      test "of fewer terms runs there" (fun () ->
-          equal int 1 (kernels_of (squared_row_sums 2048 1023)));
+      test "is stored where its kernel has one output" (fun () ->
+          equal int 2 (kernels_of (squared_row_sums 64 33)));
+      test "is stored where its kernel's outputs do not fill the device"
+        (fun () ->
+          equal int 2 (kernels_of (squared_sums ~outputs:31 ~rows:64 64)));
+      test "runs there where they do" (fun () ->
+          equal int 1 (kernels_of (squared_sums ~outputs:32 ~rows:64 64)));
       (* Preparation splits the sum over 65536 rows in two kernels. *)
       test "of 32 terms an element runs there" (fun () ->
           equal int 2 (kernels_of (squared_row_sums 65536 32)));
+      test "of one that is stored goes by the outputs of that one" (fun () ->
+          equal (pair int int) (2, 3)
+            (kernels_of (three_deep 64 64), kernels_of (three_deep 16 256)));
     ]
 
 (* Each element of a product of 16 x 8 by 8 x 16, scaled by its terms' sum over

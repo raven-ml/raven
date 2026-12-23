@@ -3099,6 +3099,26 @@ let experts_relu_call tokens =
         fun () -> ignore (synced (f ids x)));
   }
 
+(* The mean squared error of a linear model, 128 rows of 256 by 32 outputs,
+   without its gradient: the one value reads the predictions, which a sum run
+   over the products inside its loop computes far slower than one reading them
+   stored. *)
+let squared_error =
+  {
+    at =
+      (fun at ->
+        let draw i shape =
+          Nx.place at (Nx.Rng.normal ~key:(Nx.Rng.key i) f32 shape)
+        in
+        let x = draw 99 [| 128; 256 |] and w = draw 100 [| 256; 32 |] in
+        let y = draw 101 [| 128; 32 |] in
+        let f =
+          Rune.jit (tri_fn ()) (fun x w y ->
+              Nx.mean (Nx.square (Nx.sub (Nx.matmul x w) y)))
+        in
+        fun () -> ignore (synced (f x w y)));
+  }
+
 (* Probe each GPU once in a child. The parent starts no driver, so the workers
    forked for each case can open the same GPU. *)
 let gpu_groups g =
@@ -3850,6 +3870,7 @@ let gpu_groups g =
       on_gpu g "kv-append-4096" (kv_append ~donated:true);
       on_gpu g "kv-append-4096-copied" (kv_append ~donated:false);
       on_gpu g "held-lanes-iterate-over-broadcast-5x64x65536" held_broadcast;
+      on_gpu g "squared-error-128x256x32" squared_error;
     ]
     @ extra
     |> Thumper.group ~metrics:[ Thumper.Metric.wall_time ] name
