@@ -1102,14 +1102,22 @@ let afresh view figure =
                   let px, wx = facet_of o Role.fx fx
                   and py, wy = facet_of o Role.fy fy in
                   let stacked = fst (read_of o pid) in
-                  ((o.mid, { px; py; stacked }), wx @ wy)))
+                  ((o.mid, { px; py; stacked }), (o.mid, wx @ wy))))
             (readers c)
         in
-        ( (pid, (c, panels_of pid fx fy, List.map fst parts)),
-          List.concat_map snd parts ))
+        ((pid, (c, panels_of pid fx fy, List.map fst parts)), List.map snd parts))
       cells
   in
-  let constants = List.concat_map snd parted and parted = List.map fst parted in
+  (* A constant may name a panel of one cell of a grid and none of another: its
+     mark is drawn nowhere if each of its cells has a warning. *)
+  let constants =
+    let warned = List.concat_map snd parted in
+    List.concat_map
+      (fun (mid, ws) ->
+        let drawn (mid', ws') = ws' = [] && Nx.Ptree.Path.equal mid mid' in
+        if ws <> [] && List.exists drawn warned then [] else ws)
+      warned
+  and parted = List.map fst parted in
   let panel_scales (F f as s) =
     match f.key with
     | Panels_of (mid, pid) ->

@@ -1481,6 +1481,45 @@ let warning_cases =
         the facet constant "west" of fx names no panel
         |}
     );
+    ( "a facet constant that names a panel of one cell of a grid",
+      (let faceted fx fy =
+         let x = num (f64 [| 0.; 1. |]) in
+         dot ~x ~y:x ~fx:(strings fx) ~fy:(strings fy) ()
+       in
+       let at fx fy =
+         dot ~x:(const 0.5) ~y:(const 0.5) ~fx:(const fx) ~fy:(const fy) ()
+       in
+       layer
+         [
+           grid
+             [
+               [
+                 faceted [| "a"; "b" |] [| "p"; "p" |];
+                 faceted [| "b"; "c" |] [| "q"; "q" |];
+               ];
+             ];
+           at "a" "p";
+           at "a" "q";
+         ]),
+      View.empty,
+      [ path [ index 2 ]; path [ index 2 ] ],
+      __POS_OF__
+        {|
+        the facet constant "q" of fy names no panel
+        the facet constant "a" of fx names no panel
+        |}
+    );
+    ( "a facet constant that names a panel of no cell of a grid, warned once",
+      (let one fx = dot1 [| 0.; 1. |] [| 0.; 0. |] ~fx in
+       layer
+         [
+           grid
+             [ [ one (strings [| "a"; "b" |]); one (strings [| "b"; "c" |]) ] ];
+           one (const "z");
+         ]),
+      View.empty,
+      [ path [ index 1 ] ],
+      __POS_OF__ {| the facet constant "z" of fx names no panel |} );
     ( "a mark repeated over the cells of a grid is warned about once",
       layer [ grid [ [ layer []; layer [] ] ]; bad_log ],
       View.empty,
