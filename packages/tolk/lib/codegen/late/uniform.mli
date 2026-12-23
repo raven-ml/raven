@@ -50,7 +50,8 @@ val varying : Ops.t -> Ops.t -> bool
     - of a global buffer [sink] writes, or of a volatile parameter, which the
       host may change during the launch;
     - of shared memory, unless each write to that buffer is ordered before the
-      load by a barrier;
+      load by a barrier, and, in a loop around both, the load before the next
+      trip by another;
     - of a thread's own memory ({!Dtype.Private});
     - of a register buffer that one of its writes leaves varying: a store of a
       varying value, at a varying index or under a varying gate, a store in a
@@ -68,7 +69,12 @@ val check : Ops.t -> unit
 (** [check sink] raises [Invalid_argument], naming the kernel (or a called body,
     which has no name), the operation and the loop, if a node that
     {!is_collective} runs in a serial loop whose trips may differ between the
-    threads of a workgroup: a loop whose index {!varying} calls varying. *)
+    threads of a workgroup: a loop whose index {!varying} calls varying.
+
+    One valid form is refused: a loop repeated while shared memory says so,
+    whose trips each write that memory after a barrier. That barrier parts the
+    write from the last trip's load, but {!varying} asks for one at the end of
+    the trip, which {!Codegen} places before it checks. *)
 
 (** {1:writers Writers} *)
 

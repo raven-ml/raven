@@ -54,22 +54,40 @@ let writers nodes =
     nodes;
   tbl
 
-(* Every thread reads the same shared memory at [load] when each of [writes] is
-   ordered before it by a barrier: one of the barriers [load] is ordered after
-   reaches the write. *)
-let ordered_by_barriers writes load =
-  let before =
-    List.filter_map
-      (fun u ->
-        if is Op.Barrier u then Some (backward_slice_with_self ~calls:Skip u)
-        else None)
-      (Nodes.to_list (backward_slice ~calls:Skip (nth load 0)))
-  in
-  List.for_all (fun w -> List.exists (Nodes.mem w) before) writes
+(* What each barrier that [u] is ordered after waits for. *)
+let waited_for u =
+  List.filter_map
+    (fun b ->
+      if is Op.Barrier b then Some (backward_slice_with_self ~calls:Skip b)
+      else None)
+    (Nodes.to_list (backward_slice ~calls:Skip u))
 
-(* The cause of each value of a kernel whose writes are [writes], given the
-   register buffers and the unbounded loops already found varying, [marked]. *)
-let causes ~launched ~writes ~marked =
+(* The serial loops of [nodes] that may repeat, by the end that closes them,
+   with what the barriers of a trip wait for. *)
+let trips nodes =
+  let repeats r = serial r && Dtype.Value.(vmax r > of_int 0) in
+  let trip e = (List.filter repeats (ended_ranges e), lazy (waited_for e)) in
+  let is_end u = is Op.End u || is Op.Backedge u in
+  List.map trip (List.filter is_end nodes)
+
+(* Every thread reads the same shared memory at [load] when a barrier parts it
+   from each of [writes]: after the write, and, in a loop around both, before
+   the next trip writes again. *)
+let ordered_by_barriers ~trips writes load =
+  let orders u = List.exists (Nodes.mem u) in
+  let runs_in r u = Nodes.mem r (ranges u) in
+  let writes_again r = runs_in r load && List.exists (runs_in r) writes in
+  let before = waited_for (nth load 0) in
+  let is_read_in_time (loops, waited) =
+    (not (List.exists writes_again loops)) || orders load (Lazy.force waited)
+  in
+  List.for_all (fun w -> orders w before) writes
+  && List.for_all is_read_in_time trips
+
+(* The cause of each value of a kernel whose writes are [writes] and whose loops
+   are [trips], given the register buffers and the unbounded loops already found
+   varying, [marked]. *)
+let causes ~launched ~writes ~trips ~marked =
   let memo = Tbl.create 256 in
   let rec cause u =
     match Tbl.find_opt memo u with
@@ -121,7 +139,7 @@ let causes ~launched ~writes ~marked =
         | _, Some Global, Param p ->
             if p.volatile || ws <> [] then Any else uniform
         | _, Some Local, _ ->
-            if ordered_by_barriers ws load then uniform else Any
+            if ordered_by_barriers ~trips ws load then uniform else Any
         | _, Some Reg, _ -> if Tbl.mem marked b then Any else uniform
         | _ -> Any)
   in
@@ -137,7 +155,7 @@ let leaves_varying cause w =
 let varying sink =
   let launched = match arg sink with Kernel k -> k.kernel | _ -> false in
   let nodes = toposort ~calls:Skip sink in
-  let writes = writers nodes in
+  let writes = writers nodes and trips = trips nodes in
   let registers =
     Tbl.fold
       (fun b ws acc -> if space b = Some Dtype.Reg then (b, ws) :: acc else acc)
@@ -147,7 +165,7 @@ let varying sink =
   (* The least fixpoint: marks only grow, from none, until a round adds none, as
      a mark makes no value uniform. *)
   let rec solve marked =
-    let cause = causes ~launched ~writes ~marked in
+    let cause = causes ~launched ~writes ~trips ~marked in
     let next = Tbl.create 8 in
     List.iter
       (fun e ->

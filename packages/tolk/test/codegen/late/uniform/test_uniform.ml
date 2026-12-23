@@ -374,6 +374,25 @@ let checks =
           let k = kernel "repeated" [ Ops.end_ loop [ g; l ] ] in
           if refused then refuses ~sub:"kernel repeated: a barrier" k
           else Uniform.check k);
+      cases
+        "a loop repeated while its threads read one flag that each trip writes"
+        ~id:fst
+        [
+          ("before the next trip's write, is accepted", true);
+          ("maybe after it, is refused", false);
+        ]
+        (fun (_, is_read_first) ->
+          let r =
+            Ops.range ~axis_type:Loop ~dtype:Void (Sym (Ops.v Op.Noop)) [ 2 ]
+          in
+          let b = local 10 ls Int32 in
+          let w = Ops.barrier [ st b l (ld (Ops.after x [ r ]) l) ] in
+          let flag = ld (Ops.after b [ w ]) (int 0) in
+          let trip = if is_read_first then Ops.barrier [ w; flag ] else w in
+          let loop = Ops.backedge trip ~loop:r ~cond:O.(flag <> i32 0) in
+          let k = kernel "repeated" [ Ops.end_ loop [ g; l ] ] in
+          if is_read_first then Uniform.check k
+          else refuses ~sub:"kernel repeated: a barrier" k);
       test "names a called body, which has no name, in its refusal" (fun () ->
           let t = range Loop (Sym O.(l + int 1)) 2 in
           let b = local 10 ls Float32 in
