@@ -2298,8 +2298,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `routed_shared_*`, `routed_at_bound_*` and `routed_past_bound_*`,
   `shared_keys_*`, `rows_m{4,12,32}_*`, `q8_0_blocks_*`, `gguf_mxfp4_*`,
   `mxfp4_m12_*`, `rows_short_*`, `routed_by_argmax_*` and
-  `tangent_products_*`; the Codegen
-  suite's `linearizer_fail_1_*`; `streaming › a workgroup's SIMD groups
+  `tangent_products_*`; the Codegen suite's table of plans (`plans.tolk`);
+  `streaming › a workgroup's SIMD groups
   split between rows and a row's reduce`, `› a product streamed by its rows
   splits its SIMD groups as recorded`, `› a kernel's contraction is its
   sum over the most bytes`, `› the
@@ -9583,10 +9583,9 @@ folded to another value.
   `Cuda/rms-norm-bfloat16-512x2880` takes 28.6 to 18.7 us.
 - **Pinned by:** the Codegen suite's `consecutive lid.x threads of a map
   over two local axes store one run after another` (every recorded GPU map
-  whose workgroup spans two axes, on Metal, CUDA and HIP); the Codegen
-  suite's stage goldens of kernels that take two or more local splits, as
-  `.tolk` files headed `D486` or, blocked, `D212`, and the rows of the
-  Heuristic suite's `cases.tolk` that name them; rune's `Cuda/rms-norm-bfloat16-512x2880` and
+  whose workgroup spans two axes, on Metal, CUDA and HIP) and its table of
+  plans (`plans.tolk`); the rows of the Heuristic suite's `cases.tolk` that
+  name this entry; rune's `Cuda/rms-norm-bfloat16-512x2880` and
   `Cuda/attention/jit-grad-bf16-2048x40x1024-full` rows and gpt-oss's
   `prefill/512` row on CUDA, their baselines pending the scheduled
   re-record. AMD and Metal are untimed.
@@ -10158,15 +10157,12 @@ folded to another value.
   large-v3-turbo's 680.71 (679.88-680.94) to 677.86 (677.39-679.15). AMD and
   Metal are untimed.
 - **Pinned by:** the Codegen suite's `a head transpose's lid.x threads store
-  16 bytes together` and its `cat`, `pad`, `phi_arange_255`,
-  `phi_arange_float`, `phi_arange_negative` and `stack_select` stage goldens
-  of CUDA, HIP and Metal and `conv_big` of CUDA and HIP (`.tolk`, D501); the
+  16 bytes together` and its table of plans (`plans.tolk`); the
   heuristic suite's `add_odd`, `matmul_half_ragged`, `pad_7x7` and
   `sum_5_by_3` rows of its table (`cases.tolk`, D501), and its `a map's
   innermost threads store 16 bytes together, its channels padded where 16
   threads do not divide them` and `a GPU map upcasts by 4 an axis it stores as
-  a vector`, and the Codegen suite's `outer` stage goldens of CUDA, HIP and
-  Metal (`.tolk`, D501); the tolk bench's `gpt_oss/gpt_oss_prefill_norm`,
+  a vector`; the tolk bench's `gpt_oss/gpt_oss_prefill_norm`,
   rune's `Cuda/cumsum-float32-100x50500`, tessera's `distil-step/medium` row
   and AION's `codec/image/16` on CUDA.
 

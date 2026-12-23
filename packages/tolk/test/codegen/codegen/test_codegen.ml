@@ -81,8 +81,7 @@ let under row f =
 let optimize k =
   match Ops.arg k with Kernel { optimized; _ } -> not optimized | _ -> true
 
-let lower row =
-  let k = kernel row in
+let lower row k =
   under row (fun () ->
       Codegen.full_rewrite_to_sink ~optimize:(optimize k) k
         (renderer_of_row row))
@@ -94,7 +93,7 @@ let lowered row =
   match Hashtbl.find_opt lowerings (row "name") with
   | Some u -> u
   | None ->
-      let u = lower row in
+      let u = lower row (kernel row) in
       Hashtbl.add lowerings (row "name") u;
       u
 
@@ -380,10 +379,33 @@ let recorded row = Golden.sink (row "name" ^ ".golden")
 let recorded_lowering row = Ops.nth (recorded row) 0
 let recorded_program row = Ops.nth (recorded row) 1
 
+(* A case's kernel with the optimisations its golden states, to compare with
+   that golden. Which ones tolk takes instead, [plans] holds. The tests that
+   read no golden lower a kernel by tolk's own choice, and so does a case that
+   [-u] records first. *)
+let planned row =
+  let k = kernel row in
+  match Ops.arg k with
+  | Kernel
+      ({ opts_to_apply = None; applied_opts = []; optimized = false; _ } as info)
+    -> (
+      match kernel_info (recorded_lowering row) with
+      | exception Sys_error _ when Golden.updating -> k
+      | { applied_opts; _ } ->
+          Ops.replace k
+            ~arg:(Kernel { info with opts_to_apply = Some applied_opts }))
+  | _ -> k
+
+let lowering_as_planned row = lower row (planned row)
+
 (* The program of a case, its instructions of equal priority in topological
    order, as tinygrad lists them (D468). *)
 let program_as_recorded row =
-  Setting.context [ B (Setting.tuple_order, false) ] (fun () -> program row)
+  Setting.context
+    [ B (Setting.tuple_order, false) ]
+    (fun () ->
+      under row (fun () ->
+          Codegen.to_program (planned row) (renderer_of_row row)))
 
 let compiles row = row "outcome" = "ok"
 
@@ -394,6 +416,23 @@ let per_row ?(only = fun _ -> true) check =
       if only row then Some (test (row "name") (fun () -> check row)) else None)
     rows
 
+(* The cases that tolk's own choice optimises otherwise than their goldens, or
+   that have none, and what each takes. *)
+let plans () =
+  let applied kernel = (kernel_info kernel).applied_opts in
+  let line row =
+    let theirs =
+      match Golden.upstream (row "name" ^ ".golden") with
+      | exception Sys_error _ -> []
+      | golden -> applied (Ops.nth golden 0)
+    and own = applied (lowered row) in
+    if own = theirs then None
+    else
+      let opts = List.map (Format.asprintf "%a" Opt.pp) own in
+      Some (String.concat " " (row "name" :: opts))
+  in
+  String.concat "\n" (List.filter_map line (List.filter compiles rows))
+
 (* An emulated float8 converts as IEEE does, where the goldens' programs
    saturate and flush (D9, D508), so these programs' graphs differ from their
    goldens' in their conversions; `values on the host` pins what they
@@ -403,7 +442,8 @@ let d9 row = List.mem (row "name") emulated_fp8
 
 (* Stages *)
 
-let lowers_as_recorded row = same_graph (recorded_lowering row) (lowered row)
+let lowers_as_recorded row =
+  same_graph (recorded_lowering row) (lowering_as_planned row)
 
 let program_info u =
   match Ops.arg u with
@@ -472,7 +512,10 @@ let recorded_outputs =
                     (row "name" ^ ".golden")
                     (fun () ->
                       Ops.sink
-                        [ lowered row; first 3 (program_as_recorded row) ])))
+                        [
+                          lowering_as_planned row;
+                          first 3 (program_as_recorded row);
+                        ])))
            rows);
     ]
 
@@ -2326,7 +2369,9 @@ let counts_its_instructions row =
           (Renderer.Estimates.of_uops ~ignore_indexing:true uops)))
     (estimates row)
 
-let lowers_the_same_twice row = same_graph (lower row) (lower row)
+let lowers_the_same_twice row =
+  let k = kernel row in
+  same_graph (lower row k) (lower row k)
 
 (* A kernel that stores the sum of ten int variables: on arm64, the ones past
    the eighth argument register go on the stack at 4 bytes each. *)
@@ -2497,7 +2542,9 @@ let programs =
         "a device program's binary is its source compiled by the renderer's \
          compiler, its comments dropped, its kernel named symbol and its \
          parameters after their slots" (fun () ->
-          let p = Codegen.to_program (Lazy.force add_kernel) (metal ()) in
+          let p =
+            Codegen.to_program (planned (row_named "add_metal")) (metal ())
+          in
           equal string
             (uncommented
                (renamed "args_24" ~into:"tolk_arg0"
@@ -14502,8 +14549,8 @@ let stored_by stores t =
          List.init n (( + ) a))
        stores)
 
-(* The maps of the recorded GPU programs whose workgroups span two local axes,
-   chosen in the test, since choosing them reads each row's program golden. *)
+(* The programs of the recorded GPU maps whose workgroups span two local axes,
+   each with its case's name. *)
 let two_axis_maps () =
   let is_map row =
     not
@@ -14518,13 +14565,11 @@ let two_axis_maps () =
         List.length (List.filter spans p.local_size) >= 2
     | _ -> false
   in
-  List.filter
-    (fun row ->
-      compiles row
-      && row "target" <> "clang"
-      && is_map row
-      && two_locals (recorded_program row))
-    (Golden.rows "cases.golden")
+  rows
+  |> List.filter (fun row ->
+      compiles row && row "target" <> "clang" && is_map row)
+  |> List.map (fun row -> (row "name", program row))
+  |> List.filter (fun (_, prg) -> two_locals prg)
 
 (* The addresses each such map stores to with [lidx0] at 0 and at 1, which are
    two runs, one after the other. *)
@@ -14534,13 +14579,13 @@ let map_threads =
      after another" (fun () ->
       let maps = two_axis_maps () in
       at_least int ~msg:"maps over two local axes" ~than:1 (List.length maps);
-      let apart row =
-        let stores = global_stores (program row) in
+      let apart (name, prg) =
+        let stores = global_stores prg in
         let first = stored_by stores 0 and second = stored_by stores 1 in
         let n = List.length first and a = List.hd first in
         let run a = List.init n (( + ) a) in
         if first = run a && second = run (a + n) then None
-        else Some (row "name", first, second)
+        else Some (name, first, second)
       in
       equal
         (list (triple string (list int) (list int)))
@@ -15470,6 +15515,7 @@ let () =
            weak_ranges;
            lanes_and_threads;
            (* its optimisations *)
+           Golden.text "plans.golden" plans;
            beam_search;
            fixed_threads;
            lowering;
