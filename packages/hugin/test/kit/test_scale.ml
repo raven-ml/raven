@@ -1085,7 +1085,7 @@ let nice =
       test "symlog rounds to signed powers, zero and the constant" (fun () ->
           let fit a b = ends (fit_floats a b (Scale.symlog ())) in
           equal ends_w (-100., 1000.) (fit (-42.) 250.);
-          equal ends_w (-1., 3.) (fit (-0.5) 3.);
+          equal ends_w (-1., 10.) (fit (-0.5) 8.);
           equal ends_w (0.2, 0.7) (fit 0.2 0.7));
       test "an end within the constant rounds to zero or the constant"
         (fun () ->
@@ -1093,13 +1093,17 @@ let nice =
           equal ends_w (5., 100.) (fit 5. 70.);
           equal ends_w (-5., 100.) (fit (-5.) 70.);
           equal ends_w (0., 5.) (fit 0.2 4.5));
-      (* Rounded to [0;40] and [95;99], the data would cover less than three
-         quarters of the domain; the end that adds less is rounded. *)
-      cases "the floor rounds the end that adds less"
-        ~id:(fun (a, b, _, _) -> Printf.sprintf "[%g;%g]" a b)
-        [ (4.69, 34.09, 0., 34.09); (95.59, 98.48, 95.59, 99.) ]
-        (fun (a, b, a', b') ->
-          equal ends_w (a', b') (ends (fit_floats a b (Scale.linear ()))));
+      (* Rounded to [0;40], [95;99] and [-100;100], the data would cover less
+         than three quarters of the domain, though not with one end rounded. *)
+      cases "a domain that rounding would pass the floor stays"
+        ~id:(fun (s, (a, b)) ->
+          Format.asprintf "%a, [%.8g;%.8g]" Scale.pp s a b)
+        [
+          (Scale.linear (), (4.69, 34.09));
+          (Scale.linear (), (95.59, 98.48));
+          (Scale.symlog ~constant:10. (), (-50., 50.000001));
+        ]
+        (fun (s, (a, b)) -> equal ends_w (a, b) (ends (fit_floats a b s)));
       prop "mirrored data have the mirrored domain"
         ~examples:
           [
@@ -1110,7 +1114,6 @@ let nice =
         (fun (spec, (a, b)) ->
           let lo, hi = ends (fit_floats a b spec) in
           cover "both ends are rounded" (lo < a && b < hi);
-          cover "one end is" (lo < a <> (b < hi));
           cover "neither is" (lo = a && b = hi);
           cover "the data mirror themselves" (a = 0. -. b);
           equal ends_w
@@ -1735,20 +1738,18 @@ let fit =
           let once = fit_floats lo hi spec in
           equal fscale once (fit_floats 0. 1. once);
           equal fscale once (Scale.fit None once));
-      (* A domain rounded at one end alone is not: the floor measures the other
-         end against the data, which that end widened. Nor is a log domain
-         rounded to its family, whose powers can pass the floor once the family
-         widened the data; one rounded to powers is, since they cover all of
-         themselves. The examples reach the rarer cases on every seed: linear
-         [0;1] rounds at neither end, log [3;5000] to the powers [1;10000]. *)
-      prop "a domain rounded at both ends or neither is its own nice domain"
+      (* A log domain rounded to its family is not: its powers can pass the
+         floor once the family widened the data. One rounded to powers is, since
+         they cover all of themselves. The examples reach the rarer cases on
+         every seed: linear [0;1] stays, log [3;5000] rounds to the powers
+         [1;10000]. *)
+      prop "a nice domain is its own nice domain"
         ~examples:[ on_linear (0., 1.); on_log 10. (3., 5000.) ]
         gen_scale
         (fun { spec; s; _ } ->
           let lo, hi = ends s in
           let a, b = ends (fit_floats lo hi spec) in
-          let rounded = not (Float.equal a lo) in
-          assume (rounded = not (Float.equal b hi));
+          let rounded = not (Float.equal a lo && Float.equal b hi) in
           (* On a log scale, whether both ends are powers. *)
           let powers =
             match Scale.transform s with
@@ -1756,11 +1757,11 @@ let fit =
             | Linear | Symlog _ | Pow _ | Custom _ -> None
           in
           assume ((not rounded) || powers <> Some false);
-          cover "rounded at both ends" rounded;
-          cover "rounded at neither" (not rounded);
+          cover "rounded" rounded;
+          cover "left where the data end" (not rounded);
           cover "a log domain rounded to powers" (rounded && powers = Some true);
           equal ends_w (a, b) (ends (fit_floats a b spec)));
-      prop "a temporal domain rounded at both ends or neither is its own"
+      prop "a nice temporal domain is its own nice domain"
         (Gen.pair
            (Gen.int_range (-2_000_000_000) 2_000_000_000)
            (Gen.int_range 1 2_000_000_000))
@@ -1770,7 +1771,6 @@ let fit =
           let a', b' = fit_instants a b (Scale.time ()) in
           at_most instant ~than:a a';
           at_least instant ~than:b b';
-          assume (Time.equal a a' = Time.equal b b');
           equal (pair instant instant) (a', b')
             (fit_instants a' b' (Scale.time ())));
     ]

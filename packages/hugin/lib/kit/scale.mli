@@ -461,15 +461,14 @@ val invert_index : string t -> float -> int option
     log scale it divides the lower end by the square root of the base, unless
     that gives [0.], so that a length from the lower end spans at least half a
     power. [nice] then rounds the ends of a domain that is not
-    {{!section-continuous}constant} outward, as far as its {e coverage floor}
-    allows: the domain before rounding must cover at least [0.75] of the rounded
-    one, lengths measured in the metric of the scale's transform and, on a
-    temporal scale, in nanoseconds. If rounding both ends keeps that, both are
-    rounded; else if rounding one end alone keeps it, the end that adds less is;
-    else neither is. Ends that add the same are both left, so mirrored data have
-    the mirrored domain on every scale that treats the two signs alike. So the
-    data fill at least three quarters of a fitted domain, as Wilkinson bounds
-    rounding ({e The Grammar of Graphics}, 2nd edition, page 97). An end rounds:
+    {{!section-continuous}constant} outward if that keeps its
+    {e coverage floor}, and otherwise leaves both where the data end: the domain
+    before rounding must cover at least [0.75] of the rounded one, lengths
+    measured in the metric of the scale's transform and, on a temporal scale, in
+    nanoseconds. So the data fill at least three quarters of a fitted domain, as
+    Wilkinson bounds rounding ({e The Grammar of Graphics}, 2nd edition, page
+    97), and mirrored data have the mirrored domain on every scale that treats
+    the two signs alike. An end rounds:
     - on linear, pow and custom scales, to multiples of the {e step} [m × 10^k]
       nearest by ratio to [t], a tenth of the domain's length, repeated until
       that step stops changing, at most ten times. With [t] written [f × 10^k],
