@@ -51,8 +51,13 @@ let lacks_toolchain why =
   String.starts_with ~prefix:"failed to load library" why
   || String.starts_with ~prefix:"comgr not available" why
 
+let compiler (r : Renderer.t) =
+  match r.output with
+  | Source compiler -> compiler
+  | Instructions _ -> invalid_arg (r.name ^ " writes no source")
+
 let compiles (r : Renderer.t) src =
-  match Renderer.Compiler.compile r.compiler src with
+  match Renderer.Compiler.compile (compiler r) src with
   | lib -> lib
   | exception Renderer.Compiler.Compile_error why when lacks_toolchain why ->
       skip ~reason:why ()
@@ -167,12 +172,12 @@ let batched r make =
      make (Renderer.with_compiler record r);
      let sources = List.rev !sources in
      let alone src =
-       match Renderer.Compiler.compile_cached r.compiler src with
+       match Renderer.Compiler.compile_cached (compiler r) src with
        | lib -> Ok lib
        | exception Renderer.Compiler.Compile_error why -> Error why
      in
      let binaries =
-       match Renderer.Compiler.compile_all r.compiler sources with
+       match Renderer.Compiler.compile_all (compiler r) sources with
        | libs -> List.map Result.ok libs
        | exception Renderer.Compiler.Compile_error _ -> List.map alone sources
      in
@@ -558,13 +563,13 @@ let render_group =
         adds_a_long_sum_in_order;
       cases "a minus before an operand's minus stays apart" ~id:fst renderers
         (fun (_, r) ->
-          let r = r () in
-          let neg = List.assoc Op.Neg r.code_for_op
-          and sub = List.assoc Op.Sub r.code_for_op in
-          equal string "(a- -b)" (sub [ "a"; "-b" ] Float32);
-          equal string "(- -b)" (neg [ "-b" ] Float32);
-          equal string "(a-b)" (sub [ "a"; "b" ] Float32);
-          equal string "(-b)" (neg [ "b" ] Float32));
+          let writes text f =
+            contains ~sub:text (render (r ()) (lane (fun x _ _ -> f x)))
+          in
+          let constant = Ops.float ~dtype:Float32 in
+          writes "- -1.5f)" (fun x -> minus x (constant (-1.5)));
+          writes "(- -1.5f)" (fun x ->
+              Ops.alu x Add [ Ops.alu (constant (-1.5)) Neg [] ]));
       test "the host computes a difference with a negative constant" (fun () ->
           let out =
             Run.on_host
@@ -693,7 +698,7 @@ let joined sep pp xs = String.concat sep (List.map (Format.asprintf "%a" pp) xs)
 let or_dash = function "" -> "-" | s -> s
 
 let op_names (r : Renderer.t) =
-  List.sort String.compare (List.map (fun (op, _) -> Op.name op) r.code_for_op)
+  List.sort String.compare (List.map Op.name (Op.Set.to_list r.operations))
   |> String.concat " "
 
 let declared column check =
@@ -708,7 +713,7 @@ let declared column check =
    clang-15 for CC=clang-15 (D63). *)
 let names_its_table (r : Renderer.t) cell =
   let r = compiling r.target in
-  let table = Option.get (Renderer.Compiler.cachekey r.compiler) in
+  let table = Option.get (Renderer.cachekey r) in
   let named =
     let clang = "compile_clang_" in
     if r.target.renderer <> "CLANG" then cell
@@ -780,54 +785,37 @@ let declarations =
 
 (* Native operations *)
 
-let floats_only = Op.[ Exp2; Log2; Sin; Sqrt; Recip; Trunc; Fdiv ]
-let ints_only = Op.[ Shl; Shr; And; Or; Xor; Truncmod; Truncdiv ]
+(* [text], an expression of the operands [a], [b] and [c], on the values that
+   {!one_operation} loads, [val0] on. *)
+let on_values text =
+  let is_word = function
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
+    | _ -> false
+  in
+  let is_word_at i = i >= 0 && i < String.length text && is_word text.[i] in
+  let written i c =
+    if c < 'a' || c > 'c' || is_word_at (i - 1) || is_word_at (i + 1) then
+      String.make 1 c
+    else Printf.sprintf "val%d" (Char.code c - Char.code 'a')
+  in
+  String.to_seqi text
+  |> Seq.map (fun (i, c) -> written i c)
+  |> List.of_seq |> String.concat ""
 
-let operations =
-  let named = List.map (fun (r : Renderer.t) -> (r.name, r)) available in
-  List.concat_map
-    (fun (name, (r : Renderer.t)) ->
-      List.concat_map
-        (fun (op, _) ->
-          List.filter_map
-            (fun dt ->
-              let fits =
-                if List.mem op floats_only then Dtype.is_float dt
-                else if List.mem op ints_only then Dtype.is_int dt
-                else not (Dtype.is_bool dt)
-              in
-              if fits then Some (name, r, op, dt) else None)
-            (Renderer.supported_dtypes r))
-        r.code_for_op)
-    named
-  |> Gen.of_list
-  |> Gen.with_pp (fun ppf (name, _, op, dt) ->
-      Format.fprintf ppf "%s %a %a" name Op.pp op Dtype.pp dt)
-
-let writes_its_operation (_, (r : Renderer.t), op, dt) =
-  let operands = List.init (arity op) (Printf.sprintf "val%d") in
-  let expr = (List.assoc op r.code_for_op) operands dt in
-  Windtrap.contains ~sub:(" = " ^ expr ^ ";") (render r (one_operation op dt))
-
-let code_for_op =
-  group "code_for_op"
+let native_operations =
+  group "native operations"
     [
       Golden.cases "written.golden" ~key:[ "renderer"; "op"; "dtype" ]
         (fun row ->
-          let r = renderer_of_row row in
           let name = row "op" in
           let op =
             Result.get_ok
               (Op.of_string (String.sub name 4 (String.length name - 4)))
           in
-          let write = List.assoc op r.code_for_op in
-          let operands =
-            List.filteri (fun i _ -> i < arity op) [ "a"; "b"; "c" ]
-          in
-          equal string (row "written")
-            (write operands (Dtypes.dtype_of_cell (row "dtype"))));
-      prop "render writes each native operation as code_for_op does" operations
-        writes_its_operation;
+          let dt = Dtypes.dtype_of_cell (row "dtype") in
+          contains
+            ~sub:(" = " ^ on_values (row "written") ^ ";")
+            (render (renderer_of_row row) (one_operation op dt)));
     ]
 
 (* param_name *)
@@ -1969,7 +1957,7 @@ let windows_group =
           Clang.here "x86_64-windows,x86-64";
           let r = windows "x86-64" in
           equal (list string) []
-            (undefined_in (Renderer.Compiler.compile r.compiler windows_only)));
+            (undefined_in (Renderer.Compiler.compile (compiler r) windows_only)));
       group "every kernel the interpreter cannot run compiles"
         (List.filter_map
            (fun row ->
@@ -3192,7 +3180,7 @@ let () =
          render_group;
          rewrites;
          declarations;
-         code_for_op;
+         native_operations;
          param_name;
          clang_group;
          instructions_group;

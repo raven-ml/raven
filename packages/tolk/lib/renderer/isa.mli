@@ -8,11 +8,11 @@
 (** Instruction sets: how a lowered kernel becomes a target's machine code
     without a compiler.
 
-    Where a renderer has one ({!Renderer.t.isa}), {!Codegen.linearize} replaces
-    the nodes of a lowered kernel by the instructions that compute them, lists
-    these and gives each value a register, and {!Codegen.compile} encodes the
-    list. The source that {!Renderer.t.render} writes is then their listing, to
-    be read.
+    Where a renderer has one ({!Renderer.t.output}), {!Codegen.linearize}
+    replaces the nodes of a lowered kernel by the instructions that compute
+    them, lists these and gives each value a register, and {!Codegen.compile}
+    encodes the list. The source that {!Renderer.t.render} writes is then their
+    listing, to be read.
 
     An {e instruction} is a call of the native code that names it on its
     operands ({!Ops.ins}): nodes that instructions compute, and constants. One

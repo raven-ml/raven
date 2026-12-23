@@ -95,8 +95,6 @@ let renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target =
     ~vector_lanes:(if computes_vectors then max_int else 1)
     ~has_local:false ~local_threads_max:1 ~simd_threads:1
     ~global_max:[ 1; 0; 0 ] ~packed_args:true ~extra_matcher
-    ~code_for_op:Lines.code_for_op
+    ~operations:Lines.operations
     ~native:(fun dt -> not (Dtype.mem dt Dtype.fp8s))
-    ~fma
-    ~compiler:(Renderer.Compiler.none name)
-    ~isa ~render:print target
+    ~fma ~render:print ~output:(Instructions isa) target

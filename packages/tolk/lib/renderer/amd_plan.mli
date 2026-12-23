@@ -23,10 +23,9 @@ val renderer :
   ?launch_members:int ->
   ?seeds:Renderer.seeds ->
   extra_matcher:(unit, Ops.t) Ops.Pattern_matcher.t ->
-  code_for_op:(Op.t * (string list -> Dtype.t -> string)) list ->
+  operations:Op.Set.t ->
   render:(Ops.t list -> string) ->
-  ?isa:Isa.t ->
-  compiler:Renderer.Compiler.t ->
+  output:Renderer.output ->
   Helpers.Target.t ->
   Renderer.t
 (** [renderer ... target] is the renderer of [target] with these fields

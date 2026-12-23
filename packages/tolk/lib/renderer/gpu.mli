@@ -57,9 +57,9 @@ val reserve : Isa.linear_ctx -> int -> int
     from [0], and is their place, a multiple of the least power of two that
     holds them, or of 16. *)
 
-val code_for_op : (Op.t * (string list -> Dtype.t -> string)) list
-(** [code_for_op] is {!Lines.code_for_op} without quotients, remainders and
-    square roots, for which tolk uses no instruction of a GPU. *)
+val operations : Op.Set.t
+(** [operations] is {!Lines.operations} without quotients, remainders and square
+    roots, for which tolk uses no instruction of a GPU. *)
 
 (** {1:seeds Seeds} *)
 

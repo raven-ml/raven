@@ -11032,11 +11032,11 @@ folded to another value.
   `codegen/__init__.py` `do_assemble`, which writes a program's source, its
   graph's text, and its binary at once, and `pm_to_program`, which renders
   where a line is no call of native code.
-- **tolk:** `Isa.t` and `Renderer.t.isa`; `Codegen.do_render`,
+- **tolk:** `Isa.t` and `Renderer.t.output`; `Codegen.do_render`,
   `Codegen.do_compile`, `Codegen.select_instructions`.
-- **Differs:** an instruction set is an optional field of the renderer.
+- **Differs:** a renderer outputs source for a compiler, or an instruction set.
   `do_render` writes the listing as any source, by `Renderer.t.render`, and
-  `do_compile` encodes a program that has one. A renderer with an instruction
+  `do_compile` encodes a program of the latter. A renderer with an instruction
   set compiles no program, whatever its lines. A kernel that calls a body is
   refused before selection, which sees no node of the body.
 - **Reason:** (a): `Renderer.t` is a record, and each instruction set makes one.

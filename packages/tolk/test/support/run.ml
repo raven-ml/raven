@@ -53,7 +53,7 @@ let program r uops =
     | _ -> Ops.replace sink ~arg:(Ops.Kernel (Ops.kernel_info ()))
   in
   (* An instruction set selects from a graph, which it puts in order itself. *)
-  if Option.is_some r.Renderer.isa then
+  if Renderer.selects r then
     Codegen.compile (Codegen.linearize ~optimize:false sink r) r
   else program_of_lines r sink uops
 

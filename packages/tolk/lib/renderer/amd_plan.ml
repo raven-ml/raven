@@ -11,7 +11,7 @@ let fp8s = function
   | _ -> []
 
 let renderer ~name ?thread_registers ?launch_members ?seeds ~extra_matcher
-    ~code_for_op ~render ?isa ~compiler (target : Helpers.Target.t) =
+    ~operations ~render ~output (target : Helpers.Target.t) =
   let arch = target.arch in
   let native dt = (not (Dtype.mem dt Dtype.fp8s)) || Dtype.mem dt (fp8s arch) in
   (* V_FMA_F16 is on every GPU here: "D = S0 * S1 + S2", fused (RDNA4 ISA). *)
@@ -31,4 +31,4 @@ let renderer ~name ?thread_registers ?launch_members ?seeds ~extra_matcher
     ~simd_threads ?thread_registers ~global_max
     ~global_prod_max:[ 0xFFFFFFFF; 0xFFFFFFFF; 0xFFFFFFFF ]
     ?launch_members ~staging:Waited ~tensor_cores:(Tc.amd arch) ?seeds
-    ~extra_matcher ~code_for_op ~native ~fma ~render ?isa ~compiler target
+    ~extra_matcher ~operations ~native ~fma ~render ~output target

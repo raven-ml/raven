@@ -1872,17 +1872,15 @@ let stores_only see =
     asm;
   }
 
-(* A renderer of the toy's target, which takes a kernel's arguments packed, and
-   whose compiler keeps its programs in [table] and refuses to compile. *)
-let toy_renderer ?isa table =
-  let refuse _ = failwith "a kernel in instructions was compiled" in
-  let compiler = Renderer.Compiler.v ~cachekey:(fun () -> table) refuse in
-  Renderer.v ~name:"Toy" ~code_for_op:sm_89.code_for_op ~render:listing ?isa
-    ~packed_args:true ~compiler ~has_local:false ~global_max:[]
+(* A renderer of the toy's target, which takes a kernel's arguments packed. Its
+   programs are kept under its [name]. *)
+let toy_renderer name output =
+  Renderer.v ~name ~operations:sm_89.operations ~render:listing
+    ~packed_args:true ~output ~has_local:false ~global_max:[]
     (target "CPU" "TOY" "toy")
 
-let instructing ?(see = ignore) table =
-  toy_renderer ~isa:(stores_only see) table
+let instructing ?(see = ignore) name =
+  toy_renderer name (Instructions (stores_only see))
 
 (* [O[0] = R[0]], [R] a register of slot -3 set to [A[0]]. *)
 let through_register () =
@@ -1957,7 +1955,8 @@ let allocates_in_order () =
     }
   in
   let prg =
-    Codegen.linearize (through_register ()) (toy_renderer ~isa (fresh_table ()))
+    Codegen.linearize (through_register ())
+      (toy_renderer (fresh_table ()) (Instructions isa))
   in
   equal
     (list (pair string (list string)))
@@ -1973,12 +1972,11 @@ let allocates_in_order () =
 let selects_packed () =
   let params = ref 0 in
   let see = function Selected Param -> incr params | _ -> () in
-  let table = fresh_table () in
   let linearized ren = Codegen.linearize (through_register ()) ren in
-  let selected = linearized (instructing ~see table) in
+  let selected = linearized (instructing ~see "Toy") in
   equal int ~msg:"parameters selected" 1 !params;
   equal string ~msg:"estimates"
-    (estimates_of (linearized (toy_renderer table)))
+    (estimates_of (linearized (toy_renderer "Toy" (Source uncompiled))))
     (estimates_of selected)
 
 (* [O[0] = A[0]] and [A[0] = 1], in no order. *)
@@ -3014,8 +3012,7 @@ let selecting = instructing "test_codegen_toy"
 (* CUDA's operations without a maximum. *)
 let without_max =
   Renderer.v
-    ~code_for_op:
-      (List.filter (fun (o, _) -> not (Op.equal o Max)) sm_89.code_for_op)
+    ~operations:(Op.Set.diff sm_89.operations (Op.Set.of_list [ Max ]))
     (target "" "" "")
 
 let gated_stores =
@@ -7819,7 +7816,9 @@ let staged_twice () =
 let reductions_in_turn =
   let target = Kernel_calls.target_of_string "CUDA:CUDA:sm_89" in
   let isa = Toy.isa { general = 24; vector = 32 } in
-  let ren = Renderer.with_isa isa (Cstyle.without_compiler target) in
+  let ren =
+    Renderer.with_isa ~name:"toy" isa (Cstyle.without_compiler target)
+  in
   prop "reductions store what their trips combine to in turn, bit for bit"
     ~count:100 (Gen.such_that Reductions.in_order Reductions.drawn) (fun d ->
       Reductions.cover_shapes d;

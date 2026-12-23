@@ -251,10 +251,8 @@ val listing :
 
 (** {1:sets Instruction sets} *)
 
-val code_for_op : (Op.t * (string list -> Dtype.t -> string)) list
-(** [code_for_op] is {!Renderer.t.code_for_op} for a renderer whose set computes
-    every operation that {!isel_matcher} selects. No source is written, so the
-    text of each is empty. *)
+val operations : Op.Set.t
+(** [operations] is every operation that {!isel_matcher} selects. *)
 
 val isa :
   reads_lanes:bool ->

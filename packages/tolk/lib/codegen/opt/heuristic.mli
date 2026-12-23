@@ -398,7 +398,7 @@
     a type the target emulates.
 
     A compiler then makes vectors of the loops left. Where the renderer selects
-    instructions itself ({!Renderer.t.isa}), such a kernel of many operations
+    instructions itself ({!Renderer.selects}), such a kernel of many operations
     takes the lanes of one register. Before any upcast, an axis longer than the
     lanes that have room, which they do not divide, is cut into vectors of them
     and a rest ({!Postrange.Scheduler.cut}). *)

@@ -2693,9 +2693,8 @@ module Make () : S = struct
       print lines
     in
     Amd_plan.renderer ~name:"AMD" ~thread_registers ~launch_members:64
-      ~extra_matcher ~seeds:Gpu.seeds ~code_for_op:Gpu.code_for_op ~render ~isa
-      ~compiler:(Renderer.Compiler.none "AMD")
-      target
+      ~extra_matcher ~seeds:Gpu.seeds ~operations:Gpu.operations ~render
+      ~output:(Instructions isa) target
 end
 
 let made = Helpers.Memo.create ()

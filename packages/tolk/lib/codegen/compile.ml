@@ -288,8 +288,8 @@ let join_programs (ren : Renderer.t) (isa : Isa.t) e =
   searched @ List.map launch launches
 
 let split_with ~read (ren : Renderer.t) e =
-  match ren.isa with
-  | Some isa when runs_programs ren -> join_programs ren isa e
+  match ren.output with
+  | Instructions isa when runs_programs ren -> join_programs ren isa e
   | _ -> split_read ~read ren e
 
 let split_launch ?lowered ren e =

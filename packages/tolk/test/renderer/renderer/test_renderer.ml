@@ -1317,20 +1317,15 @@ let fields (r : Renderer.t) =
     ("launch_args", i r.launch_args);
     ("launch_locals", b r.launch_locals);
     ("packed_args", b r.packed_args);
-    ( "code_for_op",
-      String.concat "; "
-        (List.map
-           (fun (op, f) ->
-             Format.asprintf "%a: %s" Op.pp op (f [ "x"; "y" ] Dtype.Float32))
-           r.code_for_op) );
+    ("operations", Format.asprintf "%a" Op.Set.pp r.operations);
     ("native", holding r.native);
     ("fma", holding r.fma);
     ("render", given (fun () -> r.render [ probe ]));
-    ( "compiler",
-      Printf.sprintf "%s, %s"
-        (Renderer.Compiler.compile r.compiler "src")
-        (Option.value ~default:"no cachekey"
-           (Renderer.Compiler.cachekey r.compiler)) );
+    ( "output",
+      match r.output with
+      | Source c -> "source, compiled " ^ Renderer.Compiler.compile c "src"
+      | Instructions _ -> "instructions" );
+    ("cachekey", Option.value ~default:"none" (Renderer.cachekey r));
   ]
 
 let names ds = String.concat " " (List.map (Format.asprintf "%a" Dtype.pp) ds)
@@ -1372,11 +1367,12 @@ let defaults =
     ("launch_args", string_of_int max_int);
     ("launch_locals", "true");
     ("packed_args", "false");
-    ("code_for_op", "");
+    ("operations", Format.asprintf "%a" Op.Set.pp (Op.Set.of_list []));
     ("native", all_dtypes);
     ("fma", names [ Dtype.Float32; Dtype.Float64 ]);
     ("render", "raises Invalid_argument");
-    ("compiler", "src, no cachekey");
+    ("output", "source, compiled src");
+    ("cachekey", "none");
   ]
 
 let sm_80 = Kernel_calls.target_of_string "CUDA::sm_80"
@@ -1416,11 +1412,15 @@ let given () =
     ~core_threads:16385 ~stream_threads:32769 ~local_workgroups:257 ~units:100
     ~in_flight:101 ~l2:102 ~seeds ~extra_matcher:doubled ~launch_members:103
     ~launch_args:104 ~launch_locals:false ~packed_args:true
-    ~code_for_op:[ (Op.Add, fun xs _ -> String.concat "+" xs) ]
+    ~operations:(Op.Set.of_list [ Add ])
     ~native:(Dtype.equal Dtype.Float32)
     ~fma:(Dtype.equal Dtype.Float16)
     ~render:(fun uops -> string_of_int (List.length uops))
-    ~compiler:(Renderer.Compiler.v String.uppercase_ascii)
+    ~output:
+      (Source
+         (Renderer.Compiler.v
+            ~cachekey:(fun () -> "upper")
+            String.uppercase_ascii))
     sm_80
 
 let given_fields =
@@ -1459,11 +1459,12 @@ let given_fields =
     ("launch_args", "104");
     ("launch_locals", "false");
     ("packed_args", "true");
-    ("code_for_op", Format.asprintf "%a: x+y" Op.pp Op.Add);
+    ("operations", Format.asprintf "%a" Op.Set.pp (Op.Set.of_list [ Add ]));
     ("native", names [ Dtype.Float32 ]);
     ("fma", names [ Dtype.Float16 ]);
     ("render", "1");
-    ("compiler", "SRC, no cachekey");
+    ("output", "source, compiled SRC");
+    ("cachekey", "upper");
   ]
 
 let renderers =
@@ -1481,15 +1482,18 @@ let renderers =
             let r = given () in
             let r' =
               Renderer.with_compiler
-                (Renderer.Compiler.v String.lowercase_ascii)
+                (Renderer.Compiler.v String.capitalize_ascii)
                 r
             in
-            let without_compiler = List.remove_assoc "compiler" in
+            let expected = function
+              | "output", _ -> ("output", "source, compiled Src")
+              | "cachekey", _ -> ("cachekey", "none")
+              | field -> field
+            in
             equal
               (list (pair string string))
-              (without_compiler (fields r))
-              (without_compiler (fields r'));
-            equal string "src" (Renderer.Compiler.compile r'.compiler "SRC"));
+              (List.map expected (fields r))
+              (fields r'));
       ];
     group "with_seeds"
       [

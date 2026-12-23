@@ -317,7 +317,9 @@ let survey (r : Renderer.t) sink =
     end
   in
   List.iter visit (toposort ~calls:Skip sink);
-  let reads_lanes = match r.isa with Some i -> i.reads_lanes | None -> true in
+  let reads_lanes =
+    match r.output with Instructions i -> i.reads_lanes | Source _ -> true
+  in
   (* A gated load selects its address, which one access does once. *)
   let merging g =
     let merging (o, us) =

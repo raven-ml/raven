@@ -1045,7 +1045,9 @@ let cold_launches d =
           (Ops.src compiled)
       in
       let longest a b = if String.length b > String.length a then b else a in
-      ((Tolk_engine.renderer d).compiler, List.fold_left longest "" texts))
+      match (Tolk_engine.renderer d).output with
+      | Source compiler -> (compiler, List.fold_left longest "" texts)
+      | Instructions _ -> invalid_arg "compile-256 times a compiler")
     "compile-256"
     (fun (compiler, text) -> Renderer.Compiler.compile compiler text)
 

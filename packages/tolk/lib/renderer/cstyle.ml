@@ -931,6 +931,8 @@ let cstyle =
     string_rewrite = base_rewrite;
   }
 
+let operations lang = Op.Set.of_list (List.map fst lang.code_for_op)
+
 let param_name u =
   match arg u with
   | Param p ->
@@ -2470,11 +2472,12 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
     ~private_max:(Renderer.host_stack * 3 / 4)
     ~vector_lanes:clang_lanes ~has_local:false ~local_threads_max:1
     ~simd_threads:1 ~global_max:[ 1; 0; 0 ] ~extra_matcher:clang_extra_matcher
-    ~packed_args:true ~code_for_op:lang.code_for_op ~native ~fma:once
+    ~packed_args:true ~operations:(operations lang) ~native ~fma:once
     ~render:
       (if target.device = "CPU" then render_host ~piece ~long lang
        else render (clang_kernel ~cpu:false) lang)
-    ~compiler:(Compiler_cpu.clang arch) target
+    ~output:(Source (Compiler_cpu.clang arch))
+    target
 
 let clang = clang_cut ~piece:piece_ops ~long:long_ops
 let clang_in_pieces ~piece = clang_cut ~piece ~long:0
@@ -2661,9 +2664,10 @@ let metal_with compiler (target : Helpers.Target.t) =
     ~local_threads_max ~staging:Waited ~core_threads ~stream_threads
     ~tensor_cores:(if from 7 then Tc.metal else [])
     ~extra_matcher:metal_extra_matcher ~packed_args:true
-    ~code_for_op:metal_lang.code_for_op ~native ~fma
+    ~operations:(operations metal_lang) ~native ~fma
     ~render:(render metal_kernel metal_lang)
-    ~compiler:(compiler ()) target
+    ~output:(Source (compiler ()))
+    target
 
 let metal target = metal_with Compiler_metal.compiler target
 
@@ -3036,8 +3040,8 @@ let cuda_renderer ~sync compiler (target : Helpers.Target.t) =
   let launch_members = 64 in
   let staging : Renderer.staging = if async_copy then Async else Waited in
   Cuda_plan.renderer ~name ~staging ~launch_members
-    ~extra_matcher:(cuda_extra_matcher ver) ~code_for_op:cuda_lang.code_for_op
-    ~render:render_cuda ~compiler target
+    ~extra_matcher:(cuda_extra_matcher ver) ~operations:(operations cuda_lang)
+    ~render:render_cuda ~output:(Source compiler) target
 
 (* A cubin on every device: the disk cache keeps the GPU's code, which the
    driver loads as it is, where it would translate PTX at each load and keep its
@@ -3509,9 +3513,10 @@ let hip_with compiler (target : Helpers.Target.t) =
   let rdna4 = List.equal Tc.equal (Tc.amd arch) Tc.amd_rdna4 in
   (* __builtin_fmaf16 is LLVM's fma of halves, V_FMA_F16. *)
   Amd_plan.renderer ~name:"HIPRenderer" ~extra_matcher:(hip_extra_matcher arch)
-    ~code_for_op:lang.code_for_op
+    ~operations:(operations lang)
     ~render:(render (hip_kernel arch ~rdna4) lang)
-    ~compiler:(compiler arch) target
+    ~output:(Source (compiler arch))
+    target
 
 let hip target = hip_with Compiler_amd.hip target
 

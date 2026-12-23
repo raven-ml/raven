@@ -115,7 +115,10 @@ let unstaged = Kernel_opts.unstaged
 (* CUDA's renderer of [r]'s target without asynchronous copies, which stages in
    one stage. *)
 let one_stage (r : Renderer.t) =
-  Renderer.with_compiler r.compiler (Cstyle.cuda_sync r.target)
+  let sync = Cstyle.cuda_sync r.target in
+  match r.output with
+  | Source compiler -> Renderer.with_compiler compiler sync
+  | Instructions _ -> sync
 
 let target device renderer arch =
   { Helpers.Target.empty with device; renderer; arch }

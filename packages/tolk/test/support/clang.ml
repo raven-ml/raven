@@ -8,7 +8,7 @@ open Tolk
 (* Whether the host's programs are written in C. *)
 let is_the_host's () =
   match Tolk_engine.renderer Rig.host with
-  | r -> Option.is_none r.isa
+  | r -> not (Renderer.selects r)
   | exception Renderer.Uncomputable _ -> false
 
 let here arch =

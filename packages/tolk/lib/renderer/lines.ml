@@ -338,9 +338,9 @@ let listing ?aside ?(entered = aligned) ~row_of ~arguments lines =
 (* Instruction sets *)
 
 let operations =
-  Op.
+  Op.Set.of_list
     [
-      Add;
+      Op.Add;
       Sub;
       Mul;
       Neg;
@@ -361,8 +361,6 @@ let operations =
       Where;
       Mulacc;
     ]
-
-let code_for_op = List.map (fun o -> (o, fun _ _ -> "")) operations
 
 let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     ?(from_memory = fun _ _ _ -> None) ?(guards = false) ~meeting ~files ~spill

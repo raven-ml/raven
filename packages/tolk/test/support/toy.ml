@@ -302,9 +302,8 @@ let with_others o m : Isa.t =
   }
 
 let renderer ?(wrap = Fun.id) m =
-  let code_for_op =
-    List.map
-      (fun o -> (o, fun _ _ -> ""))
+  let operations =
+    Op.Set.of_list
       Op.
         [
           Sqrt;
@@ -323,10 +322,10 @@ let renderer ?(wrap = Fun.id) m =
           Max;
         ]
   in
-  Renderer.v ~name:"TOY" ~code_for_op ~vector_lanes:max_int
+  Renderer.v ~name:"TOY" ~operations ~vector_lanes:max_int
     ~registers:{ count = m.vector; bytes = 32; chains = Some (m.vector / 2) }
     ~render:(fun _ -> "")
-    ~isa:(wrap (isa m))
+    ~output:(Instructions (wrap (isa m)))
     ~has_local:false ~global_max:[]
     (Kernel_calls.target_of_string "TOY:TOY:toy")
 

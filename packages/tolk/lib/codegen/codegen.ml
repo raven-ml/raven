@@ -797,7 +797,7 @@ let pm_exp2 =
    rewrites the renderer's own. *)
 let decomposed (ren : Renderer.t) sink =
   let selects = Renderer.selects ren in
-  let supported_ops = ops (List.map fst ren.code_for_op) in
+  let supported_ops = ren.operations in
   (* A target with seeds has these two from [Exact], and its integer quotients,
      which no decomposition asks for. *)
   let supported_ops =
@@ -1310,23 +1310,18 @@ let do_linearize (ren : Renderer.t) info sink =
   if setting Setting.debug >= 3 && k.applied_opts <> [] then
     Format.printf "%-25s opts: %a@." (function_name k) pp_opts k.applied_opts;
   let lines = lines_of sink in
-  let lines =
-    Option.fold ren.isa ~none:lines ~some:(fun isa ->
-        Linearizer.by_need isa lines)
-  in
-  let sink = last lines in
   let sink, lines =
-    match ren.isa with
-    | None -> (sink, lines)
-    | Some isa ->
+    match ren.output with
+    | Source _ -> (last lines, lines)
+    | Instructions isa ->
+        let listed = Linearizer.by_need isa lines and threads = threads info in
         let lines =
-          let threads = threads info in
-          Linearizer.by_wait ~threads isa lines
+          Linearizer.by_wait ~threads isa listed
           |> allocate_registers ~threads isa
         in
         (* Allocated lines reach nothing of the kernel as it was selected, which
            the sink alone would keep with the program. *)
-        (replace sink ~src:[], lines)
+        (replace (last listed) ~src:[], lines)
   in
   v Op.Program ~src:[ sink; v Op.Linear ~src:lines ] ~arg:(Program info)
 
@@ -1341,19 +1336,20 @@ let show_source prg =
   | String source when setting Setting.debug >= 4 -> print_endline source
   | _ -> ()
 
-let with_binary (ren : Renderer.t) prg lib =
-  if setting Setting.debug >= 7 then
-    Renderer.Compiler.disassemble ren.compiler lib;
-  with_stage prg (v Op.Binary ~arg:(Bytes lib))
+let with_binary prg lib = with_stage prg (v Op.Binary ~arg:(Bytes lib))
+
+let with_compiled compiler prg lib =
+  if setting Setting.debug >= 7 then Renderer.Compiler.disassemble compiler lib;
+  with_binary prg lib
 
 (* The rendered program [prg] with its binary: its instructions encoded, or its
    text compiled by [compile]. *)
 let do_compile (ren : Renderer.t) compile prg =
   show_source prg;
-  with_binary ren prg
-    (match ren.isa with
-    | Some isa -> isa.asm prg (nth prg 1)
-    | None -> compile ren.compiler (Compiled_text.v ren prg))
+  match ren.output with
+  | Instructions isa -> with_binary prg (isa.asm prg (nth prg 1))
+  | Source compiler ->
+      with_compiled compiler prg (compile compiler (Compiled_text.v ren prg))
 
 (* Linearized programs *)
 
@@ -1455,8 +1451,9 @@ let linearized ?beam ?samples ?optimize ?lowered ~program ast (ren : Renderer.t)
     | None -> (low, info)
   in
   do_linearize ren info
-    (Option.fold ren.isa ~none:low ~some:(fun isa ->
-         select_instructions isa low))
+    (match ren.output with
+    | Instructions isa -> select_instructions isa low
+    | Source _ -> low)
 
 let compile prg ren =
   match List.map op (src prg) with
@@ -1484,7 +1481,7 @@ let searched_width ast =
 let kept_on_disk ast (ren : Renderer.t) =
   searched_width ast = 0
   && Setting.value Setting.ccache
-  && Option.is_some (Renderer.Compiler.cachekey ren.compiler)
+  && Option.is_some (Renderer.cachekey ren)
 
 (* Raised by a making that only reads ([only_read]) and finds no program or no
    binary kept on disk. *)
@@ -1517,12 +1514,12 @@ let rec made_program ?beam ?samples ?lowered ~only_read ast (ren : Renderer.t) =
       ren
   in
   let compile =
-    if Renderer.selects ren || not only_read then
-      Renderer.Compiler.compile_cached
-    else
-      match Renderer.Compiler.kept ren.compiler (Compiled_text.v ren prg) with
-      | Some lib -> fun _ _ -> lib
-      | None -> raise_notrace Unkept
+    match ren.output with
+    | Source compiler when only_read -> (
+        match Renderer.Compiler.kept compiler (Compiled_text.v ren prg) with
+        | Some lib -> fun _ _ -> lib
+        | None -> raise_notrace Unkept)
+    | Source _ | Instructions _ -> Renderer.Compiler.compile_cached
   in
   let prg = do_compile ren compile prg in
   Atomic.incr programs_made;
@@ -1608,26 +1605,31 @@ let workgroups ?lowered kernels =
 
 (* Several programs at once *)
 
-(* A program up to its source, and the text to compile for it. *)
-type pending = { ren : Renderer.t; key : string; prg : Ops.t; text : string }
+(* A program up to its source, and the text that [compiler] compiles for it. *)
+type pending = {
+  compiler : Renderer.Compiler.t;
+  key : string;
+  prg : Ops.t;
+  text : string;
+}
 
 (* A kernel in instructions leaves nothing to compile: it is made whole. *)
 let render_pending ?lowered (ast, (ren : Renderer.t)) =
-  if Renderer.selects ren then begin
-    ignore (program_of ?lowered ast ren);
-    None
-  end
-  else
-    let prg =
-      rendered_program ?lowered ~program:program_of ~only_read:false ast ren
-    in
-    show_source prg;
-    let key = Program_key.v ast ren and text = Compiled_text.v ren prg in
-    Some { ren; key; prg; text }
+  match ren.output with
+  | Instructions _ ->
+      ignore (program_of ?lowered ast ren);
+      None
+  | Source compiler ->
+      let prg =
+        rendered_program ?lowered ~program:program_of ~only_read:false ast ren
+      in
+      show_source prg;
+      let key = Program_key.v ast ren and text = Compiled_text.v ren prg in
+      Some { compiler; key; prg; text }
 
 let keep_program (p, lib) =
   let made () =
-    let prg = with_binary p.ren p.prg lib in
+    let prg = with_compiled p.compiler p.prg lib in
     Atomic.incr programs_made;
     prg
   in
@@ -1647,7 +1649,7 @@ let make_together ?lowered kernels =
   let shared = Shared_compiles.create () in
   let work _ =
     let pending = take [] in
-    let texts = List.map (fun p -> (p.ren.compiler, p.text)) pending in
+    let texts = List.map (fun p -> (p.compiler, p.text)) pending in
     List.combine pending (Shared_compiles.compile shared texts)
   in
   let workers =

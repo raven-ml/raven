@@ -137,8 +137,8 @@ let as_one ren slots r closing k =
   List.map (fun u -> (u, lowered u)) closing
 
 let run_together slots (ren : Renderer.t) sink =
-  match (ren.isa, ren.thread_registers) with
-  | Some { pace = Some (Waits _); _ }, Some registers ->
+  match (ren.output, ren.thread_registers) with
+  | Instructions { pace = Some (Waits _); _ }, Some registers ->
       let threads = threads (toposort ~calls:Skip sink) in
       let in_flight = Heuristic.loads_in_flight ren threads in
       (* A loop is judged after those inside it, on what they have become. *)

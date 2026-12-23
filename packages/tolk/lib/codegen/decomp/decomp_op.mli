@@ -11,8 +11,8 @@
     cheaper ones: floor divisions to truncating ones, divisions by constants to
     multiplications and shifts, the {!Op.Threefry} hash to integer arithmetic,
     and comparisons, negations and fused multiply-adds to the forms renderers
-    expect. A target states its operations as a set of {!Op.t}, the keys of its
-    renderer's [code_for_op]. *)
+    expect. A target states its operations as a set of {!Op.t}
+    ({!Renderer.t.operations}). *)
 
 (** {1:idiv Integer division} *)
 

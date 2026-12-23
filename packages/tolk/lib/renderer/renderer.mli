@@ -11,8 +11,8 @@
     A renderer describes one target to code generation: the launch sizes and
     memory it offers, the operations and data types it has natively, its tensor
     cores, the rewrites it needs last, how a linearized kernel is written as
-    source, and the compiler that turns that source into a binary. Each target
-    builds its renderer with {!v}.
+    source, and how its binary is made. Each target builds its renderer with
+    {!v}.
 
     A renderer holds only facts its target fixes, never those read from a
     device's physical part, such as its compute units or cache bytes: every
@@ -134,11 +134,6 @@ module Compiler : sig
       order. Each binary is the one [compile] makes of its source given alone.
       {!compile}, {!compile_cached} and {!compile_all} raise [Invalid_argument]
       where [compile] returns other than one binary per source. *)
-
-  val none : string -> t
-  (** [none name] is the compiler of a renderer that writes the instructions of
-      [name]'s processors itself. It names their programs' key, and raises
-      [Invalid_argument] on any source. *)
 
   val cachekey : t -> string option
   (** [cachekey c] is the name of [c]'s toolchain and options, if [c] has one:
@@ -266,6 +261,12 @@ type staging =
       (** A thread copies from global to shared memory without waiting for the
           copy, which a barrier then waits for, as PTX's [cp.async] does from
           sm_80: each trip copies the next one's tile while its cores run. *)
+
+(** The type for how a renderer's programs get their binaries. *)
+type output =
+  | Source of Compiler.t  (** A compiler makes them of the rendered source. *)
+  | Instructions of Isa.t
+      (** tolk selects the instructions of a kernel and encodes them itself. *)
 
 type t = private {
   name : string;
@@ -446,11 +447,9 @@ type t = private {
           argument at its offset ({!Tiny_elf.iter_sig}), a buffer by its
           address. The kernel loads each argument as its type, so the bytes must
           start on 8 bytes, the largest an argument takes. *)
-  code_for_op : (Op.t * (string list -> Dtype.t -> string)) list;
-      (** The operations the target has natively, each with how it is written:
-          [f operands dtype] is the expression of the operation on the
-          expressions [operands], producing [dtype]. Code generation decomposes
-          the others. *)
+  operations : Op.Set.t;
+      (** The operations the target has natively. Code generation decomposes the
+          others. *)
   native : Dtype.t -> bool;
       (** [native dt] is [true] iff the target has values of [dt]; see
           {!supported_dtypes}. *)
@@ -462,12 +461,8 @@ type t = private {
           once ({!Codegen}). *)
   render : Ops.t list -> string;
       (** [render uops] is the source of the linearized kernel [uops]: a listing
-          of its instructions, where [isa] is some. *)
-  isa : Isa.t option;
-      (** The instructions a kernel is written in, if tolk encodes the target's
-          machine code itself. [compiler] then compiles nothing: it names these
-          programs' key on disk ({!Compiler.cachekey}) and disassembles them. *)
-  compiler : Compiler.t;  (** The compiler of the rendered source. *)
+          of its instructions, where [output] is [Instructions]. *)
+  output : output;  (** How a kernel's binary is made. *)
 }
 (** The type for renderers. *)
 
@@ -512,12 +507,11 @@ val v :
   ?launch_args:int ->
   ?launch_locals:bool ->
   ?packed_args:bool ->
-  ?code_for_op:(Op.t * (string list -> Dtype.t -> string)) list ->
+  ?operations:Op.Set.t ->
   ?native:(Dtype.t -> bool) ->
   ?fma:(Dtype.t -> bool) ->
   ?render:(Ops.t list -> string) ->
-  ?isa:Isa.t ->
-  ?compiler:Compiler.t ->
+  ?output:output ->
   Helpers.Target.t ->
   t
 (** [v target] is the renderer for [target] with these fields. The defaults
@@ -531,7 +525,7 @@ val v :
     - [local_threads_max] is [1024], a CUDA block's, and [simd_threads] [32], a
       CUDA warp's;
     - [shared_max] is [32768], and [staging] is [Direct];
-    - [tensor_cores] and [code_for_op] are empty, and so are the rules of
+    - [tensor_cores] and [operations] are empty, and so are the rules of
       [extra_matcher];
     - [per_byte_first] is [64], [sm_89]'s crossover, [core_threads] is [16384],
       [stream_threads] [32768] and [local_workgroups] [256], [sm_89]'s, which
@@ -544,11 +538,18 @@ val v :
     - [seeds] is [None];
     - [native] holds for every data type, and [fma] for {!Dtype.Float32} and
       {!Dtype.Float64};
-    - [render] raises [Invalid_argument], and [isa] is [None];
-    - [compiler] returns its source unchanged, and caches nothing. *)
+    - [render] raises [Invalid_argument];
+    - [output] is a compiler that returns its source unchanged and caches
+      nothing. *)
 
 val with_compiler : Compiler.t -> t -> t
 (** [with_compiler c r] is [r] with its rendered source compiled by [c]. *)
+
+val cachekey : t -> string option
+(** [cachekey r] names what makes the binaries of [r]'s programs, in the keys of
+    what is kept of them: its compiler's {!Compiler.cachekey}, which is [None]
+    if it keeps no binaries, or for [Instructions] a constant, since such a key
+    names this library's sources too. *)
 
 val takes_core : t -> Tc.t -> bool
 (** [takes_core r tc] is [true] iff a kernel for [r] may compute on [tc]:
@@ -562,8 +563,8 @@ val supported_dtypes : t -> Dtype.t list
 
 val selects : t -> bool
 (** [selects r] is whether tolk selects the instructions of [r]'s kernels itself
-    ([r.isa]). No compiler follows, so that code generation does first what one
-    does to the C of other renderers: it folds what cancels, unrolls loops,
+    ({!t.output}). No compiler follows, so that code generation does first what
+    one does to the C of other renderers: it folds what cancels, unrolls loops,
     moves work out of loops and branches, and orders what needs registers. *)
 
 val fills_vectors : t -> bool
@@ -574,9 +575,11 @@ val fills_vectors : t -> bool
 
 (**/**)
 
-val with_isa : Isa.t -> t -> t
-(** [with_isa isa r] is [r] with its kernels written in [isa], whose
-    instructions [r] must list ({!t.render}). *)
+val with_isa : name:string -> Isa.t -> t -> t
+(** [with_isa ~name isa r] is [r] with its kernels written in [isa], whose
+    instructions [r] must list ({!t.render}), and [name] added to its name.
+    Another set needs another [name]: a program is kept under its renderer's
+    name ({!Codegen.program_key}). *)
 
 val with_seeds : name:string -> seeds -> t -> t
 (** [with_seeds ~name s r] is [r] with {!t.seeds} [s] and [name] added to its

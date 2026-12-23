@@ -74,21 +74,21 @@ let compiled_lock = Mutex.create ()
 let compiles d =
   match renderer d with
   | exception (Renderer.Uncomputable why | Failure why) -> Error why
-  | { isa = Some _; _ } -> Ok ()
-  | r -> (
-      let kept () = Hashtbl.find_opt compiled r.target in
+  | { output = Instructions _; _ } -> Ok ()
+  | { output = Source compiler; target; _ } -> (
+      let kept () = Hashtbl.find_opt compiled target in
       match Mutex.protect compiled_lock kept with
       | Some answer -> answer
       | None ->
           let answer =
             (* A blank line, since comgr refuses a source of no bytes. *)
-            match Renderer.Compiler.compile r.compiler "\n" with
+            match Renderer.Compiler.compile compiler "\n" with
             | (_ : string) -> Ok ()
             | exception (Renderer.Compiler.Compile_error why | Failure why) ->
                 Error why
           in
           Mutex.protect compiled_lock (fun () ->
-              Hashtbl.replace compiled r.target answer);
+              Hashtbl.replace compiled target answer);
           answer)
 
 let part d =
@@ -1828,7 +1828,7 @@ let device_keys ~targets fn =
   let devices = devices_of fn in
   let one d =
     let ren = Device.renderer (targets d) in
-    match Renderer.Compiler.cachekey ren.compiler with
+    match Renderer.cachekey ren with
     | None -> raise_notrace Exit
     | Some c ->
         String.concat " " [ d; ren.name; Helpers.Target.key ren.target; c ]

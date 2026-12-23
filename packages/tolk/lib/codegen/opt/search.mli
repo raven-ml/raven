@@ -176,17 +176,16 @@ val beam_search :
     optimisations it finds in the {!Helpers.Diskcache} table ["beam_search"],
     keyed by what the search is a function of but what it measures on, the
     samples, and the times it measures: [k]'s kernel ({!Ops.key}), [amt],
-    [max_uops], [allow_test_size], the name and target of [k]'s renderer and the
-    table of its compiler's binaries ({!Renderer.Compiler.cachekey}), [part],
-    the settings that shape compilation ({!Setting.shaping}), and the sources of
-    this library. A program serves every value its calls pass, so what a search
-    finds on one call's samples serves the others. Unless
-    {!Setting.ignore_beam_cache} holds, a search whose key is kept compiles,
-    links and times nothing, and applies the optimisations kept beyond as many
-    as [k] has to a copy of [k]. A kept result is what an earlier search
-    measured fastest on a device of [part]: another search may measure
-    otherwise. A key whose entry is damaged on disk, or cannot be read, is
-    searched again, as one never kept.
+    [max_uops], [allow_test_size], the name and target of [k]'s renderer and
+    what makes its binaries ({!Renderer.cachekey}), [part], the settings that
+    shape compilation ({!Setting.shaping}), and the sources of this library. A
+    program serves every value its calls pass, so what a search finds on one
+    call's samples serves the others. Unless {!Setting.ignore_beam_cache} holds,
+    a search whose key is kept compiles, links and times nothing, and applies
+    the optimisations kept beyond as many as [k] has to a copy of [k]. A kept
+    result is what an earlier search measured fastest on a device of [part]:
+    another search may measure otherwise. A key whose entry is damaged on disk,
+    or cannot be read, is searched again, as one never kept.
 
     When the setting {!Setting.debug} is [2] or more, the progress of the search
     is printed on standard output, from [4] each compilation's [Failure] too,

@@ -30,7 +30,7 @@
 
     A renderer's {!Renderer.t.render} raises [Invalid_argument] on a kernel that
     holds a node its language cannot write, such as an operation the target
-    lacks natively ({!Renderer.t.code_for_op}): code generation decomposes those
+    lacks natively ({!Renderer.t.operations}): code generation decomposes those
     before rendering.
 
     A NaN constant is written from its bits, so a program stores its sign and

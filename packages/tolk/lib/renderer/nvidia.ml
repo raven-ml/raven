@@ -2617,11 +2617,9 @@ module Make () : S = struct
     let types dt = not (Dtype.mem dt Dtype.fp8_ocp) in
     let cores (core : Tc.t) = Option.is_some (factor_of core.dtype_in) in
     Cuda_plan.renderer ~name:"NVIDIA" ~staging:Async ~launch_members:64 ~types
-      ~cores ~seeds ~extra_matcher ~code_for_op:Gpu.code_for_op
+      ~cores ~seeds ~extra_matcher ~operations:Gpu.operations
       ~render:(fun lines -> print (settle (listing lines)))
-      ~isa
-      ~compiler:(Renderer.Compiler.none "NVIDIA")
-      target
+      ~output:(Instructions isa) target
 end
 
 let made = Helpers.Memo.create ()
