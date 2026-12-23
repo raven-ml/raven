@@ -4708,6 +4708,23 @@ let shares_unrolled =
       let k = Ops.sink ~kernel:(Ops.kernel_info ()) [ store ] in
       equal (list int) lanes (List.map snd (upcasts_on t k)))
 
+(* The greatest of each of 32 rows of 16 values, which 16 threads share: each
+   has one value, and the threads' own axis is no loop to unroll. *)
+let whole_groups =
+  cases "a group that takes a whole axis leaves none to unroll" ~id:Fun.id
+    [ "CUDA:CUDA:sm_89"; "METAL:METAL:Apple9" ] (fun t ->
+      let i = Ops.range ~axis_type:Weak (Ops.Int 32) [ 0 ]
+      and j = Ops.range ~axis_type:Weak (Ops.Int 16) [ 1 ] in
+      let param slot size =
+        Shape.param ~shape:[ Ops.Int size ] slot Dtype.Float32
+      in
+      let x = Ops.index (param 1 512) Ops.O.[ (i * Ops.int 16) + j ] in
+      let store =
+        Ops.store (Ops.index (param 0 32) [ i ]) (Ops.reduce x Op.Max [ j ])
+      in
+      let k = Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ i ] ] in
+      equal (list (pair int int)) [] (upcasts_on t k))
+
 (* [out[i, j] = wide n (x[i]) y[j]] over 256 by 256 float32 values: [y] does not
    vary along [i], nor [wide n] along [j]. *)
 let outer n =
@@ -5906,6 +5923,7 @@ let () =
            [
              lanes_within_registers;
              shares_unrolled;
+             whole_groups;
              mapped_within_registers;
              mapped_short;
              starved;

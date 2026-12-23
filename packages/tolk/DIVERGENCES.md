@@ -12288,7 +12288,8 @@ folded to another value.
   after `group`.
 - **Differs:** the unroll of the last reduce axis follows the grouping: a
   thread's share of at most 32 trips is unrolled whole, as in a kernel that is
-  not grouped. A longer axis of a kernel with no output axis upcast, grouped or
+  not grouped. A group that takes a whole axis and leaves no other is unrolled
+  no further. A longer axis of a kernel with no output axis upcast, grouped or
   not, takes the largest divisor of its trips up to `Heuristic.row_in_flight`,
   the loads that a thread of a streamed row keeps in flight (D89), 8 to 32.
   Where the kernel's registers so counted pass a thread's, the axis stays a
@@ -12306,6 +12307,6 @@ folded to another value.
   became 5.3, with 646 spills for 233. AMD and Metal take the rule untimed.
 - **Pinned by:** the rows of the Heuristic suite's `cases.tolk` that name D735,
   and its `a group's thread unrolls a long share by 32, or not at all past its
-  registers`; the Codegen suite's `on CUDA, each adds a trip's lanes, then the
-  trips`; tolk's bench row `gated-nv/greatest-magnitude-f64-16384` (baseline to
-  record).
+  registers` and `a group that takes a whole axis leaves none to unroll`; the
+  Codegen suite's `on CUDA, each adds a trip's lanes, then the trips`; tolk's
+  bench row `gated-nv/greatest-magnitude-f64-16384` (baseline to record).

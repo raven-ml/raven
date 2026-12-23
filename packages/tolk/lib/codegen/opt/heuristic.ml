@@ -1317,7 +1317,14 @@ let long_lanes k axis =
    on multireduce with mismatching dimensions, this is okay *)
 let unroll k =
   let small n = holds Sint.(K.upcast_size k <= Int n) in
-  let unrollable () = K.upcastable_dims ~reduce:true k in
+  (* What a group leaves: its threads' own axes are upcastable too, and one
+     taken as lanes would undo the group. *)
+  let unrollable () =
+    let threads = K.axes_of ~reduce:true k [ Warp; Local ] in
+    List.filter
+      (fun axis -> not (List.mem axis threads))
+      (K.upcastable_dims ~reduce:true k)
+  in
   let at_most n x = Bigint.(leq x (of_int n)) in
   let fits held axis n = fits held ~unroll:(axis, n) k in
   if
