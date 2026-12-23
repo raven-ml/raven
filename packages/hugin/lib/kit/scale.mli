@@ -594,9 +594,12 @@ val pp : Format.formatter -> 'd t -> unit
 
 (**/**)
 
-val unclamped : 'd t -> 'd t option
-(** [unclamped s] is [Some s'] if [s] clamps, [s'] being [s] without [clamp],
-    and [None] otherwise. *)
+val unclamped : 'd t -> 'd t
+(** [unclamped s] is [s] without [clamp]. *)
+
+val clamped : 'd t -> float -> float
+(** [clamped s u] is [u], clamped into \[[0];[1]\] if [s] clamps. With
+    [s' = unclamped s], [normalize s x] is [clamped s (normalize s' x)]. *)
 
 val along : float t -> float -> float -> float -> float
 (** [along s a b r] is the quantity as far from [a] towards [b] as [r] is from

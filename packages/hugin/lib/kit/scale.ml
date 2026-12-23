@@ -389,8 +389,10 @@ let finish s =
     let u = if reverse then 1. -. u else u in
     if clamps then clamp u else u
 
+let clamped s u = if is_set s.clamp then clamp u else u
+
 let unfinish s u =
-  let u = if is_set s.clamp then clamp u else u in
+  let u = clamped s u in
   if is_set s.reverse then 1. -. u else u
 
 (* [band_index c] maps the name of each category of [c] to its index. *)
@@ -953,7 +955,7 @@ let transform s : transform =
   | Pow e -> Pow e
   | Custom c -> Custom c.name
 
-let unclamped s = if is_set s.clamp then Some { s with clamp = None } else None
+let unclamped s = { s with clamp = None }
 
 let along s a b r =
   let t = forward s.transform a b in

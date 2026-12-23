@@ -18,7 +18,6 @@ type col =
       role : ('d, 'r) Role.t;
       values : 'r array;
       norm : float array option;
-      unclamped : float array option;
       fn : (float -> 'r) option;
       ticks : float array option;
       levels : float array option;
@@ -58,7 +57,6 @@ let select_col ks (Col c) =
       c with
       values = pick c.values ks;
       norm = Option.map (fun a -> pick a ks) c.norm;
-      unclamped = Option.map (fun a -> pick a ks) c.unclamped;
       cats = Option.map (fun a -> pick a ks) c.cats;
       start = Option.map (fun a -> pick a ks) c.start;
     }
@@ -109,11 +107,6 @@ let get : type d v. t -> (d, v) Role.t -> v array option =
 
 let normalized r (role : _ Role.t) =
   Option.bind (find r role) (fun (Col c) -> Option.map Array.copy c.norm)
-
-let unclamped r (role : _ Role.t) =
-  Option.bind (find r role) (fun (Col c) ->
-      let free = if Option.is_some c.unclamped then c.unclamped else c.norm in
-      Option.map Array.copy free)
 
 let range : type d v. t -> (d, v) Role.t -> (float -> v) option =
  fun r role ->

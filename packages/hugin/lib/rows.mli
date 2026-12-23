@@ -19,9 +19,8 @@ type col =
   | Col : {
       role : ('d, 'r) Role.t;
       values : 'r array;  (** In the range, missing values as {!Mark.get}. *)
-      norm : float array option;  (** Normalised, if it reads a scale. *)
-      unclamped : float array option;
-          (** The values of [norm] without clamping, if its scale clamps. *)
+      norm : float array option;
+          (** Normalised without clamping, if it reads a scale: [fn] clamps. *)
       fn : (float -> 'r) option;  (** The range, if it reads a scale. *)
       ticks : float array option;  (** The frozen ticks of its scale. *)
       levels : float array option;  (** The levels of its scale, if it steps. *)
@@ -92,8 +91,6 @@ val normalized : t -> ('d, 'r) Role.t -> float array option
 val range : t -> ('d, 'r) Role.t -> (float -> 'r) option
 val ticks : t -> ('d, 'r) Role.t -> float array option
 val levels : t -> ('d, 'r) Role.t -> float array option
-
-val unclamped : t -> ('d, 'r) Role.t -> float array option
 val normalize : t -> (float, 'r) Role.t -> (float -> float) option
 val scale : t -> [ `X | `Y ] -> 'd Scale.kind -> 'd Scale.t option
 val edges : t -> [ `X | `Y ] -> int option

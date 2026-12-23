@@ -39,7 +39,6 @@ let range = Rows.range
 let ticks = Rows.ticks
 let levels = Rows.levels
 let normalize = Rows.normalize
-let unclamped = Rows.unclamped
 let scale = Rows.scale
 let positions = Rows.positions
 let points = Rows.points

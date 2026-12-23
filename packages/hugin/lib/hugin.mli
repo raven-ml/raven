@@ -920,7 +920,7 @@ val contour :
     ({!Mark.range}). The first step reaches down and the last up beyond the
     levels, so a sample beyond the scale's domain takes the colour of the step
     at its nearer end. A scale that clamps fills the same steps as without
-    [clamp] ({!Mark.unclamped}). Missing samples cut holes. A field of one row
+    [clamp] ({!Mark.normalized}). Missing samples cut holes. A field of one row
     or one column, which has no area, or whose columns' x or rows' y miss a
     value or are not strictly monotone once normalised draws nothing, with a
     warning.
@@ -2001,22 +2001,19 @@ module Mark : sig
   val normalized : rows -> ('d, 'r) Role.t -> float array option
   (** [normalized rows r] is [Some us], the value of each row for the role [r]
       normalised by its scale, before the role's range and {!map_range}, or
-      [None] if [r] is unbound, bound to a constant or reads no scale. The array
-      is fresh. *)
-
-  val unclamped : rows -> ('d, 'r) Role.t -> float array option
-  (** [unclamped rows r] is [normalized rows r] as the scale would give it
-      without [clamp] ({!Scale.section-specs}): a value beyond the domain keeps
-      its place, below [0.] or above [1.]. A curve traced between rows, such as
-      the edge of a {!contour}'s step, reads these, since a value moved to the
-      domain's end moves where the curve crosses. The array is fresh. *)
+      [None] if [r] is unbound, bound to a constant or reads no scale. A value
+      beyond the domain is below [0.] or above [1.], even on a scale that
+      clamps: {!range} clamps it. So a curve traced between rows, such as the
+      edge of a {!contour}'s step, crosses where it does without [clamp]. The
+      array is fresh. *)
 
   val range : rows -> ('d, 'r) Role.t -> (float -> 'r) option
   (** [range rows r] is [Some f] if [r] is bound to a channel that reads a
       scale, and [None] if it is unbound, bound to a constant or reads no scale.
       [f u] is the value of [r] at the normalised value [u], mapped by the
-      channel's {!map_range}. The scale's specification or else the theme sets
-      the range ({!Hugin.section-roles}).
+      channel's {!map_range}, a scale that clamps first clamping [u] into
+      \[[0];[1]\]. The scale's specification or else the theme sets the range
+      ({!Hugin.section-roles}).
 
       A position gives the point [u] of the image of the domain in the panel's
       normalised positions. On a band scale, positions, widths and opacities use

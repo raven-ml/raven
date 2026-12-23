@@ -4269,9 +4269,11 @@ let scales =
               equal (option floats) None (Mark.levels rows Role.fill);
               equal bool true (Option.is_none (Mark.normalize rows Role.fill))));
       prop "normalize gives a value what normalized gives its row"
-        (Gen.array ~size:(Gen.int_range 1 8) (Gen.float_range (-5.) 50.))
-        (fun vs ->
-          let scale = Scale.log ~domain:(1., 20.) () in
+        (Gen.pair Gen.bool
+           (Gen.array ~size:(Gen.int_range 1 8) (Gen.float_range (-5.) 50.)))
+        (fun (clamp, vs) ->
+          cover "a value a scale clamps" (clamp && Array.exists (( < ) 20.) vs);
+          let scale = Scale.log ~domain:(1., 20.) ~clamp () in
           rows_of
             [ Mark.bind Role.fill (num ~scale (f64 vs)) ]
             (fun rows ->
@@ -4279,20 +4281,28 @@ let scales =
               equal (option floats)
                 (Mark.normalized rows Role.fill)
                 (Some (Array.map normalize vs))));
-      cases "unclamped places the values a scale clamps beyond its domain"
-        ~id:fst
-        [ ("clamped", true); ("not clamped", false) ]
-        (fun (_, clamp) ->
-          let scale = Scale.linear ~domain:(0., 10.) ~clamp () in
-          rows_of
-            [ Mark.bind Role.fill (num ~scale (f64 [| -5.; 5.; 20. |])) ]
-            (fun rows ->
-              let kept = [| -0.5; 0.5; 2. |] in
-              equal (option floats) (Some kept) (Mark.unclamped rows Role.fill);
-              equal (option floats)
-                (Some (if clamp then [| 0.; 0.5; 1. |] else kept))
-                (Mark.normalized rows Role.fill);
-              equal (option floats) None (Mark.unclamped rows Role.stroke)));
+      test "a scale that clamps clamps the range, not the normalised values"
+        (fun () ->
+          let scale = Scale.linear ~domain:(0., 10.) ~clamp:true () in
+          let us, vs =
+            rows_of
+              [ Mark.bind Role.opacity (num ~scale (f64 [| -5.; 5.; 20. |])) ]
+              (fun r ->
+                (Mark.normalized r Role.opacity, Mark.get r Role.opacity))
+          in
+          let low, high =
+            rows_of
+              [ Mark.bind Role.opacity (num ~scale (f64 [| 0.; 10. |])) ]
+              (fun r ->
+                match Mark.get r Role.opacity with
+                | Some [| low; high |] -> (low, high)
+                | _ -> fail "not two rows")
+          in
+          equal (option floats) (Some [| -0.5; 0.5; 2. |]) us;
+          match vs with
+          | Some [| below; _; above |] ->
+              equal (pair near near) (low, high) (below, above)
+          | _ -> fail "not three rows");
       test "a scale of categories normalises no quantity" (fun () ->
           rows_of
             [ Mark.bind Role.fill (strings [| "a" |]) ]
@@ -5186,11 +5196,13 @@ let get_is_range_of_normalized fill =
   let f = require_some f and us = require_some us in
   equal (option (array color)) (Some (Array.map f us)) got
 
-let continuous_fill (values, mapped) =
+let continuous_fill (clamp, values, mapped) =
   cover "a missing value"
     (List.exists (fun v -> not (Float.is_finite v)) values);
   cover "mapped" mapped;
-  let fill = num (f64 (Array.of_list values)) in
+  cover "a scale that clamps" clamp;
+  let scale = Scale.linear ~domain:(-1., 1.) ~clamp () in
+  let fill = num ~scale (f64 (Array.of_list values)) in
   get_is_range_of_normalized
     (if mapped then map_range Color.contrast fill else fill)
 
@@ -5273,7 +5285,9 @@ let ranges =
           equal near 0.01 ((Option.get x) 0.01);
           equal color Color.red ((Option.get fill) 0.01));
       prop "get is the range of normalized on a continuous scale"
-        (Gen.pair (Gen.list ~size:(Gen.int_range 1 6) value_gen) Gen.bool)
+        (Gen.triple Gen.bool
+           (Gen.list ~size:(Gen.int_range 1 6) value_gen)
+           Gen.bool)
         continuous_fill;
       prop "get is the range of normalized on a band scale"
         (Gen.pair

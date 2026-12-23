@@ -1258,7 +1258,7 @@ let draw_contour rows =
       ~alone:(fun k -> band (lo k) (hi k))
       ~over:(fun k -> band (lo k) Float.infinity)
   in
-  fields rows (Option.get (Mark.unclamped rows Role.fill)) paint
+  fields rows (Option.get (Mark.normalized rows Role.fill)) paint
 
 (* [grid role ch] binds [ch], a position of a sampled field, to [role]: the
    field's extent is its grid, so it implies [nice] off on quantities. *)
@@ -1374,7 +1374,7 @@ let draw_isoline rows =
   and dashes = or_const rows Role.dash Dash.solid
   and d = domain rows in
   fields rows
-    (Option.get (Mark.unclamped rows Role.fill))
+    (Option.get (Mark.normalized rows Role.fill))
     (fun first f ->
       let add p l = Path.append (Field2.isoline l f) p in
       let lines = opened d (List.fold_left add Path.empty levels) in

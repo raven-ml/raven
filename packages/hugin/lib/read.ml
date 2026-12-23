@@ -325,10 +325,12 @@ let base : type r.
   | Role.Texts | Role.Param _ -> None
 
 (* [fn s range missing g] maps a normalised value on [s] through [range] and the
-   channel's [g]. A missing value bypasses both. *)
+   channel's [g], clamped first if [s] clamps. A missing value bypasses them. *)
 let fn (F f) range missing g =
   match range with
-  | By_value at -> fun u -> if Float.is_nan u then missing else g (at u)
+  | By_value at ->
+      let clamped = Scale.clamped f.scale in
+      fun u -> if Float.is_nan u then missing else g (at (clamped u))
   | By_index t -> (
       match f.kind with
       | Categorical -> (
@@ -350,14 +352,13 @@ let area ctx i =
 
 (* Columns *)
 
-let column ?norm ?unclamped ?fn ?ticks ?levels ?normalize ?cats ?band ?zero
-    ?start role values =
+let column ?norm ?fn ?ticks ?levels ?normalize ?cats ?band ?zero ?start role
+    values =
   Rows.Col
     {
       role;
       values;
       norm;
-      unclamped;
       fn;
       ticks;
       levels;
@@ -418,18 +419,18 @@ let scaled ?(inner : (float array * float) option) ctx ~stroked ~rooms rd
   let (F f as s) = ctx.scales.(i) in
   let room = position_room rooms b.role.use i in
   let place = lerp (fst room, 1. -. snd room) in
-  let column ?norm ?unclamped ?fn ?ticks ?levels ?normalize ?cats ?band ?zero
-      ?start role values =
+  let column ?norm ?fn ?ticks ?levels ?normalize ?cats ?band ?zero ?start role
+      values =
     match b.role.use with
     | Position _ ->
         let width w = w *. (1. -. fst room -. snd room) in
-        column ?norm ?unclamped ?fn ?ticks ?levels ?normalize ?cats
+        column ?norm ?fn ?ticks ?levels ?normalize ?cats
           ?band:(Option.map width band) ?zero:(Option.map place zero)
           ?start:(Option.map (Array.map place) start)
           role values
     | Within _ | Facet _ | Encoding _ | Value ->
-        column ?norm ?unclamped ?fn ?ticks ?levels ?normalize ?cats ?band ?zero
-          ?start role values
+        column ?norm ?fn ?ticks ?levels ?normalize ?cats ?band ?zero ?start role
+          values
   in
   match base ctx ~stroked ~room b.role.use b.role.range i with
   | None -> None
@@ -438,11 +439,11 @@ let scaled ?(inner : (float array * float) option) ctx ~stroked ~rooms rd
       let fn = fn s range missing g in
       match (f.kind, source rd bd index (Some (i, s))) with
       | Quantitative, Values v ->
-          let normalize = Array.map (Scale.normalize f.scale) in
-          (* A field's levels are traced on values a clamped scale leaves beyond
-             its domain, as they are without clamp. *)
-          let free = Scale.unclamped f.scale in
-          let norm, unclamped, start =
+          (* The range clamps, not the normalised values: a field's levels are
+             traced between values that lie beyond the domain. *)
+          let free = Scale.normalize (Scale.unclamped f.scale) in
+          let normalize = Array.map free in
+          let norm, start =
             match rd.stacked with
             | Some st when st.index = index ->
                 (* A start the scale cannot place, such as a pile's zero on a
@@ -457,22 +458,17 @@ let scaled ?(inner : (float array * float) option) ctx ~stroked ~rooms rd
                   else u
                 in
                 let starts = Array.map start (floats rd st.starts sel) in
-                (normalize (floats rd st.ends sel), None, Some starts)
-            | Some _ | None ->
-                let vs = floats rd v sel in
-                let unclamped s = Array.map (Scale.normalize s) vs in
-                (normalize vs, Option.map unclamped free, None)
+                (normalize (floats rd st.ends sel), Some starts)
+            | Some _ | None -> (normalize (floats rd v sel), None)
           in
           let zero = zero f.scale in
           let col =
-            column b.role (Array.map fn norm) ~norm ?unclamped ~fn ~ticks
-              ?levels:(levels ctx i)
-              ~normalize:(Scale.normalize (Option.value ~default:f.scale free))
-              ~zero ?start
+            column b.role (Array.map fn norm) ~norm ~fn ~ticks
+              ?levels:(levels ctx i) ~normalize:free ~zero ?start
           in
           Some (col, Array.map Float.is_nan norm)
       | Temporal, Counts (c, r, m) ->
-          let normalize = Scale.normalize f.scale in
+          let normalize = Scale.normalize (Scale.unclamped f.scale) in
           let miss = missed rd m sel in
           let norm =
             Array.mapi
@@ -709,10 +705,7 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
                   column ~cats:[| k |] ~band b.role values
               | Quantitative ->
                   column ?levels:(levels ctx scale)
-                    ~normalize:
-                      (Scale.normalize
-                         (Option.value ~default:f.scale
-                            (Scale.unclamped f.scale)))
+                    ~normalize:(Scale.normalize (Scale.unclamped f.scale))
                     ~zero:(zero f.scale) b.role values
               | Temporal -> column b.role values))
     | None -> (
