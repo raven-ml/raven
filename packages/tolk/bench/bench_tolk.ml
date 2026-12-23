@@ -1068,11 +1068,12 @@ let outputs =
    [lower-divisions] lowers [divisions] divisions to instructions of NVIDIA's
    GPUs, where each has a branch for its rare operands, and
    [lower-gated-divisions] those of a store with a gate, which has a branch
-   around theirs. [compile-divisions-float64] makes the program of
-   [wide_divisions] of float64, whose values are read by the halves of their
-   registers, and its text for the disk cache, as a first call does.
-   [lower-apart] lowers one block of [apart] chains of their own loads, whose
-   lines pass each other where one would wait. *)
+   around theirs. [lower-gated-divisions-amd] lowers these to instructions of
+   AMD's GPUs. [compile-divisions-float64] makes the program of [wide_divisions]
+   of float64, whose values are read by the halves of their registers, and its
+   text for the disk cache, as a first call does. [lower-apart] lowers one block
+   of [apart] chains of their own loads, whose lines pass each other where one
+   would wait. *)
 let chain_length = 10_000
 let summed_loads = 8_000
 let registers = 4_000
@@ -1161,6 +1162,11 @@ let chains =
     Nvidia.renderer
       { target with device = "CUDA"; renderer = "NVIDIA"; arch = "sm_89" }
   in
+  let amd =
+    Amd.renderer
+      { target with device = "AMD"; renderer = "AMD"; arch = "gfx1201" }
+  in
+  let gated = chain ~is_gated:true "gated-divisions" Fdiv divisions in
   Thumper.group "chains"
     (staged ~setup:affine "linearize" Linearizer.linearize
     @ staged ~setup:through_registers "loads-first" Order.loads_first
@@ -1170,8 +1176,10 @@ let chains =
         ~setup:(chain "divisions" Fdiv divisions)
         "lower-divisions"
         (fun k -> Codegen.linearize k nvidia)
-    @ staged ~setup:(chain ~is_gated:true "gated-divisions" Fdiv divisions)
-        "lower-gated-divisions" (fun k -> Codegen.linearize k nvidia)
+    @ staged ~setup:gated "lower-gated-divisions" (fun k ->
+        Codegen.linearize k nvidia)
+    @ staged ~setup:gated "lower-gated-divisions-amd" (fun k ->
+        Codegen.linearize k amd)
     @ staged ~setup:(chain ~dt:Float64 "divisions_float64" Fdiv wide_divisions)
         "compile-divisions-float64" (fun k ->
           Graph.to_string (Codegen.compile (Codegen.linearize k nvidia) nvidia))
