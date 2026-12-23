@@ -75,15 +75,16 @@ static int fse_weights(uint8_t w[256], const uint8_t *s, size_t n,
 }
 
 /* Section 4.2.1: the tree description at [s], FSE-coded or as 4-bit
-   fields, into the single-symbol table. The last symbol's weight
+   fields, into the single-symbol table, and into [cells] the number of its
+   cells that hold a code of each length. The last symbol's weight
    completes the weights to a power of two, which gives the longest code.
    A symbol of that length has weight 1, and weights without one are
    refused as the reference's zstd_compression_format.md asks.
    It is the description's size, or -1 with [f] set: at the byte of a
    weight above 11, at [s] for a description that builds no prefix
    code. */
-static long huf_table(uint16_t *t, const uint8_t *s, size_t n,
-                      struct lz_zstd_fail *f) {
+static long huf_table(uint16_t *t, uint32_t cells[HUF_LOG + 1],
+                      const uint8_t *s, size_t n, struct lz_zstd_fail *f) {
   uint8_t w[256];
   int count;
   size_t size;
@@ -125,9 +126,12 @@ static long huf_table(uint16_t *t, const uint8_t *s, size_t n,
   unsigned shift = HUF_LOG - bits;
   uint32_t pos[HUF_LOG + 2];
   uint32_t at = 0;
+  memset(cells, 0, (HUF_LOG + 1) * sizeof cells[0]);
   for (unsigned k = 1; k <= bits; k++) {
+    uint32_t filled = rank[k] << (k - 1 + shift);
+    cells[bits + 1 - k] = filled;
     pos[k] = at;
-    at += rank[k] << (k - 1 + shift);
+    at += filled;
   }
   for (int sym = 0; sym < count; sym++) {
     unsigned k = w[sym];
@@ -399,10 +403,21 @@ static int one_stream(const struct lz_zstd_dec *st, uint8_t *out, size_t n,
   return 0;
 }
 
-/* Double symbols pay for their table on sections of a few KiB that code
-   their literals in well under 8 bits each. */
-static bool want_x2(size_t n, size_t len) {
-  return n >= 4096 && len * 8 < n * 7;
+/* [want_x2 cells n] is whether [n] literals decode faster by double
+   symbols than by the table of [cells] ([huf_table]): a few KiB of them, to
+   pay for the second table, and enough of its cells holding two. A double
+   lookup is slower, and the two tables decode at one speed when about
+   three cells in ten do, measured on an Intel Core Ultra 5 235. The codes'
+   mean length does not tell: codes of 6 bits each never pair, while uneven
+   ones of that mean pair their short codes. A code of k bits pairs with
+   the codes of at most 11 - k. */
+static bool want_x2(const uint32_t cells[HUF_LOG + 1], size_t n) {
+  uint32_t second = 0, pairs = 0;
+  for (int first = HUF_LOG - 1; first > 0; first--) {
+    second += cells[HUF_LOG - first];
+    pairs += cells[first] * second;
+  }
+  return n >= 4096 && 10 * pairs >= 3 * HUF_CELLS * HUF_CELLS;
 }
 
 /* [place st o size l] is where [size] decoded literals go, which [l] then
@@ -485,12 +500,13 @@ long lz_zstd_literals(struct lz_zstd_dec *st, const uint8_t *s, size_t n,
 
   const uint8_t *c = s + head;
   if (type == LIT_HUF) {
-    long tree = huf_table(st->huf1, c, csize, f);
+    uint32_t cells[HUF_LOG + 1];
+    long tree = huf_table(st->huf1, cells, c, csize, f);
     if (tree < 0) return -1;
     c += tree;
     csize -= (size_t)tree;
     if (csize < min) return lz_zstd_malformed(f, csize_at, csize_small);
-    st->huf = four && want_x2(size, csize) ? 2 : 1;
+    st->huf = four && want_x2(cells, size) ? 2 : 1;
     if (st->huf == 2) huf_double(st->huf2, st->huf1);
   } else if (st->huf == 0) {
     return lz_zstd_malformed(f, s, no_tree);

@@ -239,6 +239,21 @@ let zeros =
   in
   Thumper.group "zeros" [ row "lz4b, exact destination" 0; row "lz4b" 64 ]
 
+(* 8 MiB of base64's digits, drawn from random bytes: nearly all literals, of 6
+   bits each, whose Huffman codes a decoder must read one by one. *)
+let base64 =
+  let digits =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  in
+  let raw () =
+    let b = input Random size in
+    for i = 0 to size - 1 do
+      b.{i} <- Char.code digits.[b.{i} land 63]
+    done;
+    b
+  in
+  Thumper.group "base64" [ decode "zst3" raw zstd3 Lz.Zstd.decode ]
+
 (* A fresh Zstandard encoder for each 64 KiB stream of text, beside 128 MiB
    of live OCaml values, as a server that encodes each response with its
    own encoder holds them: the collector paces its major cycles to the
@@ -260,4 +275,4 @@ let () =
   exit
     (Thumper.run "lz"
        ~budgets:[ Thumper.Budget.no_slower_than 0.10 ]
-       (List.map corpus corpora @ [ zeros; checksums; fresh_encoders ]))
+       (List.map corpus corpora @ [ zeros; base64; checksums; fresh_encoders ]))

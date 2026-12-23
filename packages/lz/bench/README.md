@@ -13,7 +13,8 @@ Encode and checksum rows read the raw bytes. Decode rows read lz's own
 encodings, except for LZW, encoded by `Lz_support`, and the Zstandard
 stream built from 100-byte blocks. Two rows decode an LZ4 block of 8 MiB
 of zeros, one long match, into a destination of exactly its size and into
-one with room past its output. Run from the tree's root on a quiet machine:
+one with room past its output. One row decodes 8 MiB of base64's digits,
+literals of 6 bits each. Run from the tree's root on a quiet machine:
 
     dune build @packages/lz/bench/bench
 
