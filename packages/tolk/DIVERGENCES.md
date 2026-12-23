@@ -11140,8 +11140,8 @@ folded to another value.
   fills every lane of its register, so lanes that each read it take no other
   instruction. An operation is one instruction, or a few, where x86-64 has them:
   a selection of the least or the greatest of two floats, of zero or of all ones,
-  a rotation, a product of 64-bit lanes by those of their halves, a comparison
-  `<=`. An integer made of a float's bits stays in a vector register.
+  a rotation, a product of 64-bit lanes by those of their halves, a signed
+  shift of 64-bit lanes by an unsigned one, a comparison `<=`. An integer made of a float's bits stays in a vector register.
 - **Reason:** (d): a vector of eight float32s in place of one. (e): every
   operation and type that a kernel may hold has a value.
 - **Pinned by:** the Selection suite (`test/renderer/selection`), which runs the

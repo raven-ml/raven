@@ -131,6 +131,15 @@ let reads_high_halves (from, into) =
     greater int ~msg:"halves paired" ~than:0
       (List.length (List.filter (contains "vshufps") code))
 
+(* Lanes of 64 bits shift with their signs in vector registers. *)
+let shifts_in_vectors name =
+  let c = List.find (fun (c : computation) -> c.name = name) computations in
+  let code = lines (listing (compile (one c 4))) in
+  equal ~msg:"shifts of one lane" (list string) []
+    (List.filter (contains "sar") code);
+  greater int ~msg:"shifts of lanes" ~than:0
+    (List.length (List.filter (contains "vpsrl") code))
+
 (* Three bytes loaded whole, as this kernel's last ones after its loops, are 16
    bits and the 8 past them. Each part is narrower than a move from memory into
    a vector register, and loads there by one instruction, through no general
@@ -280,6 +289,13 @@ let () =
            ~id:(fun pair -> (high_halves pair).name)
            Dtype.[ (Int64, Int32); (Uint64, Uint32); (Uint32, Uint16) ]
            reads_high_halves;
+         cases "lanes of 64 bits shift with their signs in vector registers"
+           ~id:Fun.id
+           [
+             Format.asprintf "SHR by 3 %a" Dtype.pp Int64;
+             Format.asprintf "SHR %a %a" Dtype.pp Int64 Dtype.pp Int64;
+           ]
+           shifts_in_vectors;
          cases "three bytes load into a vector register"
            ~id:(Format.asprintf "%a" Dtype.pp)
            Dtype.[ Int8; Uint8 ]

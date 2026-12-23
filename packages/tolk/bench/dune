@@ -95,9 +95,11 @@
 ; grid_cells jera's work for 1000 points on a grid of 16 float64 values, each
 ; point clamped to it and its cell found by halving, first_not_positive the
 ; first place in each of 256 rows of 128 float32 values of one that is not
-; positive and finite, and the Heuristic suite's gpt_oss_kv and vecmat_1000,
-; products of 512 and 1000 outputs, which take lanes, and matvec_tall, 8
-; products of 2^20 values, whose lanes leave its launch 2 blocks.
+; positive and finite, polar_angles the angles from the pole of 4096 points of 3
+; float64 values, by the exponents that signed shifts of int64 lanes read, and
+; the Heuristic suite's gpt_oss_kv and vecmat_1000, products of 512 and 1000
+; outputs, which take lanes, and matvec_tall, 8 products of 2^20 values, whose
+; lanes leave its launch 2 blocks.
 
 (rule
  (target host_kernels.ml)
@@ -160,6 +162,7 @@
    tanh_4096.graph
    grid_cells.graph
    first_not_positive.graph
+   polar_angles.graph
    wrapped_axpy.graph
    ../test/codegen/opt/heuristic/gpt_oss_kv.golden
    (glob_files ../test/codegen/opt/heuristic/gpt_oss_kv.tolk)

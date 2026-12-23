@@ -352,7 +352,8 @@ let host =
    NaN, by a flag that no loop changes, weights decoded from bytes, divisions by
    a constant, the greatest of values no vector divides, lanes in an order of
    their own, the least of integers, divisions by a power of two, a block longer
-   than a processor holds at once, and a greatest that is stored and compared. *)
+   than a processor holds at once, signed shifts of 64-bit lanes, and a greatest
+   that is stored and compared. *)
 let instruction_kernels =
   [
     "matmul";
@@ -404,6 +405,7 @@ let instruction_kernels =
     "wrapped_axpy";
     "grid_cells";
     "first_not_positive";
+    "polar_angles";
   ]
 
 let x86 =

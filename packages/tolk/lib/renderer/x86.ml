@@ -1048,7 +1048,8 @@ module Make () : S = struct
     | Op.After -> first [ nth u 0 ]
     | Op.And | Op.Or | Op.Xor -> first (Ops.src u)
     | (Op.Add | Op.Sub | Op.Shl) when not (is_bool u) -> first (Ops.src u)
-    (* AVX2 has no arithmetic shift of 64 bits. *)
+    (* There the shift of an [Int64] takes three or four instructions, and here
+       one. *)
     | Op.Shr when not (dtype u = Int64) -> first [ nth u 0 ]
     | Op.Where when List.for_all Ops.is_literal (List.tl (Ops.src u)) ->
         first [ nth u 0 ]
@@ -1947,7 +1948,7 @@ module Make () : S = struct
     let unary family srcs =
       row key family ((if n = 1 then [ value 0 ] else []) @ (value 0 :: srcs))
     in
-    let shift family_imm family =
+    let shift ?(x = value 0) family_imm family =
       match literal (uniform (nth u 1)) with
       | Some c when w = 8 ->
           (* Lanes of 16 bits shift by pairs, and a mask leaves out the bits
@@ -1955,17 +1956,27 @@ module Make () : S = struct
           let moved =
             if is Op.Shl u then Int64.shift_left else Int64.shift_right
           in
-          let pairs =
-            ins dt (of_width (16, b) family_imm) [ value 0; imm64 c ]
-          in
+          let pairs = ins dt (of_width (16, b) family_imm) [ x; imm64 c ] in
           row b vpand [ pairs; constant dt w (moved 255L (Int64.to_int c)) ]
-      | Some c -> row key family_imm [ value 0; imm64 c ]
+      | Some c -> row key family_imm [ x; imm64 c ]
       | None ->
           let count = nth u 1 in
           let count =
             if bits (dtype count) = w then count else Ops.cast count (uint_of w)
           in
-          row key family [ value 0; vector n count ]
+          row key family [ x; vector n count ]
+    in
+    (* No row shifts lanes of 64 bits with their signs. Shifted without it, a
+       sign is a lower bit [s] of [x], and [(x ^ s) - s] copies it above. *)
+    let shift_with_sign () =
+      let shift x = Option.get (shift ~x vpsrl_imm vpsrlv) in
+      let sign =
+        match literal (uniform (nth u 1)) with
+        | Some c -> constant dt w Int64.(shift_right_logical min_int (to_int c))
+        | None -> shift (constant dt w Int64.min_int)
+      in
+      let flipped = ins dt (of_width b vpxor) [ shift (value 0); sign ] in
+      ins dt (of_width key vpsub) [ flipped; sign ]
     in
     match Ops.op u with
     | Op.Add -> floats vadd vpadd
@@ -1990,6 +2001,7 @@ module Make () : S = struct
         row b vpxor [ value 0; sign ]
     | Op.Neg -> row key vpsub [ constant dt w 0L; value 0 ]
     | Op.Shl -> shift vpsll_imm vpsllv
+    | Op.Shr when signed dt && w = 64 -> Some (shift_with_sign ())
     | Op.Shr when signed dt -> shift vpsra_imm vpsrav
     | Op.Shr -> shift vpsrl_imm vpsrlv
     | Op.Sqrt -> unary vsqrt []

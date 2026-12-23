@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- With `MACHINE_CODE=1` on x86-64, a kernel that shifts `int64` elements right
+  shifts them in vector registers, without taking each through a general one.
+  The 27 such kernels among 7,219 of raven's take up to 18% less time.
 - A sum over a loop of a computed size, such as `a + b` steps, is replaced by
   its closed form where it has one, as over a constant size.
 - A kernel built with tolk that names a variable `in0`, `fake0`, `load0` and so
