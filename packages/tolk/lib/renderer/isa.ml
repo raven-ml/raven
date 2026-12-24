@@ -139,7 +139,7 @@ let code u =
   match op u with
   | Op.Call -> (
       match arg (body u) with
-      | Native { code = Symbol code; _ } -> Some code
+      | Native { code = Instruction code; _ } -> Some code
       | _ -> None)
   | _ -> None
 

@@ -165,7 +165,11 @@ type wmma = {
   upcast_axes : (wmma_axis list * wmma_axis list * wmma_axis list) option;
 }
 
-type code = Symbol of string | Format of string | Address
+type code =
+  | Symbol of string
+  | Instruction of string
+  | Format of string
+  | Address
 type native = { code : code; writes : int list option }
 
 type call_info = {
@@ -343,9 +347,11 @@ let equal_native (n0 : native) (n1 : native) =
   Option.equal (List.equal Int.equal) n0.writes n1.writes
   &&
   match (n0.code, n1.code) with
-  | Symbol c0, Symbol c1 | Format c0, Format c1 -> String.equal c0 c1
+  | Symbol c0, Symbol c1 | Instruction c0, Instruction c1 | Format c0, Format c1
+    ->
+      String.equal c0 c1
   | Address, Address -> true
-  | (Symbol _ | Format _ | Address), _ -> false
+  | (Symbol _ | Instruction _ | Format _ | Address), _ -> false
 
 let equal_call_info (c0 : call_info) (c1 : call_info) =
   Bool.equal c0.precompile c1.precompile
@@ -903,7 +909,7 @@ let repr_stage_opts (s : stage_opts) =
 (* NativeInfo's code and fmt. A function at an address states no code. *)
 let native_fields n =
   match n.code with
-  | Symbol c -> (Some c, false)
+  | Symbol c | Instruction c -> (Some c, false)
   | Format c -> (Some c, true)
   | Address -> (None, false)
 
@@ -1957,10 +1963,16 @@ let add_arg node_key b = function
       List.iter (add_list add_int b) [ globals; outs; ins ];
       add_str b (Helpers.Target.key target)
   | Native n ->
-      let code, fmt = native_fields n in
+      let kind, code =
+        match n.code with
+        | Symbol c -> (0, c)
+        | Instruction c -> (1, c)
+        | Format c -> (2, c)
+        | Address -> (3, "")
+      in
       Buffer.add_char b 'F';
-      add_option add_str b code;
-      add_bool b fmt;
+      add_int b kind;
+      add_str b code;
       add_option (add_list add_int) b n.writes
   | Call { precompile; inline; makes; frees; write = _ } ->
       Buffer.add_char b 'L';
@@ -4005,8 +4017,8 @@ let ins ?dtype ?(regs = []) u code srcs =
   let body =
     match regs with
     | r :: rest ->
-        native ~returns:(Like (after (cast r dtype) rest)) (Symbol code)
-    | [] -> native ~returns:(Scalar dtype) (Symbol code)
+        native ~returns:(Like (after (cast r dtype) rest)) (Instruction code)
+    | [] -> native ~returns:(Scalar dtype) (Instruction code)
   in
   call body (u :: srcs)
 

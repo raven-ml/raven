@@ -12851,3 +12851,16 @@ folded to another value.
 - **Pinned by:** the Tc suite's `targets`; the Postrange suite's
   `tc_cuda_{6,7}_basic`; on CUDA and NV, the Codegen suite's `a product of
   matrices of 8-bit floats › keeps its small terms`.
+
+## D748. An instruction is no function of its name
+
+- **tinygrad:** `uop/ops.py` `UOp.ins`, which makes an instruction a call of a
+  `NativeInfo` of its name, as `UOp.native` makes a function.
+- **tolk:** `Ops.code`'s `Instruction`, `Ops.ins`, `Isa.code`.
+- **Differs:** the two are different codes. A graph's text writes an
+  instruction's with `ins=True`, and its canonical form with `ins=true`.
+- **Reason:** (e): a kernel that called a function of C named `exp2`, `copy` or
+  `ret` ran the instruction of that name, and `exp2` on NVIDIA is an estimate.
+- **Pinned by:** the Isa suite's `operations › a function named as an
+  instruction is refused`; the Graph suite's laws over every argument; the Ops
+  suite's `builds each instruction as instructions.golden states`.

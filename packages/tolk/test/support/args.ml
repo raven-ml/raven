@@ -422,17 +422,26 @@ let kinds =
     program;
     Kind
       {
-        draw = Gen.triple a_string Gen.bool (Gen.option slots);
+        draw =
+          Gen.triple a_string
+            (few [ `Symbol; `Instruction; `Format ])
+            (Gen.option slots);
         fields =
           [
             field "native.code" a_string (fun (_, f, w) c -> (c, f, w));
-            field "native.fmt" Gen.bool (fun (c, _, w) f -> (c, f, w));
-            field "native.writes" (Gen.option slots) (fun (c, f, _) w ->
-                (c, f, w));
+            field "native.kind"
+              (few [ `Symbol; `Instruction; `Format ])
+              (fun (c, _, w) k -> (c, k, w));
+            field "native.writes" (Gen.option slots) (fun (c, k, _) w ->
+                (c, k, w));
           ];
         node =
-          (fun (code, fmt, writes) ->
-            Ops.native ?writes (if fmt then Format code else Symbol code));
+          (fun (code, kind, writes) ->
+            Ops.native ?writes
+              (match kind with
+              | `Symbol -> Symbol code
+              | `Instruction -> Instruction code
+              | `Format -> Format code));
       };
     one "native.address" (Gen.option slots) (fun writes ->
         Ops.native ?writes Address);

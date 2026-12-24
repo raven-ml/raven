@@ -1818,7 +1818,7 @@ let codes uops =
       match (Ops.op u, Ops.src u) with
       | Op.Call, code :: _ -> (
           match Ops.arg code with
-          | Ops.Native { code = Symbol name; _ } -> Some name
+          | Ops.Native { code = Instruction name; _ } -> Some name
           | _ -> None)
       | _ -> None)
     uops

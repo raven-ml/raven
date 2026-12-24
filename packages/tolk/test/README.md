@@ -281,7 +281,7 @@ The records, with their fields in order:
 | `ProgramInfo` | `global_size` and `local_size` tuples, each item an integer or a node, `params` a tuple of nodes, `globals`, `outs` and `ins` tuples of integers, `target` `Target` |
 | `Target` | `device`, `renderer`, `arch`, `interface`, `indices`, `props`: strings |
 | `CallInfo` | `grad_fxn` (never written), `precompile`, `precompile_backward` and `inline` booleans, and tolk's own `loop` boolean and `write` pairs of integers; a `CallInfo` carrying `hcq` does not read, and one whose `precompile_backward` is `True` does not read, since tolk does not differentiate |
-| `NativeInfo` | `code` string, `fmt` boolean |
+| `NativeInfo` | `code` string, `fmt` boolean, and tolk's own `ins` boolean, that the code names an instruction (D748) |
 | `StageOpts` | `device` a device or none, `addrspace` `AddrSpace`, `removable` boolean, and tolk's own `broadcast` boolean (D77) |
 
 A device is a string. The enumerations are `Ops`, `AxisType`, `AddrSpace` and `OptOps`.

@@ -40,9 +40,9 @@
       first, which is always written for all but a call: [slot=0 dtype=f32],
       [name=test], [code=sqrt], [device=CPU], [global_size=[1 1 1]]. A bound
       variable's value is [val=], a float as the object [`ConstFloat(1.5)`]; a
-      native's code is [code=], with [fmt=true] for {!Ops.Format}, and nothing
-      for {!Ops.Address}; a stage's [keep] is the booleans [removable],
-      [broadcast] and [argument];
+      native's code is [code=], with [fmt=true] for {!Ops.Format} and [ins=true]
+      for {!Ops.Instruction}, and nothing for {!Ops.Address}; a stage's [keep]
+      is the booleans [removable], [broadcast] and [argument];
     - for a cast or a bitcast [dtype=], for a copy [device=], for a hardware
       index [name=], and for any other argument [arg=], then its value. An
       {!Op.After} of disjoint stores has the argument [true].

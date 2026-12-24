@@ -284,6 +284,9 @@ type stage_opts = {
 (** The type for code that runs outside the graph. *)
 type code =
   | Symbol of string  (** The symbol of an external function. *)
+  | Instruction of string
+      (** The target's instruction of that name ({!ins}). A function of the same
+          name is another code. *)
   | Format of string
       (** Code in the target's language that the call writes: a format string of
           the call's arguments, where [{}] is the next argument, [{i}] the [i]th
@@ -395,7 +398,8 @@ val pp_arg : Format.formatter -> arg -> unit
        broadcast=False)], [removable] [False] for {!Whole} only and [broadcast]
       [True] for {!Broadcast} only;
     - {!Native}: [NativeInfo(code='f', fmt=False)], [fmt] [True] for {!Format}
-      and [code] [None] for {!Address}, whatever it writes;
+      and [code] [None] for {!Address}, whatever it writes, and an
+      {!Instruction} as a {!Symbol} of its name;
     - {!Call}: [CallInfo(None, True, False, False, None)], [precompile] and
       [inline] second and fourth.
 
@@ -1304,7 +1308,7 @@ val native : ?returns:returns -> ?writes:int list -> code -> t
 
 val ins : ?dtype:Dtype.t -> ?regs:t list -> t -> string -> t list -> t
 (** [ins ~dtype ~regs u code srcs] is the instruction [code] applied to [u] and
-    [srcs]: a {!call} of [native (Symbol code)] on them. It returns [dtype]
+    [srcs]: a {!call} of [native (Instruction code)] on them. It returns [dtype]
     (default [u]'s type); with [regs], the registers it defines, it returns the
     first, cast to [dtype], ordered after the others. *)
 

@@ -207,6 +207,7 @@ let call_fields (c : call_info) =
 let native_fields n =
   match n.code with
   | Symbol c -> [ ("code", Str c) ]
+  | Instruction c -> [ ("code", Str c); ("ins", bool true) ]
   | Format c -> [ ("code", Str c); ("fmt", bool true) ]
   | Address -> []
 

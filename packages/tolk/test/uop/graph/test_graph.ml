@@ -331,6 +331,15 @@ let faults =
       "Ops.ADD takes no argument",
       "0 Ops.CONST dtypes.weakint [] 1\n\
        1 Ops.ADD dtypes.weakint [0, 0] \"sum\"\n" );
+    ( "an instruction that is code in the target's language",
+      0,
+      "an instruction is a name of its own",
+      "0 Ops.NATIVE dtypes.void [] NativeInfo(code=\"f\", fmt=True, ins=True)\n"
+    );
+    ( "an instruction without a name",
+      0,
+      "an instruction is a name of its own",
+      "0 Ops.NATIVE dtypes.void [] NativeInfo(code=None, ins=True)\n" );
     ( "a broadcast stage that is not removable",
       2,
       "a broadcast stage is removable",

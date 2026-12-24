@@ -407,7 +407,7 @@ let unpin_operands u =
     | Op.After -> List.tl (src u)
     | Op.Call -> (
         match arg (body u) with
-        | Native { code = Symbol _; _ } -> src_without_body u
+        | Native { code = Instruction _; _ } -> src_without_body u
         | _ -> [])
     | _ -> []
   in

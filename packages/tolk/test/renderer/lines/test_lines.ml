@@ -59,7 +59,7 @@ let rows =
   Lines.by_name (jumping @ List.map row [ "one"; "two"; "three"; "end" ])
 
 let line name srcs =
-  Ops.call (Ops.native ~returns:(Scalar Void) (Symbol name)) srcs
+  Ops.call (Ops.native ~returns:(Scalar Void) (Instruction name)) srcs
 
 (* A branch around [body], past the place that its first node is. One that
    [gives] a value has a place for its lines. *)

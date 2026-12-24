@@ -814,6 +814,33 @@ let kernel_of (op : Op.t) =
     ->
       None
 
+(* A function of C that has the name of an instruction, one that a set selects
+   or that a kernel holds before it, is a function still. *)
+let functions kernels (_, renderer) =
+  let selected k =
+    match Selection_kernels.compile renderer k with
+    | program -> List.filter_map Isa.code (Ops.src (Ops.nth program 1))
+    | exception Invalid_argument _ -> []
+  in
+  let earlier = [ "copy"; "label"; "exp2"; "reciprocal"; "reciprocal sqrt" ] in
+  let names =
+    List.sort_uniq String.compare (earlier @ List.concat_map selected kernels)
+  in
+  let calling name =
+    let place slot =
+      Ops.index (Shape.param ~shape:[ Int 1 ] slot Dtype.Float32) [ Ops.int 0 ]
+    in
+    let f = Ops.native ~returns:(Scalar Float32) (Symbol name) in
+    let given = Ops.call f [ Ops.load (place 1) [] ] in
+    Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.store (place 0) given ]
+  in
+  let taken name =
+    match Codegen.linearize (calling name) renderer with
+    | (_ : Ops.t) -> true
+    | exception Invalid_argument _ -> false
+  in
+  equal (list string) [] (List.filter taken names)
+
 let operations =
   let kernels =
     List.filter_map
@@ -861,6 +888,8 @@ let operations =
             (list (pair op string))
             (refused (name, renderer))
             (List.filter_map refusal kernels));
+      cases "a function named as an instruction is refused" ~id:fst sets
+        (functions (List.map snd kernels));
     ]
 
 let () =

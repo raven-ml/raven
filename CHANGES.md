@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- Where tolk writes a kernel's instructions itself, a kernel that calls a C
+  function by a name that is also an instruction's, such as `exp2` on NVIDIA
+  GPUs or `copy` on any device, is refused. It ran the instruction, and gave its
+  value.
 - A `float32` or `float64` sum of products adds each product rounded once also
   where the sum is padded or a mask selects its products against 0, as
   `Codegen` states. The last bits of such sums change: on GPUs, of products

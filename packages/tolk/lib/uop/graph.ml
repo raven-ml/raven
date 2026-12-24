@@ -694,23 +694,37 @@ let call_info : Ops.call_info codec =
   |> finish
 
 let native : Ops.native codec =
-  let make code fmt writes : Ops.native =
+  let make code fmt ins writes : Ops.native =
     let code : Ops.code =
-      match code with
-      | None -> Address
-      | Some code -> if fmt then Format code else Symbol code
+      match (code, fmt, ins) with
+      | None, _, false -> Address
+      | Some code, true, false -> Format code
+      | Some code, false, true -> Instruction code
+      | Some code, false, false -> Symbol code
+      | None, _, true | Some _, true, true ->
+          fail "an instruction is a name of its own"
     in
     { code; writes }
   in
   let code (n : Ops.native) =
-    match n.code with Symbol c | Format c -> Some c | Address -> None
+    match n.code with
+    | Symbol c | Instruction c | Format c -> Some c
+    | Address -> None
   in
   let fmt (n : Ops.native) =
-    match n.code with Symbol _ | Address -> false | Format _ -> true
+    match n.code with
+    | Format _ -> true
+    | Symbol _ | Instruction _ | Address -> false
+  in
+  let ins (n : Ops.native) =
+    match n.code with
+    | Instruction _ -> true
+    | Symbol _ | Format _ | Address -> false
   in
   record "NativeInfo" make
   |> field "code" (option str) code
   |> field "fmt" ~default:false bool fmt
+  |> field "ins" ~default:false bool ins
   |> field "writes" ~default:None
        (option (list int))
        (fun (n : Ops.native) -> n.writes)
