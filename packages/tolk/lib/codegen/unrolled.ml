@@ -511,3 +511,11 @@ let reduce ?into (ren : Renderer.t) r =
   | None when in_vectors ren r -> by_runs ()
   | None when num_axes = 0 -> onto into inp
   | None -> onto into (combined (List.map (Lanes.at inp) lanes))
+
+let accumulated ~slot r combined =
+  let inp = nth r 0 and op, _ = reduce_arg r in
+  let closed u = List.memq u (List.tl (src r)) in
+  let around = List.filter (Fun.negate closed) (Nodes.to_list (ranges inp)) in
+  let acc = alloc_like ~slot ~addrspace:Dtype.Reg r in
+  let init = store (after acc around) (const (identity_element op (dtype r))) in
+  load (after acc [ combined acc init ]) []

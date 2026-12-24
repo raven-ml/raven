@@ -94,8 +94,9 @@ let arith f op u =
    A float's order key is the signed integer of its bits, a negative float's
    magnitude bits flipped: the greater float has the greater key and [-0] is
    just below [+0]. The key is its own inverse. A minimum is the maximum of the
-   complemented keys. NaN terms take the greatest key, which no number takes
-   and which reads back as a NaN, so an extreme with a NaN term is a NaN.
+   complemented keys, and that of booleans their product, which negates none.
+   NaN terms take the greatest key, which no number takes and which reads back
+   as a NaN, so an extreme with a NaN term is a NaN.
 
    A complex number orders by its real part, then its imaginary part. With
    float32 parts, each key biased to unsigned, [k xor min_int], packs the real
@@ -117,6 +118,8 @@ let extreme f axes ~greatest ~nan xs =
   let key u = flip (order (Ops.bitcast u (Bits.signed (Ops.dtype u)))) in
   let value t k = Ops.bitcast (order (flip k)) t in
   match xs with
+  | [ x ] when Dtype.is_bool (Ops.dtype x) ->
+      [ f (if greatest then Op.Max else Op.Mul) x ]
   | [ x ] when not (Dtype.is_float (Ops.dtype x)) ->
       [ flip (f Op.Max (flip x)) ]
   | [ x ] ->
@@ -155,11 +158,16 @@ let fold m f axes xs =
   | Prod -> List.map (arith f Op.Mul) xs
   | Max | Min -> extreme f axes ~greatest:(m = Max) ~nan:(any Bits.is_nan xs) xs
 
-(* [carried ~src c x] is [x] in the carrier [c]; a boolean as the byte of its
-   truth. *)
+(* [carried ~src c x] is [x] in the carrier [c]; a boolean as its truth, so that
+   its extremes are any and all. *)
 let carried ~src (D.Any dt as c) x =
-  if D.is D.Boolean dt then Ops.cast (Ops.ne x (int x 0)) Uint8
-  else Arith.cast ~src c x
+  if D.is D.Boolean dt then Ops.ne x (int x 0) else Arith.cast ~src c x
+
+(* [result ~carrier dt ys] is the value in [dt] whose parts in the carrier are
+   [ys], as {!carried} gives them. *)
+let result ~carrier dt ys =
+  let stored y = if Dtype.is_bool (Ops.dtype y) then Ops.cast y Uint8 else y in
+  Arith.cast ~src:carrier dt (Arith.of_parts carrier (List.map stored ys))
 
 let of_extreme : Nx_kernel.extreme -> monoid = function
   | Max -> Max
@@ -269,7 +277,7 @@ let reduce r axes ~src dt x =
   let c = Nx_kernel.carrier src in
   let f op u = Shape.rop u op axes in
   let xs = Arith.parts c (carried ~src c x) in
-  let out ys = Arith.cast ~src:c dt (Arith.of_parts c ys) in
+  let out = result ~carrier:c dt in
   match (r : Nx_kernel.reduction) with
   | Monoid m ->
       refuse m ~scan:false src;
@@ -297,16 +305,15 @@ let join axis k x =
 
 (* [negative_zeros f x y] is the running float sum [y] of [x], [-0] where every
    term so far, the carry's included, is [-0], as a sum started from a [-0]
-   carry gives. Cost: a running Max over bytes. *)
+   carry gives. Cost: a running any. *)
 let negative_zeros f x y =
   let t = Ops.dtype x in
   if not (Dtype.is_float t) then y
   else
     let bits = Ops.bitcast x (Bits.unsigned t) in
     let sign = Shape.const_like bits (bit ((8 * Dtype.itemsize t) - 1)) in
-    let other = f Op.Max (Ops.cast (Ops.ne bits sign) Uint8) in
-    let zero = Shape.const_like y (`Float (-0.)) in
-    Ops.where (Ops.eq other (int other 0)) zero y
+    let other = f Op.Max (Ops.ne bits sign) in
+    Ops.where other y (Shape.const_like y (`Float (-0.)))
 
 (* A carry is the term before each slice's first: the scan runs over it, then
    drops its result. *)
@@ -405,7 +412,7 @@ let moments_combine a b =
 let scan r axis ~carry ~src dt x =
   let c = Nx_kernel.carrier src in
   let xs = Arith.parts c (carried ~src c x) in
-  let out ys = Arith.cast ~src:c dt (Arith.of_parts c ys) in
+  let out = result ~carrier:c dt in
   let x = List.hd xs in
   match (r : Nx_kernel.reduction) with
   | Monoid m ->

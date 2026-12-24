@@ -51,22 +51,23 @@ val linearize : Ops.t -> Ops.t list
     Under {!Setting.debug_linearize}, each node is printed on standard output
     with its position, operation, ranges and priority. *)
 
-val by_need : Isa.t -> Ops.t list -> Ops.t list
-(** [by_need isa lines] is [lines], instructions of [isa], where each node comes
-    after its sources, in an order that holds few values at once. A branch that
-    gives a value ({!Isa.gives_value}) counts as one line, which reads what its
-    lines read of others, and its own lines are put in order by the same rule.
-    Other ranges, the ends of loops and branches and the sink keep their places,
-    and each line stays between the same two of them. There, a line that no
-    other reads comes right after what computes it, in the order of [lines], and
-    of the sources of a line the one whose computation holds the most values is
-    computed first (R. Sethi and J. D. Ullman,
+val by_need : threads:int -> Isa.t -> Ops.t list -> Ops.t list
+(** [by_need ~threads isa lines] is [lines], instructions of [isa], where each
+    node comes after its sources, in an order that holds few values at once. A
+    branch that gives a value ({!Isa.gives_value}) counts as one line, which
+    reads what its lines read of others, and its own lines are put in order by
+    the same rule. Other ranges, the ends of loops and branches and the sink
+    keep their places, and each line stays between the same two of them. There,
+    a line that no other reads comes right after what computes it, in the order
+    of [lines], and of the sources of a line the one whose computation holds the
+    most values is computed first (R. Sethi and J. D. Ullman,
     {e The Generation of Optimal Code for Arithmetic Expressions}, JACM 17(4),
     1970). A buffer comes before the other lines: a register may hold its value
     when the list starts.
 
-    So listed, long chains come one after another, and a processor that starts
-    other instructions while one waits holds only the chain it waits for. Where
+    So listed, chains come one after another. A processor that starts other
+    instructions while one waits holds only the chain it waits for if chains are
+    long, and starts late those of the chains it does hold that come last. Where
     [isa] states that it {{!Isa.type-pace}holds} [held] instructions and starts
     [starts] of them a cycle, chains are listed beside each other. Each line has
     a cycle by which it ends, where every chain runs at its latencies: a line
@@ -76,8 +77,16 @@ val by_need : Isa.t -> Ops.t list -> Ops.t list
     the first are taken until they and what computes them have [held]
     instructions that end in those last cycles, or until all are. What else they
     need, which ends before, is listed first, by the same rule, what must end
-    first before the rest. Then they are listed by need, as are lines with no
-    more than [held] instructions left to list, which the processor holds whole.
+    first before the rest. Then they and what is left of their computation are
+    listed by time, or by need, as above.
+
+    By time, the lines with no cycle to spare come by the cycle by which they
+    end, and any other, or one that can start at once, where it is read. An
+    instruction of type [Void] but a compare comes after those that by need come
+    before it. Lines are listed so where no {{!Isa.type-file}file} then holds
+    more registers at once than by need and more than a thread has of it in a
+    workgroup of [threads]. The registers counted are those that one of these
+    lines writes and another reads.
 
     Raises [Invalid_argument] if a line reads what only a branch that gives a
     value computes. *)
@@ -86,9 +95,12 @@ val by_wait : threads:int -> Isa.t -> Ops.t list -> Ops.t list
 (** [by_wait ~threads isa lines] is [lines], instructions of [isa] each after
     its sources, in an order that waits less, or [lines] unless [isa] states
     that a thread {{!Isa.type-pace}waits}. Where the next line would wait for
-    what it reads, the first that would not, of the [n] lines from it on in
-    [lines], comes up in its place, with [n] the longest latency of [lines]: a
-    wait ends within so many lines.
+    what it reads, the first that would not, and whose registers fit as below,
+    comes up in its place.
+
+    Of the lines that could come next, the first that reads a source the line
+    before it {{!Isa.type-pace}kept}, which costs nothing, comes before any
+    other, unless fewer groups of threads would then run than without this.
 
     A line that comes up leaves no {{!Isa.type-file}file} with more registers
     held than before and more than a thread has of it in a workgroup of
@@ -157,13 +169,7 @@ val add_control_flow : Ops.t -> Ops.t
     Raises [Invalid_argument] if a range would run after a loop that depends on
     the range, as where two ends that follow each other close one. *)
 
-val closed_ranges : Ops.t -> Ops.t list
-(** [closed_ranges e] is the ranges that the {!Op.End} [e] closes, innermost
-    first: each once, those among its sources after the first and the ranges its
-    other sources after the first run inside ({!Ops.val-ranges}), the greatest
-    by argument innermost ({!Ops.compare_range_arg}). *)
-
 val pm_split_ends : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_split_ends] rewrites an {!Op.End} of [u] into nested ends of one range
-    each around [u], in the order of {!closed_ranges}. An {!Op.End} closing no
-    range is [u]. *)
+    each around [u], in the order of {!Ops.closed_ranges}. An {!Op.End} closing
+    no range is [u]. *)

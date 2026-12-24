@@ -13,19 +13,20 @@
     {!Rune.section-numerics}. A gather, a scatter by [Set], an assembly and a
     sort move elements, so they give the bits of nx's kernels, a NaN's sign and
     payload included. So does a scatter where no update lands. A scatter by
-    [Max] or [Min] gives nx's bits except at a NaN result, whose sign and
-    payload are unspecified. A scatter by [Add] wraps integers exactly. Where
-    [n] updates [u1], …, [un] land on an element [x], the float sum of [x] and
-    those updates adds in the carrier ({!Nx_kernel.carrier}) in an
-    association {!scatter} chooses, and rounds once.
-    Before that rounding it is within [γ(n) (|x| + Σ |ui|)] of the exact sum,
-    where [γ] is as {!Nx_kernel.section-bounds} defines it for the carrier. Each
-    part of a complex sum is such a sum. The sum is [-0] where [x] and every
-    [ui] are [-0], and [+0] for other terms whose sum is zero. A fold of [m]
-    terms [ti] sums them as a scatter's [Add] does, within [γ(m - 1) Σ |ti|]. It
-    is [-0] where every [ti] is [-0], and [+0] where it has no term. It rounds a
-    narrow float once, from [float32], while nx's kernel rounds each of its
-    additions. *)
+    [Max] or [Min] gives nx's bits except at a NaN result, which may be any NaN,
+    of one NaN part or two for a complex number, and at a boolean [true] that no
+    update changes, which may keep the operand's byte where that is not [1]. A
+    scatter by [Add] wraps integers exactly. Where [n] updates [u1], …, [un]
+    land on an element [x], the float sum of [x] and those updates adds in the
+    carrier ({!Nx_kernel.carrier}) in an association {!scatter} chooses, and
+    rounds once. Before that rounding it is within [γ(n) (|x| + Σ |ui|)] of the
+    exact sum, where [γ] is as {!Nx_kernel.section-bounds} defines it for the
+    carrier. Each part of a complex sum is such a sum. The sum is [-0] where [x]
+    and every [ui] are [-0], and [+0] for other terms whose sum is zero. A fold
+    of [m] terms [ti] sums them as a scatter's [Add] does, within
+    [γ(m - 1) Σ |ti|]. It is [-0] where every [ti] is [-0], and [+0] where it
+    has no term. It rounds a narrow float once, from [float32], while nx's
+    kernel rounds each of its additions. *)
 
 open Tolk
 
@@ -67,19 +68,19 @@ val scatter :
     [n + k] work at each index of the other axes where [host] holds, and at most
     [n + r k] elsewhere, for [r <= min n k] runs of positions, as many as keep
     [ren]'s [stream_threads] busy; [n] of it fills the storage. A thread walks
-    every update whatever [r], so threads may take [h <= √k] chunks of [⌈k / h⌉]
+    every update whatever [r], so threads may take [h] chunks of [⌈k / h⌉]
     consecutive updates each, each chunk combined apart into storage of its own,
-    then the chunks in their order: a walk of about [k / h] updates, [h m] more
-    work for the [m] elements of [into], and up to two more kernels. That
-    storage holds [h m] elements: at most [stream_threads] where [host] holds,
-    and elsewhere at most [stream_threads] or the elements of [updates],
-    whichever is more. The threads take chunks where they shorten the walk by
-    more than the two kernels and the chunks' combine, [h] steps for each
-    [stream_threads] of the [m] elements ({!plan}). An element then takes
-    [Set]'s last update and [Max]'s or [Min]'s extreme as in C order, and
-    [Add]'s sum of each chunk's updates in C order, the chunks' sums in order. A
-    narrow float's [Add] sums in a [float32] copy of [into] and marks where
-    updates land in a byte per element of [into].
+    which a reduction along the chunks then combines with [into]: a walk of
+    about [k / h] updates, [h m] more work for the [m] elements of [into], and
+    up to two more kernels. That storage holds [h m] elements: at most
+    [stream_threads] where [host] holds, and elsewhere at most [stream_threads]
+    or the elements of [updates], whichever is more. The threads take chunks
+    where they shorten the walk by more than the two kernels and the reduction
+    ({!plan}). An element then takes [Set]'s last update and [Max]'s or [Min]'s
+    extreme as in C order, and [Add]'s sum of each chunk's updates in C order,
+    the chunks' sums in an association {!Lower_reduce.reduce} chooses. A narrow
+    float's [Add] sums in [float32]: in one chunk, in a copy of [into], with a
+    byte per element of [into] that marks where updates land.
 
     On a GPU, updates that target distinct elements take no walk: a thread for
     each combines it into its element, [n + k] work. That holds under [unique],
@@ -95,16 +96,19 @@ val scatter :
     shorter than the election's launch, and above them the comparisons outnumber
     the walk's steps. The host always walks.
 
-    Other combines combine into [dst v], storage of [v]'s dtype and element
-    count that holds [v], [into]'s parts flat in C order, and the result is that
-    storage once combined. No value but the result may lie in it once the
-    scatter's kernel runs. [dst] defaults to a fresh buffer that [v] is stored
-    into. A caller may put storage that holds [into] already in place of [dst v]
-    in the graph, as a donated argument's or a loop's carry's: the scatter then
-    fills nothing, and what reads that storage as it was before the kernel reads
-    it first, or through a copy tolk makes ({!Tolk.Schedule.create_schedule}).
+    A scatter in chunks and a narrow float's [Add] give a value, as other
+    operations do. Any other scatter combines into [dst v], storage of [v]'s
+    dtype and element count that holds [v], [into]'s parts flat in C order, and
+    the result is that storage once combined. No value but the result may lie in
+    it once the scatter's kernel runs. [dst] defaults to a fresh buffer that [v]
+    is stored into. A caller may put storage that holds [into] already in place
+    of [dst v] in the graph, as a donated argument's or a loop's carry's: the
+    scatter then fills nothing, and what reads that storage as it was before the
+    kernel reads it first, or through a copy tolk makes
+    ({!Tolk.Schedule.create_schedule}).
 
-    The kernel reads [updates] through the movements that view them where they
+    The result of a [Set] in chunks reads [updates] as a value. Any other
+    scatter's kernel reads them through the movements that view them where they
     view storage that starts where its parameter assumes, without storing them
     first. Updates that view a computed value, or that view through a pad or a
     symbolic movement, are stored first, as are those that view a storage [b]
@@ -185,8 +189,10 @@ val unique :
 val plan :
   host:bool -> Renderer.t -> p:int -> n:int -> q:int -> k:int -> int * int
 (** [plan ~host ren ~p ~n ~q ~k] is the runs of positions and the chunks of
-    updates that {!scatter} takes for [into] of [p·n·q] elements, an axis of
-    [n] between [p] and [q], under [p·k·q] updates. *)
+    updates that {!scatter} takes for [into] of [m = p·n·q] elements, an axis of
+    [n] between [p] and [q], under [p·k·q] updates. The chunks are at most [√k],
+    or, on a GPU where that is more, as many as [stream_threads] hold partials
+    for and as leave each [n] updates. *)
 
 val election : Renderer.t -> p:int -> n:int -> q:int -> k:int -> bool
 (** [election ren ~p ~n ~q ~k] is whether a GPU's [Set] {!scatter} of rows

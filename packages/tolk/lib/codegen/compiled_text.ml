@@ -6,7 +6,7 @@
 
 open Ops
 
-let symbol = "tolk_kernel"
+let symbol = Renderer.symbol
 
 (* Renaming *)
 
@@ -160,10 +160,10 @@ let without_display trades src =
 (* The host's entry *)
 
 (* The call of the split program [prg]'s kernel on a copy of its arguments whose
-   bounds are [first] and [end], [end] at most the iterations of the whole loop,
-   which the launch passes as its bound [hi]. The copies are inline, where Clang
-   compiles a copy of many bytes as a call of [memcpy], which a remote Windows
-   host's object, compiled for no system, would call by the wrong convention. *)
+   bounds are [first] and [end], which the launch's grid keeps within the loop
+   ({!Codegen.pack_args}). The copies are inline, where Clang compiles a copy of
+   many bytes as a call of [memcpy], which a remote Windows host's object,
+   compiled for no system, would call by the wrong convention. *)
 let call_block prg (split : split) =
   let params = Shape.kernel_params prg in
   let layout = Renderer.Tiny_elf.layout params in
@@ -180,12 +180,10 @@ let call_block prg (split : split) =
   let lo, lo_ty = field split.lo and hi, hi_ty = field split.hi in
   Printf.sprintf
     "unsigned char a[%d] __attribute__((aligned(8))); \
-     __builtin_memcpy_inline(a, p, sizeof a); %s hi; \
-     __builtin_memcpy_inline(&hi, a + %d, sizeof hi); if (end > hi) end = hi; \
-     if (first < end) { %s lo = first; hi = end; __builtin_memcpy_inline(a + \
-     %d, &lo, sizeof lo); __builtin_memcpy_inline(a + %d, &hi, sizeof hi); \
-     %s_(a); }"
-    size hi_ty hi lo_ty lo hi symbol
+     __builtin_memcpy_inline(a, p, sizeof a); %s lo = first; %s hi = end; \
+     __builtin_memcpy_inline(a + %d, &lo, sizeof lo); \
+     __builtin_memcpy_inline(a + %d, &hi, sizeof hi); %s_(a);"
+    size lo_ty hi_ty lo hi symbol
 
 (* The host calls a program as [void f(const void *p, long long first, long long
    end)] (rig's host code). The kernel, which takes [p] alone, is renamed

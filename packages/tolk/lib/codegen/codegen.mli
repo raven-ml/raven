@@ -170,8 +170,11 @@ val line_rewrite :
 
 val pm_linearize_cleanups : (unit, Ops.t * Ops.t list) Ops.Pattern_matcher.t
 (** [pm_linearize_cleanups] makes a gated {!Op.Store} a store inside an {!Op.If}
-    on its gate, closed by an {!Op.Endif}. It raises [Invalid_argument] on an
-    {!Op.If} or {!Op.Endif} already in the list. *)
+    on its gate, closed by an {!Op.Endif}, and the range of a branch an {!Op.If}
+    on the branch's condition ({!Isa.branch_condition}), closed the same way:
+    what reads the range reads zero, and the number of its trips stays, read by
+    nothing. It raises [Invalid_argument] on an {!Op.If} or {!Op.Endif} already
+    in the list. *)
 
 (** {1:programs Programs} *)
 
@@ -192,25 +195,26 @@ val to_program :
       cost estimates: {!Renderer.Estimates.of_uops} of the sink linearized
       ({!Linearizer.linearize}), not counting index arithmetic;
     + an {!Op.Linear} of the instructions: the sink linearized
-      ({!Linearizer.linearize}), gated stores made conditional
-      ({!pm_linearize_cleanups});
+      ({!Linearizer.linearize}), gated stores and branches made conditional
+      ({!pm_linearize_cleanups}) and, where there is a branch, the values that
+      nothing reads then left out;
     + an {!Op.Source} of the source [ren] writes for them;
     + an {!Op.Binary} of that source compiled by [ren]'s compiler
       ({!Renderer.Compiler.compile_cached}), without what shows the kernel to a
       reader: its comments, such as a GPU kernel's launch sizes, its name, the
-      kernel being {!symbol} in the binary, and its parameters' names, which
-      show their buffers' sizes, each parameter being [tolk_argN] for its slot
-      [N] unless the kernel's name is one of these names or a parameter's own.
-      Kernels whose sources differ in those alone, as kernels of one operation
-      over two extents or over buffers of two sizes may, take one binary, which
-      each launch runs over its own sizes. On the host, {!symbol} is the entry
-      the host's launches call, [f (p, first, end)], [p] pointing to the
-      kernel's arguments laid out as {!Renderer.Tiny_elf.layout} lays them: a
-      split program's call runs its loop's trips from [first] to [end - 1], up
-      to its last.
+      kernel being {!Renderer.symbol} in the binary, and its parameters' names,
+      which show their buffers' sizes, each parameter being [tolk_argN] for its
+      slot [N] unless the kernel's name is one of these names or a parameter's
+      own. Kernels whose sources differ in those alone, as kernels of one
+      operation over two extents or over buffers of two sizes may, take one
+      binary, which each launch runs over its own sizes. On the host,
+      {!Renderer.symbol} is the entry the host's launches call,
+      [f (p, first, end)], [p] pointing to the kernel's arguments laid out as
+      {!Renderer.Tiny_elf.layout} lays them: a split program's call runs its
+      loop's trips from [first] to [end - 1], up to its last.
 
-    Where [ren] has an instruction set ({!Renderer.t.isa}), the lowered sink is
-    rewritten into its instructions once its estimates are taken and its
+    Where [ren] has an instruction set ({!Renderer.selects}), the lowered sink
+    is rewritten into its instructions once its estimates are taken and its
     arguments packed. The {!Op.Linear} is then the machine's: the
     {{!Isa.lists} ready list}, its registers allocated ({!Regalloc.allocate}),
     its frame entered and left ({!Isa.t.insert_linearized}), and finished by
@@ -290,30 +294,29 @@ val to_program :
     its target.
 
     Programs are kept: a second call with an [ast] equal to the first's, a
-    renderer of the same name and target whose compiler has the same name of its
-    toolchain and options ({!Renderer.Compiler.cachekey}), if any, and the same
-    values of the settings and variables that shape what compilation makes
-    ({!Setting.shaping}) returns the program the first made. [to_program] may be
-    called from several domains at once, and makes each program once: a call
-    that asks for a program another domain is making waits for it. A call that
-    raises keeps nothing, and the next call makes the program anew.
+    renderer of the same name and target whose binaries are made alike
+    ({!Renderer.cachekey}), and the same values of the settings and variables
+    that shape what compilation makes ({!Setting.shaping}) returns the program
+    the first made. [to_program] may be called from several domains at once, and
+    makes each program once: a call that asks for a program another domain is
+    making waits for it. A call that raises keeps nothing, and the next call
+    makes the program anew.
 
     Programs are also kept on disk ({!Helpers.Diskcache}, table ["to_program"]),
     for later processes, up to their source: a program is read back under the
-    same key, the same table of its compiler's binaries
-    ({!Renderer.Compiler.cachekey}), which names the compiler and its options,
-    and the same sources of this library, and its binary is then the one that
-    table keeps for its source ({!Renderer.Compiler.compile_cached}). A program
-    read back is not checked against {!Spec.program} again. An entry damaged on
-    disk is made anew and replaced. A program in instructions is encoded again
-    when it is read back. A program is kept on disk only while its compiler
-    keeps its binaries there, and the program of a kernel that asks for a beam
-    search, or of a launch one of whose members does, is not.
+    same key and the same sources of this library, and its binary is then the
+    one that its compiler's table ({!Renderer.Compiler.cachekey}) keeps for its
+    source ({!Renderer.Compiler.compile_cached}). A program read back is not
+    checked against {!Spec.program} again. An entry damaged on disk is made anew
+    and replaced. A program in instructions is encoded again when it is read
+    back. A program is kept on disk only while its compiler keeps its binaries
+    there, and the program of a kernel that asks for a beam search, or of a
+    launch one of whose members does, is not.
 
     When the setting {!Setting.debug} is [3] or more, the optimisations applied
-    are printed on standard output, from [4] the source too, and from [7] the
-    binary is disassembled ({!Renderer.Compiler.disassemble}), for a program
-    read back from disk too.
+    are printed on standard output, from [4] the source too, and from [7] a
+    compiled binary is disassembled ({!Renderer.Compiler.disassemble}), for a
+    program read back from disk too.
 
     Raises [Invalid_argument] if [ast] is not an {!Op.Sink} with kernel
     information, if a call of a sink inside it has no name, if it calls a body
@@ -338,25 +341,22 @@ val to_programs :
     none is left, then compiles its sources, each compiler's by one call of
     {!Renderer.Compiler.compile_all}, so that a compiler that compiles several
     sources in one run of its toolchain ({!Renderer.Compiler.batch}) starts it
-    once per worker. A kernel in instructions ({!Renderer.t.isa}) has no source
-    to compile: the worker that takes it makes it whole. Kernels of several keys
-    can make one compiled text, as two that differ in their names alone: the
-    text is compiled once, by the first worker to reach its compile, and another
-    worker that renders it waits for that compile, and compiles it itself if
-    that compile raised. When a kernel, or a member of a launch, asks for a beam
-    search, whose timings concurrent compiles would disturb, each kernel is made
-    in turn, in order, by {!to_program}. A kernel another domain is making at
-    once may be made twice, and one program is kept: a {!to_program} call holds
-    the kernel's key from when it begins making the program, and [to_programs]
-    keeps a program only where no other call holds or has kept its key once it
-    has compiled it.
+    once per worker. A kernel in instructions ({!Renderer.selects}) has no
+    source to compile: the worker that takes it makes it whole. The programs
+    that launches in instructions call are made so before any of [kernels].
+    Kernels of several keys can make one compiled text, as two that differ in
+    their names alone: the text is compiled once, by the first worker to reach
+    its compile, and another worker that renders it waits for that compile, and
+    compiles it itself if that compile raised. When a kernel, or a member of a
+    launch, asks for a beam search, whose timings concurrent compiles would
+    disturb, each kernel is made in turn, in order, by {!to_program}. A kernel
+    another domain is making at once may be made twice, and one program is kept:
+    a {!to_program} call holds the kernel's key from when it begins making the
+    program, and [to_programs] keeps a program only where no other call holds or
+    has kept its key once it has compiled it.
 
     Raises what {!to_program} raises. A call that raises may have kept some of
     the programs, in memory or on disk, and a later call makes the rest. *)
-
-val symbol : string
-(** [symbol] is the name of the kernel in every program's binary
-    ({!to_program}), by which a launch runs it. *)
 
 val program_key : Ops.t -> Renderer.t -> string
 (** [program_key ast ren] is the key under which {!to_program} keeps the program
@@ -377,7 +377,7 @@ val read : Ops.t -> Renderer.t -> Ops.t option
     it can do so without rendering or compiling: the program this process has
     made under the same key, or else one kept on disk, whose binary its
     compiler's table keeps too or whose instructions [read] encodes
-    ({!Renderer.t.isa}), which [read] then keeps as {!to_program} would. It is
+    ({!Renderer.selects}), which [read] then keeps as {!to_program} would. It is
     [None] otherwise, and then renders, compiles, shows and keeps nothing. It
     waits for no program being made: one another domain is making is [None].
 
@@ -420,12 +420,13 @@ val pack_args : ?split:Ops.split -> Ops.t -> Ops.t list -> Ops.t
     read as the buffer ({!Op.Refparam}). [params] must be in slot order, the
     order a launch lays the arguments out in; another order reads the wrong
     bytes. With [split], the two variables of that split are read from two more
-    parameters, of slots [1] and [2]: the first iteration to run, at most the
-    loop's count where one runs, and the one after the last, which may lie past
-    the loop's. {!linearize} packs so, after taking its estimates, the
-    parameters of a kernel the runtime launches ({!Ops.kernel_info.kernel}) for
-    a renderer with {!Renderer.t.packed_args}, and passes its split if it writes
-    instructions ({!Renderer.selects}). *)
+    parameters, of slots [1] and [2]: the first iteration to run and the one
+    after the last. Nothing holds them to the loop: a launch's groups times its
+    threads must be the loop's count, and a larger grid writes past the buffers.
+    {!linearize} packs so, after taking its estimates, the parameters of a
+    kernel the runtime launches ({!Ops.kernel_info.kernel}) for a renderer with
+    {!Renderer.t.packed_args}, and passes its split if it writes instructions
+    ({!Renderer.selects}). *)
 
 val linearize : ?optimize:bool -> Ops.t -> Renderer.t -> Ops.t
 (** [linearize ~optimize ast ren] is the program of the kernel's sink [ast] for

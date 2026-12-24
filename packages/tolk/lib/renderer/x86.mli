@@ -12,17 +12,19 @@
 
 val renderer : Helpers.Target.t -> Renderer.t
 (** [renderer target] selects a kernel's instructions, encodes them as an ELF
-    object of one function, {!Codegen.symbol}, and lists them, in Intel syntax,
+    object of one function, {!Renderer.symbol}, and lists them, in Intel syntax,
     as its source.
 
     The function is the entry of rig's host kernels, by the calling convention
     of System V on every system: the address of the arguments' bytes, then the
     first iteration to run and the one after the last, which a kernel that does
-    not {{!Ops.type-split}run in blocks} ignores. It calls nothing but functions
-    at an address ({!Ops.Address}) and the members of a launch, whose code it
-    holds, leaves the control and the status of floating point but for its
-    exception flags, writes no memory below the stack pointer, and clears the
-    upper halves of the vector registers it used.
+    not {{!Ops.type-split}run in blocks} ignores. One that does checks neither:
+    a launch's groups times its threads must be the loop's count, and a larger
+    grid writes past the buffers. It calls nothing but functions at an address
+    ({!Ops.Address}) and the members of a launch, whose code it holds, leaves
+    the control and the status of floating point but for its exception flags,
+    writes no memory below the stack pointer, and clears the upper halves of the
+    vector registers it used.
 
     An operation gives the bits {!Ops.exec_alu} does, but for the payload and
     the sign of a NaN that arithmetic or a conversion makes. A selection, a

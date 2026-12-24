@@ -15,9 +15,15 @@
 13 Ops.STORE dtypes.void [12, 8]
 14 Ops.END dtypes.void [13, 10]
 15 Ops.SINK dtypes.void [14] KernelInfo(optimized=True)
-16 Ops.SINK dtypes.void [14] KernelInfo(estimates=Estimates(ops=8, lds=16, mem=16), optimized=True)
-17 Ops.LINEAR dtypes.void [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16]
-18 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(4) test(int* data0_4) {\n  int lidx0 = threadIdx.x; /* 4 */\n  int alu0 = ((lidx0!=0)?1:0);\n  for (int Lidx0 = 0; Lidx0 < alu0; Lidx0++) {\n    *(data0_4+lidx0) = 1;\n  }\n}"
-19 Ops.PROGRAM dtypes.void [16, 17, 18] ProgramInfo(local_size=(4, 1, 1), params=(%1,), globals=(0,), outs=(0,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
-20 Ops.SINK dtypes.void [15, 19]
+16 Ops.IF dtypes.void [6]
+17 Ops.ENDIF dtypes.void [16]
+18 Ops.SINK dtypes.void [17] KernelInfo(estimates=Estimates(ops=4, lds=16, mem=16), optimized=True)
+19 Ops.AFTER dtypes.i32 [5, 16]
+20 Ops.AFTER dtypes.i32 [1, 19]
+21 Ops.INDEX dtypes.i32 [20, 3]
+22 Ops.STORE dtypes.void [21, 8]
+23 Ops.LINEAR dtypes.void [0, 1, 2, 3, 4, 5, 6, 7, 8, 4, 5, 16, 19, 20, 21, 22, 17, 18]
+24 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(4) test(int* data0_4) {\n  int lidx0 = threadIdx.x; /* 4 */\n  if ((lidx0!=0)) {\n    *(data0_4+lidx0) = 1;\n  }\n}"
+25 Ops.PROGRAM dtypes.void [18, 23, 24] ProgramInfo(local_size=(4, 1, 1), params=(%1,), globals=(0,), outs=(0,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
+26 Ops.SINK dtypes.void [15, 25]
 

@@ -242,6 +242,85 @@ covers files.
 
 ### Tolk (new)
 
+- With `MACHINE_CODE=1` on x86-64, chains of instructions run beside each other
+  in short kernels as in long ones, where the registers allow. A routing step of
+  gpt-oss takes 0.86 times what it did and a `Nx.matmul` of 1024 by 1024 float32
+  0.91. In the mean of 1,184 programs it is 0.98; 21 take 1.05 to 1.19.
+- An effect that only the length of a loop waits for runs where the loop does
+  nothing, as where its one store never writes. It was dropped with the loop, so
+  its buffer was left unwritten.
+- A kernel whose loop may run no trip compiles where a store in it never writes
+  and shares an inner loop that is cut in two. What that store read was kept past
+  the end of the loop, so Clang and `tolk`'s own machine code refused the kernel.
+- `Ops.exp2` and a float `Ops.pow` are more accurate on a host and in the
+  machine code `tolk` writes for GPUs, by multiply-adds, so results may differ in
+  the last digit. Of a million float32 powers of two on an x86-64 host 6% are not
+  the nearest float where 10% were, and the worst is 0.83 units off where it was
+  1.08. Of 80,000 float64 ones from -60 to 0 on an RTX 5000 Ada the worst is 0.78
+  off where it was 1.02, and 4 million take 206 us where they took 316.
+- Kernels lose masks and narrowing round trips of integers that clear only bits
+  that are clear already or that a shift or a cast drops next. In the machine
+  code `MACHINE_CODE=1` writes, the router of gpt-oss-20b's prefill takes 0.88
+  times what it did on one x86-64 core.
+- In the machine code `tolk` writes, a launch of many different kernels compiles
+  faster, its kernels on up to `PARALLEL` domains: one of 1,600 takes 7.0 s on
+  the 14 cores of an x86-64 host.
+- With `GPU_RENDERERS=NVIDIA` or `AMD`, a float divided by a constant power of
+  two is a product, as on the host. On an RTX 5000 Ada, 32 divisions by 8 of
+  each of 4 million values take 21.6 us where they took 69.6.
+- With `GPU_RENDERERS=NVIDIA`, a kernel starts its loads as early as its
+  registers allow. One that loads only from shared memory looked 30 instructions
+  ahead. On an RTX 5000 Ada ten large matrix products of the aion app take 0.89
+  to 0.97 times what they did.
+- With `GPU_RENDERERS=NVIDIA`, instructions that read one register follow one
+  another where they can, as the second reads it at no cost. On an RTX 5000 Ada
+  the aion app's three programs take 0.96 to 0.97 times what they did. Lowering
+  a kernel allocates about 7% more.
+- A compiled `Nx.scatter` of integers with `~combine:Max` or `Min` loads the
+  element a position names only where the position is in bounds. In the code
+  `MACHINE_CODE=1` writes, 22 recorded ones take 0.73 times what they did on one
+  x86-64 core, in the geometric mean.
+- A running sum of values computed from their positions, as the weights of
+  norn's nested sampling, adds the total of each block of 16 once, where each
+  result added it again from its terms. The sum over 199 places takes a tenth of
+  the time it took.
+- With `MACHINE_CODE=1` on x86-64, values are narrowed to 16 or 8 bits in fewer
+  instructions. A normalization of bfloat16 rows takes 0.86 times what it did,
+  and a cast of float32 to bfloat16 0.79.
+- With `GPU_RENDERERS=NVIDIA`, the values that an instruction reads together lie
+  in registers that the processor reads in the same cycle, where one that the
+  kernel already uses is free. On an RTX 5000 Ada the aion app embeds, infers
+  and generates in 0.95 times the time.
+- On GPUs, a kernel that computes each output on its own runs one output a
+  thread unless it has enough of them to fill the device four times over. On an
+  RTX 5000 Ada 296 recorded kernels take 0.9 times what they did in the
+  geometric mean.
+- A program whose results wait for one another compiles faster. A step of folds,
+  gathers and scatters over an axis cut across 16 devices allocates half as much
+  while compiling, and takes about half the CPU time.
+- A reduction inside another's loop is computed first and stored where the
+  outer one has too few results to fill the device, as in a loss computed
+  without its gradient. On an RTX 5000 Ada the mean squared error of a linear
+  model over 128 rows goes from 348 us to 13, and on a CPU a sum of squared row
+  sums of 2048 x 2048 from 529 us to 25. It takes a buffer for the inner result.
+- On hosts, a kernel compiled by Clang stores the bfloat16 values and 16-bit
+  integers it computes in vectors a vector at a time, where it stored many of
+  them one by one. 112 recorded kernels take 0.77 times what they did in the
+  geometric mean.
+- With `GPU_RENDERERS=NVIDIA`, a loop that sums, multiplies or finds an extremum
+  loads the values of up to 32 of its trips at once, where it waited for each
+  trip's. On an RTX 5000 Ada, 73 of 200 recorded kernels change and take 0.85
+  times what they did in the geometric mean. No result changes. A loop that
+  loads only what its workgroup shares does so however many threads there are:
+  one of the aion app's layer norms takes 40.8 us where it took 48.1.
+- A host kernel's loop runs in blocks that end where it does, and its code no
+  longer tests for the end. A count with few divisors takes more blocks than its
+  work is worth, and a loop whose count may be 0, or pass 2^32 - 1, runs on one
+  core.
+- A kernel written with `Ops` compiles where a reduction holds two others that
+  each close one of its ranges and read the other, where two reductions each read
+  one over the other's range, and where two stages close one range. All three
+  raised `Invalid_argument`.
 - A compiled program holds less memory where a few small kernels free many
   large values. A `bfloat16` Llama training step of 32 layers of 128 dimensions
   with `Rune.remat` holds 2.1 MB beside its arguments where it held 10.3, and a
@@ -347,7 +426,7 @@ covers files.
   the buffer, as a `uint8` one over 256 elements does. It went past the buffer.
 - In the machine code `tolk` writes (`MACHINE_CODE=1`, `GPU_RENDERERS`), a
   kernel reads the right element at a signed index `x + c`, `c` a constant,
-  where only adding `c` wraps. It could read far outside the buffer.
+  where `x` or the sum wraps. It could read far outside the buffer.
 - With `GPU_RENDERERS=NVIDIA`, a kernel compiles where it adds a constant to an
   index of its shared memory or its frame, and the constant's bytes need more
   than 32 bits. It was refused.
@@ -632,6 +711,13 @@ New:
   changes by scatters, even where the step reads the array to choose them, as a
   heap, a queue or `Quad.cubature`'s partition does. Before, each step copied
   the whole array.
+- A compiled `Nx.scatter` of many updates into few positions does less for each
+  update. On an RTX 5000 Ada, 1048576 `float32` updates into 16 positions take
+  31 us to add where they took 64, and 20 to set where they took 162. On one
+  x86-64 core they take 0.62 times what they did to add.
+- A compiled `Nx.scatter` of complex numbers by `Max` or `Min` may give a NaN of
+  two NaN parts where an update had one, as `Nx.max` does. `Nx.scatter` states
+  that which NaN it gives is unspecified.
 - In a compiled function, `Nx.maximum`, `minimum` and `clamp` of floats by a
   constant take one comparison a bound, or two by the zero that wins a tie, on
   every device. On one x86-64 core a clip of 4,096 float32 takes half the time.

@@ -67,9 +67,9 @@ let reserve (ctx : Isa.linear_ctx) bytes =
 
 (* Operations *)
 
-let code_for_op =
-  let is_made (o, _) = Op.(List.mem o [ Truncdiv; Truncmod; Fdiv; Sqrt ]) in
-  List.filter (Fun.negate is_made) Lines.code_for_op
+let operations =
+  Op.(
+    Set.diff Lines.operations (Set.of_list [ Truncdiv; Truncmod; Fdiv; Sqrt ]))
 
 (* Seeds *)
 

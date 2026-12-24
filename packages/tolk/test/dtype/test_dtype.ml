@@ -1093,6 +1093,27 @@ let predicates_and_groups =
                   Bool.equal (List.mem dt dts) (Dtype.mem dt dts))
                 (dt, dts));
         ];
+      group "unsigned"
+        [
+          cases "is the unsigned integer that holds each type's bits"
+            ~id:(fun (dt, _) -> alias dt)
+            Dtype.
+              [
+                (Bool, Uint8);
+                (Int8, Uint8);
+                (Uint8, Uint8);
+                (Fp8e4m3, Uint8);
+                (Int16, Uint16);
+                (Bfloat16, Uint16);
+                (Float32, Uint32);
+                (Uint64, Uint64);
+                (Float64, Uint64);
+              ]
+            (fun (dt, word) -> equal dtype word (Dtype.unsigned dt));
+          cases "raises on a data type with no storage" ~id:alias
+            Dtype.[ Void; Weak_int; Weak_float ]
+            (fun dt -> rejects (fun () -> Dtype.unsigned dt));
+        ];
     ]
 
 (* Literals *)

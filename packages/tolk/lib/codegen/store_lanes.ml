@@ -95,7 +95,7 @@ let vector_loop ~can_split bytes u =
     | Weak -> not (can_split r)
     | _ -> false
   in
-  match if op u = Op.End then Linearizer.closed_ranges u else [] with
+  match if op u = Op.End then closed_ranges u else [] with
   | r :: around when is_free r -> (
       let body = nth u 0 in
       let stores = effects body in
@@ -137,20 +137,19 @@ let in_vectors { body; r; around; trips; lanes } =
   if around = [] then both else end_ both around
 
 let take (ren : Renderer.t) sink =
-  let emulates =
-    List.exists
-      (fun u -> Decomp_dtype.emulates ren (dtype u))
-      (toposort ~calls:Skip sink)
-  in
   match ren.registers with
   | Some { bytes; _ }
-    when Renderer.fills_vectors ren
-         && (not (Setting.value Setting.noopt))
-         && not emulates ->
+    when Renderer.fills_vectors ren && not (Setting.value Setting.noopt) ->
       let nodes = toposort ~calls:Skip sink in
-      let can_split = Blocks.can_split nodes in
-      let loop u =
-        Option.map (fun l -> (u, in_vectors l)) (vector_loop ~can_split bytes u)
-      in
-      substitute ~calls:Skip ~pass:Fixed_point sink (List.filter_map loop nodes)
+      let emulated = Decomp_dtype.emulates ren in
+      if List.exists (fun u -> emulated (dtype u)) nodes then sink
+      else
+        let can_split = Blocks.can_split nodes in
+        let loop u =
+          Option.map
+            (fun l -> (u, in_vectors l))
+            (vector_loop ~can_split bytes u)
+        in
+        substitute ~calls:Skip ~pass:Fixed_point sink
+          (List.filter_map loop nodes)
   | _ -> sink

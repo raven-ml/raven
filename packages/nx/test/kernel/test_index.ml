@@ -1023,6 +1023,35 @@ let scatter_boxes =
 
 (* The suite *)
 
+(* An update of its combine's neutral value leaves each element, any NaN for a
+   NaN, and a true boolean is byte 1. *)
+let law_neutral (b : Support.backend) (combine, (D.Any dt as d)) =
+  assume (b.arith d);
+  let n = 512 in
+  let rs = Random.State.make [| 11 |] in
+  let updates =
+    A.of_array dt (Iarray.of_list [ n ])
+      (Array.make n (Nx_kernel.neutral combine dt))
+  in
+  let c =
+    {
+      combine;
+      saxis = 0;
+      into = operand d [| n |] (plain 1) (fun _ -> element d rs);
+      sidx =
+        A.Any
+          (A.of_array D.Int64 (Iarray.of_list [ n ])
+             (Array.init n Int64.of_int));
+      updates = A.Any updates;
+      sviews = [];
+    }
+  in
+  let truth e = if D.is D.Boolean dt && e <> "\000" then "\001" else e in
+  equal
+    (array (same d))
+    (Array.map truth (elements c.into))
+    (elements (scattered b c))
+
 let laws (d : Support.declared) =
   let backend () = Support.opened d in
   let run f x =
@@ -1127,6 +1156,11 @@ let laws (d : Support.declared) =
             unique_scatters (combined law_unique);
           prop "into its own into gives the fresh result" scatters
             (combined law_in_place);
+          cases
+            ~id:(fun (c, D.Any dt) -> combine_name c ^ " at " ^ D.name dt)
+            "an update of the combine's neutral value leaves its target"
+            (List.filter (fun (c, _) -> c <> Nx_kernel.Set) combines)
+            (run law_neutral);
           cases
             ~id:(fun (c, D.Any dt) -> combine_name c ^ " at " ^ D.name dt)
             "declines exactly the combines of dtypes it computes nothing on, \

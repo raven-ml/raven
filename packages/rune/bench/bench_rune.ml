@@ -835,6 +835,9 @@ let jit_rows () =
   let zs = host (Nx.cast Nx.complex64 xs) in
   let m = Nx.reshape [| 64; 64 |] xs in
   let pm = between f32 36 (-1.) 1. [| 64; 64 |] in
+  let square16 =
+    host (Nx.cast Nx.bfloat16 (between f32 38 (-1.) 1. [| 256; 256 |]))
+  in
   let exp_rows = positions 4096 64 in
   let table = between f32 37 (-1.) 1. [| 4096; 64 |]
   and tokens = positions 1024 4096 in
@@ -1256,6 +1259,11 @@ let jit_rows () =
         let f = Rune.remat Nx.Ptree.(tensor @-> returns tensor) sines in
         Rune.jit' (Rune.grad' (fun x -> Nx.sum (f (Nx.neg x)))))
       (fun g -> synced (g x));
+    (* A function of bfloat16 values, computed through float32 in vectors whose
+       lanes are stored whole. *)
+    warm "tanh-bfloat16-256x256"
+      (fun () -> Rune.jit' Nx.tanh)
+      (fun f -> synced (f square16));
     (* Values clipped to two constants, one comparison each. *)
     warm "clip-float32-64x64"
       (fun () -> Rune.jit' (Nx.clamp ~min:(-0.5) ~max:0.5))
@@ -1376,6 +1384,17 @@ let jit_rows () =
     warm "cumsum-scaled-float32-100x400"
       (fun () -> Rune.jit' (fun x -> Nx.cumsum ~axis:1 (Nx.mul_s x 2.)))
       (fun f -> synced (f scaled));
+    (* A running sum of a value of its positions, as nested sampling's
+       shrinkage: each result adds the totals of the blocks of 16 before it,
+       each reduced once when stored, where inlined it reduces them again. *)
+    warm "cumsum-reciprocals-float64-1024"
+      (fun () ->
+        Rune.jit' (fun x ->
+            let left =
+              Nx.rsub_s 1025. (Nx.arange_f_at Nx.Host.on f64 0. 1024. 1.)
+            in
+            Nx.mul x (Nx.cumsum (Nx.recip left))))
+      (fun f -> synced (f level_scale));
     (* A running sum along rows of 50500 terms: chunks of 16, then their
        chunks, a few operations per element. *)
     warm "cumsum-float64-100x50500"
@@ -1677,10 +1696,12 @@ let warm_rows () =
       ~setup:(fun () -> ignore (Rune.jit' chain x))
       (fun () -> synced (Rune.jit' chain x));
     (* The same after a full collection, which leaves no node of an earlier
-       lowering for the hash-consing to find: its words move little between
-       runs, where the row above's move with the collector's timing. *)
+       lowering for the hash-consing to find, where the words of the row above
+       move with the collector's timing. Only the minor heap's are counted: the
+       table of nodes goes to the major one, and how often it grows depends on
+       the ids that earlier calls used up. *)
     Thumper.bench_with_setup "chain-100-fresh"
-      ~metrics:[ Thumper.Metric.alloc_words ]
+      ~metrics:[ Thumper.Metric.minor_alloc_words ]
       ~setup:(fun () -> ignore (Rune.jit' chain x))
       (fun () ->
         Gc.full_major ();
@@ -3099,6 +3120,26 @@ let experts_relu_call tokens =
         fun () -> ignore (synced (f ids x)));
   }
 
+(* The mean squared error of a linear model, 128 rows of 256 by 32 outputs,
+   without its gradient: the one value reads the predictions, which a sum run
+   over the products inside its loop computes far slower than one reading them
+   stored. *)
+let squared_error =
+  {
+    at =
+      (fun at ->
+        let draw i shape =
+          Nx.place at (Nx.Rng.normal ~key:(Nx.Rng.key i) f32 shape)
+        in
+        let x = draw 99 [| 128; 256 |] and w = draw 100 [| 256; 32 |] in
+        let y = draw 101 [| 128; 32 |] in
+        let f =
+          Rune.jit (tri_fn ()) (fun x w y ->
+              Nx.mean (Nx.square (Nx.sub (Nx.matmul x w) y)))
+        in
+        fun () -> ignore (synced (f x w y)));
+  }
+
 (* Probe each GPU once in a child. The parent starts no driver, so the workers
    forked for each case can open the same GPU. *)
 let gpu_groups g =
@@ -3850,6 +3891,7 @@ let gpu_groups g =
       on_gpu g "kv-append-4096" (kv_append ~donated:true);
       on_gpu g "kv-append-4096-copied" (kv_append ~donated:false);
       on_gpu g "held-lanes-iterate-over-broadcast-5x64x65536" held_broadcast;
+      on_gpu g "squared-error-128x256x32" squared_error;
     ]
     @ extra
     |> Thumper.group ~metrics:[ Thumper.Metric.wall_time ] name

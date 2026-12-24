@@ -57,12 +57,11 @@ let suffix (ren : Renderer.t) =
   match Atomic.get suffixes with
   | Some (r, s, text) when r == ren && s == shaping -> text
   | Some _ | None ->
-      let compiler = Renderer.Compiler.cachekey ren.compiler in
       let text =
         String.concat "\n"
           (ren.name
           :: Helpers.Target.key ren.target
-          :: Option.value compiler ~default:""
+          :: Option.value (Renderer.cachekey ren) ~default:""
           :: List.map (fun (k, v) -> k ^ "=" ^ v) shaping)
       in
       Atomic.set suffixes (Some (ren, shaping, text));

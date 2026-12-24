@@ -8,11 +8,11 @@
 (** Instruction sets: how a lowered kernel becomes a target's machine code
     without a compiler.
 
-    Where a renderer has one ({!Renderer.t.isa}), {!Codegen.linearize} replaces
-    the nodes of a lowered kernel by the instructions that compute them, lists
-    these and gives each value a register, and {!Codegen.compile} encodes the
-    list. The source that {!Renderer.t.render} writes is then their listing, to
-    be read.
+    Where a renderer has one ({!Renderer.t.output}), {!Codegen.linearize}
+    replaces the nodes of a lowered kernel by the instructions that compute
+    them, lists these and gives each value a register, and {!Codegen.compile}
+    encodes the list. The source that {!Renderer.t.render} writes is then their
+    listing, to be read.
 
     An {e instruction} is a call of the native code that names it on its
     operands ({!Ops.ins}): nodes that instructions compute, and constants. One
@@ -76,7 +76,7 @@ val part : ?units:int -> Ops.t -> int -> Ops.t
     from [0], of the register of [u]'s value, as an operand, or of the register
     [u], as one of {!Ops.ins}'s [regs]. A part of a physical register is the
     physical register, and of a part a part of the whole. Any other is an
-    {!Op.Shrink}.
+    {!Op.Shrink}, which has no shape: units are no axis of the value.
 
     Raises [Invalid_argument] if the part is past its register, where [u] states
     its units, or if [first] is no multiple of [block units]. *)
@@ -258,6 +258,12 @@ type file = {
       (** The units that values may take. A physical register of no file is left
           as it is. *)
   overflow : overflow;
+  banks : int;
+      (** The banks the units lie in, at least [1]. Units whose slots are equal
+          modulo [banks] share one, and an instruction that reads two of one
+          bank may wait for the second. {!Regalloc} then prefers registers of
+          different banks for what a line reads together. [1] where that costs
+          nothing or was not timed. *)
 }
 (** The type for register files: the units allocated in one pass, which overflow
     to one place. A value's choices say which of them it competes for. Choices
@@ -310,10 +316,21 @@ type meeting = {
     can read it. An instruction whose time isn't fixed, as a load, has a typical
     one. *)
 type pace =
-  | Waits of (Ops.t -> int)
-      (** [Waits latency] is a thread's that waits for what a line reads and
-          meanwhile starts nothing else. {!Linearizer.by_wait} moves lines up
-          into the waits. *)
+  | Waits of {
+      latency : Ops.t -> int;
+      kept : Ops.t -> (int * Ops.t) list;
+      groups : int list -> int;
+    }
+      (** A thread's that waits for what a line reads and meanwhile starts
+          nothing else. {!Linearizer.by_wait} moves lines up into the waits.
+
+          [kept line] is sources of [line], each with the place it is read by. A
+          source that is also in what the line right before it kept, with the
+          same place, is read at no cost.
+
+          [groups held] is how many groups of threads in step a processor runs
+          at once if a list holds [held] registers at most, a count for each of
+          the set's {!t.files}, in their order. *)
   | Holds of { latency : Ops.t -> int; held : int; starts : int }
       (** A processor's that holds [held] instructions, at least [1], until what
           they read is there, and meanwhile starts others that come later in the

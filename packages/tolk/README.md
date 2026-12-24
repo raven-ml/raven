@@ -45,10 +45,11 @@ The modules not named after their file:
 | `codegen/__init__.py` | `lib/codegen/codegen.ml` | `Codegen` |
 | `codegen/decomp/dtype.py` | `lib/codegen/decomp/decomp_dtype.ml` | `Decomp_dtype` (`dtype.py`) |
 | `codegen/decomp/op.py` | `lib/codegen/decomp/decomp_op.ml` | `Decomp_op` (`uop/__init__.py`'s `Op`) |
+| `renderer/cstyle.py`'s `create_non_native_float_pats`, `cast_float_to_bf16` and `pm_manual_bf16_cast` | `lib/codegen/decomp/decomp_dtype.ml` | `Decomp_dtype`: rules of types, which the instruction sets take too |
 | `uop/ops.py`'s pickling of graphs (`UOp.__reduce__`), which tinygrad's disk cache stores | `lib/uop/graph.ml` | `Graph`: graphs as text, the format of the goldens, since OCaml has no pickle |
 | `codegen/opt/__init__.py` | `lib/codegen/opt/opt.ml` | `Opt` |
 | `renderer/__init__.py` | `lib/renderer/renderer.ml` | `Renderer` |
-| `renderer/__init__.py`'s `Renderer.asm`, and what `renderer/x86.py` has for every machine: `ISARenderer`, `LinearContext`, the functions on registers, `alloc_vregs` and the rules of `pre_isel_matcher` | `lib/renderer/isa.ml` | `Isa`, a field of a renderer (`Renderer.t.isa`) |
+| `renderer/__init__.py`'s `Renderer.asm`, and what `renderer/x86.py` has for every machine: `ISARenderer`, `LinearContext`, the functions on registers, `alloc_vregs` and the rules of `pre_isel_matcher` | `lib/renderer/isa.ml` | `Isa`, what a renderer outputs (`Renderer.t.output`) |
 | `renderer/x86.py`, the rest | `lib/renderer/x86.ml` | `X86`; what of it holds for other instruction sets is in `Selection` and `Lines` |
 | `codegen/__init__.py`'s schedule linearizer, `create_schedule` to `create_linear` | `lib/codegen/schedule.ml` | `Schedule`: it orders a graph's kernels into calls, where `Codegen` compiles one kernel to a program, and neither uses the other |
 | `tensor.py`'s `pm_export` with `to_extern`, `canonicalize_alloc` and `export_call`, and the binding of its externs, `link_linear`'s in `engine/realize.py` | `lib/codegen/schedule.ml` | `Schedule`'s `export`, `bind_externs` and `bindings`: the caller gives tolk a graph over its buffers, as `Tensor.realize` gives it to `Tensor.export` |

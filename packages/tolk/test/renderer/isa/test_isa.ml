@@ -582,16 +582,16 @@ let parting =
     }
   in
   let arm64 = Arm64.renderer target in
-  let isa = Option.get arm64.isa in
+  let isa = Checked.isa arm64 in
   let files n =
-    { Isa.registers = entries; overflow = Refused } :: isa.files n
+    { Isa.registers = entries; overflow = Refused; banks = 1 } :: isa.files n
   in
   let enter place =
     Lines.ins ~regs:[ Isa.one_of entries ] Dtype.Uint64 (named "adr") [ place ]
   in
   let leave entry = Lines.ins Dtype.Void (named "str") [ entry ] in
   let meeting = Some { Isa.enter; leave; waits = true } in
-  Renderer.with_isa { isa with files; meeting } arm64
+  Renderer.variant ~name:"meeting" ~isa:{ isa with files; meeting } arm64
 
 let enters u = match Isa.regs u with [ r ] -> List.memq r entries | _ -> false
 
@@ -710,7 +710,8 @@ let rewrites_ranges () =
   raises_match
     (Exn.invalid_arg ~sub:"an instruction set has a rule of its own for RANGE")
     (fun () ->
-      Codegen.linearize (counts_to (Ops.Int 4)) (Renderer.with_isa isa toy))
+      Codegen.linearize (counts_to (Ops.Int 4))
+        (Renderer.variant ~name:"without ranges" ~isa toy))
 
 let meetings =
   let lines k = Ops.src (Ops.nth (Codegen.linearize k parting) 1) in

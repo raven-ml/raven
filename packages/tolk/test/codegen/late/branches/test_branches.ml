@@ -128,6 +128,16 @@ let gated =
               r.out.(i) <- busied r.b.(i) i;
               r.other.(i) <- busied r.out.(0) r.b.(i)
             end) );
+    ( "the greatest that a column places",
+      (let p = O.(read a i * i32 7) in
+       let inside = O.(p < i32 cells) in
+       let is_greater = O.(read out (if_ inside p) < i) in
+       let place = if_ Ops.(O.( land ) inside is_greater) p in
+       kernel [ over i [ write out place i ] ]),
+      fun r ->
+        each rows (fun i ->
+            let p = r.a.(i) * 7 in
+            if p < cells then r.out.(p) <- Int.max r.out.(p) i) );
   ]
 
 (* [on] where a row's element is below 1, and [off] elsewhere. *)
@@ -705,6 +715,40 @@ let around =
         in
         equal bool ~msg:"both stores in it" true
           (List.for_all (runs_in (List.hd found)) (List.filter is_write nodes)));
+    shape
+      "a store's gate on its place is a branch, and one on what it holds stays"
+      (let _, k, _ = List.nth gated 7 in
+       k)
+      ~branches:1 ~gates:1
+      (fun nodes found ->
+        let reaches_out u =
+          (Ops.is Op.Load u || Ops.is Op.Store u)
+          && (Ops.param_arg_of (Ops.buf_uop (Ops.nth u 0))).slot = 3
+        in
+        equal bool ~msg:"the load and the store in it" true
+          (List.for_all
+             (runs_in (List.hd found))
+             (List.filter reaches_out nodes)));
+    shape "a part of a gate that leaves out the store alone is no branch"
+      (let place = if_ Ops.(O.( land ) of_count in_row) i in
+       kernel [ over i [ write out place i; write other i (read a i) ] ])
+      ~branches:0 ~gates:1 any;
+    shape "a part of a gate that leaves out a register's load is no branch"
+      (let acc = scratch 2 in
+       let start = Ops.after acc [ write acc zero zero; i ] in
+       let start = Ops.after start [ write start (i32 1) zero ] in
+       let step k = write start k O.(read start k + read b cell) in
+       let sums = Ops.after acc [ over j [ step zero; step (i32 1) ] ] in
+       let is_low = O.(read sums zero < i32 9) in
+       let place = if_ Ops.(O.( land ) of_count is_low) i in
+       kernel
+         [ over i [ write out place i; write other i (read sums (i32 1)) ] ])
+      ~branches:0 ~gates:1 any;
+    shape "a clause left to the gate is no branch around the one made"
+      (let place = if_ Ops.(O.( land ) of_count in_row) i in
+       let x = read b (if_ of_count i) in
+       kernel [ over i [ write out place x; write other i (read a i) ] ])
+      ~branches:1 ~gates:1 any;
     shape "a gate on the count of a loop is a branch"
       (kernel [ over i [ write out (if_ of_count i) (read b i) ] ])
       ~branches:1 ~gates:0 any;
@@ -776,6 +820,35 @@ let around =
     shape "a selection that leaves out little stays"
       (rowwise [ write out cell (chosen (read b cell) zero) ])
       ~branches:0 ~gates:0 any;
+  ]
+
+(* Kernels that have a branch to choose, and kernels that have none. *)
+let to_split =
+  let row_of x = rowwise [ write out cell x ] in
+  let far = busy (read b cell) j in
+  let step =
+    let acc = scratch 1 in
+    let start = Ops.after acc [ write acc zero zero; i ] in
+    let step = Ops.store ~gate:of_count (at start zero) i in
+    read (Ops.after acc [ over i [ step ] ]) zero
+  in
+  let is name expected k =
+    test name (fun () ->
+        equal bool expected (Branches.splits k);
+        equal bool ~msg:"with its effects pinned" expected
+          (Branches.splits (Simplify.pin_effects k)))
+  in
+  [
+    is "a gated store" true
+      (rowwise [ Ops.store ~gate:in_row (at out cell) (i32 1) ]);
+    is "a store of a selection that a loop does not change" true
+      (row_of (chosen far zero));
+    is "a store that has no gate and selects nothing" false (row_of far);
+    is "a store of a selection that a loop changes" false
+      (row_of (Ops.where in_cell far zero));
+    is "a store of a selection that leaves out little" false
+      (row_of (chosen (read b cell) zero));
+    is "a gated store to a register" false (kernel [ write out zero step ]);
   ]
 
 (* What the threads of a group run together *)
@@ -915,7 +988,9 @@ let padded_product =
         }
       in
       let isa = Toy.isa { general = 24; vector = 32 } in
-      let ren = Renderer.with_isa isa (Cstyle.without_compiler target) in
+      let ren =
+        Renderer.variant ~name:"toy" ~isa (Cstyle.without_compiler target)
+      in
       let lines, skipped = products_skipped sink ren in
       let jumps u = Isa.code u = Some "jge" in
       greater int ~msg:"branches" ~than:0
@@ -933,6 +1008,7 @@ let () =
          table "other gates and bounds" placed;
          table "a store of" selections;
          group "a branch" around;
+         group "a kernel to split has" to_split;
          group "a group's threads"
            [ products_stay; staged_product; padded_product; threads_write ];
        ]

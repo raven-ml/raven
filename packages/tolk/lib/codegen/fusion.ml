@@ -40,9 +40,8 @@ let rec spelled x =
   | o when Op.Set.mem o transcendental -> transcendental_work ()
   | _ -> 1
 
-(* The operations [nodes] compute. *)
-and work nodes =
-  List.fold_left (fun n x -> if does_work x then n + spelled x else n) 0 nodes
+(* The nodes [nodes] stand for, each as it weighs. *)
+and weight nodes = List.fold_left (fun n x -> n + spelled x) 0 nodes
 
 (* The work of the form [spell ()] gives over its parameters, simplified by
    [pass]. Counted once into [ops]. *)
@@ -54,11 +53,11 @@ and spelled_work ops pass spell =
     let t =
       graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() t (After_sources pass)
     in
-    let reads u =
+    let computes u =
       let below = toposort ~calls:Skip u in
-      List.exists (fun p -> List.memq p below) params
+      does_work u && List.exists (fun p -> List.memq p below) params
     in
-    let n = work (List.filter reads (toposort ~calls:Skip t)) in
+    let n = weight (List.filter computes (toposort ~calls:Skip t)) in
     Atomic.set ops n;
     n
 
@@ -77,10 +76,7 @@ and threefry_work () =
 and transcendental_work () =
   spelled_work exp2_ops Shape.symbolic (fun () ->
       let x = param ~device:"CPU" 0 Float32 in
-      ([ x ], Transcendental.xexp2 x))
-
-(* The nodes [nodes] stand for, each as it weighs. *)
-let weight nodes = List.fold_left (fun n x -> n + spelled x) 0 nodes
+      ([ x ], Transcendental.xexp2 ~fused:false x))
 
 let is_free x =
   Option.is_none (device x)
@@ -600,6 +596,24 @@ let on_copies sums shares test =
         | Known n -> n
         | If_selected { sum; no; yes } -> if collapsed sums sum then yes else no))
 
+(* What the nodes [nodes] of a value cost an element, [computed] being all its
+   kernel computes for it: each as it weighs ({!spelled}), at each trip of the
+   value's reductions that run it, as they run their own operation. A sum
+   computed at one trip runs its body once. A node counts once at least, so the
+   cost bounds the code, whose growth the budget keeps linear. *)
+let cost computed =
+  let closed red =
+    if op red = Op.Reduce && not (collapses red) then List.tl (src red) else []
+  in
+  let closed = List.concat_map closed computed in
+  let trips x =
+    let runs = ranges (if op x = Op.Reduce then nth x 0 else x) in
+    let own = List.filter (fun r -> List.memq r closed) (Nodes.to_list runs) in
+    Float.max 1. (extent own)
+  in
+  let add n x = n +. (float_of_int (spelled x) *. trips x) in
+  fun nodes -> List.fold_left add 0. nodes
+
 (* Decisions
 
    A removable stage is computed where it is read unless one of the rules below
@@ -607,13 +621,14 @@ let on_copies sums shares test =
    the costs are of the value as the kernels that read it would compute it. *)
 
 (* The nodes that inlining a stage may compute again: the nodes of its value
-   that its ranges reach, which the inlining copies, times the copies its reads
-   make beyond the one storing computes. Taken as operations, it also bounds
-   what computing a value again at each output of a reduction may add
-   ([reread]), and what several kernels computing a value of one element do
-   ({!store_shared}). Copies compound: [k] values each reading the one before at
-   two positions are [2^k] copies of the first. Bounded so, the kernels of a
-   program grow at most linearly in it. *)
+   that run again at each of its elements ({!Simplify.running_in}), each at the
+   trips its reductions run it ({!cost}), times the copies its reads make beyond
+   the one storing computes. Taken as operations, it also bounds what computing
+   a value again at each output of a reduction may add ([reread]), and what
+   several kernels computing a value of one element do ({!store_shared}). Copies
+   compound: [k] values each reading the one before at two positions are [2^k]
+   copies of the first. Bounded so, the kernels of a program grow at most
+   linearly in it. *)
 let inline_budget = 360.
 
 (* The most times a device whose points run in parallel may compute each element
@@ -735,12 +750,10 @@ let stays_stored ~cores (reads : reads) st x =
   reads_many reads c || reduces_storage c.computed
   ||
   let over = stage_ranges st in
-  let inside =
-    List.filter
-      (fun u -> List.exists (fun r -> Nodes.mem r (ranges u)) over)
-      c.computed
-  in
-  let work = float_of_int (work inside) in
+  let runs = Nodes.of_list (Simplify.running_in over c.value) in
+  let inside = List.filter (fun u -> Nodes.mem u runs) c.computed in
+  let cost = cost c.computed in
+  let work = cost (List.filter does_work inside) in
   let elements = extent over in
   let held =
     elements *. float_of_int (Dtype.itemsize (dtype (stored_value x)))
@@ -755,11 +768,10 @@ let stays_stored ~cores (reads : reads) st x =
      is read however many copies its reads make: stored, it would be a copy of
      storage its readers can load in place. *)
   let view = op c.value = Op.Index && not (List.exists does_work c.computed) in
-  let exceeds copies =
-    (copies -. 1.) *. float_of_int (weight inside) > inline_budget
-  in
-  (* The budget bounds an expansion's copies at distinct indices, the code its
-     inlining adds: a read counts once there, whatever its trips. *)
+  let exceeds copies = (copies -. 1.) *. cost inside > inline_budget in
+  (* An expansion's work is bounded by [expands]. The budget then bounds the
+     code that its copies at distinct indices add: each read counts once. It
+     runs no reduction, so its cost is its size. *)
   if at_once && (not view) && expands reads.sums c ~work ~held ~read then
     exceeds (float_of_int (List.length c.shares))
   else

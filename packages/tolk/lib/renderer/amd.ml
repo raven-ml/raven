@@ -2604,7 +2604,7 @@ module Make () : S = struct
         args = Gpu.argument_sizes prg;
       }
     in
-    Rig_amd_abi.Code_object.of_code ~processor ~name:Compiled_text.symbol entry
+    Rig_amd_abi.Code_object.of_code ~processor ~name:Renderer.symbol entry
       (assemble (settle lines))
 
   let isa =
@@ -2612,11 +2612,13 @@ module Make () : S = struct
       let past = vector (Rig_amd_abi.Code_object.max_vectors ~threads) in
       let is_held r = (Ops.param_arg_of r).slot < past in
       let registers = List.filter is_held (vector_runs 1) in
-      let vectors = { Isa.registers; overflow = Frame } in
+      let vectors = { Isa.registers; overflow = Frame; banks = 1 } in
       let scalars =
-        { Isa.registers = scalar_runs 1; overflow = Into vectors }
+        { Isa.registers = scalar_runs 1; overflow = Into vectors; banks = 1 }
       in
-      let masks = { Isa.registers = mask_runs 1; overflow = Refused } in
+      let masks =
+        { Isa.registers = mask_runs 1; overflow = Refused; banks = 1 }
+      in
       [ masks; scalars; vectors ]
     in
     Lines.isa ~reads_lanes:false ~selection ~allocated ~guards:true
@@ -2664,12 +2666,12 @@ module Make () : S = struct
     in
     Ops.Pattern_matcher.concat
       [
-        Cstyle.pm_defined_shift;
+        Decomp_op.pm_defined_shift;
         negated;
         Decomp_dtype.pm_through_float32 [ Dtype.Float16 ];
         stepped;
-        Cstyle.create_non_native_float_pats emulated;
-        Cstyle.pm_manual_bf16_cast;
+        Decomp_dtype.create_non_native_float_pats emulated;
+        Decomp_dtype.pm_manual_bf16_cast;
         narrowed;
         pm_stacked_lanes;
       ]
@@ -2693,13 +2695,11 @@ module Make () : S = struct
       print lines
     in
     Amd_plan.renderer ~name:"AMD" ~thread_registers ~launch_members:64
-      ~extra_matcher ~seeds:Gpu.seeds ~code_for_op:Gpu.code_for_op ~render ~isa
-      ~compiler:(Renderer.Compiler.none "AMD")
-      target
+      ~extra_matcher ~seeds:Gpu.seeds ~operations:Gpu.operations ~render
+      ~output:(Instructions isa) target
 end
 
-let made = Helpers.Memo.create ()
-let set () = Helpers.Memo.get made () (fun () -> (module Make () : S))
+let set = Helpers.once (fun () : (module S) -> (module Make ()))
 
 let rows () =
   let (module Set) = set () in

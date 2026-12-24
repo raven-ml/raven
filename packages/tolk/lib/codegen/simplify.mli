@@ -155,6 +155,11 @@ val pm_reduce_simplify : (unit, Ops.t) Ops.Pattern_matcher.t
 
     Raises [Invalid_argument] as {!pm_reduce_unparented} does. *)
 
+val running_in : Ops.t list -> Ops.t -> Ops.t list
+(** [running_in over x] is the nodes that computing [x] runs again at each point
+    of the ranges [over], each after its sources: those that run in one of
+    [over], or in a range that a reduction among them closes. *)
+
 val hold_around : Ops.t -> Ops.t
 (** [hold_around red] is the sum [red] over one range with each value that what
     runs in it reads from outside it held ({!Ops.hold}), the range's own size
@@ -187,9 +192,8 @@ val pm_load_collapse : (unit, Ops.t) Ops.Pattern_matcher.t
 
 val optimized : Ops.t -> Ops.t
 (** [optimized sink] is the kernel [sink], whose optimisations are applied,
-    simplified before its axes expand: {!Symbolic.pm_idle_stores},
-    {!Symbolic.sym}, gates moved onto the loads they select
-    ({!Symbolic.pm_move_where_on_load}), {!pm_flatten_range},
+    simplified before its axes expand: {!Symbolic.sym}, gates moved onto the
+    loads they select ({!Symbolic.pm_move_where_on_load}), {!pm_flatten_range},
     {!pm_reduce_unparented} and {!pm_unpin_effects}.
 
     Raises [Invalid_argument] as {!pm_reduce_unparented} does. *)

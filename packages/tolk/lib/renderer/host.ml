@@ -61,7 +61,7 @@ let own c ~general ~pointer u =
   | _ -> None
 
 let asm ~machine assemble _ lines =
-  Rig_elf.of_code ~machine ~symbol:Compiled_text.symbol (assemble lines)
+  Rig_elf.of_code ~machine ~symbol:Renderer.symbol (assemble lines)
 
 let extra_matcher ~emulated ~own ~shifts ~split =
   let is_native dt = not (Dtype.mem dt emulated) in
@@ -81,8 +81,8 @@ let extra_matcher ~emulated ~own ~shifts ~split =
           ]);
       own;
       shifts;
-      Cstyle.create_non_native_float_pats emulated;
-      Cstyle.pm_manual_bf16_cast;
+      Decomp_dtype.create_non_native_float_pats emulated;
+      Decomp_dtype.pm_manual_bf16_cast;
       Pattern_matcher.v (fun () -> [ on operation split ]);
       Selection.pm_stacked_lanes;
     ]
@@ -95,8 +95,6 @@ let renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target =
     ~vector_lanes:(if computes_vectors then max_int else 1)
     ~has_local:false ~local_threads_max:1 ~simd_threads:1
     ~global_max:[ 1; 0; 0 ] ~packed_args:true ~extra_matcher
-    ~code_for_op:Lines.code_for_op
+    ~operations:Lines.operations
     ~native:(fun dt -> not (Dtype.mem dt Dtype.fp8s))
-    ~fma
-    ~compiler:(Renderer.Compiler.none name)
-    ~isa ~render:print target
+    ~fma ~render:print ~output:(Instructions isa) target

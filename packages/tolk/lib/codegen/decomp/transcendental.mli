@@ -61,13 +61,14 @@ val xsin : ?fast:bool -> ?switch_over:float -> Ops.t -> Ops.t
     the first. It holds when [d]'s bounds ({!Ops.vmin}, {!Ops.vmax}) lie below
     [switch_over] in magnitude. *)
 
-val xexp2 : Ops.t -> Ops.t
-(** [xexp2 d] is [2]{^ [d]}: [inf] where it overflows [d]'s type, [0] where it
-    underflows past the subnormals, and NaN at NaN. *)
+val xexp2 : fused:bool -> Ops.t -> Ops.t
+(** [xexp2 ~fused d] is [2]{^ [d]}: [inf] where it overflows [d]'s type, [0]
+    where it underflows past the subnormals, and NaN at NaN. [fused] computes
+    its polynomial by {!Op.Mulacc}s: fewer operations, nearer the power. *)
 
 val exp2_from : (Ops.t -> Ops.t) -> Ops.t -> Ops.t
-(** [exp2_from estimate d] is [xexp2 d] for a {!Dtype.Float32} [d], but within 2
-    units in the last place, computed from [estimate], a processor's
+(** [exp2_from estimate d] is {!xexp2} of [d] for a {!Dtype.Float32} [d], but
+    within 2 units in the last place, computed from [estimate], a processor's
     ({!Renderer.seeds}). It is exact where [d] is a whole number. *)
 
 val xlog2 : Ops.t -> Ops.t
@@ -97,9 +98,10 @@ val xpow_int : Ops.t -> Ops.t -> Dtype.t -> Ops.t option
 
 val patterns : Op.Set.t -> (unit, Ops.t) Ops.Pattern_matcher.t
 (** [patterns ops] rewrites each {!Op.Exp2}, {!Op.Log2} and {!Op.Sin} whose
-    operation is not in [ops] to {!xexp2}, {!xlog2} and {!xsin}. On the other
-    floats, {!Dtype.Float16}, {!Dtype.Bfloat16} and the 8-bit ones, the
-    operation is computed in {!Dtype.Float32} and cast back. An {!Op.Sqrt} under
-    the same condition becomes [xpow d 0.5].
+    operation is not in [ops] to {!xexp2}, [fused] where {!Op.Mulacc} is in
+    [ops], {!xlog2} and {!xsin}. On the other floats, {!Dtype.Float16},
+    {!Dtype.Bfloat16} and the 8-bit ones, the operation is computed in
+    {!Dtype.Float32} and cast back. An {!Op.Sqrt} under the same condition
+    becomes [xpow d 0.5].
 
     Arguments equal to those of an earlier call give that call's matcher. *)

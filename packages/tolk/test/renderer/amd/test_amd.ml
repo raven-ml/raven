@@ -220,7 +220,7 @@ let counts_vectors () =
    else. *)
 let waits_for_its_gate () =
   let target = Kernel_calls.target_of_string "AMD:AMD:gfx1201" in
-  let isa = Option.get (renderer target).isa in
+  let isa = Checked.isa (renderer target) in
   let gate = Isa.reg 4 in
   let load gates =
     let row = Encodings.row amd "ds_load_b32 v, v, offset" in

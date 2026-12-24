@@ -10,6 +10,11 @@
 
 open Tolk
 
+val isa : Renderer.t -> Isa.t
+(** [isa r] is the instruction set of [r].
+
+    Raises [Invalid_argument] if [r] outputs source. *)
+
 val renderer : Renderer.t -> Renderer.t
 (** [renderer r] is [r], each of whose kernels is checked once its registers are
     allocated ({!Allocation.checked}).

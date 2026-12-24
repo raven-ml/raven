@@ -227,19 +227,61 @@ let operation vs b =
 
 (* Addresses *)
 
-(* The vectors the address [e] reads at several lanes. *)
-let folded e =
-  let gate u = is_elementwise u || is Op.Index u in
-  let first = Tbl.create 16 and several = Tbl.create 16 in
-  let note u =
-    match src u with
-    | [ v; k ] when is Op.Index u && is Op.Const k && not (is_scalar v) -> (
-        match Tbl.find_opt first v with
-        | None -> Tbl.replace first v k
-        | Some k' -> if k' != k then Tbl.replace several v ())
-    | _ -> ()
+(* What lane [k] of an operation on vectors reads of its source [x]. *)
+let lane k x =
+  if is_invalid (base x) then base x
+  else if is_scalar x then x
+  else index x [ k ]
+
+(* The operation on vectors that [u] is a lane of, and the lane. *)
+let operation_lane u =
+  match src u with
+  | [ v; k ]
+    when is Op.Index u && is Op.Const k && is_elementwise v && not (is_scalar v)
+    ->
+      Some (v, k)
+  | _ -> None
+
+(* Whether the lanes of the operation [v] on vectors are integers that differ by
+   constants alone, as the places of an unrolled loop do: sums of scalars and
+   constants, and their products by a constant. *)
+let by_constants v =
+  let gate u = is_elementwise u && not (is_scalar u) in
+  let is_constants x = is Op.Stack x && List.for_all is_literal (src x) in
+  let is_given x = gate x || is_scalar x || is_constants x in
+  let is_linear u =
+    match op u with
+    | Op.Add | Op.Sub | Op.Neg | Op.Cast | Op.Bitcast -> true
+    | Op.Mul -> List.exists is_literal (src u)
+    | _ -> false
   in
-  List.iter note (toposort ~calls:Skip ~gate e);
+  let differs u =
+    Dtype.is_int (dtype u) && is_linear u && List.for_all is_given (src u)
+  in
+  List.for_all differs (toposort ~calls:Skip ~gate v)
+
+(* The vectors that the address [e], computed on lanes down to its loads, reads
+   at several lanes. A lane of a stack is the scalar put there, so what that
+   reads counts too. Lanes that differ by constants alone don't: they simplify
+   where they meet, as the two ends of a range's length do. *)
+let folded e =
+  let first = Tbl.create 16 and several = Tbl.create 16 in
+  let seen = Tbl.create 16 in
+  let rec read u =
+    if not (Tbl.mem seen u) then begin
+      Tbl.replace seen u ();
+      match operation_lane u with
+      | Some (v, k) -> (
+          match Tbl.find_opt first v with
+          | None ->
+              Tbl.replace first v (k, lazy (by_constants v));
+              List.iter (fun x -> read (lane k x)) (src v)
+          | Some (k', apart) when k' == k || Lazy.force apart -> ()
+          | Some _ -> Tbl.replace several v ())
+      | None -> if is_elementwise u then List.iter read (src u)
+    end
+  in
+  read e;
   several
 
 (* The address [e] with each lane it reads of an elementwise operation on
@@ -257,18 +299,11 @@ let address e =
         Tbl.replace memo u r;
         r
   and computed u =
-    match src u with
-    | [ v; k ]
-      when is Op.Index u && is Op.Const k && is_elementwise v
-           && not (is_scalar v || Tbl.mem folded v) ->
-        let lane x =
-          if is_invalid (base x) then base x
-          else if is_scalar x then x
-          else index x [ k ]
-        in
-        go (replace v ~src:(List.map lane (src v)))
-    | srcs when is_elementwise u -> replace u ~src:(List.map go srcs)
-    | _ -> u
+    match operation_lane u with
+    | Some (v, _) when Tbl.mem folded v -> u
+    | Some (v, k) -> go (replace v ~src:(List.map (lane k) (src v)))
+    | None when is_elementwise u -> replace u ~src:(List.map go (src u))
+    | None -> u
   in
   go e
 

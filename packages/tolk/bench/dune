@@ -100,7 +100,9 @@
 ; point clamped to it and its cell found by halving, first_not_positive the
 ; first place in each of 256 rows of 128 float32 values of one that is not
 ; positive and finite, polar_angles the angles from the pole of 4096 points of 3
-; float64 values, by the exponents that signed shifts of int64 lanes read, and
+; float64 values, by the exponents that signed shifts of int64 lanes read,
+; gpt_oss_prefill_router gpt-oss-20b's router of a prefill, a product of
+; bfloat16 whose sums are of float32, and
 ; the Heuristic suite's gpt_oss_kv and vecmat_1000, products of 512 and 1000
 ; outputs, which take lanes, and matvec_tall, 8 products of 2^20 values, whose
 ; lanes leave its launch 2 blocks.
@@ -171,6 +173,7 @@
    first_not_positive.graph
    polar_angles.graph
    wrapped_axpy.graph
+   gpt_oss_prefill_router.graph
    ../test/codegen/opt/heuristic/gpt_oss_kv.golden
    (glob_files ../test/codegen/opt/heuristic/gpt_oss_kv.tolk)
    ../test/codegen/opt/heuristic/vecmat_1000.golden

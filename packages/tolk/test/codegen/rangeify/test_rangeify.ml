@@ -1339,16 +1339,42 @@ let squared_row_sums rows k =
   in
   Ops.sink [ Ops.after out [ Ops.store out sum ] ]
 
+(* For each of [outputs], the sum over [rows] of the squared sums of [k]
+   elements. *)
+let squared_sums ~outputs ~rows k =
+  let x = input ~shape:[ outputs; rows; k ] 1 in
+  let sums = Shape.rop x Add [ 2 ] in
+  let out = Shape.param ~device:cpu ~shape:[ Int outputs ] 0 Float32 in
+  let sum = Shape.rop Ops.O.(sums * sums) Add [ 1 ] in
+  Ops.sink [ Ops.after out [ Ops.store out sum ] ]
+
+(* The sum over [n] of the squared sums over [m] of the squared sums over 64. *)
+let three_deep n m =
+  let square u = Ops.O.(u * u) in
+  let x = input ~shape:[ n; m; 64 ] 1 in
+  let inner = square (Shape.rop x Add [ 2 ]) in
+  let middle = square (Shape.rop inner Add [ 1 ]) in
+  let out = Shape.param ~device:cpu ~shape:[ Int 1 ] 0 Float32 in
+  let sum = Shape.reshape (Shape.rop middle Add [ 0 ]) (ints [ 1 ]) in
+  Ops.sink [ Ops.after out [ Ops.store out sum ] ]
+
+(* 32 outputs fill the host. *)
 let nested_reductions =
   group "get_kernel_graph › a reduction inside another's loop"
     [
-      test "of 2^21 terms is stored" (fun () ->
-          equal int 2 (kernels_of (squared_row_sums 2048 1024)));
-      test "of fewer terms runs there" (fun () ->
-          equal int 1 (kernels_of (squared_row_sums 2048 1023)));
+      test "is stored where its kernel has one output" (fun () ->
+          equal int 2 (kernels_of (squared_row_sums 64 33)));
+      test "is stored where its kernel's outputs do not fill the device"
+        (fun () ->
+          equal int 2 (kernels_of (squared_sums ~outputs:31 ~rows:64 64)));
+      test "runs there where they do" (fun () ->
+          equal int 1 (kernels_of (squared_sums ~outputs:32 ~rows:64 64)));
       (* Preparation splits the sum over 65536 rows in two kernels. *)
       test "of 32 terms an element runs there" (fun () ->
           equal int 2 (kernels_of (squared_row_sums 65536 32)));
+      test "of one that is stored goes by the outputs of that one" (fun () ->
+          equal (pair int int) (2, 3)
+            (kernels_of (three_deep 64 64), kernels_of (three_deep 16 256)));
     ]
 
 (* Each element of a product of 16 x 8 by 8 x 16, scaled by its terms' sum over
@@ -1518,7 +1544,7 @@ let weighed ?(n = 4) v =
   let w = Shape.expand (Shape.reshape w (ints [ 1; k ])) (ints [ 16; k ]) in
   stores (Shape.rop Ops.O.(w * input ~shape:[ 16; k ] 6) Add [ 1 ])
 
-let spelled () = Transcendental.xexp2 (input ~shape:[ 4 ] 1)
+let spelled () = Transcendental.xexp2 ~fused:false (input ~shape:[ 4 ] 1)
 
 (* A draw: the Threefry hash of a vector's elements, as floats. *)
 let drawn () =
@@ -2024,6 +2050,29 @@ let recomputation =
           let s = Ops.range ~axis_type:Loop (Int 32) [ 0 ] in
           let v = chain_of (past 8) (Ops.cast s Float32) in
           equal (list int) [ 32 ]
+            (new_storage (windows (Ops.stage ~opts:removable v [ s ]))));
+      (* A sum of [n] terms computes [s * n] once an element, and at each term
+         its position, three operations and its addition: 5n + 2 nodes, 7 copies
+         of which are 329 at 9 terms and 364 at 10. *)
+      cases "a sum of positions reduced in windows counts its trips"
+        ~id:(fun (n, _) -> Printf.sprintf "%d terms" n)
+        [ (9, []); (10, [ 32 ]) ]
+        (fun (n, stored) ->
+          let s = Ops.range ~axis_type:Loop (Int 32) [ 0 ]
+          and t = Ops.range ~axis_type:Weak (Int n) [ 20 ] in
+          let term = Ops.cast Ops.O.((s * int n) + t) Float32 in
+          let v = Ops.reduce (Ops.alu term Recip []) Add [ t ] in
+          equal (list int) stored
+            (new_storage (windows (Ops.stage ~opts:removable v [ s ]))));
+      (* Its body runs at the one term whose position is [s / 2]. *)
+      test "a sum that selects one term counts one trip" (fun () ->
+          let s = Ops.range ~axis_type:Loop (Int 32) [ 0 ]
+          and t = Ops.range ~axis_type:Weak (Int 16) [ 20 ] in
+          let term = Ops.alu (Ops.cast t Float32) Recip [] in
+          let zero = Ops.cconst Float32 (`Float 0.) in
+          let at = Ops.eq Ops.O.(s // int 2) t in
+          let v = Ops.reduce (Ops.alu at Where [ term; zero ]) Add [ t ] in
+          equal (list int) []
             (new_storage (windows (Ops.stage ~opts:removable v [ s ]))));
       (* Each window computes the copied nodes 8 times an element, and the two
          16 times. *)
@@ -2668,7 +2717,8 @@ let selections =
 let kept_exponential () =
   routed_staged
     ~opts:{ removable with keep = Broadcast }
-    ~experts:2 Transcendental.xexp2
+    ~experts:2
+    (Transcendental.xexp2 ~fused:false)
 
 (* A store of [s] times [y] at [m] of 2: a read of [s] where it is broadcast
    along [m]. *)

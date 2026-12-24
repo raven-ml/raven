@@ -65,10 +65,9 @@ let compiled_apart =
       equal (list string) reference (List.map source programs))
 
 (* Targets of different operations: [shifts] has right shifts and [exp2], and
-   [plain] neither. The rendering functions are never called. *)
-let code o = (o, fun _ _ -> invalid_arg "not rendered")
-let shifts = Renderer.v ~code_for_op:[ code Op.Shr; code Op.Exp2 ] target
-let plain = Renderer.v ~code_for_op:[ code Op.Add ] target
+   [plain] neither. *)
+let shifts = Renderer.v ~operations:(Op.Set.of_list [ Shr; Exp2 ]) target
+let plain = Renderer.v ~operations:(Op.Set.of_list [ Add ]) target
 
 (* [unary dt f] stores into slot 0 [f] of slot 1, of 4 elements of [dt]. *)
 let unary dt f =

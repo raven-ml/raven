@@ -81,8 +81,7 @@ let under row f =
 let optimize k =
   match Ops.arg k with Kernel { optimized; _ } -> not optimized | _ -> true
 
-let lower row =
-  let k = kernel row in
+let lower row k =
   under row (fun () ->
       Codegen.full_rewrite_to_sink ~optimize:(optimize k) k
         (renderer_of_row row))
@@ -94,7 +93,7 @@ let lowered row =
   match Hashtbl.find_opt lowerings (row "name") with
   | Some u -> u
   | None ->
-      let u = lower row in
+      let u = lower row (kernel row) in
       Hashtbl.add lowerings (row "name") u;
       u
 
@@ -380,10 +379,33 @@ let recorded row = Golden.sink (row "name" ^ ".golden")
 let recorded_lowering row = Ops.nth (recorded row) 0
 let recorded_program row = Ops.nth (recorded row) 1
 
+(* A case's kernel with the optimisations its golden states, to compare with
+   that golden. Which ones tolk takes instead, [plans] holds. The tests that
+   read no golden lower a kernel by tolk's own choice, and so does a case that
+   [-u] records first. *)
+let planned row =
+  let k = kernel row in
+  match Ops.arg k with
+  | Kernel
+      ({ opts_to_apply = None; applied_opts = []; optimized = false; _ } as info)
+    -> (
+      match kernel_info (recorded_lowering row) with
+      | exception Sys_error _ when Golden.updating -> k
+      | { applied_opts; _ } ->
+          Ops.replace k
+            ~arg:(Kernel { info with opts_to_apply = Some applied_opts }))
+  | _ -> k
+
+let lowering_as_planned row = lower row (planned row)
+
 (* The program of a case, its instructions of equal priority in topological
    order, as tinygrad lists them (D468). *)
 let program_as_recorded row =
-  Setting.context [ B (Setting.tuple_order, false) ] (fun () -> program row)
+  Setting.context
+    [ B (Setting.tuple_order, false) ]
+    (fun () ->
+      under row (fun () ->
+          Codegen.to_program (planned row) (renderer_of_row row)))
 
 let compiles row = row "outcome" = "ok"
 
@@ -394,6 +416,23 @@ let per_row ?(only = fun _ -> true) check =
       if only row then Some (test (row "name") (fun () -> check row)) else None)
     rows
 
+(* The cases that tolk's own choice optimises otherwise than their goldens, or
+   that have none, and what each takes. *)
+let plans () =
+  let applied kernel = (kernel_info kernel).applied_opts in
+  let line row =
+    let theirs =
+      match Golden.upstream (row "name" ^ ".golden") with
+      | exception Sys_error _ -> []
+      | golden -> applied (Ops.nth golden 0)
+    and own = applied (lowered row) in
+    if own = theirs then None
+    else
+      let opts = List.map (Format.asprintf "%a" Opt.pp) own in
+      Some (String.concat " " (row "name" :: opts))
+  in
+  String.concat "\n" (List.filter_map line (List.filter compiles rows))
+
 (* An emulated float8 converts as IEEE does, where the goldens' programs
    saturate and flush (D9, D508), so these programs' graphs differ from their
    goldens' in their conversions; `values on the host` pins what they
@@ -403,7 +442,8 @@ let d9 row = List.mem (row "name") emulated_fp8
 
 (* Stages *)
 
-let lowers_as_recorded row = same_graph (recorded_lowering row) (lowered row)
+let lowers_as_recorded row =
+  same_graph (recorded_lowering row) (lowering_as_planned row)
 
 let program_info u =
   match Ops.arg u with
@@ -472,7 +512,10 @@ let recorded_outputs =
                     (row "name" ^ ".golden")
                     (fun () ->
                       Ops.sink
-                        [ lowered row; first 3 (program_as_recorded row) ])))
+                        [
+                          lowering_as_planned row;
+                          first 3 (program_as_recorded row);
+                        ])))
            rows);
     ]
 
@@ -700,15 +743,8 @@ let buffer_dtypes uops =
 (* A buffer of a type the target emulates is stored as the bits of its values,
    little-endian, in the type that emulates it: a float8 as a byte, a long as
    two ints. *)
-let unsigned dt =
-  match Dtype.itemsize dt with
-  | 1 -> Dtype.Uint8
-  | 2 -> Uint16
-  | 4 -> Uint32
-  | _ -> Uint64
-
 let bits dt v =
-  match Dtype.bitcast dt (unsigned dt) (Dtype.truncate dt v) with
+  match Dtype.bitcast dt (Dtype.unsigned dt) (Dtype.truncate dt v) with
   | `Int z -> z
   | _ -> invalid_arg "bits are an integer"
 
@@ -718,7 +754,7 @@ let words ~dt ~st v =
     (Dtype.itemsize dt / Dtype.itemsize st)
     (fun i ->
       let word = Bigint.extract z (i * width) width in
-      Dtype.bitcast (unsigned st) st (`Int word))
+      Dtype.bitcast (Dtype.unsigned st) st (`Int word))
 
 let of_words ~dt ~st ws =
   let width = Dtype.bitsize st in
@@ -729,7 +765,7 @@ let of_words ~dt ~st ws =
       (Bigint.zero, 0) ws
     |> fst
   in
-  Dtype.bitcast (unsigned dt) dt (`Int z)
+  Dtype.bitcast (Dtype.unsigned dt) dt (`Int z)
 
 (* A buffer the lowering left unread, as a load that folded away, is not
    bound. *)
@@ -1829,17 +1865,15 @@ let stores_only see =
     asm;
   }
 
-(* A renderer of the toy's target, which takes a kernel's arguments packed, and
-   whose compiler keeps its programs in [table] and refuses to compile. *)
-let toy_renderer ?isa table =
-  let refuse _ = failwith "a kernel in instructions was compiled" in
-  let compiler = Renderer.Compiler.v ~cachekey:(fun () -> table) refuse in
-  Renderer.v ~name:"Toy" ~code_for_op:sm_89.code_for_op ~render:listing ?isa
-    ~packed_args:true ~compiler ~has_local:false ~global_max:[]
+(* A renderer of the toy's target, which takes a kernel's arguments packed. Its
+   programs are kept under its [name]. *)
+let toy_renderer name output =
+  Renderer.v ~name ~operations:sm_89.operations ~render:listing
+    ~packed_args:true ~output ~has_local:false ~global_max:[]
     (target "CPU" "TOY" "toy")
 
-let instructing ?(see = ignore) table =
-  toy_renderer ~isa:(stores_only see) table
+let instructing ?(see = ignore) name =
+  toy_renderer name (Instructions (stores_only see))
 
 (* [O[0] = R[0]], [R] a register of slot -3 set to [A[0]]. *)
 let through_register () =
@@ -1914,7 +1948,8 @@ let allocates_in_order () =
     }
   in
   let prg =
-    Codegen.linearize (through_register ()) (toy_renderer ~isa (fresh_table ()))
+    Codegen.linearize (through_register ())
+      (toy_renderer (fresh_table ()) (Instructions isa))
   in
   equal
     (list (pair string (list string)))
@@ -1930,12 +1965,11 @@ let allocates_in_order () =
 let selects_packed () =
   let params = ref 0 in
   let see = function Selected Param -> incr params | _ -> () in
-  let table = fresh_table () in
   let linearized ren = Codegen.linearize (through_register ()) ren in
-  let selected = linearized (instructing ~see table) in
+  let selected = linearized (instructing ~see "Toy") in
   equal int ~msg:"parameters selected" 1 !params;
   equal string ~msg:"estimates"
-    (estimates_of (linearized (toy_renderer table)))
+    (estimates_of (linearized (toy_renderer "Toy" (Source uncompiled))))
     (estimates_of selected)
 
 (* [O[0] = A[0]] and [A[0] = 1], in no order. *)
@@ -1992,6 +2026,29 @@ let assembles_among_compiled () =
     (fun (k, ren) -> is_some ~msg:"each is kept" (Codegen.read k ren))
     rens
 
+(* The programs that a host's launch of two kernels calls. The first two renders
+   wait for each other, so each is on a domain of its own, and the launch's
+   comes after them. Where one domain makes both, the wait does not end, and the
+   test's time limit names it. *)
+let members_made_together () =
+  let base = Run.instructions () in
+  let started = Atomic.make 0 in
+  let render uops =
+    Atomic.incr started;
+    while Atomic.get started < 2 do
+      Domain.cpu_relax ()
+    done;
+    base.render uops
+  in
+  let ren = Kernel_opts.rebuilt ~render base in
+  let call k = Ops.call k [ Ops.new_buffer "CPU" 16 Float32 ] in
+  let members = List.init 2 (fun _ -> fresh_kernel ()) in
+  let launch = Ops.body (Shape.launch (List.map call members)) in
+  Setting.context
+    [ B (Setting.parallel, 2); B (Setting.cachelevel, 0) ]
+    (fun () -> Codegen.to_programs [ (launch, ren) ]);
+  equal int ~msg:"programs rendered" 3 (Atomic.get started)
+
 let in_instructions =
   group "instructions"
     [
@@ -2013,6 +2070,8 @@ let in_instructions =
         reads_before_stores;
       test "to_programs assembles kernels among others it compiles"
         assembles_among_compiled;
+      test "to_programs makes the programs a host's launch calls together"
+        members_made_together;
     ]
 
 (* Programs on disk
@@ -2326,7 +2385,9 @@ let counts_its_instructions row =
           (Renderer.Estimates.of_uops ~ignore_indexing:true uops)))
     (estimates row)
 
-let lowers_the_same_twice row = same_graph (lower row) (lower row)
+let lowers_the_same_twice row =
+  let k = kernel row in
+  same_graph (lower row k) (lower row k)
 
 (* A kernel that stores the sum of ten int variables: on arm64, the ones past
    the eighth argument register go on the stack at 4 bytes each. *)
@@ -2354,7 +2415,7 @@ let ten_scalars () =
      integer. *)
   (match Rig.Image.load Rig.host (Uops.binary_of p) with
   | Ok image ->
-      let fn = require_some (Rig.Image.resolve image Codegen.symbol) in
+      let fn = require_some (Rig.Image.resolve image Renderer.symbol) in
       let s =
         Rig.Submission.(
           make Rig.host
@@ -2428,10 +2489,11 @@ let calls_only_its_own n () =
   is_some ~msg:"the program is split" (kernel_info (Ops.nth p 0)).split;
   equal (list string) [] (undefined_calls p)
 
-(* [renamed name src] is [src] with each [name] written [into], [Codegen.symbol]
-   by default, and [uncommented src] with each comment a space: [src] holds
-   [name] as an identifier alone, and no literal holds a comment's marks. *)
-let renamed ?(into = Codegen.symbol) name src =
+(* [renamed name src] is [src] with each [name] written [into],
+   [Renderer.symbol] by default, and [uncommented src] with each comment a
+   space: [src] holds [name] as an identifier alone, and no literal holds a
+   comment's marks. *)
+let renamed ?(into = Renderer.symbol) name src =
   let n = String.length name and b = Buffer.create (String.length src) in
   let rec from i =
     if i >= String.length src then ()
@@ -2466,69 +2528,6 @@ let uncommented src =
   from 0;
   Buffer.contents b
 
-(* [sum_of 1], a split host program over 1024 elements, launched as rig's host
-   launches it over twice its loop's trips in four groups: the calls of the last
-   two groups start at or past the loop's end, which their end is cut to, and
-   run nothing, so the output past element 1023 keeps its sentinel. The
-   arguments lie as [Renderer.Tiny_elf.layout] lays them out. *)
-let runs_its_blocks () =
-  let p = Codegen.to_program (sum_of 1) (Lazy.force host) and sentinel = -7. in
-  let info = match Ops.arg p with Program info -> info | _ -> assert false in
-  let split = require_some (kernel_info (Ops.nth p 0)).split in
-  let trips =
-    match split.iterations with Int n -> n | Sym _ -> assert false
-  in
-  let layout = Renderer.Tiny_elf.layout info.params in
-  let size =
-    List.fold_left (fun n (at, dt) -> max n (at + Dtype.itemsize dt)) 0 layout
-  in
-  let hi =
-    List.find_map
-      (fun (u, (at, _)) ->
-        match Ops.arg u with
-        | Param q when q.slot = split.hi -> Some at
-        | _ -> None)
-      (List.combine info.params layout)
-    |> require_some
-  in
-  let params = Bytes.make size '\000' in
-  Bytes.set_int32_le params hi (Int32.of_int trips);
-  (* Buffers of twice the loop's elements, so that a call that ran past its end
-     would write the sentinels and touch no memory past them. *)
-  let n = 2 * 1024 in
-  let out = Bigarray.(Array1.init float32 c_layout n (fun _ -> sentinel))
-  and x =
-    Bigarray.(
-      Array1.init float32 c_layout n (fun i ->
-          if i < n / 2 then Float.of_int i +. 0.5 else 0.))
-  in
-  (match Rig.Image.load Rig.host (Uops.binary_of p) with
-  | Error why -> fail why
-  | Ok image ->
-      let fn = require_some (Rig.Image.resolve image Codegen.symbol) in
-      let s =
-        Rig.Submission.(
-          make Rig.host
-            [| launch ~refs:[| write 0 ~at:0; read 1 ~at:8 |] fn ~params:size |])
-      in
-      let args =
-        {
-          Rig.Submission.groups = (4, 1, 1);
-          threads = (trips / 2, 1, 1);
-          shared = 0;
-          params;
-        }
-      in
-      ignore
-        (Rig.submit s
-           ~buffers:[| Rig.Buffer.of_bigarray out; Rig.Buffer.of_bigarray x |]
-           ~args:[| args |]
-          : Rig.Point.t));
-  equal (array float_exact)
-    (Array.init n (fun i ->
-         if i < n / 2 then Float.of_int i +. 0.5 else sentinel))
-    (Array.init n (Bigarray.Array1.get out))
-
 let scalars_of (p : Ops.program_info) =
   List.filter (fun u -> Ops.addrspace u = Some Alu) p.params
 
@@ -2560,16 +2559,14 @@ let programs =
         "a device program's binary is its source compiled by the renderer's \
          compiler, its comments dropped, its kernel named symbol and its \
          parameters after their slots" (fun () ->
-          let p = Codegen.to_program (Lazy.force add_kernel) (metal ()) in
+          let p =
+            Codegen.to_program (planned (row_named "add_metal")) (metal ())
+          in
           equal string
             (uncommented
                (renamed "args_24" ~into:"tolk_arg0"
                   (renamed "E_2_32_4" (source p))))
             (Uops.binary_of p));
-      test
-        "a split host program's calls run the trips of its loop they cover, \
-         none past its end"
-        runs_its_blocks;
       test
         "a host program runs as a launch of rig's host, with ten scalars past \
          the argument registers"
@@ -2673,7 +2670,7 @@ let launches_reversed row =
     specials
 
 let arange_without_phis row =
-  let uops = List.filter (fun u -> not (is_branch u)) (instructions row) in
+  let uops = instructions row in
   satisfies ~claim:"hardware indices or loops, not both" (list Uops.uop)
     (fun uops ->
       not (List.exists (is Special) uops && List.exists (is Range) uops))
@@ -2998,8 +2995,8 @@ let lacks o uops =
 
 (* The instructions in the first branch of [uops], up to its end. *)
 let in_branch uops =
-  let branch = List.find is_branch uops in
-  let closes u = is End u && List.memq branch (Ops.src u) in
+  let branch = List.find (is If) uops in
+  let closes u = is Endif u && List.memq branch (Ops.src u) in
   let rec until_end = function
     | [] -> failwith "a branch ends"
     | u :: _ when closes u -> []
@@ -3034,8 +3031,7 @@ let selecting = instructing "test_codegen_toy"
 (* CUDA's operations without a maximum. *)
 let without_max =
   Renderer.v
-    ~code_for_op:
-      (List.filter (fun (o, _) -> not (Op.equal o Max)) sm_89.code_for_op)
+    ~operations:(Op.Set.diff sm_89.operations (Op.Set.of_list [ Max ]))
     (target "" "" "")
 
 let gated_stores =
@@ -3303,6 +3299,234 @@ let stored_nowhere =
       let lowered = Codegen.full_rewrite_to_sink k.sink r in
       equal (list Uops.uop) []
         (List.filter left (Ops.toposort ~calls:Skip lowered)))
+
+(* Two stores run in loops of 8 trips, whose remainder by 4 one of them reads:
+   that one stores nowhere, and leaves no load and no loop. *)
+let read_for_no_store =
+  let param slot dt = Shape.param ~shape:[ Int 16 ] slot dt in
+  let load b i = Ops.load (Ops.index b [ i ]) [] in
+  let j = Ops.range ~axis_type:Loop (Int 8) [ 1 ] in
+  let dead ?(before = []) j =
+    let flag = load (param 2 Uint8) j in
+    let never = Ops.lt flag (Shape.const_like flag (`Int Bigint.zero)) in
+    Ops.store
+      (Ops.index (param 4 Int64) [ Shape.valid j never ])
+      (load (Ops.after (param 3 Int64) before) Ops.O.(j % Ops.int 4))
+  in
+  cases "nothing is left of what a store that no trip reaches read" ~id:fst
+    [
+      ( "in a loop of both",
+        fun live -> Ops.(end_ (group [ live; dead j ]) [ j ]) );
+      ( "in a loop of its own",
+        fun live -> Ops.(group [ end_ live [ j ]; end_ (dead j) [ j ] ]) );
+      ( "in a loop after the other's",
+        fun live ->
+          let k = Ops.range ~axis_type:Loop (Int 8) [ 2 ] in
+          Ops.(end_ (dead ~before:[ end_ live [ j ] ] k) [ k ]) );
+    ]
+    (fun (_, looped) ->
+      let i = Ops.range ~axis_type:Loop (Int 2) [ 0 ] in
+      let row = Ops.O.((i * Ops.int 8) + j) in
+      let live =
+        Ops.store (Ops.index (param 0 Int64) [ row ]) (load (param 1 Int64) j)
+      in
+      let kernel = Ops.kernel_info ~name:"dead" ~opts_to_apply:[] () in
+      let sink = Ops.sink ~kernel [ Ops.end_ (looped live) [ i ] ] in
+      let r = Cstyle.clang (target "CPU" "CLANG" "x86_64,x86-64-v3") in
+      let lowered = Codegen.full_rewrite_to_sink sink r in
+      let all o =
+        List.filter (fun u -> Ops.op u = o) (Ops.toposort ~calls:Skip lowered)
+      in
+      let slot u = (Ops.param_arg_of (Ops.buf_uop (Ops.nth u 0))).slot in
+      equal
+        (pair (list int) int)
+        ([ 1 ], 2)
+        (List.map slot (all Load), List.length (all Range)))
+
+(* A loop that does nothing, over as many trips as an effect before it stores:
+   the effect stays, in the loop it runs in. *)
+let length_of_no_store =
+  let int32 = Ops.int ~dtype:Int32 in
+  let count = Shape.param ~shape:[ Int 4 ] 0 Dtype.Int32 in
+  let out = Shape.param ~shape:[ Int 16 ] 1 Dtype.Int32 in
+  let other = Shape.param ~shape:[ Int 1 ] 2 Dtype.Int32 in
+  let i = Ops.range ~axis_type:Loop (Int 4) [ 0 ] in
+  (* A loop of as many trips as [count] holds at [at], once stored there. *)
+  let counted at =
+    let place = Ops.index count [ at ] in
+    let st = Ops.store place Ops.O.(Ops.load place [] + int32 1) in
+    let trips = Ops.load (Ops.index (Ops.after count [ st ]) [ at ]) [] in
+    Ops.range ~dtype:Int32 ~axis_type:Loop (Sym trips) [ 1 ]
+  in
+  let nowhere b = Ops.store (Ops.index b [ Ops.invalid ]) (int32 1) in
+  let once = counted (Ops.int 0) and each = counted i in
+  let second = Ops.store (Ops.index other [ Ops.int 0 ]) (int32 7) in
+  cases "the effects that the length of a loop of no effect waits for stay"
+    ~id:(fun (name, _, _, _) -> name)
+    [
+      ( "the store reads the trip",
+        Ops.end_ (Ops.store (Ops.index out [ once ]) Ops.invalid) [ once ],
+        [ 0 ],
+        0 );
+      ("it reads none", Ops.end_ (nowhere out) [ once ], [ 0 ], 0);
+      ( "it waits for another",
+        Ops.end_ (nowhere (Ops.after out [ second ])) [ once ],
+        [ 0; 2 ],
+        0 );
+      ( "in an outer loop's trips",
+        Ops.end_ (Ops.end_ (nowhere out) [ each ]) [ i ],
+        [ 0 ],
+        1 );
+      ( "in those of a loop ended with it",
+        Ops.end_ (nowhere out) [ each; i ],
+        [ 0 ],
+        1 );
+      ( "in those of a loop ended with it, after another",
+        Ops.end_ (nowhere (Ops.after out [ second ])) [ each; i ],
+        [ 0; 2 ],
+        1 );
+    ]
+    (fun (_, ended, stored, loops) ->
+      let kernel = Ops.kernel_info ~name:"length" ~opts_to_apply:[] () in
+      let sink = Ops.sink ~kernel [ ended ] in
+      let r = Cstyle.clang (target "CPU" "CLANG" "x86_64,x86-64-v3") in
+      let lowered = Codegen.full_rewrite_to_sink sink r in
+      equal int ~msg:"open loops" 0 (Ops.Nodes.cardinal (Ops.ranges lowered));
+      let left = Ops.toposort ~calls:Skip lowered in
+      let all o = List.filter (fun u -> Ops.op u = o) left in
+      let slot u = (Ops.param_arg_of (Ops.buf_uop (Ops.nth u 0))).slot in
+      equal
+        (pair (list int) int)
+        (stored, loops)
+        ( List.sort Int.compare (List.map slot (all Store)),
+          List.length (all Range) ))
+
+(* Small nests: rows [i] of cells [j], some of which store nothing. *)
+type nest = {
+  counter : Dtype.t;
+  given : int array;  (** What each row stores as its count. *)
+  is_counted : bool;  (** Over that many cells, and otherwise over 3. *)
+  before : [ `Nothing | `A_row | `A_cell ];  (** An effect, and where. *)
+  store : [ `Live | `Nowhere | `No_value | `Never ];
+  at_once : bool;  (** One end closes both loops. *)
+}
+
+let nest_columns = 4
+
+let pp_nest ppf n =
+  Format.fprintf ppf "%a, rows of %a%s, %s before a store %s, ended %s" Dtype.pp
+    n.counter
+    (Testable.pp (array int))
+    n.given
+    (if n.is_counted then "" else " but 3 cells each")
+    (match n.before with
+    | `Nothing -> "nothing"
+    | `A_row -> "an effect of the row"
+    | `A_cell -> "an effect of the cell")
+    (match n.store with
+    | `Live -> "of each cell"
+    | `Nowhere -> "to nowhere"
+    | `No_value -> "of no value"
+    | `Never -> "at no trip")
+    (if n.at_once then "at once" else "one by one")
+
+let nests =
+  let open Gen in
+  with_pp pp_nest
+    (let+ counter = of_list ~pp:Dtype.pp Dtype.[ Weak_int; Int32 ]
+     and+ given = array ~size:(int_range 1 3) (int_range 0 (nest_columns - 1))
+     and+ is_counted = bool
+     and+ before = of_list [ `Nothing; `A_row; `A_cell ]
+     and+ store = of_list [ `Live; `Nowhere; `No_value; `Never ]
+     and+ at_once = bool in
+     { counter; given; is_counted; before; store; at_once })
+
+let nest_kernel n =
+  let rows = Array.length n.given in
+  let int32 = Ops.int ~dtype:Int32 and as_int u = Ops.cast u Int32 in
+  let buffer slot n = Shape.param ~shape:[ Int n ] slot Dtype.Int32 in
+  let cells slot = buffer slot (rows * nest_columns) in
+  let loop size id = Ops.range ~dtype:n.counter ~axis_type:Loop size [ id ] in
+  let i = loop (Int rows) 0 in
+  let trips =
+    if not n.is_counted then Ops.Int 3
+    else
+      let count = buffer 0 rows in
+      let given = Ops.load (Ops.index (buffer 3 rows) [ i ]) [] in
+      let st = Ops.store (Ops.index count [ i ]) given in
+      let held = Ops.load (Ops.index (Ops.after count [ st ]) [ i ]) [] in
+      Ops.Sym (Ops.cast held n.counter)
+  in
+  let j = loop trips 1 in
+  let row = Ops.O.(i * Ops.int nest_columns) in
+  let cell = Ops.O.(row + j) in
+  let effect_at place v = [ Ops.store (Ops.index (cells 2) [ place ]) v ] in
+  let before =
+    match n.before with
+    | `Nothing -> []
+    | `A_row -> effect_at row (int32 7)
+    | `A_cell -> effect_at cell Ops.O.(as_int j + int32 9)
+  in
+  let out = Ops.after (cells 1) before in
+  let at place = Ops.index out [ place ] and v = Ops.O.(as_int j + int32 1) in
+  let st =
+    match n.store with
+    | `Live -> Ops.store (at cell) v
+    | `Nowhere -> Ops.store (at Ops.invalid) v
+    | `No_value -> Ops.store (at cell) Ops.invalid
+    | `Never -> Ops.store (at (Shape.valid cell Ops.O.(j < Ops.int 0))) v
+  in
+  let ended =
+    if n.at_once then Ops.end_ st [ j; i ]
+    else Ops.end_ (Ops.end_ st [ j ]) [ i ]
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ~name:"nest" ()) [ ended ]
+
+(* What the loops of [n] leave in its buffers, each full of -1 before. *)
+let nest_leaves n =
+  let rows = Array.length n.given in
+  let count = Array.make rows (-1) in
+  let out = Array.make (rows * nest_columns) (-1) in
+  let effects = Array.copy out in
+  let row i trips =
+    if n.is_counted then count.(i) <- trips;
+    if n.before = `A_row then effects.(i * nest_columns) <- 7;
+    for j = 0 to (if n.is_counted then trips else 3) - 1 do
+      let cell = (i * nest_columns) + j in
+      if n.before = `A_cell then effects.(cell) <- j + 9;
+      if n.store = `Live then out.(cell) <- j + 1
+    done
+  in
+  Array.iteri row n.given;
+  [ count; out; effects ]
+
+let nests_store name renderer =
+  prop ~count:150 ("a nest of loops stores what its trips do, by " ^ name) nests
+    (fun n ->
+      let is_dead = n.store <> `Live in
+      cover "an effect in both loops of a store that writes nothing"
+        (is_dead && n.at_once && n.before = `A_cell);
+      cover "a count that only a loop of no effect waits for"
+        (is_dead && n.is_counted && n.before = `Nothing);
+      cover "a row of no trip" (n.is_counted && Array.mem 0 n.given);
+      let value v = `Int (Bigint.of_int v) in
+      let full = Array.map (fun a -> Array.map (fun _ -> value (-1)) a) in
+      let before = full (Array.of_list (nest_leaves n)) in
+      let inputs = (3, Array.map value n.given) in
+      let buffers =
+        inputs :: List.mapi (fun s a -> (s, a)) (Array.to_list before)
+      in
+      let left =
+        Run.on_host (Codegen.to_program (nest_kernel n) (renderer ())) buffers
+      in
+      (* A buffer that no store writes is no parameter. *)
+      let held slot =
+        Option.value (List.assoc_opt slot left) ~default:before.(slot)
+      in
+      equal
+        (list (array Dtypes.value))
+        (List.map (Array.map value) (nest_leaves n))
+        (List.init 3 held))
 
 (* The specification of the lowered graph *)
 
@@ -4811,8 +5035,8 @@ let prints_at_debug_5 () =
 (* Two loops of one identity: over [i < 5] and [j < 7] within it, of [out[8 i +
    j] = 1]; so over [j < 5], the two of two axis types; over [i < 5], around one
    repeated until [out[i]] is 1, or beside one repeated until [out[0]] is; or
-   two repeated so, one after the other. Or a loop over [j < 4] that two stages
-   in registers close, or none. *)
+   two repeated so, one after the other. Or a loop over [j < 4] that nothing
+   closes. *)
 let alike loops =
   let out = Shape.placeholder ~slot:0 [ 64 ] Float32 in
   let set out at = Ops.store (Ops.index out [ at ]) (Ops.float 1.) in
@@ -4839,17 +5063,6 @@ let alike loops =
         let before = repeated (Ops.loop 3) in
         let start = Ops.after (Ops.v Op.Noop) [ before ] in
         [ repeated (Ops.range ~dtype:Void (Sym start) [ 3 ]) ]
-    | `Staged_twice ->
-        let j = loop 4 in
-        let opts : Ops.stage_opts =
-          { device = None; addrspace = Reg; keep = Removable }
-        in
-        let staged x =
-          let stage = Ops.stage ~opts (Ops.cast x Float32) [ j ] in
-          Ops.index stage [ Ops.int 2 ]
-        in
-        let both = Ops.add (staged j) (staged Ops.O.(j + int 1)) in
-        [ Ops.store (Ops.index out [ Ops.int 9 ]) both ]
     | `Open -> [ set out (loop 4) ]
   in
   Ops.sink ~kernel:(Ops.kernel_info ~name:"alike" ~opts_to_apply:[] ()) effects
@@ -5016,10 +5229,6 @@ let lowering =
           in
           raises_match (Exn.invalid_arg ~sub) (fun () ->
               Codegen.full_rewrite_to_sink (alike loops) sm_89));
-      test "a kernel that closes a loop twice is refused" (fun () ->
-          raises_match
-            (Exn.invalid_arg ~sub:"kernel alike: the loop 3 has 2 ends")
-            (fun () -> Codegen.full_rewrite_to_sink (alike `Staged_twice) sm_89));
       test "a kernel that leaves a loop open is refused" (fun () ->
           raises_match
             (Exn.invalid_arg
@@ -5267,12 +5476,11 @@ let block_on device k =
   match device with Cuda when k < 2900 -> gate_block | Host | Cuda -> 16
 
 (* The loops of the linear program [linear] whose bound selects between their
-   trips and none. A branch counts no trips. *)
+   trips and none. *)
 let loops_under_gate linear =
   (* a bound may wait, through an after, for what the loop reads *)
   let rec bound u = if is After u then bound (Ops.nth u 0) else u in
-  let selects u = is Range u && is Where (bound (Ops.nth u 0)) in
-  List.filter (fun u -> selects u && not (is_branch u)) linear
+  List.filter (fun u -> is Range u && is Where (bound (Ops.nth u 0))) linear
 
 (* The run of a program of the kernel [k] on [device]. *)
 let gated_runner device k =
@@ -5509,8 +5717,7 @@ let gated_loops r k =
   (loops_under_gate linear, List.filter (is Wmma) linear, source prg)
 
 (* Whether a [for] of the source [src] runs to a bound the source selects
-   between a count and none, as [int alu3 = ((val6==0)?0:64);], and not a
-   branch's, between 1 and 0. *)
+   between a count and none, as [int alu3 = ((val6==0)?0:64);]. *)
 let selected_bound src =
   let lines = String.split_on_char '\n' src in
   let name c = c = '_' || Char.Ascii.is_alphanum c in
@@ -5525,9 +5732,7 @@ let selected_bound src =
     | _ -> None
   in
   let selects b l =
-    String.includes ~affix:(" " ^ b ^ " = (") l
-    && String.contains l '?'
-    && not (String.ends_with ~suffix:"?1:0);" l)
+    String.includes ~affix:(" " ^ b ^ " = (") l && String.contains l '?'
   in
   List.exists
     (fun b -> List.exists (selects b) lines)
@@ -7725,35 +7930,223 @@ module Gated_loads = struct
            gpus)
 end
 
-(* Reductions that share a range
+(* Reductions that share a range *)
 
-   [out[0] = max_{i,k} (a[k] + i) + sum_k a[k]] for [i] below 3 and [k] below 5:
+(* [out[0]] is a value over buffers of floats. *)
+let reduced value =
+  let out = Shape.param ~shape:[ Int 1 ] 0 Dtype.Float32 in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
+    [ Ops.store (Ops.index out [ Ops.int 0 ]) value ]
+
+(* [out[0] = max_{i,k} (a[k] + i) + sum_k a[k]] for [i] below 3 and [k] below 5:
    the two reductions close the range [k], the maximum within [i]'s loop and the
    sum alone, as a sum over [i] of a source that does not read [i] leaves it. No
    optimisation applies, so both stay loops. With [a[k] = k + 1], it is [(5 + 2)
    + 15]. *)
 
 let max_and_sum () =
-  let out = Shape.param ~shape:[ Int 1 ] 0 Float32 in
-  let a = Shape.param ~shape:[ Int 5 ] 1 Float32 in
+  let a = Shape.param ~shape:[ Int 5 ] 1 Dtype.Float32 in
   let i = Ops.range ~axis_type:Weak (Int 3) [ 0 ] in
   let k = Ops.range ~axis_type:Weak (Int 5) [ 1 ] in
   let a_k = Ops.index a [ k ] in
   let max = Ops.reduce (Ops.add a_k (Ops.cast i Float32)) Op.Max [ i; k ] in
-  let sum = Ops.reduce a_k Op.Add [ k ] in
+  reduced (Ops.add max (Ops.reduce a_k Op.Add [ k ]))
+
+(* A sum over rows and columns of each element's column sum and row sum: each of
+   the two inner sums closes one of the outer's ranges and reads the other. *)
+let sums_of_sums () =
+  let row = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and column = Ops.range ~axis_type:Weak (Int 3) [ 1 ] in
+  let a = Shape.param ~shape:[ Int 6 ] 1 Dtype.Float32 in
+  let x = Ops.index a [ Ops.O.((row * Ops.int 3) + column) ] in
+  let sum x rs = Ops.reduce x Op.Add rs in
+  let sums = Ops.add (sum x [ row ]) (sum x [ column ]) in
+  reduced (sum sums [ row; column ])
+
+(* The sum of a's elements, each times the sum of b's, and that of b's, each
+   times the sum of a's: a loop over a comes after one over b, and one over b
+   after one over a. *)
+let sums_in_turns () =
+  let i = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 3) [ 1 ] in
+  let read slot n r =
+    Ops.index (Shape.param ~shape:[ Int n ] slot Dtype.Float32) [ r ]
+  in
+  let sum x r = Ops.reduce x Op.Add [ r ] in
+  let a = read 1 2 i and b = read 2 3 j in
+  reduced (Ops.add (sum (Ops.mul a (sum b j)) i) (sum (Ops.mul b (sum a i)) j))
+
+(* A loop over [r] around another over [r] that adds to a cell and reads nothing
+   of the first: the graph holds the inner loop once, and it runs once. The
+   outer stores [a]'s elements, over what the cell holds by then if it is
+   [counted]. *)
+let store_around_a_store ~counted =
+  let r = Ops.range ~axis_type:Loop (Int 4) [ 0 ] in
+  let param slot n = Shape.param ~shape:[ Int n ] slot Dtype.Int32 in
+  let cell effects = Ops.index (Ops.after (param 2 1) effects) [ Ops.int 0 ] in
+  let count = Ops.(add (cell [ r ]) (int ~dtype:Int32 1)) in
+  let inner = Ops.end_ (Ops.store (cell [ r ]) count) [ r ] in
+  let a_r = Ops.index (param 1 4) [ r ] in
+  let stored = if counted then Ops.add (cell [ r; inner ]) a_r else a_r in
+  let outer = Ops.store (Ops.index (param 0 4) [ r ]) stored in
   Ops.sink
     ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
-    [ Ops.store (Ops.index out [ Ops.int 0 ]) (Ops.add max sum) ]
+    [ Ops.end_ (Ops.group [ inner; outer ]) [ r ] ]
+
+(* The sum of a's elements, and that of b's, each times the sum of c, which is
+   over the same range and another. *)
+let sum_beside_a_sum_over_more () =
+  let r = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 3) [ 1 ] in
+  let read slot n i =
+    Ops.index (Shape.param ~shape:[ Int n ] slot Dtype.Float32) [ i ]
+  in
+  let sum x rs = Ops.reduce x Op.Add rs in
+  let c = sum (read 3 6 Ops.O.((r * Ops.int 3) + j)) [ r; j ] in
+  reduced
+    (Ops.add (sum (read 1 2 r) [ r ]) (sum (Ops.mul (read 2 2 r) c) [ r ]))
+
+(* The sum over [i] of the sum of a's elements before [i], times the same of
+   b's: the loop over [j < i] is in two loops over [i]. *)
+let sums_before () =
+  let i = Ops.range ~axis_type:Weak (Int 3) [ 0 ] in
+  let j = Ops.range ~axis_type:Weak (Sym i) [ 1 ] in
+  let sum x r = Ops.reduce x Op.Add [ r ] in
+  let before slot =
+    sum (Ops.index (Shape.param ~shape:[ Int 3 ] slot Dtype.Float32) [ j ]) j
+  in
+  reduced (sum (Ops.mul (before 1) (sum (before 2) i)) i)
+
+(* The sum over [i] of two greatest values over [r]: of an element of c and the
+   elements of a row that lanes add, and of an element of d in [i]'s row. The
+   lanes add two rows of a register's worth at once, and the first row alone
+   reads [i]: only the two together do. *)
+let beside_a_row_of_lanes () =
+  let i = Ops.range ~axis_type:Weak (Int 3) [ 0 ]
+  and r = Ops.range ~axis_type:Weak (Int 5) [ 1 ] in
+  let read slot n at =
+    Ops.index (Shape.param ~shape:[ Int n ] slot Dtype.Float32) [ at ]
+  in
+  let row f = Shape.stack (List.init 4 f) in
+  let lane l =
+    let at k = Ops.int ((4 * l) + k) in
+    Shape.stack
+      [
+        row (fun k -> read 1 24 Ops.O.((i * Ops.int 8) + at k));
+        row (fun k -> read 2 8 (at k));
+      ]
+  in
+  let rows = Shape.rop (Shape.stack [ lane 0; lane 1 ]) Op.Add [ 0 ] in
+  let second k = Ops.index rows [ Ops.int 1; Ops.int k ] in
+  let added = Ops.add (Ops.add (second 0) (second 1)) (second 2) in
+  let most x = Ops.reduce x Op.Max [ r ] in
+  let above = most (Ops.add added (read 3 5 r))
+  and beside = most (read 4 15 Ops.O.((i * Ops.int 5) + r)) in
+  reduced (Ops.reduce (Ops.add above beside) Op.Add [ i ])
+
+(* The third of the trips of a loop over [r], [2], and that of [r + 1], [3],
+   each of a stage in registers. *)
+let staged_twice () =
+  let r = Ops.range ~axis_type:Loop (Int 4) [ 0 ] in
+  let opts : Ops.stage_opts =
+    { device = None; addrspace = Reg; keep = Removable }
+  in
+  let third x =
+    Ops.index (Ops.stage ~opts (Ops.cast x Dtype.Float32) [ r ]) [ Ops.int 2 ]
+  in
+  reduced (Ops.add (third r) (third Ops.O.(r + Ops.int 1)))
+
+(* Left out are the shapes that the lowering does not combine in turn
+   ({!Reductions.in_order}). The Trips suite draws those too, and holds a
+   kernel's trips run as one to the same kernel's one by one. *)
+let reductions_in_turn =
+  let target = Kernel_calls.target_of_string "CUDA:CUDA:sm_89" in
+  let isa = Toy.isa { general = 24; vector = 32 } in
+  let ren =
+    Renderer.variant ~name:"toy" ~isa (Cstyle.without_compiler target)
+  in
+  prop "reductions store what their trips combine to in turn, bit for bit"
+    ~count:100 (Gen.such_that Reductions.in_order Reductions.drawn) (fun d ->
+      Reductions.cover_shapes d;
+      equal
+        (list (pair int Dtypes.const))
+        (Reductions.in_turn d) (Reductions.stored ren d))
 
 let shared_ranges =
+  let floats l = Array.of_list (List.map (fun x -> `Float x) l) in
+  let ints l = Array.of_list (List.map (fun n -> `Int (Bigint.of_int n)) l) in
+  let stores name kernel inputs outputs =
+    let holds element =
+      List.iter
+        (fun (slot, expected) ->
+          let stored = Array.mapi (fun i _ -> element slot i) expected in
+          equal (array Dtypes.value) expected stored)
+        outputs
+    in
+    group name
+      [
+        test "on the host" (fun () ->
+            let prg = Codegen.to_program (kernel ()) (Lazy.force host) in
+            let after = Run.on_host prg inputs in
+            holds (fun slot i -> (List.assoc slot after).(i)));
+        test "in vectors that tolk fills" (fun () ->
+            let ren = Toy.renderer { general = 24; vector = 32 } in
+            let lines =
+              Ops.src (Ops.nth (Codegen.linearize (kernel ()) ren) 1)
+            in
+            let after = List.rev (Toy.run ~inputs lines) in
+            holds (fun slot i ->
+                let is_one (s : Toy.store) = s.slot = slot && s.element = i in
+                (List.find is_one after).value));
+      ]
+  in
+  let d = (0, ints [ 0; 0; 0; 0 ]) and a = (1, ints [ 1; 2; 3; 4 ]) in
+  let c = (2, ints [ 0 ]) in
   group "reductions that share a range"
     [
-      test "a range two reductions close at two depths runs as two loops"
-        (fun () ->
-          let prg = Codegen.to_program (max_and_sum ()) (Lazy.force host) in
-          let a = Array.init 5 (fun k -> `Float (float_of_int (k + 1))) in
-          let out = Run.on_host prg [ (1, a) ] in
-          equal (array Dtypes.value) [| `Float 22. |] (List.assoc 0 out));
+      reductions_in_turn;
+      stores
+        "each of two sums in a third closes one of its ranges and reads one"
+        sums_of_sums
+        [ (1, floats [ 1.; 2.; 3.; 4.; 5.; 6. ]) ]
+        [ (0, floats [ 105. ]) ];
+      stores "each of two sums reads a sum over the other's range" sums_in_turns
+        [ (1, floats [ 1.; 2. ]); (2, floats [ 3.; 4.; 5. ]) ]
+        [ (0, floats [ 72. ]) ];
+      stores "a range two reductions close at two depths runs as two loops"
+        max_and_sum
+        [ (1, floats [ 1.; 2.; 3.; 4.; 5. ]) ]
+        [ (0, floats [ 22. ]) ];
+      stores "a sum is beside one that reads a sum over its range and another"
+        sum_beside_a_sum_over_more
+        [
+          (1, floats [ 1.; 2. ]);
+          (2, floats [ 3.; 4. ]);
+          (3, floats [ 1.; 2.; 3.; 4.; 5.; 6. ]);
+        ]
+        [ (0, floats [ 150. ]) ];
+      stores "a loop bounded by a range runs in two loops over the range"
+        sums_before
+        [ (1, floats [ 1.; 2.; 3. ]); (2, floats [ 4.; 5.; 6. ]) ]
+        [ (0, floats [ 52. ]) ];
+      stores "a loop beside another reads a row of lanes" beside_a_row_of_lanes
+        [
+          (1, floats (List.init 24 float_of_int));
+          (2, floats [ 1.; 2.; 3.; 4.; 5.; 6.; 7.; 8. ]);
+          (3, floats [ 1.; 5.; 2.; 4.; 3. ]);
+          (4, floats (List.init 15 float_of_int));
+        ]
+        [ (0, floats [ 114. ]) ];
+      stores "two stages close one range" staged_twice [] [ (0, floats [ 5. ]) ];
+      stores "a loop runs once in one over its range that it does not read"
+        (fun () -> store_around_a_store ~counted:false)
+        [ d; a; c ]
+        [ (0, ints [ 1; 2; 3; 4 ]); (2, ints [ 4 ]) ];
+      stores "a loop reads what one inside it over its range has stored"
+        (fun () -> store_around_a_store ~counted:true)
+        [ d; a; c ]
+        [ (0, ints [ 5; 6; 7; 8 ]); (2, ints [ 4 ]) ];
     ]
 
 (* Elements at places read under a gate
@@ -8199,6 +8592,116 @@ let folds_into_an_address () =
     (List.assoc 0
        (Run.on_host prg
           [ (1, int_values x); (2, float_values (Array.init 16 Float.of_int)) ]))
+
+(* [at[l, j] = p[l, j] & 15] and [out[l, j] = table[at[l, j]]] over 2 rows of 4,
+   where [p[l, j]] is [q[l, j]] for the first three and [max_k (x[l, k] ^ 5)]
+   for the last, chosen by the bits of [j], with [j] and [k] unrolled: one of
+   four places, which are stored as a vector, folds the lanes of another. *)
+let chosen_index_kernel () =
+  let out = Shape.param ~shape:[ Int 8 ] 0 Float32
+  and at = Shape.param ~shape:[ Int 8 ] 1 Int64
+  and q = Shape.param ~shape:[ Int 8 ] 2 Int64
+  and x = Shape.param ~shape:[ Int 16 ] 3 Int64
+  and table = Shape.param ~shape:[ Int 16 ] 4 Float32 in
+  let i64 n = Ops.const ~dtype:Int64 (`Int (Bigint.of_int n)) in
+  let l = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 4) [ 1 ]
+  and k = Ops.range ~axis_type:Weak (Int 8) [ 2 ] in
+  let cell = Ops.O.((l * int 4) + j) in
+  let v = Ops.alu (Ops.index x [ Ops.O.((l * int 8) + k) ]) Op.Xor [ i64 5 ] in
+  let greatest = Ops.reduce v Op.Max [ k ] in
+  let given n = Ops.index q [ Ops.O.((l * int 4) + int n) ] in
+  let by_bit x y = Ops.where Ops.O.(j % int 2 < int 1) x y in
+  let chosen =
+    Ops.where
+      Ops.O.(j < int 2)
+      (by_bit (given 0) (given 1))
+      (by_bit (given 2) greatest)
+  in
+  let place = Ops.alu chosen Op.And [ i64 15 ] in
+  (* The bit of [j] makes two loops of it, so that [k]'s is the last of four. *)
+  let whole axis =
+    Opt.Split { axis; amount = 0; target = Upcast; top = false }
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:(List.map whole [ 3; 2; 1 ]) ())
+    [
+      Ops.end_
+        (Ops.group
+           [
+             Ops.store (Ops.index out [ cell ])
+               (Ops.index table [ Ops.cast place Weak_int ]);
+             Ops.store (Ops.index at [ cell ]) place;
+           ])
+        [ l; j ];
+    ]
+
+let folds_into_one_address_of_four () =
+  let prg = Codegen.to_program (chosen_index_kernel ()) (Lazy.force host) in
+  let apart u = Ops.op u = Op.Xor && Shape.shape_opt u = Some [] in
+  equal (list op_w) []
+    (List.map Ops.op (List.filter apart (Ops.src (Ops.nth prg 1))));
+  let x = [ 0; 1; 2; 5; 4; 7; 1; 0; 5; 4; 8; 1; 0; 1; 5; 4 ]
+  and q = [ 3; 1; 2; 0; 9; 14; 6; 0 ]
+  and places = [ 3; 1; 2; 7; 9; 14; 6; 13 ] in
+  let written =
+    Run.on_host prg
+      [
+        (2, int_values q);
+        (3, int_values x);
+        (4, float_values (Array.init 16 Float.of_int));
+      ]
+  in
+  let floats = Array.of_list (List.map Float.of_int places) in
+  equal (array Dtypes.value) (int_values places) (List.assoc 1 written);
+  equal (array Dtypes.value) (float_values floats) (List.assoc 0 written)
+
+(* [out[l, j] = if 0 < f (first + j) - f (first + l) then 0 else x[4 l + j]]
+   over 2 rows of 2, unrolled, the distance of int64s: each load's gate reads
+   two lanes of the vector of [f]'s values at the places [first + j]. The
+   program's uops. *)
+let gated_by_distance f =
+  let out = Shape.param ~shape:[ Int 4 ] 0 Float32
+  and x = Shape.param ~shape:[ Int 6 ] 1 Float32 in
+  let first =
+    Ops.variable "first" (Dtype.Value.of_int 0) (Dtype.Value.of_int 2)
+  in
+  let l = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 2) [ 1 ] in
+  let at i = f (Ops.bitcast (Ops.cast Ops.O.(first + i) Int64) Uint64) in
+  let distance = Ops.bitcast Ops.O.(at j - at l) Int64 in
+  let kept = Ops.index x [ Ops.O.((l * int 4) + j) ] in
+  let whole axis =
+    Opt.Split { axis; amount = 0; target = Upcast; top = false }
+  in
+  let sink =
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~opts_to_apply:(List.map whole [ 1; 0 ]) ())
+      [
+        Ops.end_
+          (Ops.store
+             (Ops.index out [ Ops.O.((l * int 2) + j) ])
+             (Ops.where Ops.O.(int 0 < distance) (Ops.float 0.) kept))
+          [ l; j ];
+      ]
+  in
+  Ops.toposort ~calls:Skip (Codegen.full_rewrite_to_sink sink x86)
+
+(* Two places differ by a constant, so the gates are constants. *)
+let gates_on_places () =
+  let compares u = Ops.op u = Op.Cmplt || Ops.op u = Op.Where in
+  equal (list op_w) []
+    (List.map Ops.op (List.filter compares (gated_by_distance Fun.id)))
+
+(* The bits of two places don't: computed apart, each is computed again. *)
+let gates_on_bits () =
+  let five = Ops.const ~dtype:Uint64 (`Int (Bigint.of_int 5)) in
+  let bits x = Ops.alu x Op.Xor [ five ] in
+  let xors u = Ops.op u = Op.Xor in
+  equal
+    (list (list int))
+    [ [ 2 ] ]
+    (List.map Shape.max_shape (List.filter xors (gated_by_distance bits)))
 
 (* A dot product of 2 rows of [n] float64 pairs, the rows' axis upcast whole and
    the reduce unrolled: a sum of each row's [n] lanes of products. *)
@@ -8989,6 +9492,12 @@ let vectors =
         (fun (rows, cols) -> holds_lanes rows cols ());
       test "an address that folds a host vector's lanes computes none apart"
         folds_into_an_address;
+      test "nor does one of four places that are chosen and stored"
+        folds_into_one_address_of_four;
+      test "a gate on the distance of two unrolled places is computed ahead"
+        gates_on_places;
+      test "a gate on the distance of two places' bits computes none apart"
+        gates_on_bits;
       cases "a host selection by stored masks computes no lane apart"
         ~id:(fun (rows, cols) -> Printf.sprintf "%d by %d lanes" rows cols)
         [ (2, 3); (2, 8); (4, 16) ]
@@ -9222,15 +9731,12 @@ let cut_arange =
 
 let word w = `Int (Bigint.of_int64_unsigned w)
 
-let unsigned_of dt =
-  List.find (fun u -> Dtype.itemsize u = Dtype.itemsize dt) Dtype.uints
-
 (* The bits [dt] stores into each element of a kernel that stores the NaN of
    each word of [words]. *)
 let stored_nans dt words =
   let out = Shape.param ~shape:[ Int (List.length words) ] 0 dt in
   let store i w =
-    let nan = Dtype.bitcast (unsigned_of dt) dt (word w) in
+    let nan = Dtype.bitcast (Dtype.unsigned dt) dt (word w) in
     Ops.store
       (Ops.index out [ Ops.int i ])
       (Ops.const ~dtype:dt (nan :> Dtype.const))
@@ -9238,7 +9744,7 @@ let stored_nans dt words =
   let sink = Ops.sink ~kernel:(Ops.kernel_info ()) (List.mapi store words) in
   let prg = Codegen.to_program sink (Lazy.force host) in
   Array.map
-    (Dtype.bitcast dt (unsigned_of dt))
+    (Dtype.bitcast dt (Dtype.unsigned dt))
     (List.assoc 0 (Run.on_host prg []))
 
 let keeps_nan_bits (dt, words) =
@@ -10909,6 +11415,38 @@ let leaves_a_loop_in_order () =
             Ops.end_ (Ops.store (Ops.index (float_param 1024 0) [ i ]) a) [ i ];
           ]))
 
+(* Loops of a constant count, and of a variable's from its least to its most,
+   and whether a grid can end where each does: none is empty, and an axis holds
+   2^32 - 1. 4294967291 is the greatest prime below 2^32, and 4294967311 the
+   least above. *)
+let ended_loops =
+  [
+    (4_294_967_291, 4_294_967_291, true);
+    (4_294_967_311, 4_294_967_311, false);
+    (1, (1 lsl 32) - 1, true);
+    (1, 1 lsl 32, false);
+    (0, 8, false);
+  ]
+
+let splits_where_a_grid_ends (least, most, splits) =
+  let count : Ops.sint =
+    if least = most then Int most
+    else
+      Sym
+        (Ops.variable ~dtype:Int64 "n" (Dtype.Value.of_int least)
+           (Dtype.Value.of_int most))
+  in
+  let i = Ops.range ~axis_type:Weak count [ 0 ] in
+  let out = Shape.param ~shape:[ Int most ] 0 Uint8 in
+  let store = Ops.store (Ops.index out [ i ]) (Ops.int ~dtype:Uint8 1) in
+  let kernel = Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ i ] ] in
+  let lowered =
+    Setting.context
+      [ B (Setting.noopt, true) ]
+      (fun () -> Codegen.full_rewrite_to_sink kernel x86)
+  in
+  equal bool splits (Option.is_some (kernel_info lowered).split)
+
 let leaves_a_reduction () =
   let j = Ops.range ~axis_type:Weak (Int 4096) [ 0 ] in
   let sum = Ops.reduce (Ops.index (float_param 4096 1) [ j ]) Op.Add [ j ] in
@@ -11126,6 +11664,9 @@ let blocks =
       test "a store of no loop splits none" leaves_a_store_of_no_loop;
       test "a reduction's loop is never split" leaves_a_reduction;
       test "a loop in order is never split" leaves_a_loop_in_order;
+      cases "a loop splits where a grid can end where it does"
+        ~id:(fun (least, most, _) -> Printf.sprintf "%d to %d" least most)
+        ended_loops splits_where_a_grid_ends;
       test "a loop shrunk by its guard splits at its shrunk end, unguarded"
         keeps_a_shrunk_loop;
       test "a loop of vectors that stores at positions it reads splits"
@@ -11443,6 +11984,33 @@ let program_call ?precompile body =
 let mul_kernel () =
   let p = int_param ~name:"p" 0 1 and q = int_param ~name:"q" 1 1 in
   named_kernel "mul" [ Ops.store (first_cell p) Ops.O.(first_cell q * i32 3) ]
+
+(* [k] linearized for the host as a body that another kernel calls: it takes its
+   arguments as parameters, and is not optimised again. *)
+let linearized_body k =
+  let info =
+    match Ops.arg k with Kernel info -> info | _ -> failwith "not a kernel"
+  in
+  let arg = Ops.Kernel { info with kernel = false; optimized = true } in
+  Codegen.linearize (Ops.replace k ~arg) (Lazy.force host_clang)
+
+(* [p[0] = q[0] * 3] where [q[0] < 3], and [p[0] = sum_k (q[0] ^ k)] there over
+   100 terms, a loop that a branch skips. *)
+let gated_bodies =
+  let p = int_param ~name:"p" 0 1
+  and q = first_cell (int_param ~name:"q" 1 1) in
+  let at = element p (Shape.valid (Ops.int 0) Ops.O.(q < i32 3)) in
+  let k = loop 100 0 in
+  let sum = Ops.reduce (Ops.alu q Op.Xor [ Ops.cast k Int32 ]) Add [ k ] in
+  let xored q =
+    List.fold_left (fun n k -> n + (q lxor k)) 0 (List.init 100 Fun.id)
+  in
+  [
+    ("alone", named_kernel "mul" [ Ops.store at Ops.O.(q * i32 3) ], [ 3; 6 ]);
+    ( "in a branch",
+      named_kernel "mul" [ Ops.store at sum ],
+      [ xored 1; xored 2 ] );
+  ]
 
 (* [out[idx[0]] = 7] where [idx[0]] is in bounds, called on a register that
    holds zeros; then [c[j] = tmp[j] + 1]. *)
@@ -11796,21 +12364,22 @@ let calls =
            (List.init 16 (fun x -> 4 * x)));
       test "a call of a program not yet compiled runs its instructions"
         (fun () ->
-          (* a body another kernel calls takes its arguments as parameters, and
-             is not optimised again *)
-          let k = mul_kernel () in
-          let callee =
-            match Ops.arg k with
-            | Kernel info ->
-                Ops.replace k
-                  ~arg:(Kernel { info with kernel = false; optimized = true })
-            | _ -> assert false
-          in
-          let body = Codegen.linearize callee (Lazy.force host_clang) in
           runs_on_host
-            (fun () -> program_call body)
+            (fun () -> program_call (linearized_body (mul_kernel ())))
             [ (1, int_values [ 1; 2; 3; 4 ]) ]
             [ 3; 6; 9; 12 ] ());
+      cases "a call of a program not yet compiled whose store is gated"
+        ~id:(fun (name, _, _) -> name)
+        gated_bodies
+        (fun (_, body, stored) ->
+          let prg =
+            Codegen.to_program
+              (program_call (linearized_body body))
+              (Lazy.force host_clang)
+          in
+          let out = Run.on_host prg [ (1, int_values [ 1; 2; 3; 4 ]) ] in
+          equal (array Dtypes.value) (int_values stored)
+            (Array.sub (List.assoc 0 out) 0 2));
       test "a call of a program linearized for a launch is refused" (fun () ->
           let body =
             Codegen.linearize (mul_kernel ()) (Lazy.force host_clang)
@@ -14223,8 +14792,8 @@ let stored_by stores t =
          List.init n (( + ) a))
        stores)
 
-(* The maps of the recorded GPU programs whose workgroups span two local axes,
-   chosen in the test, since choosing them reads each row's program golden. *)
+(* The programs of the recorded GPU maps whose workgroups span two local axes,
+   each with its case's name. *)
 let two_axis_maps () =
   let is_map row =
     not
@@ -14239,13 +14808,11 @@ let two_axis_maps () =
         List.length (List.filter spans p.local_size) >= 2
     | _ -> false
   in
-  List.filter
-    (fun row ->
-      compiles row
-      && row "target" <> "clang"
-      && is_map row
-      && two_locals (recorded_program row))
-    (Golden.rows "cases.golden")
+  rows
+  |> List.filter (fun row ->
+      compiles row && row "target" <> "clang" && is_map row)
+  |> List.map (fun row -> (row "name", program row))
+  |> List.filter (fun (_, prg) -> two_locals prg)
 
 (* The addresses each such map stores to with [lidx0] at 0 and at 1, which are
    two runs, one after the other. *)
@@ -14255,13 +14822,13 @@ let map_threads =
      after another" (fun () ->
       let maps = two_axis_maps () in
       at_least int ~msg:"maps over two local axes" ~than:1 (List.length maps);
-      let apart row =
-        let stores = global_stores (program row) in
+      let apart (name, prg) =
+        let stores = global_stores prg in
         let first = stored_by stores 0 and second = stored_by stores 1 in
         let n = List.length first and a = List.hd first in
         let run a = List.init n (( + ) a) in
         if first = run a && second = run (a + n) then None
-        else Some (row "name", first, second)
+        else Some (name, first, second)
       in
       equal
         (list (triple string (list int) (list int)))
@@ -14794,12 +15361,40 @@ let keeps_a_boolean () =
   effect_kernel
     [ Ops.store (first_cell c) (Ops.cast (Ops.load (first_cell r) []) Int32) ]
 
+(* [C[i]] is whether some byte of the row [i] of [B], four of eight, is not 0
+   where [op] is the greatest, and whether each is not where it is the
+   product. *)
+let finds_booleans op opts () =
+  let c = int_param ~name:"C" 0 4 and b = bool_param ~name:"B" 1 32 in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 8) [ 1 ] in
+  let v = element b Ops.O.((i * int 8) + j) in
+  let some = Ops.cast (Ops.reduce v op [ j ]) Int32 in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:opts ())
+    [ Ops.end_ (Ops.store (element c i) some) [ i ] ]
+
 let stored_booleans =
   let negated = List.map (fun b -> 1 - b) (as_bits any_bytes) in
   let reads opts =
     writes (reads_booleans opts)
       [ (2, int_values any_bytes) ]
       [ as_bits any_bytes; negated ]
+  in
+  let row ~others at v = List.init 8 (fun j -> if j = at then v else others) in
+  let finds op rows found =
+    let finds opts =
+      writes (finds_booleans op opts)
+        [ (1, int_values (List.concat rows)) ]
+        [ found ]
+    in
+    [
+      test "alone" (finds []);
+      test "in lanes of rows" (finds [ upcast 0 4 ]);
+      test "in lanes of terms" (finds [ upcast 1 4 ]);
+      test "in lanes of both" (finds [ upcast 0 4; upcast 1 4 ]);
+      test "with no loop left" (finds [ upcast 1 0 ]);
+    ]
   in
   group "booleans in storage, on the host"
     [
@@ -14816,6 +15411,12 @@ let stored_booleans =
            [ [ 1 ]; [ 0 ] ]);
       test "through a register"
         (writes keeps_a_boolean [ (1, int_values [ 255 ]) ] [ [ 1 ] ]);
+      group "a loop finds one that is not 0 in each row"
+        (let row = row ~others:0 in
+         finds Op.Max [ row 0 255; row 8 0; row 7 2; row 3 128 ] [ 1; 0; 1; 1 ]);
+      group "a loop finds that none is 0 in each row"
+        (let row = row ~others:2 in
+         finds Op.Mul [ row 0 255; row 8 0; row 7 0; row 3 0 ] [ 1; 1; 0; 0 ]);
     ]
 
 (* Divisions by 0 of a 64-bit integer held as two words, whose quotient is
@@ -15157,6 +15758,7 @@ let () =
            weak_ranges;
            lanes_and_threads;
            (* its optimisations *)
+           Golden.text "plans.golden" plans;
            beam_search;
            fixed_threads;
            lowering;
@@ -15174,6 +15776,10 @@ let () =
            divisions;
            range_shrinking;
            stored_nowhere;
+           read_for_no_store;
+           length_of_no_store;
+           nests_store "instructions" Run.instructions;
+           nests_store "Clang" Run.clang;
            specification;
            multiply_adds;
            narrow_multiply_adds;

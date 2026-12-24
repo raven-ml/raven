@@ -923,7 +923,7 @@ module Make () : S = struct
                on ~dtype:Dtype.ints Op.Set.alu composed;
                on (Op.Set.of_list [ Op.Cast ]) (fun u -> steps u (nth u 0));
              ]))
-      ~shifts:Cstyle.pm_defined_shift
+      ~shifts:Decomp_op.pm_defined_shift
       ~split:(in_registers ~in_vector ~joins_masks:true vector_bits)
 
   (* Selected instructions *)
@@ -1831,7 +1831,13 @@ module Make () : S = struct
     Lines.isa ~reads_lanes:true ~selection ~meeting:None
       ~files:
         (Fun.const
-           [ { Isa.registers = general_file @ vector_file; overflow = Frame } ])
+           [
+             {
+               Isa.registers = general_file @ vector_file;
+               overflow = Frame;
+               banks = 1;
+             };
+           ])
       ~spill ~fill ~framed
       ~asm:
         (Host.asm ~machine:em_aarch64 (fun lines -> assemble (listing lines)))
@@ -1854,8 +1860,7 @@ module Make () : S = struct
       target
 end
 
-let made = Helpers.Memo.create ()
-let set () = Helpers.Memo.get made () (fun () -> (module Make () : S))
+let set = Helpers.once (fun () : (module S) -> (module Make ()))
 
 let rows () =
   let (module Set) = set () in

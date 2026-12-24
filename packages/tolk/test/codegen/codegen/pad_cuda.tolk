@@ -83,9 +83,28 @@
 81 Ops.END dtypes.void [80, 33]
 82 Ops.AFTER dtypes.void [0, 81]
 83 Ops.SINK dtypes.void [82] KernelInfo(name="E_5_4_4_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.PADTO, axis=0, arg=4), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL))), optimized=True)
-84 Ops.SINK dtypes.void [82] KernelInfo(name="E_5_4_4_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.PADTO, axis=0, arg=4), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL))), estimates=Estimates(ops=1120, lds=2560, mem=2052), optimized=True)
-85 Ops.LINEAR dtypes.void [1, 2, 20, 21, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 47, 48, 49, 50, 51, 52, 54, 55, 57, 58, 59, 63, 64, 65, 69, 70, 71, 73, 74, 75, 76, 33, 34, 46, 53, 60, 61, 66, 67, 72, 77, 56, 62, 68, 78, 79, 80, 81, 0, 82, 84]
-86 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(16) E_5_4_4_4(float* data0_288, float* data1_225) {\n  int gidx0 = blockIdx.x; /* 5 */\n  int lidx1 = threadIdx.y; /* 4 */\n  int lidx0 = threadIdx.x; /* 4 */\n  int alu0 = (lidx0<<2);\n  int alu1 = ((((gidx0<<2)+lidx1)<18)?1:0);\n  int alu2 = ((gidx0*60)+(lidx1*15)+alu0);\n  bool alu3 = ((gidx0<4)&(0<(gidx0+lidx1)));\n  for (int Lidx2 = 0; Lidx2 < alu1; Lidx2++) {\n    float val0 = (alu3?*(data1_225+(alu2+-15)):0.0f);\n    float val1 = (alu3?*(data1_225+(alu2+-14)):0.0f);\n    float val2 = (alu3?*(data1_225+(alu2+-13)):0.0f);\n    float val3 = ((alu3&(lidx0<3))?*(data1_225+(alu2+-12)):0.0f);\n    *((float4*)((data0_288+((gidx0<<6)+(lidx1<<4)+alu0)))) = make_float4((val0*2.0f),(val1*2.0f),(val2*2.0f),(val3*2.0f));\n  }\n}"
-87 Ops.PROGRAM dtypes.void [84, 85, 86] ProgramInfo(global_size=(5, 1, 1), local_size=(4, 4, 1), params=(%2, %21), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
-88 Ops.SINK dtypes.void [83, 87]
+84 Ops.IF dtypes.void [26]
+85 Ops.ENDIF dtypes.void [84]
+86 Ops.AFTER dtypes.void [0, 85]
+87 Ops.SINK dtypes.void [86] KernelInfo(name="E_5_4_4_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.PADTO, axis=0, arg=4), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL))), estimates=Estimates(ops=1040, lds=2560, mem=2052), optimized=True)
+88 Ops.AFTER dtypes.i32 [30, 84]
+89 Ops.AFTER dtypes.f32 [21, 88]
+90 Ops.INDEX dtypes.f32 [89, 45]
+91 Ops.LOAD dtypes.f32 [90, 48, 52]
+92 Ops.INDEX dtypes.f32 [89, 59]
+93 Ops.LOAD dtypes.f32 [92, 48, 52]
+94 Ops.INDEX dtypes.f32 [89, 65]
+95 Ops.LOAD dtypes.f32 [94, 48, 52]
+96 Ops.INDEX dtypes.f32 [89, 71]
+97 Ops.LOAD dtypes.f32 [96, 48, 76]
+98 Ops.MUL dtypes.f32 [91, 55]
+99 Ops.MUL dtypes.f32 [93, 55]
+100 Ops.MUL dtypes.f32 [95, 55]
+101 Ops.MUL dtypes.f32 [97, 55]
+102 Ops.STACK dtypes.f32 [98, 99, 100, 101]
+103 Ops.STORE dtypes.void [19, 102]
+104 Ops.LINEAR dtypes.void [1, 2, 20, 21, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 22, 23, 24, 25, 26, 29, 30, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 47, 48, 49, 50, 51, 52, 54, 55, 57, 58, 59, 63, 64, 65, 69, 70, 71, 73, 74, 75, 76, 29, 30, 84, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 85, 0, 86, 87]
+105 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(16) E_5_4_4_4(float* data0_288, float* data1_225) {\n  int gidx0 = blockIdx.x; /* 5 */\n  int lidx1 = threadIdx.y; /* 4 */\n  int lidx0 = threadIdx.x; /* 4 */\n  int alu0 = (lidx0<<2);\n  int alu1 = ((gidx0*60)+(lidx1*15)+alu0);\n  bool alu2 = ((gidx0<4)&(0<(gidx0+lidx1)));\n  if ((((gidx0<<2)+lidx1)<18)) {\n    float val0 = (alu2?*(data1_225+(alu1+-15)):0.0f);\n    float val1 = (alu2?*(data1_225+(alu1+-14)):0.0f);\n    float val2 = (alu2?*(data1_225+(alu1+-13)):0.0f);\n    float val3 = ((alu2&(lidx0<3))?*(data1_225+(alu1+-12)):0.0f);\n    *((float4*)((data0_288+((gidx0<<6)+(lidx1<<4)+alu0)))) = make_float4((val0*2.0f),(val1*2.0f),(val2*2.0f),(val3*2.0f));\n  }\n}"
+106 Ops.PROGRAM dtypes.void [87, 104, 105] ProgramInfo(global_size=(5, 1, 1), local_size=(4, 4, 1), params=(%2, %21), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
+107 Ops.SINK dtypes.void [83, 106]
 

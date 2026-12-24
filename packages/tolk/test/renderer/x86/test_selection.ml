@@ -155,13 +155,29 @@ let divides_once (dt, dividing) =
 
 (* The halves of lanes of 64 bits are paired by one instruction, and no lane is
    shifted, in a vector or alone. *)
-let reads_high_halves (from, into) =
-  let code = lines (listing (compile (high_halves (from, into)).sink)) in
+let reads_high_halves pair =
+  let code = lines (listing (compile (high_halves pair).sink)) in
   let shifts l = List.exists (fun s -> contains s l) [ "vpsr"; "shr"; "sar" ] in
   equal ~msg:"shifts" (list string) [] (List.filter shifts code);
-  if Dtype.bitsize from = 64 then
-    greater int ~msg:"halves paired" ~than:0
-      (List.length (List.filter (contains "vshufps") code))
+  greater int ~msg:"halves paired" ~than:0
+    (List.length (List.filter (contains "vshufps") code))
+
+(* Two vectors of wider elements are packed by one instruction, whichever halves
+   of the elements are kept. *)
+let packs_halves (from, into) =
+  let packs name sink =
+    let code = lines (listing (compile sink)) in
+    let having mnemonic = List.filter (contains mnemonic) code in
+    greater int ~msg:(name ^ " halves packed") ~than:0
+      (List.length (having "vpackus"));
+    equal
+      ~msg:(name ^ " halves picked apart")
+      (list string) [] (having "vpshufb")
+  in
+  let name = Format.asprintf "CAST to %a of %a" Dtype.pp into Dtype.pp from in
+  let c = List.find (fun (c : computation) -> c.name = name) computations in
+  packs "low" (one c 16);
+  packs "high" (high_halves (from, into)).sink
 
 (* Lanes of 64 bits shift with their signs in vector registers. *)
 let shifts_in_vectors name =
@@ -284,6 +300,14 @@ let () =
            ~id:(fun k -> k.name)
            [ transposed Float64 ~side:4 5; transposed Int32 ~side:8 3 ]
            joins_second_halves;
+         cases "the halves of two vectors' elements are packed at once"
+           ~id:(fun (from, into) ->
+             Format.asprintf "%a of %a" Dtype.pp into Dtype.pp from)
+           Dtype.
+             [
+               (Uint32, Uint16); (Int32, Int16); (Uint16, Uint8); (Int16, Int8);
+             ]
+           packs_halves;
          cases "the columns of rows of 3 are blended, then permuted"
            ~id:(fun k -> k.name)
            [
@@ -357,9 +381,9 @@ let () =
            ~id:tile
            [ (4, 16); (6, 16) ]
            holds_its_tile;
-         cases "the high halves of lanes are read without a shift"
+         cases "the high halves of 64 bits are read without a shift"
            ~id:(fun pair -> (high_halves pair).name)
-           Dtype.[ (Int64, Int32); (Uint64, Uint32); (Uint32, Uint16) ]
+           Dtype.[ (Int64, Int32); (Uint64, Uint32) ]
            reads_high_halves;
          cases "lanes of 64 bits shift with their signs in vector registers"
            ~id:Fun.id
@@ -391,28 +415,24 @@ let () =
                            mov     qword ptr [rsp + 24], r13
                            mov     qword ptr [rsp + 32], r14
                            mov     qword ptr [rsp + 40], r15
-                           mov     r8d, dword ptr [rdi + 28]
-                           movsxd  r8, r8d
-                           cmp     rdx, r8
-                           cmovl   r8, rdx
-                           sub     r8d, esi
-                           cmp     r8d, 0
+                           sub     edx, esi
+                           cmp     edx, 0
                            jle     .L0
-                           mov     r9, qword ptr [rdi]
-                           mov     r10, qword ptr [rdi + 16]
-                           mov     r11, qword ptr [rdi + 8]
-                           mov     edi, 0
-                           mov     rcx, rdi
+                           mov     r8d, 0
+                           mov     r9, r8
+                           mov     r10, qword ptr [rdi]
+                           mov     r11, qword ptr [rdi + 16]
+                           mov     rdi, qword ptr [rdi + 8]
                            vpxor   xmm0, xmm0, xmm0
                    .L1:
-                           mov     rbx, rsi
-                           add     ebx, ecx
-                           imul    ebp, ebx, 192
-                           imul    ebx, ebx, 54
-                           mov     r12, rdi
+                           mov     rcx, rsi
+                           add     ecx, r9d
+                           mov     rbx, r8
+                           imul    ebp, ecx, 192
+                           imul    ecx, ecx, 54
                    .L2:
-                           mov     r13, r12
-                           shl     r13d, 4
+                           mov     r12, rbx
+                           shl     r12d, 4
                            vmovups ymm1, ymm0
                            vmovups ymm2, ymm0
                            vmovups ymm3, ymm0
@@ -425,56 +445,56 @@ let () =
                            vmovups ymm10, ymm0
                            vmovups ymm11, ymm0
                            vmovups ymm12, ymm0
-                           mov     r14, rdi
+                           mov     r13, r8
                    .L3:
-                           mov     r15, rbx
-                           add     r15d, r14d
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15]
-                           mov     rdx, r14
-                           shl     edx, 5
-                           mov     rax, r13
-                           add     eax, edx
-                           vmovups ymm14, ymmword ptr [r10 + 4*rax]
+                           mov     r14, rcx
+                           add     r14d, r13d
+                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14]
+                           mov     r15, r13
+                           shl     r15d, 5
+                           mov     rax, r12
+                           add     eax, r15d
+                           vmovups ymm14, ymmword ptr [r11 + 4*rax]
                            vfmadd231ps ymm1, ymm13, ymm14
-                           vmovups ymm15, ymmword ptr [r10 + 4*rax + 32]
+                           vmovups ymm15, ymmword ptr [r11 + 4*rax + 32]
                            vfmadd231ps ymm5, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15 + 36]
+                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14 + 36]
                            vfmadd231ps ymm6, ymm13, ymm14
                            vfmadd231ps ymm7, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15 + 72]
+                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14 + 72]
                            vfmadd231ps ymm8, ymm13, ymm14
                            vfmadd231ps ymm9, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15 + 108]
+                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14 + 108]
                            vfmadd231ps ymm10, ymm13, ymm14
                            vfmadd231ps ymm11, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15 + 144]
+                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14 + 144]
                            vfmadd231ps ymm12, ymm13, ymm14
                            vfmadd231ps ymm2, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [r11 + 4*r15 + 180]
+                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14 + 180]
                            vfmadd231ps ymm3, ymm13, ymm14
                            vfmadd231ps ymm4, ymm13, ymm15
-                           add     r14d, 1
-                           cmp     r14d, 9
+                           add     r13d, 1
+                           cmp     r13d, 9
                            jl      .L3
-                           mov     r14, rbp
-                           add     r14d, r13d
-                           vmovups ymmword ptr [r9 + 4*r14], ymm1
-                           vmovups ymmword ptr [r9 + 4*r14 + 32], ymm5
-                           vmovups ymmword ptr [r9 + 4*r14 + 128], ymm6
-                           vmovups ymmword ptr [r9 + 4*r14 + 160], ymm7
-                           vmovups ymmword ptr [r9 + 4*r14 + 256], ymm8
-                           vmovups ymmword ptr [r9 + 4*r14 + 288], ymm9
-                           vmovups ymmword ptr [r9 + 4*r14 + 384], ymm10
-                           vmovups ymmword ptr [r9 + 4*r14 + 416], ymm11
-                           vmovups ymmword ptr [r9 + 4*r14 + 512], ymm12
-                           vmovups ymmword ptr [r9 + 4*r14 + 544], ymm2
-                           vmovups ymmword ptr [r9 + 4*r14 + 640], ymm3
-                           vmovups ymmword ptr [r9 + 4*r14 + 672], ymm4
-                           add     r12d, 1
-                           cmp     r12d, 2
+                           mov     r13, rbp
+                           add     r13d, r12d
+                           vmovups ymmword ptr [r10 + 4*r13], ymm1
+                           vmovups ymmword ptr [r10 + 4*r13 + 32], ymm5
+                           vmovups ymmword ptr [r10 + 4*r13 + 128], ymm6
+                           vmovups ymmword ptr [r10 + 4*r13 + 160], ymm7
+                           vmovups ymmword ptr [r10 + 4*r13 + 256], ymm8
+                           vmovups ymmword ptr [r10 + 4*r13 + 288], ymm9
+                           vmovups ymmword ptr [r10 + 4*r13 + 384], ymm10
+                           vmovups ymmword ptr [r10 + 4*r13 + 416], ymm11
+                           vmovups ymmword ptr [r10 + 4*r13 + 512], ymm12
+                           vmovups ymmword ptr [r10 + 4*r13 + 544], ymm2
+                           vmovups ymmword ptr [r10 + 4*r13 + 640], ymm3
+                           vmovups ymmword ptr [r10 + 4*r13 + 672], ymm4
+                           add     ebx, 1
+                           cmp     ebx, 2
                            jl      .L2
-                           add     ecx, 1
-                           cmp     ecx, r8d
+                           add     r9d, 1
+                           cmp     r9d, edx
                            jl      .L1
                    .L0:
                            mov     rbx, qword ptr [rsp]
@@ -492,44 +512,38 @@ let () =
                  @@ __POS_OF__
                       {|
                            mov     rax, rsp
-                           sub     rsp, 24
+                           sub     rsp, 16
                            and     rsp, -32
-                           mov     qword ptr [rsp + 16], rax
+                           mov     qword ptr [rsp + 8], rax
                            mov     qword ptr [rsp], rbx
-                           mov     qword ptr [rsp + 8], rbp
-                           mov     r8d, dword ptr [rdi + 28]
-                           movsxd  r8, r8d
-                           cmp     rdx, r8
-                           cmovl   r8, rdx
-                           sub     r8d, esi
-                           cmp     r8d, 0
+                           sub     edx, esi
+                           cmp     edx, 0
                            jle     .L0
+                           mov     r8d, 0
                            mov     r9, qword ptr [rdi]
                            mov     r10, qword ptr [rdi + 16]
                            mov     r11, qword ptr [rdi + 8]
-                           mov     edi, 0
                    .L1:
-                           mov     rcx, rsi
-                           add     ecx, edi
-                           mov     ebx, dword ptr [r11 + 4*rcx]
-                           mov     ebp, dword ptr [r10 + 4*rcx]
-                           cmp     ebx, ebp
-                           cmovl   ebp, ebx
-                           movsxd  rbx, ebp
-                           imul    rbx, rbx, 1431655766
-                           shr     rbx, 32
-                           sar     ebp, 31
-                           sub     ebx, ebp
-                           vmovd   xmm0, ebx
+                           mov     rdi, rsi
+                           add     edi, r8d
+                           mov     ecx, dword ptr [r11 + 4*rdi]
+                           mov     ebx, dword ptr [r10 + 4*rdi]
+                           cmp     ecx, ebx
+                           cmovl   ebx, ecx
+                           movsxd  rcx, ebx
+                           imul    rcx, rcx, 1431655766
+                           shr     rcx, 32
+                           sar     ebx, 31
+                           sub     ecx, ebx
+                           vmovd   xmm0, ecx
                            vcvtdq2pd xmm0, xmm0
-                           vmovsd  qword ptr [r9 + 8*rcx], xmm0
-                           add     edi, 1
-                           cmp     edi, r8d
+                           vmovsd  qword ptr [r9 + 8*rdi], xmm0
+                           add     r8d, 1
+                           cmp     r8d, edx
                            jl      .L1
                    .L0:
                            mov     rbx, qword ptr [rsp]
-                           mov     rbp, qword ptr [rsp + 8]
-                           mov     rsp, qword ptr [rsp + 16]
+                           mov     rsp, qword ptr [rsp + 8]
                            vzeroupper
                            ret
                    |});
@@ -537,17 +551,17 @@ let () =
                  recorded far
                  @@ __POS_OF__
                       {|
-                           mov     r8, qword ptr [rdi]
-                           mov     r9d, 0
+                           mov     r8d, 0
+                           mov     r9, qword ptr [rdi]
                            mov     r10d, 2147483648
                            movabs  r11, 4294967296
                    .L0:
-                           mov     rsi, r9
+                           mov     rsi, r8
                            shl     rsi, 1
                            add     rsi, r10
-                           mov     byte ptr [r8 + rsi], 1
-                           add     r9, 1
-                           cmp     r9, r11
+                           mov     byte ptr [r9 + rsi], 1
+                           add     r8, 1
+                           cmp     r8, r11
                            jl      .L0
                            ret
                    |});

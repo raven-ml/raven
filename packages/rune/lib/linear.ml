@@ -527,13 +527,6 @@ let reduce_cts (type d r) env layout axes (rs : (d, r) Prim.reductions) cts =
   in
   go rs 0
 
-(* The additive identity that keeps every sign. *)
-let neg_zero (type v s) (dt : (v, s) D.t) : v =
-  match D.kind dt with
-  | Float -> -0.
-  | Complex -> { Complex.re = -0.; im = -0. }
-  | Signed | Unsigned | Boolean -> D.zero dt
-
 (* The sums of [w]'s elements from each index on, along [axis]: a scan of the
    axis reversed, carried from [-0.], so that a sum of one term is that term,
    sign of zero included. *)
@@ -544,7 +537,7 @@ let from_each (type v s e) ~by ~axis (w : (v, s, e) Nx.t) : (v, s, e) Nx.t =
   let one = Array.mapi (fun a d -> if a = axis then 1 else d) shape in
   let (D.Any c) = Nx_kernel.carrier (D.Any dt) in
   let here = Nx.beside w in
-  let carry = Nx.full_at here c one (neg_zero c) in
+  let carry = Nx.full_at here c one (Nx_kernel.neutral Add c) in
   let r =
     Prim.eval ~by
       (Scan
@@ -1439,7 +1432,9 @@ let assembly ~by ~identity (V x) pieces =
       | V r ->
           let dtype = Nx.dtype x in
           let piece (region, V p) = (region, with_dtype dtype (rebrand r p)) in
-          let fill = if identity then neg_zero dtype else D.zero dtype in
+          let fill =
+            if identity then Nx_kernel.neutral Add dtype else D.zero dtype
+          in
           fresh
             (V
                (Prim.eval ~by

@@ -1002,16 +1002,8 @@ and results p =
 
 (* Values of a form *)
 
-(* The additive identity that keeps every sign: [-0.], and [0] where a dtype has
-   no negative zero. *)
-let neg_zero (type v s) (dt : (v, s) Nx.dtype) : v =
-  match D.kind dt with
-  | Float -> -0.
-  | Complex -> { Complex.re = -0.; im = -0. }
-  | Signed | Unsigned | Boolean -> D.zero dt
-
 let filled ~zero (F f) =
-  let v = if zero then D.zero f.dtype else neg_zero f.dtype in
+  let v = if zero then D.zero f.dtype else Nx_kernel.neutral Add f.dtype in
   V (Nx.full_at f.placement f.dtype (shape_of f) v)
 
 let add (V a) b = V (Nx.add a (like a b))
@@ -2036,7 +2028,7 @@ let gathered f =
         | Some r -> Some (Some !r)
         | None when Option.is_none (running t f) -> Some None
         | None ->
-            let shape = shape_of f and zero = neg_zero f.dtype in
+            let shape = shape_of f and zero = Nx_kernel.neutral Add f.dtype in
             let r = ref (Nx.full_at f.placement f.dtype shape zero) in
             sums := Gathered (t, r) :: !sums;
             Some (Some !r))

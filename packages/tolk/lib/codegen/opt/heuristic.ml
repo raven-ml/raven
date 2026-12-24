@@ -748,23 +748,27 @@ let split_lanes k u threads next =
   | _ -> ());
   if whole then Option.bind next (rest_of k) else rest_of k u
 
-(* The loads that a thread of [k] keeps in flight where it holds one output, as
-   it does of the rows layout without reuse, once the threads are laid out. A
-   memory serves its bandwidth when it holds its bandwidth times its latency in
-   flight (Little's law), which the renderer's [stream_threads] threads keep
-   with [in_flight] loads each. A kernel of [t] fewer threads keeps more a
-   thread toward that sum, [ceil (in_flight * stream_threads / t)], at most
-   Postrange's bound on an unroll ([unroll_max]), which binds below 8192 threads
-   on sm_89: a thread that keeps fewer waits on a load's latency more often. A
-   size not known keeps [in_flight]. On an RTX 5000 Ada, gpt-oss-20b's router at
-   a decode step, 32 rows of 2880 bfloat16 values in 1024 threads, took 4.9 us a
-   layer unrolled by 6 and 3.3 by 30. *)
+(* The loads that a thread of a kernel keeps in flight where it holds one
+   output, as it does of the rows layout without reuse, once the threads are
+   laid out. A memory serves its bandwidth when it holds its bandwidth times its
+   latency in flight (Little's law), which the renderer's [stream_threads]
+   threads keep with [in_flight] loads each. A kernel of [t] fewer threads keeps
+   more a thread toward that sum, [ceil (in_flight * stream_threads / t)], at
+   most Postrange's bound on an unroll ([unroll_max]), which binds below 8192
+   threads on sm_89: a thread that keeps fewer waits on a load's latency more
+   often. A size not known keeps [in_flight]. On an RTX 5000 Ada, gpt-oss-20b's
+   router at a decode step, 32 rows of 2880 bfloat16 values in 1024 threads,
+   took 4.9 us a layer unrolled by 6 and 3.3 by 30. *)
+let loads_in_flight (ren : Renderer.t) = function
+  | Some t ->
+      let all = in_flight * ren.stream_threads in
+      max in_flight (min K.unroll_max ((all + t - 1) / t))
+  | None -> in_flight
+
 let row_in_flight k =
   match prod_at k (K.axes_of k [ Global; Local; Warp ]) with
-  | Int t ->
-      let all = in_flight * (K.ren k).stream_threads in
-      max in_flight (min K.unroll_max ((all + t - 1) / t))
-  | Sym _ -> in_flight
+  | Int t -> loads_in_flight (K.ren k) (Some t)
+  | Sym _ -> loads_in_flight (K.ren k) None
 
 (* The SIMD groups of a workgroup along a row's reduce in the rows layout, its
    rows not held, once its lanes are laid out on [k] and leave [left] of the
@@ -1122,7 +1126,8 @@ let upcast_masked k =
         ignore (split k axis 0 Opt.Upcast))
     (List.rev to_upcast)
 
-(* A GPU's outputs are its threads: it upcasts while 1024 of them remain. On the
+(* A GPU's outputs are its threads: a kernel that reduces upcasts while 1024 of
+   them remain, and one that doesn't asks for more (has_spare_threads). On the
    host the upcasts are bounded by the budget alone. A launch runs its output
    loop in blocks on the host's cores (Codegen), and an upcast divides that
    loop, yet the lanes it takes share a load that each block would repeat: on
@@ -1133,6 +1138,18 @@ let upcast_masked k =
    1.18-1.32 ms in 8 blocks of none. *)
 let enough_work k =
   Sint.resolve Sint.(prod_at k (K.upcastable_dims k) >= Int 1024)
+
+(* Whether [k] has threads to spare for 4 lanes. A map on a GPU, which reduces
+   nothing, computes in a thread of its own each output that a lane would, so
+   lanes take its threads: they pay where the threads left still fill the
+   device, which then starts fewer workgroups, and otherwise leave threads idle
+   that would have run them at once. On an RTX 5000 Ada eight nested sines of
+   1024 float64 values took 27 us in 256 threads and 10 in 1024. *)
+let has_spare_threads k =
+  let ren = K.ren k in
+  let least = 4 * ren.stream_threads in
+  (not (ren.has_local && K.reduceop k = None))
+  || Sint.resolve Sint.(prod_at k (K.upcastable_dims k) >= Int least)
 
 (* Whether [k]'s contraction sums in 4 bytes or fewer: 64 accumulators of 8
    bytes and their operands would pass a thread's registers. *)
@@ -1185,7 +1202,10 @@ let upcast_more ~packed ~waste ~four_first k =
   if budgeted k then upcast_contiguous ~packed k;
   let rec loop upcasted =
     let upcasted_axis = List.map (fun (axis, _, _) -> axis) upcasted in
-    if budgeted k || (enough_work k && holds Sint.(K.upcast_size k < Int 32))
+    if
+      budgeted k
+      || enough_work k && has_spare_threads k
+         && holds Sint.(K.upcast_size k < Int 32)
     then begin
       let held = thread k in
       let count = if (K.ren k).has_local && narrow k then Serial else All in
@@ -1210,7 +1230,9 @@ let upcast_more ~packed ~waste ~four_first k =
         (* if we haven't upcasted it, it mods, and buffer has stride 0 on axis
            while having no stride 0 in the upcasted axis already; a fill asks
            for a buffer of stride 0 on the axis that a reduce reads, a load each
-           lane of the axis shares in every iteration of the reduce *)
+           lane of the axis shares in every iteration of the reduce. Lanes pay
+           where they share an address: a load's, read once for all of them, or
+           a store's ([sharers]) *)
         let rng = List.nth (K.rngs k) axis in
         let upcast = ranges_of k [ Upcast ] in
         let bufs = K.bufs k in
@@ -1321,6 +1343,20 @@ let long_lanes k axis =
       let trips = Bigint.ceildiv n (Bigint.of_int most) in
       [ Bigint.to_int (Bigint.ceildiv n trips) ]
 
+(* Those of [axes] of at most 3 terms that a reduce of [k] inside the loop over
+   [r] closes, such as a test of a row's 3 values within a sum over the rows. *)
+let small_inside k axes r =
+  let runs_inside red =
+    List.exists (fun u -> axis_id u = axis_id r) (Nodes.to_list (ranges red))
+  in
+  let inside = List.filter runs_inside (K.reduceops k) in
+  let closed = List.concat_map (fun red -> List.tl (src red)) inside in
+  let is_small axis =
+    List.memq (List.nth (K.rngs k) axis) closed
+    && Bigint.(leq (size_at k axis) (of_int 3))
+  in
+  List.filter is_small axes
+
 (* if last reduce dim is small(ish), loop unroll the reduce. NOTE: this can fail
    on multireduce with mismatching dimensions, this is okay *)
 let unroll k =
@@ -1347,7 +1383,7 @@ let unroll k =
           ignore (try_split k axis 0 Opt.Upcast)
         else if divisible (shape_at k axis) 4 && fits held axis 4 then
           ignore (try_split k axis 4 Opt.Upcast)
-    | None ->
+    | None -> (
         let axis = last (unrollable ()) and held = thread k in
         let s = size_at k axis in
         if at_most unroll_whole s then (
@@ -1364,8 +1400,16 @@ let unroll k =
                 else if on_host k then
                   unroll_vector k ~fits:(fits held next) (Bigint.to_int s) next)
         else
+          let r = List.nth (K.rngs k) axis in
           let taken n = fits held axis n && split_padded k axis n Opt.Upcast in
-          ignore (List.exists taken (long_lanes k axis))
+          if List.exists taken (long_lanes k axis) && on_host k then
+            (* a reduce of a few terms inside the loop starts a running value on
+               every trip *)
+            match small_inside k (unrollable ()) r with
+            | [] -> ()
+            | dims ->
+                let next = last dims and held = thread k in
+                if fits held next 0 then ignore (try_split k next 0 Opt.Upcast))
 
 (* if nothing at all is upcasted and it's easy to, do an upcast *)
 let upcast_one k =
@@ -1375,6 +1419,7 @@ let upcast_one k =
       let axis = last dims in
       if
         K.axes_of k [ Upcast ] = []
+        && has_spare_threads k
         && divisible (shape_at k axis) 4
         && within_thread (thread k) [ (axis, 4) ] k
       then ignore (split k axis 4 Opt.Upcast)
@@ -1836,23 +1881,24 @@ let staged_product blocking k =
       | Some a, Some b when along_reduce k r -> (
           let n, m = if axis_of k a > axis_of k b then (a, b) else (b, a) in
           let size x = Bigint.to_int (size_at k (axis_of k x)) in
-          match Stage.product_tile (K.ren k) ~itemsize ~k:(size r) ~short with
+          let sizes = (size m, size n, size r) in
+          match Stage.product_tile (K.ren k) ~itemsize ~sizes ~short with
           | None -> None
-          | Some { Stage.threads = tm, tn; outputs = u; run } ->
+          | Some { Stage.threads = tm, tn; outputs = um, un; run } ->
               (* Several products of the kernel hold their accumulators in one
                  thread's registers: N's outputs halve until a thread holds 64
                  of them in all, the blocked tile's of one product. Products
                  that read the same rows, as a SwiGLU's two projections of one
                  input, stage them once (Stage.staging), so the tile takes what
                  one product's does. *)
-              let un =
+              let fitted =
                 let p =
                   List.length (List.filter sums_product (K.reduceops k))
                 in
                 let rec fit un =
-                  if un > 1 && u * un * p > 64 then fit (un / 2) else un
+                  if un > 1 && um * un * p > 64 then fit (un / 2) else un
                 in
-                fit u
+                fit un
               in
               (* Staging reads the operands' tiles off the kernel the splits
                  leave, so whether it takes them is known only once they are
@@ -1877,9 +1923,9 @@ let staged_product blocking k =
                       Opt.Split { axis; amount; target; top = false })
                 in
                 pad n (tn * un)
-                && pad m (tm * u)
+                && pad m (tm * um)
                 && split n tn Opt.Local && split m tm Opt.Local
-                && split n un Opt.Upcast && split m u Opt.Upcast
+                && split n un Opt.Upcast && split m um Opt.Upcast
                 && split r run Opt.Upcast
                 && check (K.ren k) (K.ast k)
               in
@@ -1890,9 +1936,9 @@ let staged_product blocking k =
                  staged. Otherwise the kernel keeps one product's tile, as
                  staging takes it. *)
               let halved = K.copy k in
-              if un < u && take halved un Stage.stages_every_product then
-                Some halved
-              else if take k u Stage.stages_product then Some k
+              if fitted < un && take halved fitted Stage.stages_every_product
+              then Some halved
+              else if take k un Stage.stages_product then Some k
               else None)
       | _ -> None)
   | _ -> None
@@ -1993,6 +2039,7 @@ type cores = {
   shared_bytes : int;
   thread_registers : int option;
   private_bytes : int option;
+  fill : int;
 }
 
 let cores (ren : Renderer.t) =
@@ -2004,6 +2051,7 @@ let cores (ren : Renderer.t) =
     shared_bytes = ren.shared_max;
     thread_registers = ren.thread_registers;
     private_bytes = ren.private_max;
+    fill = (if ren.has_local then ren.stream_threads else Blocks.fill);
   }
 
 let find_cores cores u =

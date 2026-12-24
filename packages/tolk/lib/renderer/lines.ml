@@ -236,6 +236,11 @@ let unread (row : _ Listing.row) u =
   let results = results row u in
   if Isa.is_over_first row.writes then Int.max 0 (results - 1) else results
 
+let nodes row u =
+  let results = results row u in
+  let returned = List.init results (Isa.result u) in
+  returned @ List.drop (results - unread row u) (src_without_body u)
+
 let arguments argument (row : _ Listing.row) nodes =
   let next nodes operand =
     match argument operand nodes with
@@ -298,11 +303,7 @@ let rec listed_from first ?aside ~entered ~row_of ~arguments lines =
         Some (Listing.Mark (label (List.hd (src_without_body u))))
     | None -> None
     | Some (row : _ Listing.row) ->
-        let srcs = src_without_body u in
-        let results = results row u in
-        let returned = List.init results (Isa.result u) in
-        let read = List.drop (results - unread row u) srcs in
-        Some (Listing.Ins (row, arguments ~label row (returned @ read)))
+        Some (Listing.Ins (row, arguments ~label row (nodes row u)))
   in
   (* Tables stand after the code, the widest first, each on a multiple of its
      size, so that no vector loaded from one crosses a line of the cache, and a
@@ -321,14 +322,16 @@ let rec listed_from first ?aside ~entered ~row_of ~arguments lines =
   let places =
     List.map (fun u -> (u, label u)) (List.filter calls_program lines)
   in
-  let add (first, code) (u, l) =
+  let placed first (u, l) =
     let first, lines =
       listed_from first ?aside ~entered ~row_of ~arguments
         (src (nth (body u) 1))
     in
-    (first, code @ entered u (Listing.Mark l :: lines))
+    (first, entered u (Listing.Mark l :: lines))
   in
-  List.fold_left add (first + Tbl.length labels, code) places
+  let first = first + Tbl.length labels in
+  let first, programs = List.fold_left_map placed first places in
+  (first, List.concat (code :: programs))
 
 let aligned _ lines = Listing.Align Rig_elf.code_align :: lines
 
@@ -338,9 +341,9 @@ let listing ?aside ?(entered = aligned) ~row_of ~arguments lines =
 (* Instruction sets *)
 
 let operations =
-  Op.
+  Op.Set.of_list
     [
-      Add;
+      Op.Add;
       Sub;
       Mul;
       Neg;
@@ -361,8 +364,6 @@ let operations =
       Where;
       Mulacc;
     ]
-
-let code_for_op = List.map (fun o -> (o, fun _ _ -> "")) operations
 
 let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     ?(from_memory = fun _ _ _ -> None) ?(guards = false) ~meeting ~files ~spill

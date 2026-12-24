@@ -30,7 +30,7 @@
 
     A renderer's {!Renderer.t.render} raises [Invalid_argument] on a kernel that
     holds a node its language cannot write, such as an operation the target
-    lacks natively ({!Renderer.t.code_for_op}): code generation decomposes those
+    lacks natively ({!Renderer.t.operations}): code generation decomposes those
     before rendering.
 
     A NaN constant is written from its bits, so a program stores its sign and
@@ -209,32 +209,6 @@ val hip : Helpers.Target.t -> Renderer.t
     it to a {!Dtype.Float32} is exact. Each is written on the value's bits.
 
     Raises [Failure] if no comgr is found ({!Compiler_amd.hip}). *)
-
-(** {1:values Rules of values}
-
-    Rewrites that fix a value whatever the target, for a renderer to put in its
-    {!Renderer.t.extra_matcher}. *)
-
-val pm_defined_shift : (unit, Ops.t) Ops.Pattern_matcher.t
-(** [pm_defined_shift] rewrites a shift by a count whose bounds reach the width,
-    or leave it, into operations that stay within it and compute what
-    {!Ops.exec_alu} does. *)
-
-val pm_defined_div_shift : (unit, Ops.t) Ops.Pattern_matcher.t
-(** [pm_defined_div_shift] is {!pm_defined_shift}, and rewrites a signed
-    division of the least value by -1, where the operands' bounds reach one,
-    into one that stays clear of it and computes what {!Ops.exec_alu} does. *)
-
-val create_non_native_float_pats :
-  ?casting:bool -> Dtype.t list -> (unit, Ops.t) Ops.Pattern_matcher.t
-(** [create_non_native_float_pats ~casting dts] computes each operation but
-    {!Op.Where} on a float of [dts] in float32, rounding its result back, and,
-    if [casting] (the default), each conversion between one and another type but
-    float32 through a float32, rounding once. *)
-
-val pm_manual_bf16_cast : (unit, Ops.t) Ops.Pattern_matcher.t
-(** [pm_manual_bf16_cast] converts between float32 and {!Dtype.Bfloat16} by
-    integer operations on their bits, to the nearest, ties to even. *)
 
 (**/**)
 

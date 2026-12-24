@@ -66,12 +66,6 @@ let pm_number_params =
             | _ -> None);
       ])
 
-(* In a kernel nothing waits on what a store that writes nothing read. *)
-let sym = Symbolic.pm_idle_stores ++ Symbolic.sym
-
-let pm_clean_up_sink =
-  Symbolic.pm_idle_stores ++ Symbolic.pm_clean_up_group_sink
-
 (* Expanding vector axes *)
 
 (* The position of each vector axis in the shapes the expander gives. Where tolk
@@ -102,6 +96,25 @@ let build_range_map (ren : Renderer.t) sink =
     (fun i x -> Hashtbl.replace ctx (axis_type x, axis_id x) i)
     (outer @ inner);
   ctx
+
+(* The greatest or the product of booleans that a loop carries, as the greatest
+   of bytes. Its running value is storage, which holds bytes ([byte_access]):
+   joined to it as a mask, each trip would turn it into one and back. A product
+   is true if the opposite of no byte is. *)
+let bytes_in_loop r =
+  let op, num_axes = reduce_arg r in
+  let is_carried = List.exists (is Op.Range) (srcs r) in
+  if not (is_carried && Dtype.is_bool (dtype r)) then None
+  else
+    let bytes = cast (nth r 0) Dtype.Uint8 in
+    let finds u =
+      let arg = Reduce { op = Op.Max; num_axes } in
+      cast (replace r ~src:(u :: srcs r) ~arg) Dtype.Bool
+    in
+    match op with
+    | Op.Max -> Some (finds bytes)
+    | Op.Mul -> Some (logical_not (finds (bitwise_xor bytes (int 1))))
+    | _ -> None
 
 (* A value's axes are those of the lanes, one for each range in lanes, and then
    its own. A result without lanes has its own alone, as a value that reads none
@@ -177,6 +190,7 @@ let expand_range ctx r =
 let expander =
   pm (fun () ->
       [
+        rule (Upat.op Op.Reduce ~name:"r") (fun m -> bytes_in_loop (m "r"));
         rule (Upat.op Op.Reduce ~name:"r") (fun m -> expand_reduce (m "r"));
         rule_ctx (Upat.op Op.Range ~name:"r") (fun ctx m ->
             expand_range ctx (m "r"));
@@ -413,129 +427,48 @@ let fix_group_for_reduce x =
       (* NOTE: we remove all horizontal reduces here, they remain in the first reduce *)
       Some (reduce buf (fst (reduce_arg x)) reduce_loop)
 
-let same_nodes s0 s1 =
-  Nodes.cardinal s0 = Nodes.cardinal s1
-  && Nodes.fold (fun u ok -> ok && Nodes.mem u s1) s0 true
-
-(* [ends] in layers, none of one reaching another of it, each end in the first
-   that takes it. A copy that reads what another copy of the same range stored
-   runs after it, in a loop of its own: merged, the loop would contain
-   itself. *)
-let layers ends =
-  let slices = Tbl.create 8 in
-  let slice e =
-    match Tbl.find_opt slices e with
-    | Some s -> s
-    | None ->
-        let s = backward_slice ~calls:Skip e in
-        Tbl.replace slices e s;
-        s
-  in
-  let reaches e x = x != e && Nodes.mem x (slice e) in
-  let rec place e = function
-    | [] -> [ [ e ] ]
-    | l :: ls when List.exists (fun x -> reaches e x || reaches x e) l ->
-        l :: place e ls
-    | l :: ls -> (l @ [ e ]) :: ls
-  in
-  List.fold_left (fun ls e -> place e ls) [] ends
-
-(* The end [e] with the ranges [r] of its own loop renamed [tr]. The ends of
-   [others] close some of [r] for loops of their own, and stand aside as holes
-   while [e] is renamed. *)
-let rename_loop r tr ~others e =
-  let holes =
-    List.mapi
-      (fun i x -> (x, range ~axis_type:Placeholder (Int 1) [ -1; i ]))
-      others
-  in
-  let sub pairs e = substitute ~calls:Skip ~pass:Fixed_point e pairs in
-  e
-  |> sub (holes @ List.combine r tr)
-  |> sub (List.map (fun (x, hole) -> (hole, x)) holes)
-
-(* Ends that share their ranges and nesting context merge, unless one reaches
-   another. An end that closes a range an earlier end closes, at another nesting
-   depth or along other ranges, gets ranges of its own, so that each argument
-   maps to one end: a range whose bound reads a renamed one is another node, of
-   the argument it had. Reductions that share a loop can stop closing the same
-   ranges: a sum over [i] and [k] of a source that does not read [i] closes [k]
-   alone, where a maximum beside it closes [k] within [i]'s loop. A back edge
-   merges with none, and gets a range of its own too: a loop that is cut into
-   two holds a copy of it in each. *)
+(* The ends that run as one loop ({!Own_ranges.loops}) merge. *)
 let merge_reduce_ends sink =
-  let slice = Nodes.to_list (backward_slice ~calls:Skip sink) in
-  let backedges = List.filter (is Op.Backedge) slice in
-  let ends = List.filter (is Op.End) slice in
-  let copies = ref 0 and claimed = Hashtbl.create 16 in
-  let clone rr =
-    if not (Hashtbl.mem claimed (arg rr)) then rr
-    else begin
-      incr copies;
-      copy_range !copies rr
-    end
+  let merge us =
+    match List.filter (is Op.End) us with
+    | [] | [ _ ] -> []
+    | e :: _ as ends ->
+        let merged = end_ (group (List.map (fun e -> nth e 0) ends)) (srcs e) in
+        List.map (fun e -> (e, merged)) ends
   in
-  (* what replaces each of [merging], ends of the ranges [r] *)
-  let merge r merging =
-    let tr = List.map clone r in
-    List.iter (fun rr -> Hashtbl.replace claimed (arg rr) ()) tr;
-    let renamed =
-      if List.equal ( == ) r tr then merging
-      else
-        let closes x = List.exists (fun rr -> List.memq rr (srcs x)) r in
-        let other x = closes x && not (List.memq x merging) in
-        List.map
-          (rename_loop r tr ~others:(List.filter other (backedges @ ends)))
-          merging
-    in
-    match (merging, renamed) with
-    | [ e ], [ e' ] -> if e' == e then [] else [ (e, e') ]
-    | _ ->
-        (* Of [tr], a range whose bound reads another of them still reads the
-           one renamed. *)
-        let closed = srcs (List.hd renamed) in
-        let bodies = List.map (fun e -> nth e 0) renamed in
-        let merged = end_ (group bodies) closed in
-        List.map (fun e -> (e, merged)) merging
-  in
-  let merge_all (r, ends) =
-    Helpers.group_by ranges same_nodes ends
-    |> List.concat_map (fun (_, ends) -> layers ends)
-    |> List.concat_map (merge r)
-  in
-  let repeated = List.concat_map (fun e -> merge [ nth e 1 ] [ e ]) backedges in
-  let ended = Helpers.group_by srcs (List.equal ( == )) ends in
-  match repeated @ List.concat_map merge_all ended with
+  match List.concat_map merge (Own_ranges.loops sink) with
   | [] -> None
   | subs -> Some (substitute ~calls:Skip ~pass:Fixed_point sink subs)
 
 let lower_reduce (slots, ren) r =
-  match srcs r with
-  | [] -> Some (Unrolled.reduce ren r)
-  | rngs ->
-      let op, _ = reduce_arg r in
-      let input_ranges =
-        List.filter
-          (fun u -> not (List.memq u rngs))
-          (Nodes.to_list (ranges (nth r 0)))
-      in
-      let acc = alloc_like ~slot:(slots ()) ~addrspace:Dtype.Reg r in
-      let acc_init =
-        store (after acc input_ranges) (const (identity_element op (dtype r)))
-      in
-      let acc_initted = after acc (acc_init :: rngs) in
-      let reduced = Unrolled.reduce ~into:acc_initted ren r in
-      Some (load (after acc [ end_ (store acc_initted reduced) rngs ]) [])
+  let rngs = srcs r in
+  let combined acc init =
+    let acc = after acc (init :: rngs) in
+    end_ (store acc (Unrolled.reduce ~into:acc ren r)) rngs
+  in
+  Some (Unrolled.accumulated ~slot:(slots ()) r combined)
 
-let pm_reduce_local =
+(* What leaves a loop for each reduction that is left. The reductions of lanes
+   alone are lowered: only what they become tells which ranges a reader of some
+   of their values reads, those of the lanes behind these. *)
+let pm_reduce_lanes =
+  let closes_none r = srcs r = [] in
   pm (fun () ->
       [
         (* fix group for reduce *)
         rule (Upat.op Op.Reduce ~name:"x") (fun m ->
             fix_group_for_reduce (m "x"));
-        (* remove reduces *)
-        rule_ctx (Upat.op Op.Reduce ~name:"r") (fun (_, ren) m ->
+        rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ren m ->
             Unrolled.widest ren (m "r"));
+        rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ren m ->
+            let r = m "r" in
+            if closes_none r then Some (Unrolled.reduce ren r) else None);
+      ])
+
+let pm_reduce_local =
+  pm (fun () ->
+      [
+        (* remove reduces *)
         rule_ctx (Upat.op Op.Reduce ~name:"r") (fun (_, ren) m ->
             Unrolled.by_lanes ren (m "r"));
         rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ctx m ->
@@ -543,7 +476,7 @@ let pm_reduce_local =
         rule (Upat.op Op.Sink ~name:"sink") (fun m ->
             merge_reduce_ends (m "sink"));
       ])
-  ++ lift pm_clean_up_sink
+  ++ lift Symbolic.pm_clean_up_group_sink
 
 (* Loads and local buffers *)
 
@@ -800,7 +733,7 @@ let simplified sink =
        (rows ++ Simplify.pm_split_ranges ++ lift Simplify.pm_flatten_range)
   (* symbolic (NOTE: this is a requirement for pm_simplify_ranges to be
      correct) *)
-  |> rewrite () (sym ++ Simplify.pm_flatten_range)
+  |> rewrite () (Symbolic.sym ++ Simplify.pm_flatten_range)
   |> rewrite (Tbl.create 8)
        (lift Simplify.pm_flatten_range ++ Simplify.pm_simplify_ranges)
 
@@ -858,7 +791,7 @@ let pm_exp2 =
    rewrites the renderer's own. *)
 let decomposed (ren : Renderer.t) sink =
   let selects = Renderer.selects ren in
-  let supported_ops = ops (List.map fst ren.code_for_op) in
+  let supported_ops = ren.operations in
   (* A target with seeds has these two from [Exact], and its integer quotients,
      which no decomposition asks for. *)
   let supported_ops =
@@ -898,7 +831,7 @@ let decomposed (ren : Renderer.t) sink =
               lift Vectors.pm_constants;
               lift Linearizer.pm_split_ends;
               (* a store's gate may have folded since the lanes merged *)
-              lift pm_clean_up_sink;
+              lift Symbolic.pm_clean_up_group_sink;
             ]))
   |> if selects then rewrite_down () Decomp_op.pm_select_max else Fun.id
 
@@ -927,20 +860,25 @@ let computed (ren : Renderer.t) sink =
     |> rewrite ()
          (concat
             [
-              sym; Shape.pm_multiples; Coalesce.pm_drop_outside; pm_bool_storage;
+              Symbolic.sym;
+              Shape.pm_multiples;
+              Coalesce.pm_drop_outside;
+              pm_bool_storage;
             ])
   in
   (* do memory coalescing (late) *)
   let sink =
     Coalesce.memory_coalescing sink ren
-    |> rewrite_down () Shape.symbolic_simple
     (* extra symbolic before decomp. crashes without this? *)
     (* NOTE: also run indexing_simplify here, while the index is still weakint
        and (x+y)*c -> x*c+y*c applies *)
     (* commit widths minted in this fixpoint before lowering inspects INDEX
        shapes *)
     |> rewrite ()
-         (concat [ sym; Coalesce.indexing_simplify; Uop_weak.pm_commit_weak ])
+         (concat
+            [
+              Symbolic.sym; Coalesce.indexing_simplify; Uop_weak.pm_commit_weak;
+            ])
     (* the boundary: required compute dtypes settle here; derivable const edges
        may stay bare *)
     (* NOTE: we need indexing_simplify to remove the cast to long using the
@@ -987,49 +925,13 @@ let check_program sink =
       print_endline (Uir.render sink);
       raise e)
 
-(* Two loops of [sink] that have one identity, if there are. The identity names
-   a loop, whatever its axis type, which optimising changes: a renderer writes
-   the loop's index by it, and an instruction set its labels. *)
-let same_identity sink =
-  let taken = Hashtbl.create 16 in
-  let bound r =
-    if dtype r = Dtype.Void then "unbounded"
-    else "below " ^ Render.render ~simplify:false (nth r 0)
-  in
-  let clash r =
-    match Hashtbl.find_opt taken (axis_id r) with
-    | None ->
-        Hashtbl.replace taken (axis_id r) r;
-        None
-    | Some other ->
-        Some
-          (Printf.sprintf "two loops have the identity %s, one %s and one %s"
-             (range_str r) (bound other) (bound r))
-  in
-  List.find_map clash (List.filter (is Op.Range) (toposort ~calls:Skip sink))
-
-(* Each range of the lowered kernel [sink] has one end. One of two would start
-   before the first and after it, and one of none would never repeat. *)
-let check_ends sink =
-  let nodes = toposort ~calls:Skip sink in
-  let ends = Tbl.create 16 in
-  let count r = Option.value ~default:0 (Tbl.find_opt ends r) in
-  let close r = Tbl.replace ends r (count r + 1) in
-  let is_end u = is Op.End u || is Op.Backedge u in
-  List.iter (fun u -> if is_end u then List.iter close (ended_ranges u)) nodes;
-  let check r =
-    if count r <> 1 then
-      refuse sink "the loop %s has %d ends" (range_str r) (count r)
-  in
-  List.iter check (List.filter (is Op.Range) nodes)
-
 (* The kernel [ast] as its builder gave it: each loop has an identity of its own
    and something closes it. An axis of lanes is no loop: a tensor core folds one
    that it names in its argument alone. *)
 let check_loops ast =
   Option.iter
     (reject ast "%s: give each loop a number of its own")
-    (same_identity ast);
+    (Own_ranges.clash ast);
   let is_loop r = axis_type r <> Axis_type.Upcast in
   match List.find_opt is_loop (Nodes.to_list (ranges ast)) with
   | None -> ()
@@ -1050,6 +952,9 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   in
   let sink =
     sink
+    |> rewrite ren (lift Shape.mop_cleanup ++ pm_reduce_lanes)
+    |> Own_ranges.give
+    |> Trips.run_together slots ren
     |> rewrite (slots, ren) (lift Shape.mop_cleanup ++ pm_reduce_local)
     (* a split range leaves a buffer's end an expression of its parts, which
        only ends them once flattened *)
@@ -1072,11 +977,9 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   Uniform.check sink;
   (* after the loops that blocks and barriers depend on are known, and before
      they are chained, which puts the branches in their order. A compiler does
-     not move a loop under the condition of the several stores that read it. A
-     launch that calls its members stores nothing itself *)
+     not move a loop under the condition of the several stores that read it *)
   let sink =
-    let stores = op_in_backward_slice_with_self ~calls:Skip sink [ Op.Store ] in
-    if stores then Simplify.pinned branched sink else sink
+    if Branches.splits sink then Simplify.pinned branched sink else sink
   in
   (* hardware ranges are no longer loops; preserve their already lowered
      bounds *)
@@ -1084,8 +987,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   (* from here on only dependences order the accesses, and the loops are not yet
      chained: a chain would hide a load that lost its write *)
   if setting Setting.spec <> 0 then Order.check sink;
-  Option.iter (refuse sink "%s") (same_identity sink);
-  check_ends sink;
+  Option.iter (refuse sink "%s") (Own_ranges.check sink);
   let sink =
     Order.loads_first sink
     (* this was the linearizer *)
@@ -1112,8 +1014,9 @@ let pm_linearize_cleanups =
         rule
           (Upat.v ~op:(ops [ Op.If; Op.Endif ]) ())
           (fun _ -> invalid_arg "if not allowed in graph");
-        (* gated STORE becomes IF-STORE-ENDIF. Instructions have none left, and
-           their branches become IF-ENDIF after this *)
+        (* gated STORE becomes IF-STORE-ENDIF, and so does a branch.
+           Instructions have no gated store left, and their branches jump: they
+           become IF-ENDIF after this *)
         rule
           (Upat.op Op.Store ~name:"u"
              ~src:
@@ -1127,6 +1030,26 @@ let pm_linearize_cleanups =
             let st = replace u ~src:[ nth u 0; nth u 1 ] in
             let mif = v Op.If ~src:[ m "gate"; nth u 0 ] in
             Some (st, [ mif; st; v Op.Endif ~src:[ mif ] ]));
+        (* a branch counts no trips: what reads its count reads zero, a constant
+           that the list may hold already *)
+        rule (Upat.op Op.Range ~name:"r") (fun m ->
+            let start c =
+              let zero = cconst (dtype (m "r")) (`Int Bigint.zero) in
+              let branch = v Op.If ~src:[ c ] in
+              let count = after zero [ branch ] in
+              (count, [ nth zero 0; zero; branch; count ])
+            in
+            Option.map start (Isa.branch_condition (m "r")));
+        rule
+          (Upat.op Op.End
+             ~src:
+               [
+                 Upat.wild;
+                 Upat.op Op.After ~src:[ Upat.wild; Upat.op Op.If ~name:"if" ];
+               ])
+          (fun m ->
+            let e = v Op.Endif ~src:[ m "if" ] in
+            Some (e, [ e ]));
       ])
 
 let line_rewrite lst m ctx =
@@ -1142,7 +1065,28 @@ let line_rewrite lst m ctx =
   in
   List.concat_map rewrite lst
 
-let linearize_cleanups lst = line_rewrite lst pm_linearize_cleanups ()
+(* [lines] without the values that none of them reads. A call may write, whether
+   or not its value is read. *)
+let without_unread lines =
+  let read = Tbl.create 256 in
+  let is_value u = dtype u <> Dtype.Void && not (is Op.Call u) in
+  let keep u lines =
+    if is_value u && not (Tbl.mem read u) then lines
+    else begin
+      List.iter (fun s -> Tbl.replace read s ()) (src u);
+      u :: lines
+    end
+  in
+  List.fold_right keep lines []
+
+(* An [If] reads the condition of a branch, not the number of trips made of it,
+   and few kernels read the branch's count. *)
+let linearize_cleanups lst =
+  let is_branch u = Option.is_some (Isa.branch_condition u) in
+  let lines = line_rewrite lst pm_linearize_cleanups () in
+  if List.exists is_branch lst then without_unread lines else lines
+
+let lines_of sink = linearize_cleanups (Linearizer.linearize sink)
 
 (* Calls inside a kernel
 
@@ -1172,8 +1116,7 @@ let numbered ctx name b =
   in
   if i = 0 then name else Printf.sprintf "%s_%d" name i
 
-let body_of_lines name lines =
-  v Op.Linear ~src:(linearize_cleanups lines) ~arg:(String name)
+let body_of_lines name lines = v Op.Linear ~src:lines ~arg:(String name)
 
 (* [b] with the bodies it calls lowered. *)
 let lower_calls ctx b = rewrite_once ctx ctx.rules b
@@ -1195,7 +1138,7 @@ let lower_call ctx call b =
   let b = lower_calls ctx b in
   let lines =
     if linearized then src (nth b 1)
-    else Linearizer.linearize (full_rewrite_to_sink ~optimize:false b ctx.ren)
+    else lines_of (full_rewrite_to_sink ~optimize:false b ctx.ren)
   in
   replace call ~src:(body_of_lines name lines :: src_without_body call)
 
@@ -1239,9 +1182,8 @@ let with_estimates sink =
    scalar is the value loaded there, and a buffer the address loaded there, read
    as the buffer ({!Op.Refparam}). Its estimates are taken before, while its
    loads read its buffers. Machine code is entered with the trips of a split
-   loop to run as arguments of its own, the first, which the loop's count bounds
-   where a trip runs, and the end, which may lie past it: they take the place of
-   the two packed. *)
+   loop to run as arguments of its own, the first and the end, both within the
+   loop's count: they take the place of the two packed. *)
 let pack_args ?split sink params =
   let args =
     Shape.param ~shape:[ Int (8 * List.length params) ] ~name:"args" 0 Uint8
@@ -1251,17 +1193,16 @@ let pack_args ?split sink params =
     let offset = cconst Int32 (`Int (Bigint.of_int at)) in
     Ops.load (index (bitcast args dt) [ offset ]) []
   in
-  let entered ?vmin_vmax slot name =
-    Shape.param ?vmin_vmax ~addrspace:Alu ~name slot Int64
+  let entered p slot name =
+    let bounds = (vmin p, vmax p) in
+    let trip = Shape.param ~vmin_vmax:bounds ~addrspace:Alu ~name slot Int64 in
+    cast trip (dtype p)
   in
   let trips p v =
     let slot = (param_arg_of p).slot in
     match split with
-    | Some { lo; _ } when slot = lo ->
-        cast (entered ~vmin_vmax:(vmin p, vmax p) 1 "first") (dtype p)
-    | Some { hi; _ } when slot = hi ->
-        let end_ = entered 2 "end" and trips = cast v Dtype.Int64 in
-        cast (where O.(end_ < trips) end_ trips) (dtype p)
+    | Some { lo; _ } when slot = lo -> entered p 1 "first"
+    | Some { hi; _ } when slot = hi -> entered p 2 "end"
     | _ -> v
   in
   let read p v =
@@ -1279,20 +1220,17 @@ let pack_call block call trips =
   let prg = body call and args = Array.of_list (src_without_body call) in
   let params = kernel_params prg and split = (kernel_info (nth prg 0)).split in
   let passed p =
-    let slot = (param_arg_of p).slot in
-    let x = args.(slot) in
-    match split with
-    | Some s when slot = s.hi -> sint_to_uop s.iterations
-    | _ -> if is Op.Refparam x then nth x 1 else x
+    let x = args.((param_arg_of p).slot) in
+    if is Op.Refparam x then nth x 1 else x
   in
   let at = after block trips in
   let write p (offset, dt) =
     let k = Bigint.of_int (offset / Dtype.itemsize dt) in
     let at = index (bitcast at dt) [ cconst Int32 (`Int k) ] in
-    (* The first trip is an argument of its own, and no program reads it
-       here. *)
+    let slot = (param_arg_of p).slot in
+    (* The trips are arguments of their own, and no program reads them here. *)
     match split with
-    | Some s when (param_arg_of p).slot = s.lo -> None
+    | Some s when slot = s.lo || slot = s.hi -> None
     | _ -> Some (store at (cast (passed p) dt))
   in
   let writes =
@@ -1370,24 +1308,20 @@ let do_linearize (ren : Renderer.t) info sink =
   let k = kernel_info sink in
   if setting Setting.debug >= 3 && k.applied_opts <> [] then
     Format.printf "%-25s opts: %a@." (function_name k) pp_opts k.applied_opts;
-  let lines = linearize_cleanups (Linearizer.linearize sink) in
-  let lines =
-    Option.fold ren.isa ~none:lines ~some:(fun isa ->
-        Linearizer.by_need isa lines)
-  in
-  let sink = last lines in
+  let lines = lines_of sink in
   let sink, lines =
-    match ren.isa with
-    | None -> (sink, lines)
-    | Some isa ->
+    match ren.output with
+    | Source _ -> (last lines, lines)
+    | Instructions isa ->
+        let threads = threads info in
+        let listed = Linearizer.by_need ~threads isa lines in
         let lines =
-          let threads = threads info in
-          Linearizer.by_wait ~threads isa lines
+          Linearizer.by_wait ~threads isa listed
           |> allocate_registers ~threads isa
         in
         (* Allocated lines reach nothing of the kernel as it was selected, which
            the sink alone would keep with the program. *)
-        (replace sink ~src:[], lines)
+        (replace (last listed) ~src:[], lines)
   in
   v Op.Program ~src:[ sink; v Op.Linear ~src:lines ] ~arg:(Program info)
 
@@ -1402,19 +1336,20 @@ let show_source prg =
   | String source when setting Setting.debug >= 4 -> print_endline source
   | _ -> ()
 
-let with_binary (ren : Renderer.t) prg lib =
-  if setting Setting.debug >= 7 then
-    Renderer.Compiler.disassemble ren.compiler lib;
-  with_stage prg (v Op.Binary ~arg:(Bytes lib))
+let with_binary prg lib = with_stage prg (v Op.Binary ~arg:(Bytes lib))
+
+let with_compiled compiler prg lib =
+  if setting Setting.debug >= 7 then Renderer.Compiler.disassemble compiler lib;
+  with_binary prg lib
 
 (* The rendered program [prg] with its binary: its instructions encoded, or its
    text compiled by [compile]. *)
 let do_compile (ren : Renderer.t) compile prg =
   show_source prg;
-  with_binary ren prg
-    (match ren.isa with
-    | Some isa -> isa.asm prg (nth prg 1)
-    | None -> compile ren.compiler (Compiled_text.v ren prg))
+  match ren.output with
+  | Instructions isa -> with_binary prg (isa.asm prg (nth prg 1))
+  | Source compiler ->
+      with_compiled compiler prg (compile compiler (Compiled_text.v ren prg))
 
 (* Linearized programs *)
 
@@ -1482,7 +1417,7 @@ let launch_kernel ?beam ?samples ?lowered ~program ren ast =
             let indexed = Launcher.indexed ~nargs low in
             let sink = Launcher.sink indexed in
             let name = numbered ctx "member" sink in
-            let body = body_of_lines name (Linearizer.linearize sink) in
+            let body = body_of_lines name (lines_of sink) in
             Launcher.member indexed body
         in
         Tbl.replace members ast (nargs, m);
@@ -1516,8 +1451,9 @@ let linearized ?beam ?samples ?optimize ?lowered ~program ast (ren : Renderer.t)
     | None -> (low, info)
   in
   do_linearize ren info
-    (Option.fold ren.isa ~none:low ~some:(fun isa ->
-         select_instructions isa low))
+    (match ren.output with
+    | Instructions isa -> select_instructions isa low
+    | Source _ -> low)
 
 let compile prg ren =
   match List.map op (src prg) with
@@ -1527,7 +1463,6 @@ let compile prg ren =
 
 (* Kept programs *)
 
-let symbol = Compiled_text.symbol
 let program_key = Program_key.v
 let program_kernel = Program_key.kernel
 
@@ -1545,7 +1480,7 @@ let searched_width ast =
 let kept_on_disk ast (ren : Renderer.t) =
   searched_width ast = 0
   && Setting.value Setting.ccache
-  && Option.is_some (Renderer.Compiler.cachekey ren.compiler)
+  && Option.is_some (Renderer.cachekey ren)
 
 (* Raised by a making that only reads ([only_read]) and finds no program or no
    binary kept on disk. *)
@@ -1578,12 +1513,12 @@ let rec made_program ?beam ?samples ?lowered ~only_read ast (ren : Renderer.t) =
       ren
   in
   let compile =
-    if Renderer.selects ren || not only_read then
-      Renderer.Compiler.compile_cached
-    else
-      match Renderer.Compiler.kept ren.compiler (Compiled_text.v ren prg) with
-      | Some lib -> fun _ _ -> lib
-      | None -> raise_notrace Unkept
+    match ren.output with
+    | Source compiler when only_read -> (
+        match Renderer.Compiler.kept compiler (Compiled_text.v ren prg) with
+        | Some lib -> fun _ _ -> lib
+        | None -> raise_notrace Unkept)
+    | Source _ | Instructions _ -> Renderer.Compiler.compile_cached
   in
   let prg = do_compile ren compile prg in
   Atomic.incr programs_made;
@@ -1669,26 +1604,31 @@ let workgroups ?lowered kernels =
 
 (* Several programs at once *)
 
-(* A program up to its source, and the text to compile for it. *)
-type pending = { ren : Renderer.t; key : string; prg : Ops.t; text : string }
+(* A program up to its source, and the text that [compiler] compiles for it. *)
+type pending = {
+  compiler : Renderer.Compiler.t;
+  key : string;
+  prg : Ops.t;
+  text : string;
+}
 
 (* A kernel in instructions leaves nothing to compile: it is made whole. *)
 let render_pending ?lowered (ast, (ren : Renderer.t)) =
-  if Renderer.selects ren then begin
-    ignore (program_of ?lowered ast ren);
-    None
-  end
-  else
-    let prg =
-      rendered_program ?lowered ~program:program_of ~only_read:false ast ren
-    in
-    show_source prg;
-    let key = Program_key.v ast ren and text = Compiled_text.v ren prg in
-    Some { ren; key; prg; text }
+  match ren.output with
+  | Instructions _ ->
+      ignore (program_of ?lowered ast ren);
+      None
+  | Source compiler ->
+      let prg =
+        rendered_program ?lowered ~program:program_of ~only_read:false ast ren
+      in
+      show_source prg;
+      let key = Program_key.v ast ren and text = Compiled_text.v ren prg in
+      Some { compiler; key; prg; text }
 
 let keep_program (p, lib) =
   let made () =
-    let prg = with_binary p.ren p.prg lib in
+    let prg = with_compiled p.compiler p.prg lib in
     Atomic.incr programs_made;
     prg
   in
@@ -1708,7 +1648,7 @@ let make_together ?lowered kernels =
   let shared = Shared_compiles.create () in
   let work _ =
     let pending = take [] in
-    let texts = List.map (fun p -> (p.ren.compiler, p.text)) pending in
+    let texts = List.map (fun p -> (p.compiler, p.text)) pending in
     List.combine pending (Shared_compiles.compile shared texts)
   in
   let workers =
@@ -1736,4 +1676,14 @@ let to_programs ?beam ?(samples = []) ?lowered kernels =
      disturb: kernels then make their programs one at a time, in order. *)
   if List.exists (fun (ast, _) -> searched_width ast > 0) kernels then
     List.iter make kernels
-  else make_together ?lowered kernels
+  else
+    (* The programs that a launch calls are made first, on several domains: the
+       launch would make them in turn. *)
+    let members (ast, ren) =
+      if Shape.is_launch ast && calls_programs ren then
+        List.map (fun c -> (Ops.body c, ren)) (src ast)
+      else []
+    in
+    let members = List.filter is_missing (List.concat_map members kernels) in
+    make_together ?lowered members;
+    make_together ?lowered kernels

@@ -372,10 +372,16 @@ let count name lines =
 let reads_slot u =
   Option.fold (Isa.code u) ~none:false ~some:(Fun.flip String.contains '@')
 
+(* The machine's instructions, whose registers lie in [banks]. *)
+let isa ?(banks = 1) machine =
+  let isa = Toy.isa machine in
+  let in_banks (file : Isa.file) = { file with banks } in
+  { isa with files = (fun threads -> List.map in_banks (isa.files threads)) }
+
 (* Allocates the list, checked, and runs it before and after. *)
-let allocated machine lines =
+let allocated ?banks machine lines =
   let before, after =
-    Allocation.allocate ~sets_flags:Toy.sets_flags (Toy.isa machine) lines
+    Allocation.allocate ~sets_flags:Toy.sets_flags (isa ?banks machine) lines
   in
   equal (list store) (Toy.run before) (Toy.run after);
   after
@@ -403,9 +409,9 @@ let many = { Toy.general = 16; vector = 16 }
 let subtracted_from =
   [ Loop (Constant 3, [ Get 0; Alu (Sub, 1, 0); Set (0, 0) ]); Get 0; Write 0 ]
 
-let runs_the_same name machine =
+let runs_the_same ?banks name machine =
   prop name ~count:400 ~examples:[ subtracted_from ] nests (fun nest ->
-      let after = allocated machine (list_of machine nest) in
+      let after = allocated ?banks machine (list_of machine nest) in
       let has p = List.exists (exists p) nest in
       let is_filled = count "fill" after > 0 in
       cover ~share:0.1 "fills" (is_filled || machine == many);
@@ -477,9 +483,53 @@ let pressure isa lines =
   let most = Array.fold_left Int.max 1 in
   { Toy.general = most used; vector = most used_vectors }
 
+let banks = Gen.int_range 1 4
+
+(* The first slot past those of the general registers that [lines] names. *)
+let general_named lines =
+  let past n r =
+    let slot = (Ops.param_arg_of r).slot in
+    if slot < Toy.first_vector then Int.max n (slot + 1) else n
+  in
+  let named u = List.concat_map Isa.regs (u :: Ops.src_without_body u) in
+  List.fold_left past 0 (List.concat_map named lines)
+
+(* Of six values that were written, the third is read once more, beside a new
+   value that finds the registers of the five others free. The first of these is
+   in the third's bank. *)
+let apart () =
+  let values = List.init 6 (fun k -> Away (k, 0)) in
+  let written = List.init 6 (fun k -> Write k) in
+  let nest = values @ written @ [ Imm 2; Away (0, 4); Write 0 ] in
+  let share_bank banks =
+    let after = allocated ~banks many (list_of many nest) in
+    let is_away u = Isa.code u = Some "away" in
+    let last = List.nth (List.filter is_away after) 6 in
+    let slot u = (Ops.param_arg_of (Option.get (Isa.vdef u))).slot in
+    match List.map slot (Ops.src_without_body last) with
+    | [ a; b ] -> a mod 2 = b mod 2
+    | _ -> fail "it reads two registers"
+  in
+  equal bool ~msg:"without banks" true (share_bank 1);
+  equal bool ~msg:"in two" false (share_bank 2)
+
+let no_more =
+  prop "a list names no more registers for its banks" ~count:400
+    Gen.(pair banks free_nests)
+    (fun (banks, nest) ->
+      let before, after =
+        Allocation.allocate ~sets_flags:Toy.sets_flags (isa ~banks many)
+          (list_of many nest)
+      in
+      let used = pressure (Toy.isa many) before in
+      assume (used.general <= many.general && used.vector <= many.vector);
+      cover ~share:0.1 "banks and values enough" (banks > 1 && used.general > 4);
+      at_most int ~than:used.general (general_named after))
+
 let fits =
-  prop "a list whose registers fit the files spills none" ~count:400 free_nests
-    (fun nest ->
+  prop "a list whose registers fit the files spills none" ~count:400
+    Gen.(pair banks free_nests)
+    (fun (banks, nest) ->
       let before, _ =
         Allocation.allocate ~sets_flags:Toy.sets_flags (Toy.isa many)
           (list_of many nest)
@@ -487,7 +537,7 @@ let fits =
       let machine = pressure (Toy.isa many) before in
       assume (machine.general <= 30 && machine.vector <= 32);
       cover ~share:0.1 "more values than a file of 4" (machine.general > 4);
-      let after = allocated machine (list_of machine nest) in
+      let after = allocated ~banks machine (list_of machine nest) in
       equal int ~msg:"spills" 0 (count "spill" after);
       equal int ~msg:"fills" 0 (count "fill" after))
 
@@ -780,10 +830,10 @@ let moved_in_loop () =
 let with_predicates ?(registers = 4) o =
   let isa = Toy.with_others o few in
   let general : Isa.file =
-    { registers = general registers; overflow = Frame }
+    { registers = general registers; overflow = Frame; banks = 1 }
   in
   let predicates : Isa.file =
-    { registers = Toy.predicates o; overflow = Into general }
+    { registers = Toy.predicates o; overflow = Into general; banks = 1 }
   in
   { isa with files = Fun.const [ predicates; general ] }
 
@@ -1435,6 +1485,9 @@ let values =
     [
       runs_the_same "a list computes the same in few registers" few;
       runs_the_same "a list computes the same in many registers" many;
+      runs_the_same ~banks:2
+        "a list computes the same in registers of two banks"
+        { Toy.general = 6; vector = 4 };
       cases "a register evicted before a loop that stores it, read after"
         ~id:(fun (trips, _) -> Printf.sprintf "%d trips" trips)
         [ (0, 5); (1, 7); (2, 7) ]
@@ -1452,6 +1505,8 @@ let registers =
   group "registers"
     [
       fits;
+      no_more;
+      test "two values read together lie in two banks" apart;
       in_place "a sum whose step writes over it stays in its register" fma 15;
       in_place "a sum of two steps stays in its register" ~steps:24 fmas 15;
       in_place "a sum of two steps stays in its register, others free" ~steps:24

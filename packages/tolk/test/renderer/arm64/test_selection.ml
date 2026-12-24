@@ -270,11 +270,7 @@ let () =
                  recorded (product ~height:8 ~width:8).sink
                  @@ __POS_OF__
                       {|
-                           ldr     w3, [x0, #28]
-                           sxtw    x3, w3
-                           cmp     x2, x3
-                           csel    x3, x2, x3, lt
-                           sub     w3, w3, w1
+                           sub     w3, w2, w1
                            movz    w4, #0, lsl #0
                            cmp     w4, w3
                            b.ge    .L0
@@ -373,11 +369,7 @@ let () =
                  recorded scalars
                  @@ __POS_OF__
                       {|
-                           ldr     w3, [x0, #28]
-                           sxtw    x3, w3
-                           cmp     x2, x3
-                           csel    x3, x2, x3, lt
-                           sub     w3, w3, w1
+                           sub     w3, w2, w1
                            movz    w4, #0, lsl #0
                            cmp     w4, w3
                            b.ge    .L0

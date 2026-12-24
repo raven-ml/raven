@@ -76,8 +76,8 @@ let async_bytes u =
   | _ -> None
 
 let renderer ~name ~staging ~launch_members ?(types = Fun.const true)
-    ?(cores = Fun.const true) ?seeds ~extra_matcher ~code_for_op ~render ?isa
-    ~compiler (target : Helpers.Target.t) =
+    ?(cores = Fun.const true) ?seeds ~extra_matcher ~operations ~render ~output
+    (target : Helpers.Target.t) =
   let tensor_cores = List.filter cores (Tc.cuda target.arch) in
   let ver = capability target in
   let native dt =
@@ -111,5 +111,5 @@ let renderer ~name ~staging ~launch_members ?(types = Fun.const true)
     ~full_rate_subnormals ~launch_members ~launch_args:512
     ~global_max:[ 2147483647; 65535; 65535 ]
     ~local_max:[ 1024; 1024; 64 ] ~local_threads_max ~shared_max:49152 ~staging
-    ~tensor_cores ~units ~in_flight ~l2 ?seeds ~extra_matcher ~code_for_op
-    ~native ~fma ~render ?isa ~compiler target
+    ~tensor_cores ~units ~in_flight ~l2 ?seeds ~extra_matcher ~operations
+    ~native ~fma ~render ~output target

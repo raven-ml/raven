@@ -41,9 +41,17 @@
 39 Ops.END dtypes.void [38, 23]
 40 Ops.AFTER dtypes.void [0, 39]
 41 Ops.SINK dtypes.void [40] KernelInfo(name="E_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.PADTO, axis=0, arg=16), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL))), optimized=True)
-42 Ops.SINK dtypes.void [40] KernelInfo(name="E_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.PADTO, axis=0, arg=16), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL))), estimates=Estimates(ops=80, lds=512, mem=352), optimized=True)
-43 Ops.LINEAR dtypes.void [1, 2, 12, 13, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15, 16, 17, 18, 19, 20, 21, 22, 25, 26, 27, 29, 30, 31, 32, 33, 34, 35, 36, 23, 24, 28, 37, 38, 39, 0, 40, 42]
-44 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(16) E_16_4(float* data0_60, float* data1_28) {\n  int lidx0 = threadIdx.x; /* 16 */\n  int alu0 = (lidx0<<2);\n  int alu1 = ((lidx0<15)?1:0);\n  for (int Lidx1 = 0; Lidx1 < alu1; Lidx1++) {\n    float4 val0 = (((2<lidx0)&(lidx0<10))?*((float4*)((data1_28+(alu0+-12)))):make_float4(0.0f,0.0f,0.0f,0.0f));\n    *((float4*)((data0_60+alu0))) = val0;\n  }\n}"
-45 Ops.PROGRAM dtypes.void [42, 43, 44] ProgramInfo(local_size=(16, 1, 1), params=(%2, %13), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
-46 Ops.SINK dtypes.void [41, 45]
+42 Ops.IF dtypes.void [16]
+43 Ops.ENDIF dtypes.void [42]
+44 Ops.AFTER dtypes.void [0, 43]
+45 Ops.SINK dtypes.void [44] KernelInfo(name="E_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.PADTO, axis=0, arg=16), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL))), estimates=Estimates(ops=64, lds=512, mem=352), optimized=True)
+46 Ops.AFTER dtypes.i32 [20, 42]
+47 Ops.AFTER dtypes.f32 [13, 46]
+48 Ops.SHRINK dtypes.f32 [47, 27, 10]
+49 Ops.LOAD dtypes.f32 [48, 31, 36]
+50 Ops.STORE dtypes.void [11, 49]
+51 Ops.LINEAR dtypes.void [1, 2, 12, 13, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15, 16, 19, 20, 25, 26, 27, 29, 30, 31, 32, 33, 34, 35, 36, 19, 20, 42, 46, 47, 48, 49, 50, 43, 0, 44, 45]
+52 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(16) E_16_4(float* data0_60, float* data1_28) {\n  int lidx0 = threadIdx.x; /* 16 */\n  int alu0 = (lidx0<<2);\n  if ((lidx0<15)) {\n    float4 val0 = (((2<lidx0)&(lidx0<10))?*((float4*)((data1_28+(alu0+-12)))):make_float4(0.0f,0.0f,0.0f,0.0f));\n    *((float4*)((data0_60+alu0))) = val0;\n  }\n}"
+53 Ops.PROGRAM dtypes.void [45, 51, 52] ProgramInfo(local_size=(16, 1, 1), params=(%2, %13), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
+54 Ops.SINK dtypes.void [41, 53]
 

@@ -33,6 +33,11 @@ let amd_together = starts_with_one_of [ "s_barrier_"; "v_wmma_" ]
 let nvidia_together = starts_with_one_of [ "bar.sync"; "hmma." ]
 let none = Fun.const false
 
+let isa (r : Renderer.t) =
+  match r.output with
+  | Instructions isa -> isa
+  | Source _ -> invalid_arg (r.name ^ " has no instruction set")
+
 (* The instructions that set flags, and those that all threads run together. *)
 let renderer (r : Renderer.t) =
   let sets_flags, together =
@@ -46,12 +51,10 @@ let renderer (r : Renderer.t) =
     | "AMD" -> (amd_flags, amd_together)
     | name -> invalid_arg ("what sets the flags of " ^ name ^ " is not stated")
   in
-  match r.isa with
-  | Some isa ->
-      Renderer.with_isa (Allocation.checked ~together ~sets_flags isa) r
-  | None -> invalid_arg (r.name ^ " has no instruction set")
+  Renderer.variant ~name:"checked"
+    ~isa:(Allocation.checked ~together ~sets_flags (isa r))
+    r
 
 let holding_few (r : Renderer.t) =
   let pace = Isa.Holds { latency = Fun.const 4; held = 8; starts = 2 } in
-  let isa = { (Option.get r.isa) with pace = Some pace } in
-  Renderer.with_isa isa r
+  Renderer.variant ~name:"holding few" ~isa:{ (isa r) with pace = Some pace } r

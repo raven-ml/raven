@@ -3088,7 +3088,7 @@ let test_renderers () =
     let before = Rune.variants () in
     let y, ks = Tolk.Compile.kernels (fun () -> under on (fun () -> g x)) in
     equal (array float_exact) [| 2.; 4.; 6. |] (Nx.to_array y);
-    let written (k : Tolk.Compile.kernel) = Option.is_some k.renderer.isa in
+    let written (k : Tolk.Compile.kernel) = Tolk.Renderer.selects k.renderer in
     (Rune.variants () - before, List.map written ks)
   in
   equal

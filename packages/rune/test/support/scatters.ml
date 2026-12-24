@@ -113,17 +113,32 @@ let half =
       (1, Gen.constant (-0.));
     ]
 
-let halved d (o : Operand.t) =
+(* [o] of halves, a complex number's real part [-0] throughout where [still]. *)
+let halved ~still d (o : Operand.t) =
   let open Gen in
   let value =
     if is_complex d then
-      let* re = half in
+      let* re = if still then constant (-0.) else half in
       let+ im = half in
       C (re, im)
     else map (fun x -> F x) half
   in
   let+ values = array ~size:(constant (Array.length o.values)) value in
   { o with values }
+
+(* The complex number of the parts [re] and [im], or [re] where either is no
+   float. *)
+let complex re im = match (re, im) with F re, F im -> C (re, im) | _ -> re
+
+(* [o] with the imaginary parts of complex numbers drawn, which [draw] makes
+   [+0]. *)
+let parted d (o : Operand.t) =
+  let open Gen in
+  if not (is_complex d) then constant o
+  else
+    let part = map (Array.get pool) (int_range 0 (Array.length pool - 1)) in
+    let+ ims = array ~size:(constant (Array.length o.values)) part in
+    { o with values = Array.map2 complex o.values ims }
 
 (* [quiet d o] is [o] with its stored values past the first [exact_terms]
    made zero, so that with its target's at most 16 halves of at most 8 sum at
@@ -176,8 +191,10 @@ let gen =
   let* into = draw s in
   let* updates = draw t in
   let exact = exactly d combine in
-  let* into = if exact then halved d into else constant into in
-  let+ updates = if exact then halved d updates else constant updates in
+  let* still = bool in
+  let settled = if exact then halved ~still d else parted d in
+  let* into = settled into in
+  let+ updates = settled updates in
   let updates =
     if exact && family <> `Some && is_narrow d then quiet d updates
     else updates
@@ -205,7 +222,9 @@ let example i (d, (combine : Nx.combine), positions, offset, donated, n, k) =
   let s = [| 2; n; 3 |] and t = [| 2; k; 3 |] in
   let operand view m : Operand.t =
     let value j =
-      if not (exactly d combine) then pool.((i + j) mod Array.length pool)
+      if not (exactly d combine) then
+        let nth j = pool.((i + j) mod Array.length pool) in
+        if is_complex d then complex (nth j) (nth (5 * j)) else nth j
       else
         let x = Float.of_int ((j mod 9) - 4) /. 2. in
         if is_complex d then C (x, -.x) else F x
@@ -272,6 +291,80 @@ let one_signed =
         (Any Nx.int64, Max);
       ]
 
+(* 2000 updates into eight targets a lane, which threads take in chunks, by a
+   combine and the value [e] it leaves unchanged. Targets 1 and 2 take only [e]
+   and target 3 only NaNs, or [e] where [d] has no NaN. Targets 4 and 5, each
+   [-0], take one update, [-0] and [+0], and target 6, [e], one of [2]. No
+   update reaches target 7. A complex number has these values in both parts, or
+   in one, the other holding [e] throughout. *)
+let neutral =
+  let case (d, (combine : Nx.combine), e, parts) =
+    let v x =
+      match (parts, e) with
+      | `Real, F e when is_complex d -> C (x, e)
+      | `Imaginary, F e when is_complex d -> C (e, x)
+      | _ -> if is_complex d then C (x, x) else F x
+    in
+    let e = match e with F x -> v x | e -> e in
+    let s = [| 2; 8; 3 |] and t = [| 2; 2000; 3 |] in
+    let target j =
+      match j mod 2000 with
+      | 700 -> (4, v (-0.))
+      | 1100 -> (5, v 0.)
+      | 1500 -> (6, v 2.)
+      | j -> (
+          match j mod 4 with
+          | 0 -> (0, v (if combine = Min then 3. else -3.))
+          | 1 -> (1, e)
+          | 2 -> (2, e)
+          | _ -> (3, if is_floating d then v Float.nan else e))
+    in
+    let into = [| v 1.5; v 1.5; e; v 1.5; v (-0.); v (-0.); e; v (-0.) |] in
+    let element j = into.(j / 3 mod 8) in
+    let operands () =
+      let update j = snd (target (j / 3)) in
+      let pos j = Int64.of_int (fst (target j)) in
+      {
+        pos = Array.init (numel (drawn Trailing t)) pos;
+        into = { view = Plain; values = Array.init (numel s) element };
+        updates = { view = Plain; values = Array.init (numel t) update };
+      }
+    in
+    {
+      dtype = d;
+      combine;
+      into_shape = s;
+      updates_shape = t;
+      positions = Trailing;
+      donated = false;
+      operands;
+    }
+  in
+  let extremes ?(parts = `Both) d =
+    Nx.
+      [
+        (d, Max, F Float.neg_infinity, parts); (d, Min, F Float.infinity, parts);
+      ]
+  in
+  let sum ?(parts = `Both) d = (d, Nx.Add, F (-0.), parts) in
+  let floats =
+    Nx.Dtype.
+      [ Any Nx.float32; Any Nx.float16; Any Nx.bfloat16; Any Nx.complex64 ]
+  in
+  let bounded =
+    Nx.Dtype.[ Any Nx.float8_e4m3fn; Any Nx.int8; Any Nx.uint8; Any Nx.bool ]
+  in
+  let bounds d = Nx.[ (d, Max, Least, `Both); (d, Min, Greatest, `Both) ] in
+  let one_part parts =
+    let d = Nx.Dtype.Any Nx.complex64 in
+    sum ~parts d :: extremes ~parts d
+  in
+  List.map case
+    (List.map sum floats
+    @ List.concat_map extremes floats
+    @ List.concat_map one_part [ `Real; `Imaginary ]
+    @ List.concat_map bounds bounded)
+
 let examples =
   List.mapi example
     Nx.Dtype.
@@ -304,8 +397,25 @@ let examples =
         (Any Nx.float32, Add, Full, false, false, 6000, 41_000);
         (Any Nx.int32, Max, Leading, false, false, 6000, 41_000);
       ]
-  @ one_signed
+  @ one_signed @ neutral
 
+(* The plan *)
+
+let plan (module S : Nx.Devices) ~p ~n ~q ~k =
+  let d = List.hd (Nx.Devices.to_list S.v) in
+  let ren = Tolk_engine.renderer d in
+  Rune.Lower.scatter_plan ~host:(Rig.runs_on_host d) ren ~p ~n ~q ~k
+
+let cover_plan (module S : Nx.Devices) c =
+  let s = c.into_shape and k = c.updates_shape.(1) in
+  let n = s.(1) in
+  let runs, chunks = plan (module S) ~p:s.(0) ~n ~q:s.(2) ~k in
+  let in_chunks = chunks > 1 in
+  cover "updates in chunks" in_chunks;
+  if not (Rig.runs_on_host (List.hd (Nx.Devices.to_list S.v))) then begin
+    cover "chunks, a thread to each position" (in_chunks && runs = n);
+    cover "chunks, a thread to several positions" (in_chunks && runs < n)
+  end
 
 (* The law *)
 
@@ -330,6 +440,15 @@ let subnormal ((_, c) : codes) =
 let flushed ((s, c) : codes) : codes =
   let part p = if Float.abs (value_of p) < 0x1p-126 then "0" else p in
   (s, Array.map (fun e -> String.concat "," (List.map part (parts e))) c)
+
+(* The codes [k] of complex numbers, with those that have a NaN part read as one
+   NaN where [landed]: which one an extreme gives there is unspecified. *)
+let any_nan landed ((s, c) : codes) : codes =
+  let is_nan p = Float.is_nan (value_of p) in
+  let shown o e =
+    if landed.(o) && List.exists is_nan (parts e) then "nan" else e
+  in
+  (s, Array.mapi shown c)
 
 let check ~flushes (module S : Nx.Devices) c =
   let (Nx.Dtype.Any dt) = c.dtype in
@@ -360,6 +479,7 @@ let check ~flushes (module S : Nx.Devices) c =
   cover "positions broadcast along the trailing axes" (trailing && q > 1);
   cover "positions not broadcast along the trailing axes"
     ((not trailing) && q > 1);
+  cover_plan (module S) c;
   let n = c.into_shape.(1) in
   cover "many updates into few targets" (n <= 20 && c.updates_shape.(1) >= 1800);
   cover "many updates into a thousand targets or more"
@@ -376,18 +496,26 @@ let check ~flushes (module S : Nx.Devices) c =
   let t = c.updates_shape in
   let x = make dt c.into_shape into and u = make dt t updates in
   let i = Nx.create Nx.int64 (drawn c.positions t) pos in
-  let f i u x =
-    Nx.scatter ~combine:c.combine ~axis:1 (shaped c.positions t i) u x
+  let by combine i u x =
+    Nx.scatter ~combine ~axis:1 (shaped c.positions t i) u x
   in
+  let f i u x = by c.combine i u x in
   let eager = outcome (fun () -> codes (f i u x)) in
   let relaxed =
     flushes && is_floating c.dtype
     && (subnormal (codes x) || subnormal (codes u)
        || match eager with Value k -> subnormal k | Raised _ -> false)
   in
+  let any_nan =
+    if not (is_complex c.dtype && (c.combine = Max || c.combine = Min)) then
+      Fun.id
+    else
+      let ones = Nx.full Nx.bool t true in
+      any_nan (Nx.to_array (by Set i ones (Nx.zeros Nx.bool c.into_shape)))
+  in
   let settled = function
-    | Value k when relaxed -> Value (flushed k)
-    | o -> o
+    | Value k -> Value (any_nan (if relaxed then flushed k else k))
+    | Raised _ as o -> o
   in
   let put y = Nx.place S.on y in
   let x = if c.donated then Nx.donate (put (Nx.copy x)) else put x in

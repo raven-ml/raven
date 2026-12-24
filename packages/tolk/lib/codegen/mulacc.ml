@@ -24,7 +24,7 @@ let fuses (ren : Renderer.t) r =
   let op, _ = reduce_arg r and dt = dtype r in
   Op.equal op Op.Add
   && is Op.Mul (base (nth r 0))
-  && List.mem_assoc Op.Mulacc ren.code_for_op
+  && Op.Set.mem Op.Mulacc ren.operations
   && Dtype.mem dt Dtype.[ Float32; Float64 ]
   && ren.native dt
 

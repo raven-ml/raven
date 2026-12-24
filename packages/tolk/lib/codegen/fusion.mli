@@ -19,7 +19,8 @@
 
     {b Work.} A node counts one, a multiply-add two, a {!Op.Threefry} its
     spelled operations and a transcendental operation an exponential's, those of
-    {!Transcendental.xexp2} at float32, the least such a function computes. *)
+    {!Transcendental.xexp2} at float32, the least such a function computes. A
+    node that a reduction of the value runs counts at each of its trips. *)
 
 val fuse : cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
 (** [fuse ~cores graph] is [graph] with each removable stage stored, or computed
@@ -33,7 +34,7 @@ val fuse : cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
     - its value reduces storage;
     - its value reads more than three storages, unless its readers are stored as
       they are and compute each of its elements at most once in all;
-    - its copies past the first exceed 360 nodes;
+    - its copies past the first compute more than 360 nodes;
     - a broadcast reads it ({!Ops.type-keep}), and its value runs a
       transcendental operation or an exponential's work an element, unless its
       device runs a kernel's points in parallel and they compute each element
@@ -55,8 +56,8 @@ val fuse : cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
     kernels grow at most linearly in it. *)
 
 val weight : Ops.t list -> int
-(** [weight nodes] is the work of [nodes], each counted as above, positions
-    included. *)
+(** [weight nodes] is the size of [nodes] as code, positions included: each
+    counted as above, once whatever its trips. *)
 
 val is_free : Ops.t -> bool
 (** [is_free x] is whether the value [x] costs nothing to compute where it is

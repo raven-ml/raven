@@ -19,17 +19,6 @@ let is_long dt = Dtype.mem dt longs
 
 (* Rounding *)
 
-(* The unsigned integer of a float's width, which holds its bits. *)
-let f2f_dt dt =
-  match Dtype.bitsize dt with
-  | 8 -> Dtype.Uint8
-  | 16 -> Uint16
-  | 32 -> Uint32
-  | 64 -> Uint64
-  | _ ->
-      invalid_arg
-        (Format.asprintf "%a has no unsigned integer of its width" Dtype.pp dt)
-
 let exact x to_ =
   let src = dtype x in
   let limit = Bigint.shift_left Bigint.one (1 + snd (Dtype.finfo to_)) in
@@ -53,7 +42,7 @@ let narrow x to_ =
   in
   if (not more_precise) || exact x to_ then cast x to_
   else
-    let word = f2f_dt to_ in
+    let word = Dtype.unsigned to_ in
     let y = cast x to_ in
     let or_top, back =
       if Dtype.is_float src then (Fun.id, cast y src)
@@ -90,6 +79,66 @@ let pm_through_float32 dts =
             let x = m "x" in
             if Dtype.equal (dtype x) Float32 then None
             else Some (cast (cast (m "y") Float32) (dtype x)));
+      ])
+
+(* Floats a target has no arithmetic for *)
+
+let create_non_native_float_pats ?(casting = true) dts =
+  let computing =
+    Pattern_matcher.v (fun () ->
+        (* An operation whose operands meet at an emulated type computes in
+           float32: each operand is committed to that type, a weak constant
+           included, then widened, and the result is cast back to the
+           operation's type. *)
+        [
+          rule
+            (Upat.v
+               ~op:(Op.Set.diff Op.Set.alu (ops [ Op.Where ]))
+               ~name:"x" ())
+            (fun m ->
+              let x = m "x" in
+              let dt = promo_dtype (src x) in
+              if not (Dtype.mem dt dts) then None
+              else
+                let widened s = cast (ccast s dt) Dtype.Float32 in
+                let wide = replace x ~src:(List.map widened (src x)) in
+                Some (cast wide (dtype x)));
+        ])
+  in
+  if casting then Pattern_matcher.concat [ computing; pm_through_float32 dts ]
+  else computing
+
+(* bfloat16 is float32's top 16 bits, so a narrowing rounds the low 16 away, to
+   nearest with ties to even. A carry past the fraction moves the exponent, as
+   it must. A NaN sets its quiet bit first, since the bits that made it a NaN
+   may be among those dropped. *)
+let cast_float_to_bf16 x =
+  let bits = bitcast x Dtype.Uint32 in
+  let rounded =
+    O.(
+      where (x <> x)
+        (bits lor int 0x400000)
+        (bits + ((bits lsr int 16) land int 1) + int 0x7fff))
+  in
+  bitcast (cast O.(rounded lsr int 16) Dtype.Uint16) Dtype.Bfloat16
+
+(* Conversions between float32 and bfloat16 on their bits, which need no
+   compiler intrinsic. *)
+let pm_manual_bf16_cast =
+  Pattern_matcher.v (fun () ->
+      [
+        rule
+          (Upat.op ~dtype:[ Dtype.Float32 ]
+             ~src:[ Upat.var ~dtype:[ Dtype.Bfloat16 ] "x" ]
+             Op.Cast)
+          (fun m ->
+            let bits = cast (bitcast (m "x") Dtype.Uint16) Dtype.Uint32 in
+            Some (bitcast O.(bits lsl int 16) Dtype.Float32));
+        rule
+          (Upat.op ~dtype:[ Dtype.Bfloat16 ]
+             ~src:[ Upat.var ~dtype:[ Dtype.Float32 ] "x" ]
+             Op.Cast)
+          (fun m -> Some (cast_float_to_bf16 (m "x")));
       ])
 
 (* Long as two ints *)
@@ -465,7 +514,7 @@ let f2f v fr to_ =
   let ts = Dtype.bitsize to_ and tb = Transcendental.exponent_bias to_ in
   let te, tm = Dtype.finfo to_ in
   let ones n = int ((1 lsl n) - 1) and bit n = int (1 lsl n) in
-  let tdt = f2f_dt to_ in
+  let tdt = Dtype.unsigned to_ in
   let sign_bit = bit (fs - 1) and magnitude = ones (fs - 1) in
   let exp_ones = int (((1 lsl te) - 1) lsl tm) in
   let rebias = int ((tb - fb) lsl tm) and unbias = int ((fb - tb) lsl tm) in
@@ -590,7 +639,7 @@ and moved ctx x =
       xs (Some [])
   in
   let fr = ctx.fr in
-  let tdt = f2f_dt fr in
+  let tdt = Dtype.unsigned fr in
   match (op x, src x) with
   | (Op.Const | Op.Cast), _
     when Dtype.equal (dtype x) fr || Dtype.equal (dtype x) Dtype.Weak_float -> (
@@ -636,7 +685,7 @@ and f2f_rewrite ctx x =
 and pm_float_decomp =
   lazy
     (let emulated ctx x = Dtype.equal (dtype x) ctx.fr in
-     let storage ctx idx = Dtype.equal (dtype idx) (f2f_dt ctx.fr) in
+     let storage ctx idx = Dtype.equal (dtype idx) (Dtype.unsigned ctx.fr) in
      let floats = Dtype.floats in
      Pattern_matcher.v (fun () ->
          [
@@ -645,7 +694,8 @@ and pm_float_decomp =
                match arg x with
                | Param p when emulated ctx x ->
                    Some
-                     (replace x ~arg:(Param { p with dtype = f2f_dt ctx.fr }))
+                     (replace x
+                        ~arg:(Param { p with dtype = Dtype.unsigned ctx.fr }))
                | _ -> None);
            (* An index into a load or a stack selects a lane of a value already
               converted, which the load rules below own. *)
@@ -696,7 +746,10 @@ and pm_float_decomp =
              (Upat.op Op.Bitcast ~src:[ Upat.var "x" ] ~name:"bc")
              (fun ctx m ->
                if Dtype.equal (dtype (m "bc")) ctx.fr then
-                 Some (f2f (bitcast (m "x") (f2f_dt ctx.fr)) ctx.fr Float32)
+                 Some
+                   (f2f
+                      (bitcast (m "x") (Dtype.unsigned ctx.fr))
+                      ctx.fr Float32)
                else None);
            rule_ctx
              (Upat.op Op.Cast ~dtype:floats ~src:[ Upat.var "val" ] ~name:"x")

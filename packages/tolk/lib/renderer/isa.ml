@@ -470,7 +470,7 @@ let is_over_first = function
   | Over_first | Over_first_alone -> true
   | Over_any | Apart -> false
 
-type file = { registers : Ops.t list; overflow : overflow }
+type file = { registers : Ops.t list; overflow : overflow; banks : int }
 and overflow = Frame | Into of file | Refused
 
 type selection = {
@@ -481,7 +481,11 @@ type selection = {
 type meeting = { enter : Ops.t -> Ops.t; leave : Ops.t -> Ops.t; waits : bool }
 
 type pace =
-  | Waits of (Ops.t -> int)
+  | Waits of {
+      latency : Ops.t -> int;
+      kept : Ops.t -> (int * Ops.t) list;
+      groups : int list -> int;
+    }
   | Holds of { latency : Ops.t -> int; held : int; starts : int }
 
 type t = {

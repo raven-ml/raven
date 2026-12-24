@@ -365,7 +365,7 @@ messages.
   `Dtype.truncate`, the folder, quiets it and, in a float that has infinities,
   keeps its sign and the top of its payload (an `Fp8e4m3` NaN its sign, and an
   fnuz format's is its one NaN, D27); the bfloat16 cast of Clang and HIP
-  (`Cstyle.pm_manual_bf16_cast`) shifts a float32's bits, so a signalling NaN
+  (`Decomp_dtype.pm_manual_bf16_cast`) shifts a float32's bits, so a signalling NaN
   may stay signalling; `f2f` narrows every NaN to its format's quiet NaN of its
   sign, as tinygrad's does. Each gives a NaN, signalling only from a signalling
   one, so a folded NaN and the same NaN computed in a kernel may differ in
@@ -731,7 +731,8 @@ messages.
     its products fuse too (`fuses` looks under the source's movements, as
     the generator's `fuses` looks under `x.base`);
   - no decomposition makes `a * b + c` a `Mulacc`: every other product and sum
-    keeps the two roundings the graph states;
+    keeps the two roundings the graph states. The polynomial of an `exp2` is
+    written in `Mulacc`s to begin with (D126);
   - a float `Mulacc` that a graph states, as rune's lowering of `Nx.fma` does,
     folds and evaluates rounded once, where `python_alu` rounds twice: at
     float64 on unbounded integers, as OCaml's `Float.fma` rounds a subnormal
@@ -1018,21 +1019,21 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `void NAME(const void *p, long long first, long long end)`. `p` points to
   the bytes of the kernel's arguments, the ones the kernel takes, and the
   entry passes them on. A split program (D80) reads its bounds from the
-  bytes, where a launch passes those of the whole loop, `0` and its
-  iterations; its entry runs the iterations `first` to `end - 1`, `end` at
-  most the iterations, through a copy of the bytes that holds `first` and
-  `end` as its bounds, made with `__builtin_memcpy_inline`. The program's
+  bytes; its entry runs the iterations `first` to `end - 1` through a copy of
+  the bytes that holds `first` and `end` as its bounds, made with
+  `__builtin_memcpy_inline`. It does not check them: a launch's groups times
+  its threads are the loop's iterations. The program's
   source is the renderer's; only its binary differs.
 - **Reason:** (c). rig's host calls linked code with one ABI,
   `void f(const void *params, int64_t first, int64_t end)`, places each
   buffer's address among the parameters, and runs a launch's blocks on
   several cores at once, each call with its own `first` and `end`. `NAME` is
-  `Codegen.symbol` (D485), and on x86_64 Windows the entry is declared
+  `Renderer.symbol` (D485), and on x86_64 Windows the entry is declared
   System V's (D178). The copy is inline because Clang compiles a copy of
   many bytes as a call of the process's `memcpy`, which a remote Windows
   host's object, whose target names no system (D178), would call by System V.
-- **Pinned by:** the `Codegen` suite, `programs › a split host program's
-  calls run the trips of its loop they cover, none past its end` and `› a
+- **Pinned by:** the `Tolk_engine` suite, `host programs in blocks › a run
+  writes each of its iterations once`; the `Codegen` suite, `programs › a
   host program runs as a launch of rig's host, with ten scalars past the argument registers` and
   `› a split host program calls no function it does not define`; the
   Tolk_engine suite, `host programs in blocks › a program writes the same
@@ -1512,7 +1513,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 
 - **tinygrad:** `renderer/cstyle.py` `create_non_native_float_pats` (casts a
   source of any type but float32 to a float32, then to the narrow float).
-- **tolk:** the cast rule of `Cstyle.create_non_native_float_pats`, with
+- **tolk:** the cast rule of `Decomp_dtype.create_non_native_float_pats`, with
   `Decomp_dtype.narrow` (D9's).
 - **Differs:** a renderer without arithmetic on a narrow float, Clang's on
   bfloat16 and HIP's on bfloat16 and the 8-bit floats, casts to it through a
@@ -1656,7 +1657,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 - **tolk:** `Rangeify.count_uses`, which stages a value a broadcast reads, and a
   gather's source its gathers read at more positions than it holds, `Broadcast`
   (`Ops.keep`, in place of `removable`); `Fusion.stays_stored`, its `recomputed`
-  and `expands`, with `Fusion.work`, `Fusion.transcendental_work`,
+  and `expands`, with `Fusion.cost`, `Fusion.transcendental_work`,
   `Fusion.selects`, `Fusion.cover` (D163), `Fusion.expansion_copies`,
   `Fusion.expansion_work` and the outputs `Fusion.mark_across` gives;
   `Heuristic.cores`'s `at_once`, whether a device's renderer launches workgroups
@@ -1665,10 +1666,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 - **Differs:** where a broadcast reads a value, its stage is marked, and the
   cost check keeps it if computing it runs `EXP2`, `LOG2`, `SIN` or `POW`, or at
   least the work of tolk's float32 exponential (`Transcendental.xexp2`,
-  simplified, a multiply-add counting as two) in elementwise operations inside
-  the value's ranges, as rune's restatement of nx's exponential, sine and
-  logarithm spells them, a `THREEFRY` counting as its spelled operations (D163),
-  except at a read in a sum that selects one trip, where D163 counts its copies.
+  simplified, a multiply-add counting as two) in elementwise operations that run
+  again at each of its elements, those of a reduction at each of its trips
+  (D163), as rune's restatement of nx's exponential, sine and logarithm spells
+  them, a `THREEFRY` counting as its spelled operations (D163), except at a read
+  in a sum that selects one trip, where D163 counts its copies.
   On a device whose kernels run their points at once, as a GPU's threads, it is
   kept only where a thread would compute an element again in turn: its reads
   compute an element more than once, as a read in a reduction does, each output
@@ -1811,8 +1813,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `Tolk_engine.split_grid`.
 - **Differs:**
   - For a CPU target, once the kernel is final (after `pm_cast_const`), of
-    the ranges of axis type `WEAK` whose end reads no range, of at least two
-    iterations, inside no loop a back edge repeats (D340), and on which every
+    the ranges of axis type `WEAK` whose end reads no range, of 1 to 2^32 - 1
+    iterations whatever its variables hold and two or more for some, inside no
+    loop a back edge repeats (D340), and on which every
     store to global memory, by its address, and every call and piece of
     custom code, by its sources, depend, one runs `block_lo + r` for `r`
     below `block_hi - block_lo`: the one of most iterations up to 32, two
@@ -1832,14 +1835,39 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     and the two slots, by which each launch finds the bounds; `n` is its
     program's first global size, and its estimates count the whole loop,
     exactly when they read no other variable.
-  - A host launch cuts `[0, n)` into `min(n, max(ops / 2^16, mem / 2^18))`
-    blocks, at least one, `ops` and `mem` the estimates' operations and bytes
-    of memory. Each block is a group of rig's host of as many threads as
-    iterations, which rig's pool runs on the performance cores, a thread for
-    each block up to their count; the block count does not read the host's
-    cores. The entry
-    (D28) runs the iterations its threads number. tinygrad's own launch
-    (`whole_loop` in `engine/realize.py`) runs one block, the whole loop.
+  - A host launch is worth `min(n, max(ops / 2^16, mem / 2^18))` blocks, at
+    least one, `ops` and `mem` the estimates' operations and bytes of memory,
+    and cuts `[0, n)` into the least divisor of `n` that is no fewer, so that
+    its blocks are equal and none passes the loop's end. Each block is a group
+    of rig's host of as many threads as iterations, which rig's pool runs on
+    the performance cores, a thread for each block up to their count; the block
+    count does not read the host's cores. The entry (D28) runs the iterations
+    its threads number. tinygrad's own launch (`whole_loop` in
+    `engine/realize.py`) runs one block, the whole loop.
+  - A loop splits only where a grid can end where it does, and so spares its
+    kernel the test for the loop's end. That costs two things. The number of
+    blocks depends on the count's divisors: a loop worth 24 blocks takes 32 at
+    4096 iterations and 241 at 4097. A loop of 64 iterations worth 5 blocks
+    takes 8. On an Intel Core Ultra 5 235, of 6 fast cores and 8 slower, three
+    kernels of the tolk bench took longer for it, against 405384a7c1: a launch
+    of 3.3 us took 1.24 times as long in `host/sin_wide` and 1.30 in
+    `x86/sin_wide`, and one of 2.7 took 1.11 in `x86/first_not_positive`.
+    `host/first_not_positive`, whose launches take 4 or 14 us from one process
+    to the next on either side, took 1.16 at its fastest. A launch ends with its
+    slowest block, the blocks are equal, and past 6 some run on slower cores: 8
+    blocks took 0.95 of the time they take on the slower cores alone, in three
+    of these four kernels, the other too uneven to tell. The rule stays: which
+    core runs a block is rig's to choose, and a count of blocks that read the
+    host's cores would give a kernel another grid on each host. A loop of a
+    prime number of iterations worth more than one block takes a block an
+    iteration. rig hands each thread its blocks in runs, each an eighth of what
+    the thread has left, so one of 1,000,003 calls its kernel about 80 times a
+    thread, the last 15 or so for one iteration, and takes 1.04 times as long as
+    in few blocks. And a loop that may be empty, or run past the 2^32 - 1 an
+    axis of rig's grid holds, runs whole on one core, where blocks that test for
+    the loop's end split both. No recorded split may be empty. One could split
+    again as a loop of its count or 1, whichever is more, inside a `LOOP` of
+    `min(1, count)` trips.
 - **Reason:** (d): sofo's and symo's training steps on the CPU (outside the
   repository), which ran each kernel on one core. On fudge the tolk bench's
   `lorenz/r_128_16_3_4_4_3_3_400_400/heuristic` takes 0.79 ms against 5.85 ms in
@@ -1864,6 +1892,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   a split loop's estimates count a loop of loaded int64 trips`, `› stores of
   separate loops split none`, `› a store of no loop splits none`,
   `› a reduction's loop is never split`, `› a loop in order is never split`,
+  `› a loop splits where a grid can end where it does`,
   `› a loop shrunk by its guard splits at its shrunk end, unguarded`, `› a
   split loop of 2^25 iterations keeps 32-bit indices` and `› a split's bounds
   and a variable take slots of their own past buffers that skip one`; `calls
@@ -1873,7 +1902,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   splits`; `lanes and threads › a range inside a back edge runs in no host
   block`; the Tolk_engine suite: `host programs in
   blocks › a launch runs a block per 2^16 operations or 2^18 bytes, whichever
-  gives more`, `› a program writes the same bits in any blocks`, `› a kernel
+  gives more`, `› a launch's grid is its loop, in the fewest blocks from what
+  it is worth`, `› a program writes the same bits in any blocks`, `› a kernel
   that moves many bytes for few operations writes its values` and `› a run of a
   large kernel computes its sums`, `a variable named as a block's bounds is a
   variable like any other`, and `a kernel whose estimates fit no int › splits
@@ -2270,8 +2300,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `routed_shared_*`, `routed_at_bound_*` and `routed_past_bound_*`,
   `shared_keys_*`, `rows_m{4,12,32}_*`, `q8_0_blocks_*`, `gguf_mxfp4_*`,
   `mxfp4_m12_*`, `rows_short_*`, `routed_by_argmax_*` and
-  `tangent_products_*`; the Codegen
-  suite's `linearizer_fail_1_*`; `streaming › a workgroup's SIMD groups
+  `tangent_products_*`; the Codegen suite's table of plans (`plans.tolk`);
+  `streaming › a workgroup's SIMD groups
   split between rows and a row's reduce`, `› a product streamed by its rows
   splits its SIMD groups as recorded`, `› a kernel's contraction is its
   sum over the most bytes`, `› the
@@ -2458,10 +2488,14 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     the set of the operations of itself and of the nodes it reaches outside
     call bodies; a node whose set is a source's shares it.
     `op_in_backward_slice_with_self` reads that set, where tinygrad walks the
-    slice on each call.
+    slice on each call;
+  - a branch that is itself a selection by the condition: it folds to the arm
+    the condition picks whatever is read, an `INDEX` or a `LOAD` included, and
+    keeps the selection's type and shape. Deeper in the branch the condition
+    stays, as above.
 
-  But for loads, the rule folds the same selections, and the answers are
-  the same.
+  But for loads and those branches, the rule folds the same selections, and
+  the answers are the same.
 - **Reason:** (d): compile time. Without the load gate the rule assumed a
   condition read from memory down through every link of a jitted chain of
   `Nx.betainc`, copying the links: 4 links compiled cold in 172 s, and
@@ -2470,10 +2504,20 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   and whole slices make that row 8.05 and 7.75 s against 2.99 and 2.70 s,
   and they grow with the square of a chain of `Nx.sin`. A condition built
   before a long chain of selections still makes each search walk the chain
-  below it, which the gate spares when the branches read memory.
+  below it, which the gate spares when the branches read memory. (d) too for a
+  branch that is a selection by the condition: rune sets a piece in an array by
+  padding it with 0 and choosing it where the padding is not, and a piece always
+  reads memory. An arm in its selection's place changes no address, which
+  tinygrad's gate is there for, and walks no branch. The kernel of rune's bench
+  row `Jit/set-row-of-1024x1024-summed` takes 70 us instead of 245 in x86-64
+  machine code, on one core of a loaded Core Ultra 5 235.
 - **Pinned by:** rune's compile bench row `special/betainc-chain-f32`; the
   Shape suite: `symbolic › selections › the condition is not assumed in the
-  branches`, its cases over a load of several elements; the Symbolic suite:
+  branches`, its cases over a load of several elements, `› a branch that is a
+  selection by the same condition is the branch that one picks, whatever is
+  read` and `› the branch it picks keeps the selection's type and shape`; the
+  Rangeify suite's `pad_reduce_safe_kernels.tolk` and
+  `pad_reduce_unsafe_kernels.tolk`; the Symbolic suite:
   `sym › work › is linear in a chain of selections`, `› is linear in a chain of
   selections under one condition` and `› is linear in a chain of selections
   under one condition read from memory without an index` and tinygrad's
@@ -3073,8 +3117,13 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   for a renderer whose `Renderer.seeds` have an `exp2`.
 - **Differs:** `xexp2`, `xlog2` and `xsin` are defined in float32 and float64;
   float16 computes at float32 and rounds once, as bfloat16 and the 8-bit
-  floats did. `xexp2` is unchanged. Each is within 1 ulp of the correctly
-  rounded result.
+  floats did. Each is within 1 ulp of the correctly rounded result.
+  - `xexp2` is tinygrad's, but on a target that has `MULACC`
+    (`Transcendental.patterns`): there each step of its polynomial is one
+    `MULACC`. The product of the remainder and `ln 2` is then not rounded
+    before 1 is added, the larger part of tinygrad's error. On an x86-64
+    processor without FMA, Clang's code calls the process's `fma` for each step,
+    as for the sums that fuse (D178).
   - Both reductions remove quarter turns and return the remainder in two
     floats, the rounded remainder and the rest. Cody-Waite subtracts `q pi/2`
     in four parts whose products by a quotient below `2^15` are exact, and
@@ -3094,8 +3143,14 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     `mufu.ex2`, and `2^-24` times that of `x + 24` where the power is no normal
     number. It is within 2 ulps, where `xexp2` is within 1.
 - **Reason:** rune computes its kinds with nx's sequences (rune's
-  `Lower_real.unary`), reading no tolk `sin`; it reads tolk's `exp2`, which
-  is tinygrad's, and its `log2`. `xsin`: (e), since tinygrad's float32
+  `Lower_real.unary`), reading no tolk `sin`; it reads tolk's `exp2` and its
+  `log2` in attention. `xexp2`: (d), `gated-nv/powers-f64-4194304`
+  (baseline to record), 206 us on an RTX 5000 Ada where it took 316. Against
+  exact values there, 80,000 float64 powers from -60 to 0 are at most 0.78 units
+  off where they were 1.02, and 7% of them are not the nearest where 10% were.
+  A million float32 powers on x86-64 are at most 0.83 off where they were 1.08,
+  and 6% are not the nearest where 10% were.
+  `xsin`: (e), since tinygrad's float32
   `xsin` near a multiple of pi below 30 has no correct bit. Float16 through
   float32: (e), since on `accuracy.golden`'s float16 rows tinygrad's `xsin` is
   29 units off at `0x1.7f4p+15`, its `xexp2` 3 at `-0x1.65cp+4`, where it
@@ -3109,8 +3164,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   either renderer.
 - **Pinned by:** the Transcendental suite
   (`test/codegen/decomp/transcendental`): `accuracy › exp2, log2 and sin are
-  within an ulp of the values their golden states › accuracy.golden`
-  (mpmath's correctly rounded values,
+  within an ulp of the values their golden states › accuracy.golden`,
+  `exp2` with `MULACC` and without (mpmath's correctly rounded values,
   `test/gen/codegen/decomp/transcendental.py`), and `xsin ~fast` below 30,
   within an ulp of them; `exp2_from`, on the host from estimates as wrong as
   `Renderer.seeds` allows, and in the Exact suite on a GPU at every float32
@@ -3170,8 +3225,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 - **tolk:** for stores, `Loops.join_stores`, through `Loops.joinable`,
   `Loops.read_alike` and `Loops.ordered`; for reductions,
   `Loops.share_reductions`; for products a core takes, `Loops.store_reductions`,
-  through `Loops.products` and `Loops.core_product`;
-  `Codegen.merge_reduce_ends`.
+  through `Loops.products` and `Loops.core_product`.
 - **Differs:** consumers of one domain take one set of ranges, so a node they
   share is indexed alike and computed once.
 
@@ -3233,10 +3287,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   bound, since a core sums each product in its own order. A device with no core
   for the products' types, as the host, keeps the grouping above.
 
-  Both merge every end, a store's as a reduction's, and give fresh ranges to
-  every end that closes a range an earlier end closes, so each range has one
-  end; tinygrad does so only for an end at a different depth. No recorded
-  kernel has such ends.
+  Reductions of one kernel that share a range still run as loops apart where one
+  is inside another (D738).
 - **Reason:** for stores, (d): `Nx_wide`'s high and low parts and rune's
   gradients of several arguments share one chain, and the real and imaginary
   parts of each step of `Nx.fft`, stages of their own, one product: kept apart
@@ -3438,8 +3490,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   compute each lane apart; an address is computed lane by lane through the
   vector operations it reads, so accesses still merge, register memory's too
   (D515; tinygrad merges memory's alone), but for a vector it reads at several
-  lanes, as the maximum an index is computed from does: it merges with no other,
-  and lane by lane it computed the vector again beside its readers (rune's
+  lanes, itself or through a stack of values, as the maximum an index is
+  computed from does: it merges with no other, and lane by lane it computed the
+  vector again beside its readers. Integer lanes that differ by constants
+  alone, as an unrolled loop's places do, are computed apart still: they
+  simplify where they meet (rune's
   `top-k-4-of-4096x32` 259 µs against 501 on one core, mochi, to re-measure on
   fudge). A sum of products sums each run of
   its widest lane axis, the last of them on a tie (`Unrolled.widest`:
@@ -3559,7 +3614,10 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   clang_vector_*`, and `clang › on the host › every kernel the interpreter
   runs writes what it computes, whole, cut into pieces and for Windows`; the Codegen suite's `vectors in programs › a host program
   computes on vectors of its lanes` (every host case), `› an address that folds
-  a host vector's lanes computes none apart`, `› a host selection by
+  a host vector's lanes computes none apart`, `› nor does one of four places
+  that are chosen and stored`, `› a gate on the distance of two unrolled places
+  is computed ahead`, `› a gate on the distance of two places' bits computes none
+  apart`, `› a host selection by
   stored masks computes no lane apart`, `› a host program of 6
   lanes computes one vector`, `› a host program of 48 lanes computes one
   vector`, `› a host program of 24 lanes computes one vector`, `› a host
@@ -3985,40 +4043,43 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `share` (the copies a read makes of a stage's value) and `place_reads`
   (the reads of each stage), with `Indexing.digit` (a range read through floor
   divisions and remainders); `collapses`, `selected` and `collapsed` (a sum that
-  selects one trip, asked only where the answer changes a stage's decision),
-  through `Simplify.load_collapse`, which `Simplify.pm_load_collapse` applies;
+  selects one trip: a read's is asked only where the answer changes a stage's
+  decision, those of a value wherever it is weighed), through
+  `Simplify.load_collapse`, which `Simplify.pm_load_collapse` applies;
   `on_copies`, `inline_budget`, `weight`, `spelled`, `threefry_work`,
-  `transcendental_work` and `does_work`; for values of one element,
-  `store_broadcast` and `store_shared`, through `stored_once`.
-  `Fusion.is_free` and
-  `Rangeify.simplify_read`.
+  `transcendental_work`, `does_work` and `cost`; for values of one element,
+  `store_broadcast` and `store_shared`, through `stored_once`. `Fusion.is_free`
+  and `Rangeify.simplify_read`.
 - **Differs:**
   - **The budget.** A stage whose reads make `c` copies of its value stays
     stored when `n * (c - 1) > 360`, where `n` counts the nodes of its value,
-    its producers already inlined, that its ranges reach: those an index copies,
-    since the substitution leaves the others shared. `c` sums over the stage's
-    reads, so several windowed reads of one stage add up. A read makes one copy
-    at each distinct index; in a reduction it makes one per trip `w` of the
-    reduction ranges its index runs in, those a reduction of the graph closes,
-    at most its trips per element of the stage, `t / e`, since a trip that
-    computes no element again computes nothing that storing saves. A running
-    sum's windows of `w` count `w`; a sum that reads each element once counts 1;
-    a read whose index runs in no reduction range, as a broadcast through an
-    expand, a reshape or padding, counts 1. Trips in padding count: inlined
-    there, the value's loads are gated and its arithmetic runs. `e` and `t`
-    leave out the axes the value does not vary along, and take a symbolic size
-    at its largest. Inlined copies compound (`k` values each read at two
-    positions are `2^k` copies of the first), and tinygrad has the same
-    exponential behaviour and computes a value read in a window again at every
-    trip. Since every read counts at least once, the code inlining adds is at
-    most the work, 360 nodes. On a device whose points run at once, an
-    expansion (D77) whose reads compute each element at most 64 times counts
-    each read once, whatever its trips: that bound weighs its work, and the
-    budget the code its copies at distinct indices add. A stage read at one
-    index, each element at most once, is inlined whatever its value is, as it
-    adds no work and no copy. What its value reads is counted at that index, in
-    the loops that end up computing it: a search's steps, each read twice by the
-    next, are one chain in one loop.
+    its producers already inlined, that run again at each of its elements: in
+    the stage's ranges, or in a loop that a reduction among them closes
+    (`Simplify.running_in`). The others stay shared. A node that a reduction of
+    the value runs counts at each of its trips, and so does the reduction's own
+    operation; a sum computed at one trip runs its body once, and every node
+    counts once at least. `c` sums over the stage's reads, so several windowed
+    reads of one stage add up. A read makes one copy at each distinct index; in
+    a reduction it makes one per trip `w` of the reduction ranges its index runs
+    in, those a reduction of the graph closes, at most its trips per element of
+    the stage, `t / e`, since a trip that computes no element again computes
+    nothing that storing saves. A running sum's windows of `w` count `w`; a sum
+    that reads each element once counts 1; a read whose index runs in no
+    reduction range, as a broadcast through an expand, a reshape or padding,
+    counts 1. Trips in padding count: inlined there, the value's loads are gated
+    and its arithmetic runs. `e` and `t` leave out the axes the value does not
+    vary along, and take a symbolic size at its largest. Inlined copies compound
+    (`k` values each read at two positions are `2^k` copies of the first), and
+    tinygrad has the same exponential behaviour and computes a value read in a
+    window again at every trip. Since every read counts at least once, the code
+    inlining adds is at most the work, 360 nodes. On a device whose points run
+    at once, an expansion (D77) whose reads compute each element at most 64
+    times counts each read once, whatever its trips: that bound weighs its work,
+    and the budget the code its copies at distinct indices add. A stage read at
+    one index, each element at most once, is inlined whatever its value is, as
+    it adds no work and no copy. What its value reads is counted at that index,
+    in the loops that end up computing it: a search's steps, each read twice by
+    the next, are one chain in one loop.
   - **What is weighed.** A view of storage, a read whose index computes only
     positions, is inlined at any count, as tinygrad inlines it: stored, it would
     copy storage its readers load in place. Positions are weak integers and
@@ -4122,17 +4183,25 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   inlined, apart (so the bound is at least 341), while jera's
   `root-newton-kepler-1k/compiled`, 371 nodes, overlaps in one round of high
   load, so it does not decide, and its median asks for a bound under 371. A
-  `THREEFRY` weighed as one node let rune's log-sum-exp of every second column
-  of a 256 by 256 normal draw compute the draw in each of the sum's kernels in
-  place of storing it once. Dropped digits: counted as copies, they stored every
-  decoded weight a quantised product of many rows reads, and the former
-  `GptOss/prefill-512` (random weights) took 1.18-1.19 s against 0.44-0.45 s.
-  The count is the same on CUDA and AMD; inlined bfloat16 rows run slower on
-  nonnormal's R9700 under the heuristic's kernels (64 rows 8.2-8.8 ms against
-  5.0-5.1 stored), where a search over tolk's optimisations finds the inlined
-  kernels faster on both, so the count stands and the codegen owes its sharing
-  (D230); float32 rows, which no core takes on CUDA, streamed (D230) take
-  4.98-6.68 ms at 64 rows, under the stored decode's 9.6; D89's order by
+  sum's terms weighed once, whatever its trips, let norn's nested sampling
+  (`nested/gaussian5/400`) add the 12 totals of a running sum's blocks of 16
+  again from their terms at each of 199 places: 110 nodes by that count and
+  1,430 by its trips, some 40,000 divisions for 199. Stored, the sum takes 3.0
+  us against 31.5 in tolk's x86-64 instructions, and 1.4 against 14.9 by Clang
+  (one core of mochi). On a GPU, where storing costs a launch, no row tells what
+  it takes: the count by trips changes no kernel of the 156 CUDA rows of the
+  benches, and AMD's weren't run. tinygrad, which has no budget, computes them
+  so. A `THREEFRY` weighed as one node let rune's log-sum-exp of every second
+  column of a 256 by 256 normal draw compute the draw in each of the sum's
+  kernels in place of storing it once. Dropped digits: counted as copies, they
+  stored every decoded weight a quantised product of many rows reads, and the
+  former `GptOss/prefill-512` (random weights) took 1.18-1.19 s against
+  0.44-0.45 s. The count is the same on CUDA and AMD; inlined bfloat16 rows run
+  slower on nonnormal's R9700 under the heuristic's kernels (64 rows 8.2-8.8 ms
+  against 5.0-5.1 stored), where a search over tolk's optimisations finds the
+  inlined kernels faster on both, so the count stands and the codegen owes its
+  sharing (D230); float32 rows, which no core takes on CUDA, streamed (D230)
+  take 4.98-6.68 ms at 64 rows, under the stored decode's 9.6; D89's order by
   multiply-adds per byte takes the bfloat16 products of an MoE layer at 512
   tokens to the tensor cores (4.66-4.68 ms a layer). Values of no device: a
   one-hot gather's `arange`, stored, leaves the sum comparing a load with its
@@ -4148,8 +4217,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   stored, 500 doubles a stage to copy, where each reads one index:
   `ode-delay-tsit5-100-logistic/compiled` takes 39 µs against 46.5 (mochi, to
   re-measure on fudge). The row's wall-clock baseline is pending the scheduled
-  re-record. An expansion's
-  reads counted once: D77's reason.
+  re-record. An expansion's reads counted once: D77's reason.
 - **Pinned by:** the Rangeify suite's `threefry_work`, and `copies of a stage a
   reduction reads › a draw read at the indices its weight allows is inlined` and
   `› a draw read at one index more is stored`; its `a matrix less its mean is
@@ -4175,15 +4243,17 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   stop growing with depth`; the `copies of a stage a reduction reads` group: `a
   value of 1200 nodes reduced once an element is inlined`, `› a cheap value
   reduced in windows is inlined`, `› a value of no storage reduced in windows
-  past the budget is stored`, `› two windowed reads of a stage add up`, `› a
-  value of symbolic size counts at its largest`, `› a value reduced in windows
-  counts no axis it does not vary along`, `› a read counts at most the trips of
-  its reductions`, `› a value reduced through padding counts the padding's
-  trips`, `› a value inlined into a windowed stage counts in its copies`, `› a
-  value broadcast through a reshape is inlined`, `› a value read through padding
-  is inlined`, `› a view of storage read past the budget is inlined`, `› a
-  gather at loaded positions read past the budget is stored` and `› a mask of
-  positions is computed at each of 200 reads`; the Launch suite's
+  past the budget is stored`, `› a sum of positions reduced in windows counts
+  its trips`, `› a sum that selects one term counts one trip`, `› two windowed
+  reads of a stage add up`, `› a value of symbolic size counts at its largest`,
+  `› a value reduced in windows counts no axis it does not vary along`, `› a
+  read counts at most the trips of its reductions`, `› a value reduced through
+  padding counts the padding's trips`, `› a value inlined into a windowed stage
+  counts in its copies`, `› a value broadcast through a reshape is inlined`, `›
+  a value read through padding is inlined`, `› a view of storage read past the
+  budget is inlined`, `› a gather at loaded positions read past the budget is
+  stored` and `› a mask of positions is computed at each of 200 reads`; the
+  Launch suite's
   `create_linear_with_vars › launches › on the host, the stores of one state
   write each piece's values` and `GPUs › CUDA › the stores of one state write
   each piece's values`, up to 101 stores on the host and 512 on each GPU; `an
@@ -4204,8 +4274,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   eager's bits` and `› a value stored or computed again in its readers gives
   eager's bits`; on fudge, the `scan/tridiagonal-100` row of rune's compile
   bench, the `Jit/cumsum-neg-log-uniform-8x1024`,
-  `Jit/experts-mxfp4-16x4of32-256` and `Cuda/sin-read-by-two-float64-1000` rows
-  of its bench, jera's `root-newton-kepler-1k/compiled` and
+  `Jit/cumsum-reciprocals-float64-1024`, `Jit/experts-mxfp4-16x4of32-256` and
+  `Cuda/sin-read-by-two-float64-1000` rows of its bench, jera's
+  `root-newton-kepler-1k/compiled` and
   `root-bracket-kepler-1k/compiled`, gpt-oss's `prefill/512`, and kaun's
   `Quant/cuda/mxfp4-product-of-16384-*-tokens` and
   `Quant/host/mxfp4-product-of-1024-*-tokens`. Across kernels, the Rangeify
@@ -5137,8 +5208,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   doubles or bytes merges so only when each value is a load, each a constant, or
   each a lane of an elementwise operation on vectors (D141); doubles and bytes
   computed lane by lane are stored one by one, as tinygrad stores them. Stores
-  of int64 and uint64 merge so when each value is a constant or such a lane. A
-  group of byte loads any of which a computation reads alone is not merged, as
+  of bfloat16 and of integers of 16 and 64 bits merge so when each value is a
+  constant or such a lane; booleans never do, which C computes as masks. A group
+  of byte loads any of which a computation reads alone is not merged, as
   tinygrad merges no bytes: LLVM's load combine folds an or of bytes in
   descending addresses, from vector loads, into a byte-swapped load at the
   address of the first byte's vector, the wrong one where that byte is not its
@@ -5574,8 +5646,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `Renderer.Compiler.compile_all`; `Compiler_cpu.clang`'s `compile`, with
   `Compiler_cpu.cc1` and `Compiler_cpu.compile_files`.
 - **Differs:** up to `PARALLEL` workers on `Worker.map` each take the
-  kernels a schedule lacks, those `Codegen.read` does not find, one at a
-  time, to lower and render until none is left, then compile their sources,
+  kernels a schedule lacks, those `Codegen.read` does not find, and before
+  them the programs that its launches in instructions call, one at a time,
+  to lower and render until none is left, then compile their sources,
   each compiler's in one call (`Renderer.Compiler.compile_all`). A text
   two workers render, from kernels of two keys, is compiled by the first to
   reach its compile, and the other waits for its binary, compiling the text
@@ -5871,38 +5944,6 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   product`, whose rows with words read each fragment as words bitcast to
   bfloat16, and `› a bitcast of words to bfloat16 lanes takes each word's low
   half first, on CUDA`, and on the host.
-
-## D237. Ends of one range that reach each other run apart, each a loop
-
-- **tinygrad:** `codegen/__init__.py` `merge_reduce_ends` (merges the ends
-  that close the same ranges in one context, and leaves every end of those
-  ranges unmerged when one reaches another: a copy of a tile reads, through
-  the scores, what the copy before it staged, and merged would contain
-  itself); unmerged, the ends share their ranges, and over a loop range the
-  linearizer refuses the kernel (`codegen/late/linearizer.py`
-  `add_control_flow`).
-- **tolk:** `Codegen.merge_reduce_ends`.
-- **Differs:** ends of one context that reach each other go apart, each a
-  loop of its own: the later one takes cloned ranges, as an end of another
-  context does, and every other end that closes one of those ranges, along
-  other ranges too, stands aside while its ranges are renamed, so the loop
-  it reads runs once. Ends that do not reach each other merge as before,
-  beside those that do. A range is known by its argument, which it keeps when
-  one that its bound reads is cloned. tinygrad refuses these kernels over loop
-  ranges; tolk computes the right values. A back edge merges with none, and its
-  loop is cloned as an end's is: a loop that tolk cuts into vectors and a rest
-  (`Postrange.Scheduler.cut`) holds a copy of its body's loops in each.
-- **Reason:** (e).
-- **Pinned by:** `Tolk.Codegen › effects run as often as written › a copy
-  reads the copy ended before it`, over upcast and loop ranges, apart and
-  shared, and `› a copy that reads an end of its range along another range
-  runs that end once`, whose second end takes cloned ranges as D137 gives
-  them, which tinygrad does not (its linearizer then refuses the kernel);
-  `full_rewrite_to_sink › each loop has an identity where a range bounds
-  another`; rune's Jit suite, `reductions of one axis give eager's values where a
-  sum's last block is short`; over threads, `lanes and threads › an end reading
-  the stores of an end of its threads runs after it on CUDA`; the shared
-  instruction suite's `a loop repeats at each step`.
 
 ## D238. A tensor core says whether its accumulator chains
 
@@ -6221,18 +6262,47 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `gpt_oss_prefill/kernel_graph-fresh` and `gpt_oss_prefill/codegen-fresh`
   rows.
 
-## D240. The host's output upcasts take no floor of elements
+## D240. Output upcasts have no floor of elements on the host, and in a GPU's map leave the device full
 
 - **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations`
-  (upcasts output axes while the upcastable axes hold 1024 elements).
-- **tolk:** `Heuristic.enough_work` and `Heuristic.upcast_more`.
+  (upcasts output axes while the upcastable axes hold 1024 elements, and the
+  last one by 4 where none is upcast, whatever they hold).
+- **tolk:** `Heuristic.enough_work`, `Heuristic.has_spare_threads`,
+  `Heuristic.upcast_more` and `Heuristic.upcast_one`.
 - **Differs:** on the host (a renderer that knows its vector registers,
   D186), the contiguous upcast and the upcasts by 3, 4 or 2 apply however
   few elements the upcastable axes hold, bounded by the register budget
   (D186) and the conversions' and the iteration's lanes (D241) alone. Other
   devices, and a host renderer that knows no registers, keep tinygrad's
-  1024 elements: on a GPU the outputs are its threads.
-- **Reason:** (d): rune's host products of few outputs over long sums,
+  1024 elements: on a GPU the outputs are its threads. A GPU's kernel that
+  reduces nothing takes lanes by either rule only while its upcastable axes
+  hold 4 times `Renderer.stream_threads`, 131072 elements on CUDA, NV and AMD
+  and 65536 on Metal. Its masked axes are upcast whatever it holds, as
+  tinygrad's: their lanes fold the mask and share what they compute.
+- **Reason:** (d): a map's thread computes the output that a lane would, so
+  lanes take threads. They pay where the threads left still fill the device,
+  which then starts fewer workgroups, and elsewhere leave idle threads that
+  would have run them at once. Eight nested sines of 1024 float64 values took
+  27.6 µs in 256 threads and take 10.3 in 1024, on an RTX 5000 Ada. Of 17872
+  recorded maps the floor changes 5874. A sample of 296 takes 0.90 of the time
+  in the geometric mean by NVRTC and 0.91 in tolk's instructions: 0.95 and
+  0.98 to 256 outputs, 0.82 and 0.80 to 4096, 0.87 and 0.88 to 16384, and
+  1.01 and 1.03 to 65536, where some lose one tick of the card's timer,
+  1 µs. Past 131072 lanes stay: 16 maps of 262144 outputs take 0.67 of the
+  time that one lane does by NVRTC and 0.77 in tolk's instructions, and of
+  4194304 0.49 and 0.52. One recorded kernel loses more: 57120 outputs that
+  each pick one of 21 conversions of a value, whose lanes share nearly all
+  their work, takes 12.1 µs for 6.2.
+  Asked of masked axes too, the floor gains 0.89 to 0.95 to 1024 outputs and
+  loses 1.04 to 1.09 past 4096, up to 1.6. `stream_threads` is measured on
+  sm_89; Metal's was fitted on an M1 Max and AMD's is not measured, and no
+  map is timed on either.
+  A launch's members are counted alone, since a member compiles once for any
+  launch: 64 maps of 4096 outputs in one launch would fill the device with 4
+  lanes each too, and take 12.6 µs without them for 9.5 with them
+  (`launch/cuda/alike-64`).
+
+  The host's: rune's host products of few outputs over long sums,
   gpt-oss's decode projections and lorenz_simple's step. On the host an
   upcast takes lanes that share a load and run independent chains, where a
   launch's blocks (D80) would each repeat the load. Against the 1024 floor,
@@ -6243,7 +6313,10 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   blocks on a quiet host is for the scheduled quiet re-record. The cost: the
   compiler's own passes allocate 1.3-2.9 times the words on the tolk bench's
   `linearize`, `render` and `warm` rows of its recorded programs.
-- **Pinned by:** the Heuristic suite's `the host's lanes › on AVX2 a
+- **Pinned by:** the Heuristic suite's `a GPU map takes lanes where the
+  threads left fill the device` and its table's rows of this entry
+  (`cases.tolk`, D240); the Codegen suite's table of plans (`plans.tolk`);
+  the Heuristic suite's `the host's lanes › on AVX2 a
   recorded host kernel of few outputs takes its lanes` and
   `hand_coded_optimizations › the table's optimisations are the optimised
   kernel's`, the `cpu` and `avx2` cases, among them `matvec_tall`,
@@ -7215,7 +7288,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 ## D342. An integer operation is defined where C leaves it undefined
 
 Two parts of one rule, `Cstyle.pm_wrap_signed` and
-`Cstyle.pm_defined_div_shift`, and a fold that keeps it, in
+`Decomp_op.pm_defined_div_shift`, and a fold that keeps it, in
 `Shape.symbolic_simple`: tolk's integers wrap at their width, `Ops.exec_alu`
 states every value, and no operation is left to C's undefined behaviour or
 folded to another value.
@@ -7263,7 +7336,7 @@ folded to another value.
 
 - **tinygrad:** `renderer/cstyle.py` `code_for_op` (writes `/`, `%`, `<<`
   and `>>` whatever their operands).
-- **tolk:** `Cstyle.pm_defined_div_shift`, in the extra matchers of
+- **tolk:** `Decomp_op.pm_defined_div_shift`, in the extra matchers of
   `Cstyle.clang`, `Cstyle.cuda`, `Cstyle.hip` and `Cstyle.metal`.
 - **Differs:** C leaves undefined a signed division of the least value by
   -1, its quotient's and its remainder's, and a shift by a count at or past
@@ -8162,12 +8235,12 @@ folded to another value.
   host, calls whose loops in order have symbolic counts run as one launch,
   writing what each writes` and `› a launch holds no more values at once than
   the schedule`; `to_program › launches ›
-  on the host, members of one kernel are one body`, `› on CUDA, members of one
-  kernel are one body`, `› on the host, each member's body is out of line` and
-  `› on CUDA, each member's body is out of line`; `lower_and_compile ›
-  launches › a launch splits past each limit of its target`, `› on the host,
-  the members that reduce share one launch`, `› for CUDA, members that fix
-  their threads run as one launch for each count of threads, each lowered`,
+  on the host, members of one kernel share their code`, `› in C, members of one
+  kernel share their code` and `› on CUDA, members of one kernel share their
+  code`; `lower_and_compile › launches › a launch splits past each limit of its
+  target`, `› on the host, the members that reduce share one launch`, `› for
+  CUDA, members that fix their threads run as one launch for each count of
+  threads, each lowered`,
   its AMD case, `› for Metal, members that fix their threads run alone`, `› on
   the host, members that fix their threads run as one launch`, `› for CUDA,
   members that fix their threads and ask for a search run as a launch for
@@ -8436,8 +8509,8 @@ folded to another value.
   gfx950. `cast_float_to_bf16`, which `ClangRenderer`, `MetalRenderer` and
   `OpenCLRenderer` also use, tests the exponent and the low 16 bits, and folds
   the zero-class and rounding cases together.
-- **tolk:** `Cstyle.hip_extra_matcher` holds `Cstyle.pm_manual_bf16_cast` on
-  every HIP target, gfx950 included, and `Cstyle.cast_float_to_bf16` is one
+- **tolk:** `Cstyle.hip_extra_matcher` holds `Decomp_dtype.pm_manual_bf16_cast` on
+  every HIP target, gfx950 included, and `Decomp_dtype.cast_float_to_bf16` is one
   formula for every renderer: `(x != x) ? bits | 0x400000 : bits + ((bits >>
   16) & 1) + 0x7fff`, then the top 16 bits.
 - **Differs:** a conversion between float32 and bfloat16 is written on the
@@ -8932,32 +9005,40 @@ folded to another value.
   a product by 4-bit codes, the core on their bytes and a byte's two codes
   unrolled, is the exact result`; gpt-oss's `prefill/512`.
 
-## D472. A large reduction another reduces over is stored
+## D472. A reduction another reduces over is stored where its kernel is starved
 
 - **tinygrad:** `codegen/rangeify.py` `count_uses`, which stages a reduction
   that several uses or a broadcast read; one another reduction alone reads runs
   inside its loop.
 - **tolk:** `Loops.store_reductions`, through `Loops.nested`.
-- **Differs:** a reduction of at least `2^21` terms (`nested_terms`, its
-  operand's elements, a symbolic size at its largest) and of more than 32 terms
-  an element (`inline_terms`), which runs inside a range that another reduction
-  closes, is kept stored (`Whole`) with ranges of its own, where tinygrad runs
-  its terms inside the reading reduction's loop. The host is not told apart, since that would
-  take the target into rangeify, which names devices without kinds.
-- **Reason:** (d): the inlined reduction runs a loop inside one that no
-  thread split, tile or tensor core takes. On fudge's RTX 5000 Ada, rune's
-  `Cuda/sum-of-contraction-4096x512x4096` takes 46.8 ms inlined and 1.0
-  stored. Below `2^21` terms the inlined loop takes about a launch's 10 us.
+- **Differs:** a reduction of more than 32 terms an element
+  (`Heuristic_host.unroll_whole`, the longest that is written out whole), which
+  runs inside a range that another reduction of its kernel closes, is kept
+  stored (`Whole`) with ranges of its own where that kernel has fewer outputs
+  than fill its device: the threads that hide its loads on a GPU, 32 blocks on a
+  host (`Heuristic.cores.fill`). The kernel of a reduction so stored is asked
+  the same, by its own outputs. tinygrad runs the terms inside the reading
+  reduction's loop.
+- **Reason:** (d): a kernel of few outputs runs its loops in few threads. Its
+  inner reduction stored has an output for each of its elements. On an RTX 5000
+  Ada the mean squared error of a linear model, 128 x 32 outputs of sums over
+  256, takes 475 us inlined and 14.5 stored in tolk's own instructions, and 348
+  and 12.8 in NVRTC's code. On the host the sum of the squared row sums of
+  2048 x 2048 takes 529 us and 25. What it costs is the inner result's buffer:
+  the gradient of a residual layer's summed loss holds up to 1.38 times the
+  storage where that result is as wide as the layer.
   A short reduction costs little inlined: Q8_0's sums of blocks of 32 codes,
   stored, took kaun's former `GptOss/prefill-512-Q8_0` (random weights) from 86
-  ms to 250. On the host storing gained 4x on the row sums of 2048 x 2048 and
-  lost 1.4x on a sum over 64 of squared sums.
+  ms to 250. A kernel that fills its device gains nothing sure.
+  Of 25,038 recorded kernels 26 hold such a nest. In rune programs of their
+  shapes storing it pays from about 2,900 terms an output, by both compilers.
+  The smaller ones gain nothing sure and lose 2 us at most.
 - **Pinned by:** the Rangeify suite's `get_kernel_graph › a reduction inside
   another's loop`; rune's `Rune.jit on a GPU › a reduction another reads › holds
   its bound` and `› over a broadcast stores no broadcast`; the rows
-  `Cuda/sum-of-contraction-4096x512x4096`,
-  `Cuda/attention/jit-jvp-bf16-8x2048x64-full` and
-  `Cuda/sum-of-row-sums-4096x4096`, and gpt-oss's `prefill-q8_0/512`.
+  `Cuda/sum-of-contraction-4096x512x4096`, `Cuda/squared-error-128x256x32`,
+  `Cuda/levels-summed-float64-9x45x8` and `Cuda/sum-of-row-sums-4096x4096`, and
+  gpt-oss's `prefill-q8_0/512`.
 
 ## D473. Effects are ordered by the states they name
 
@@ -9513,15 +9594,15 @@ folded to another value.
   source); `runtime/ops_cuda.py` and `engine/realize.py` (`get_runtime`), which
   find the kernel in its binary by `function_name`.
 - **tolk:** `Compiled_text.v`, `Compiled_text.trades` and
-  `Compiled_text.without_display`, `Codegen.symbol`,
+  `Compiled_text.without_display`, `Renderer.symbol`,
   `Cstyle.param_name`; `Tolk_engine.launch`, which runs
-  `Codegen.symbol` and labels the launch with the kernel's name
+  `Renderer.symbol` and labels the launch with the kernel's name
   (`Rig_program.Launch`'s `label`, `Rig.Submission.launch ~label`).
 - **Differs:** the text compiled is the program's source, read as C's and
   C++'s tokens (comments, string, character and raw string literals,
   numbers with digit separators), without its comments and with the
-  kernel's name and `Codegen.symbol` traded wherever either is an
-  identifier, so every binary names its kernel `Codegen.symbol`. A source
+  kernel's name and `Renderer.symbol` traded wherever either is an
+  identifier, so every binary names its kernel `Renderer.symbol`. A source
   holding a line splice or `??`, which no renderer writes, keeps its
   comments and shares no binary. Each parameter's name and `tolk_argN`, `N`
   its slot (`data0_4096` and `tolk_arg0`), trade places the same way,
@@ -9575,10 +9656,9 @@ folded to another value.
   `Cuda/rms-norm-bfloat16-512x2880` takes 28.6 to 18.7 us.
 - **Pinned by:** the Codegen suite's `consecutive lid.x threads of a map
   over two local axes store one run after another` (every recorded GPU map
-  whose workgroup spans two axes, on Metal, CUDA and HIP); the Codegen
-  suite's stage goldens of kernels that take two or more local splits, as
-  `.tolk` files headed `D486` or, blocked, `D212`, and the rows of the
-  Heuristic suite's `cases.tolk` that name them; rune's `Cuda/rms-norm-bfloat16-512x2880` and
+  whose workgroup spans two axes, on Metal, CUDA and HIP) and its table of
+  plans (`plans.tolk`); the rows of the Heuristic suite's `cases.tolk` that
+  name this entry; rune's `Cuda/rms-norm-bfloat16-512x2880` and
   `Cuda/attention/jit-grad-bf16-2048x40x1024-full` rows and gpt-oss's
   `prefill/512` row on CUDA, their baselines pending the scheduled
   re-record. AMD and Metal are untimed.
@@ -9957,10 +10037,12 @@ folded to another value.
     with `w` stored `[outputs; inputs]` and every input gradient `dY · Wᵀ`,
     takes 16 threads along M and 8 along N, the threads splitting each axis
     first so that adjacent threads hold adjacent rows, 8 by 8 outputs a
-    thread (4 by 4 short of the units), each axis padded to the tile, and its
-    reduce unrolled by a copy of 16 bytes, 4 float32 values, or where 16
-    bytes do not divide the sum and it holds at least 16 copies of them, of
-    8 bytes, where D212 unrolls by 4 and splits the reduce into threads.
+    thread (4 by 4 short of the units), or along an axis the least power of
+    two with which the threads hold all of it, where that is fewer, each axis
+    padded to the tile, and its reduce unrolled by a copy of 16 bytes, 4
+    float32 values, or where 16 bytes do not divide the sum and it holds at
+    least 16 copies of them, of 8 bytes, where D212 unrolls by 4 and splits
+    the reduce into threads.
   - **Staging.** A sum of products in registers (a `Mul` a `Reduce` of `Add`
     sums) is staged as D262 stages a core's operands, where each staged
     tile's innermost dimension is the sum's lanes and every other dimension
@@ -10006,10 +10088,16 @@ folded to another value.
   (x·W3ᵀ)` in one kernel, of 16 × 383 rows from 768 to 2048, 2.28-2.32 to
   1.32 ms, where one product into 4096 columns takes 1.29; aion's
   `cuda/generate/base/16` 920-946 to 778-781 ms.
+  Fewer outputs, on an RTX 5000 Ada: aion's products of 22 rows, padded to 32
+  where 64 left half of each thread's sums to no output, 36-39 us against 53-57
+  in `Nvidia`'s instructions, and 35-38 either way by NVRTC, which drops such
+  sums itself (tolk's bench row `gated-nv/matmul-transposed-16x22x768x768`); 128
+  matrices of 22 rows, at 2 by 8 outputs a thread where the pad to 128 rows left
+  them at 4 by 4, 241-246 against 387 us, and by NVRTC 226-231 against 260.
 - **Pinned by:** `Tolk.Heuristic`'s `a product laid out along its reduce`
   (`is staged where the renderer copies asynchronously`, `is not staged
-  laid out along its columns, or on sm_75`) and `a contraction laid out
-  along its reduce` on sm_75; the Stage suite's `stages_product ›
+  laid out along its columns, or on sm_75`, `holds no more outputs a thread
+  than hold an axis`) and `a contraction laid out along its reduce` on sm_75; the Stage suite's `stages_product ›
   products in registers in trips of several steps …` (over 110 in
   copies of 8 bytes too) and `a product summed over heads of 110 copies
   runs of 8 bytes …`, and their race checks, and `a load two products read
@@ -10121,9 +10209,7 @@ folded to another value.
   move one by one. Other axes, the types a GPU does not merge (float64, 64-,
   16- and 8-bit integers) and a type the target emulates, as bfloat16 before
   sm_80, keep 3 first. Unit stride is not alignment: a store into rows 2883
-  elements wide keeps its scalar accesses, and so loses only threads. Taking 4
-  leaves 3/4 of the threads along the axis, which a small map feels: one token
-  by 2880 runs 45 workgroups of 16 threads against 30 of 32.
+  elements wide keeps its scalar accesses, and so loses only threads.
 - **Reason:** (d): the concurrent accesses of a warp coalesce into as many
   transactions as the 32-byte sectors they touch (CUDA C++ Best Practices
   Guide §10.2.1), and a launch starts its workgroups at a fixed rate, about 2
@@ -10150,15 +10236,12 @@ folded to another value.
   large-v3-turbo's 680.71 (679.88-680.94) to 677.86 (677.39-679.15). AMD and
   Metal are untimed.
 - **Pinned by:** the Codegen suite's `a head transpose's lid.x threads store
-  16 bytes together` and its `cat`, `pad`, `phi_arange_255`,
-  `phi_arange_float`, `phi_arange_negative` and `stack_select` stage goldens
-  of CUDA, HIP and Metal and `conv_big` of CUDA and HIP (`.tolk`, D501); the
+  16 bytes together` and its table of plans (`plans.tolk`); the
   heuristic suite's `add_odd`, `matmul_half_ragged`, `pad_7x7` and
   `sum_5_by_3` rows of its table (`cases.tolk`, D501), and its `a map's
   innermost threads store 16 bytes together, its channels padded where 16
   threads do not divide them` and `a GPU map upcasts by 4 an axis it stores as
-  a vector`, and the Codegen suite's `outer` stage goldens of CUDA, HIP and
-  Metal (`.tolk`, D501); the tolk bench's `gpt_oss/gpt_oss_prefill_norm`,
+  a vector`; the tolk bench's `gpt_oss/gpt_oss_prefill_norm`,
   rune's `Cuda/cumsum-float32-100x50500`, tessera's `distil-step/medium` row
   and AION's `codec/image/16` on CUDA.
 
@@ -10988,11 +11071,11 @@ folded to another value.
   `codegen/__init__.py` `do_assemble`, which writes a program's source, its
   graph's text, and its binary at once, and `pm_to_program`, which renders
   where a line is no call of native code.
-- **tolk:** `Isa.t` and `Renderer.t.isa`; `Codegen.do_render`,
+- **tolk:** `Isa.t` and `Renderer.t.output`; `Codegen.do_render`,
   `Codegen.do_compile`, `Codegen.select_instructions`.
-- **Differs:** an instruction set is an optional field of the renderer.
+- **Differs:** a renderer outputs source for a compiler, or an instruction set.
   `do_render` writes the listing as any source, by `Renderer.t.render`, and
-  `do_compile` encodes a program that has one. A renderer with an instruction
+  `do_compile` encodes a program of the latter. A renderer with an instruction
   set compiles no program, whatever its lines. A kernel that calls a body is
   refused before selection, which sees no node of the body.
 - **Reason:** (a): `Renderer.t` is a record, and each instruction set makes one.
@@ -11167,7 +11250,7 @@ folded to another value.
   moved as their bits, where tinygrad selects a float16 through float32. A
   float64 becomes a float16 in one rounding, where tinygrad rounds to float32
   first. A division by a possible -1, and a shift by a count past the width, are
-  first made to stay clear of both, as for C (`Cstyle.pm_defined_div_shift`).
+  first made to stay clear of both, as for C (`Decomp_op.pm_defined_div_shift`).
 - **Reason:** (e).
 - **Pinned by:** the Selection suite, `an operation is what the interpreter
   computes`; the C suite, `the host's instructions`.
@@ -11178,7 +11261,8 @@ folded to another value.
   of the packed ones; `X86LinearContext`.
 - **tolk:** `Codegen.pack_args ~split`, `X86.renderer`.
 - **Differs:** the entry is rig's, with the first trip and the one after the last
-  as arguments of their own, compared at 64 bits with the loop's end. The frame
+  as arguments of their own, which a launch's grid keeps within the loop (D80)
+  and the kernel does not check. The frame
   starts on a multiple of 32 bytes and holds the stack pointer it was entered
   with, so that a whole vector register is stored and read inside one line of the
   cache. A kernel that wrote a vector register clears the upper halves before it
@@ -11187,9 +11271,9 @@ folded to another value.
 - **Reason:** (c): rig launches a kernel in blocks (D80). (d) for the frame's
   start and the upper halves: an access across two lines, and an instruction of
   SSE after a kernel, each cost.
-- **Pinned by:** the Selection suite, `a launch runs the iterations its blocks
-  number, of 10`; the X86 selection suite, `a kernel leaves the machine's state
-  as it found it`.
+- **Pinned by:** the Tolk_engine suite, `host programs in blocks › a run
+  writes each of its iterations once, in instructions`; the X86 selection
+  suite, `a kernel leaves the machine's state as it found it`.
 
 ## D547. Where tolk fills vector registers, accesses of every type merge
 
@@ -11406,16 +11490,19 @@ folded to another value.
 - **tolk:** `Branches.split`; `Isa.select`; `Linearizer.linearize`.
 - **Differs:** a gated store of memory runs in a loop of one trip where its gate
   holds and none elsewhere, with what computes for it alone, if that is a loop
-  or 64 operations, or if the gate reads from memory in the innermost loop only
-  what the store's address does. In no loop, that is asked of a workgroup's
-  threads: whether the gate is the same for each. A loop that every thread of a
-  workgroup runs alike is in the branch of the one thread that stores its
-  result. Other stores are gated as tinygrad's. The stores of a loop share the
-  branch of what their gates have in common, which goes around the loop where it
-  does not change there. The branch is listed and given registers as any other
-  loop: in instructions as an `If`, a jump and an `Endif`, without a counter,
-  and in C as a loop of one trip or none. What only a branch reads is placed in
-  it, constants included.
+  or 64 operations. Else the branch is of those clauses of the gate that read
+  from memory in the innermost loop only what the store's address does, and the
+  others gate the store in it, if the branch leaves out a load of memory or
+  takes a store's whole gate: a store of the greatest value has a branch on its
+  place being in bounds, around the load of what the place holds. In no loop,
+  that is asked of a workgroup's threads: whether a clause is the same for each.
+  A loop that every thread of a workgroup runs alike is in the branch of the one
+  thread that stores its result. Other stores are gated as tinygrad's. The
+  stores of a loop share the branch of what their gates have in common, which
+  goes around the loop where it does not change there. The branch is listed and
+  given registers as any other loop, as an `If` and an `Endif` without a
+  counter: an `if` in C, a jump in instructions, which place in it what it alone
+  reads, constants included.
 - **Reason:** (d): a trip whose gate fails did all the work of one whose gate
   holds, for a store that writes nothing. A branch a processor predicts costs no
   more than the selection, and one it does not up to ten times a lone store.
@@ -11510,8 +11597,11 @@ folded to another value.
   latency of each. Of the lines to list, the first are then taken whose last
   `held / starts` cycles have `held` instructions, or all. What they need from
   before those cycles is listed first, by the same rule, what must end first
-  before the rest, and then they are, by need. What the processor holds whole is
-  listed by need.
+  before the rest. Then they are, in one of two orders: by need, or by time, where
+  lines with no cycle to spare come by the cycle by which they end, any other, or
+  one that can start at once, where it is read, and stores and calls in the order
+  they had by need. By time stands where no file of registers then holds more than
+  by need and more than it has.
 - **Reason:** (d): tinygrad's order lists the loads, then the operations, which a
   compiler orders again. Allocated as it stands, a block held every value it
   loads at once. `x86/sin_nested_8` in `bench/bench_tolk.ml` measures it.
@@ -11520,6 +11610,12 @@ folded to another value.
   of 4 `float64` each, takes 1.2 times as long so listed as with the two beside
   each other. Beside each other, more chains take more registers: no more are
   than keep the processor busy.
+  The order matters among lines that the processor holds whole, too.
+  `x86/gpt_oss_prefill_router`, whose two divisions came 100 lines apart, takes
+  0.86 of the time by time, and rune's `Jit/matmul-f32-1024`, eight sums, 0.91.
+  Stores by time would alternate between buffers. A kernel of jera's
+  `quad-cubature-3d-4-budget-2k` took 1.4 times as long so, and as long with only
+  its stores put so. They keep their order, as in D730.
   Chained, the branches of divisions run those that depend on the fewest others
   first, and no line moves past one. `Nx.betainc` on NVIDIA, 401 divisions and
   roots, then holds 253 registers and stores 491 more, for 146 and none.
@@ -11534,6 +11630,15 @@ folded to another value.
   df3ec533, 2097ecf7 and 117cf4fa. The others keep more values on the stack, as
   more chains hold them. `x86/sin_nested_8` is one, at 1.06: its loop is 6%
   longer, and at 127 KB was past the 64 KB of the instruction cache before.
+  Listed by time where that holds no more, 1,184 of the benches' programs of over
+  1 us take 0.98 of the time that they did by need (geometric mean). 21 take over
+  1.05 times as long, the worst 1.19, and 10 of them store more on the stack.
+  Where both orders hold more than there are registers, the most that they hold at
+  once doesn't tell which stores more: a program of jera's
+  `quad-adaptive-kronrod7-100_grad` is at 1.09 for it. Why the others lose isn't
+  known, `x86/polar_angles` among them, at 1.07. In one of the worst, at 1.17, one
+  loop loses it all, with as many instructions, and stores put back early regain a
+  third.
   Kernels listed so for other processors of x86-64 are untimed.
 
   arm64 and riscv64 state nothing, as neither is timed, and are listed by need.
@@ -11547,13 +11652,17 @@ folded to another value.
 
 - **tinygrad:** `codegen/__init__.py`, which leaves a float's division by a
   constant to the renderer.
-- **tolk:** `Decomp_op.uncompiled_patterns`.
+- **tolk:** `Decomp_op.late_patterns`, by `~fast_idiv`.
 - **Differs:** a float divided by a power of two whose reciprocal the type holds
   is multiplied by that reciprocal. The result is the same, bit for bit.
 - **Reason:** (d): a division takes three to four times a product, and no compiler
   after tolk makes one of the other. `x86/eighths` in `bench/bench_tolk.ml`
-  measures it: 1.4 times as long divided.
-- **Pinned by:** the Selection suite, the operations named `FDIV by 2^…`.
+  measures it: 1.4 times as long divided. A GPU has no division at all, and
+  takes an estimate, some ten more instructions and a branch
+  (`gated-nv/eighths-32x4194304`, on an RTX 5000 Ada: 21.6 us as products, 69.6
+  divided).
+- **Pinned by:** the Selection suite, the operations named `FDIV by 2^…` and `a
+  division by a power of two is a product`.
 
 ## D570. Where instructions are selected, a shift whose low bits are kept is as narrow
 
@@ -11690,20 +11799,26 @@ folded to another value.
 - **tinygrad:** `uop/symbolic.py`, where a store to no place becomes an `AFTER`
   of a `NOOP` that waits on its sources, and an `AFTER` or a `SINK` of that takes
   over the sources; `pm_clean_up_group_sink` in `codegen/__init__.py`'s passes.
-- **tolk:** `Symbolic.pm_idle_stores`, with each `Symbolic.sym` of `Codegen`
-  and `Simplify.optimized`, with `Symbolic.pm_clean_up_group_sink`, and in the
-  last rewrite of a kernel, as the gate of a store can fold once a target's
-  decompositions are made: a C compiler's maximum is a selection by then.
-- **Differs:** a sink, an end or an `AFTER` that follows such a store follows the
-  effects before it alone, and its loads, its address and its loops go. In a
-  schedule, where such a store has read a state, what follows waits on it as in
-  tinygrad.
+- **tolk:** `Shape.idle`, which `Shape.pm_data_invalid` and `Symbolic.sym` make
+  of such a store; `pm_data_invalid`'s rules for the end of nothing, and for an
+  `AFTER` of it.
+- **Differs:** the store becomes a `NOOP` after the effects before it alone, and
+  its loads, its address and its loops go. In a schedule, what follows waits for
+  the states the store read, as in tinygrad, and the storage it names keeps its
+  state. The end of a `NOOP`, or of a group of none, is a `NOOP` after the
+  effects that its ranges' sizes wait for, ended over those of the ranges that
+  these run in, under `symbolic_simple` too. tinygrad drops those effects.
 - **Reason:** (e): a sink that took over a load or an address of a loop's trip
-  left the loop open, and the kernel was refused.
-- **Pinned by:** the Symbolic suite, `pm_idle_stores`; the Selection suite,
-  the kernels named `… stored outside` and `… kept`; the Codegen suite, `nothing
-  is left of a store that no trip reaches`, and its `conv_clang` and
-  `conv_big_clang`, whose padding's loads go.
+  left the loop open, and the kernel was refused. A group of effects takes them
+  over in any pass that simplifies, so the store never holds them.
+- **Pinned by:** the Shape suite, `a store to an invalid index is a no-op after
+  the states and effects before it` and `the end of nothing is nothing, and
+  nothing waits for it`; the Schedule suite, `names no writer of its storage,
+  whose state after it is`; the Selection suite, the kernels named `… stored
+  outside` and `… kept`; the Codegen suite, `nothing is left of a store that no
+  trip reaches`, `nothing is left of what a store that no trip reaches read` and
+  `the effects that the length of a loop of no effect waits for stay`, and its
+  `conv_clang` and `conv_big_clang`, whose padding's loads go.
 
 ## D578. An access at no place is dropped through a shrink too
 
@@ -11785,19 +11900,26 @@ folded to another value.
   instruction; the Riscv64 suite, `refuses a result over an operand where the
   manual does`, which each kernel of the selection suites passes.
 
-## D645. A selection or a boolean that folds keeps its shape
+## D645. A selection or a boolean that folds keeps its shape and type
 
 - **tinygrad:** `uop/symbolic.py` `symbolic_simple`, where a selection between
-  equal values is that value, one by a constant the branch it picks, and
-  `x & c` or `x | c` the constant `c` where it decides.
-- **tolk:** `Shape.symbolic_simple` (`Shape.in_shape_of`).
+  equal values is that value, one by a constant the branch it picks
+  (`fold_const_where`), and `x & c` or `x | c` the constant `c` where it
+  decides.
+- **tolk:** `Shape.symbolic_simple` (`Shape.in_shape_of`,
+  `Shape.fold_const_where`).
 - **Differs:** a value that lacks lanes the selection or the boolean operation
   has is expanded to its shape, so that a sum over those lanes still adds each
-  of them, and a reshape of them still has them.
+  of them, and a reshape of them still has them. The branch that a constant
+  picks from a selection of a committed type is committed to that type, whatever
+  it is, where tinygrad commits a constant only.
 - **Reason:** (e): where only the condition or the other branch indexed by an
   expanded axis, such a sum was wrong, or its kernel refused; a condition that
-  folded to its constant in lanes refused (`cannot reshape () to (16, 1)`).
-- **Pinned by:** the Shape suite, `a selection that folds keeps its shape` and
+  folded to its constant in lanes refused (`cannot reshape () to (16, 1)`). A
+  weak value left in a committed selection's place has no width, which a bitcast
+  of it needs.
+- **Pinned by:** the Shape suite, `a selection that folds keeps its shape`, `a
+  selection by a constant keeps the selection's type` and
   `a boolean that folds to its constant keeps its shape`, and the Selection
   suite, `a sum selected by a load of no element` and `a condition that
   folds`.
@@ -12098,8 +12220,8 @@ folded to another value.
   to the same trips they are one node, and an assertion refuses the kernel
   (`codegen/late/linearizer.py` `add_control_flow`). It lowers a range that
   nothing ends too, and renders C without the loop's closing brace.
-- **tolk:** `same_identity`, at the start of `Codegen.full_rewrite_to_sink` and,
-  with `check_ends`, before `Linearizer.add_control_flow`.
+- **tolk:** `Own_ranges.clash`, at the start of `Codegen.full_rewrite_to_sink`,
+  and `Own_ranges.check`, before `Linearizer.add_control_flow`.
 - **Differs:** a kernel two of whose ranges have one identity is refused,
   whatever their axis types, naming the kernel, the identity and the bounds. So
   is one that leaves a range other than of lanes open, and one that lowering
@@ -12113,8 +12235,8 @@ folded to another value.
   `Postrange.Scheduler.convert_weak_to_global` changes it. A range of two ends
   would start after the first of them.
 - **Pinned by:** the Codegen suite's `full_rewrite_to_sink › a kernel two of
-  whose loops have one identity is refused`, `› a kernel that closes a loop
-  twice is refused` and `› a kernel that leaves a loop open is refused`.
+  whose loops have one identity is refused` and `› a kernel that leaves a loop
+  open is refused`, and the Own_ranges suite's `check`.
 
 ## D726. A rewrite is bounded by the graph it is given
 
@@ -12192,11 +12314,13 @@ folded to another value.
 - **tinygrad:** `codegen/late/linearizer.py`, whose order is every renderer's.
 - **tolk:** `Linearizer.by_wait`, `Isa.Waits`.
 - **Differs:** a target may state that a thread waits, and how long after an
-  instruction another can read what it returns. Its lines are then ordered once more, after `by_need`
-  (D568): where the next would wait, the first that would not comes up, of as
-  many lines as the longest latency has cycles, if the registers it writes leave
-  no file with more than a thread has. A branch that gives a value is one line
-  of these, as in `by_need`, and its own lines are ordered likewise. NVIDIA's
+  instruction another can read what it returns. Its lines are then ordered once
+  more, after `by_need` (D568): where the next would wait, the first that would
+  not comes up, if the registers it writes leave no file with more than a thread
+  has. Of the lines that could come next, the first that reads at no cost what
+  the line before it kept comes before any other, unless fewer groups of threads
+  would then run than without this. A branch that gives a value is one line of
+  these, as in `by_need`, and its own lines are ordered likewise. NVIDIA's
   threads wait. A processor that holds instructions (D568) runs others while one
   waits, and its lines are left as they are.
 - **Reason:** (d): `by_need` lists a load where it is read, so a thread waits
@@ -12204,9 +12328,38 @@ folded to another value.
   as long as NVRTC's code (geometric mean) before the pass and 1.17 with it, and
   61 more than 1.25 times as long, where 114 did. Four of under 5 us took up to
   0.6 us longer. With the unroll of D735 and the branches of D191 as well, they
-  take 1.08 times as long, and 45 more than 1.25.
-- **Pinned by:** the group `by_wait` of the linearizer suite; `scattered` of
-  NVIDIA's selection suite; `gated-nv/sum-of-quotients-16384` in
+  take 1.08 times as long, and 45 more than 1.25. No line is too far to come up:
+  those near the one that waits may wait for the same loads.
+- **Registers:** what they cost is warps. Each quarter of a processor runs up to
+  12 warps and has 512 registers for each of 32 threads, so that 512 / r warps
+  fit, with r the registers the code names and 2 more, rounded up to 8. On an
+  RTX 5000 Ada, two kernels made to state more registers, their code the same,
+  take these times what they do as they are, medians of three rounds:
+
+  | r | 80 | 88 | 96 | 104 | 128 | 136 | 168 | 176 | 256 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | warps | 6 | 5 | 5 | 4 | 4 | 3 | 3 | 2 | 2 |
+  | one that names 32 | 1.01 | 1.06 | 1.06 | 1.15 | 1.15 | 1.37 | 1.37 | 1.92 | 1.92 |
+  | one that names 71 | 1.00 | 1.10 | 1.11 | 1.15 | 1.21 | 1.42 | 1.42 | 1.90 | 1.79 |
+
+  Within the table's scatter, about 6%, they cost nothing until one warp fewer
+  fits. The second kernel takes 19 us, and the card's clock ticks every 1 us. A
+  lost warp may cost nothing: four of eight such kernels take no longer with 2
+  warps than with 3 or 6. Nor is a warp worth any wait: where a line comes up
+  only if as many warps fit as in the order of `by_need`, four products of the
+  aion app take 1.96 times NVRTC's time, where they take 1.4.
+- **Sources kept:** a register is read by one instruction at a time, unless the
+  one before has kept it, so a processor that its warps fill waits for reads. A
+  product of matrices multiplies each value by several of a row. On an RTX 5000
+  Ada, putting those products in turn takes 0.96 to 0.97 of the time of the
+  three programs of the aion app, 0.92 to 0.98 of that of their long products,
+  and 0.986 in the mean of the 41 recorded kernels of 10 us or more whose code
+  moves. Held registers decide between the two orders, which the pass counts:
+  the registers that the code names, known once it is allocated, choose
+  otherwise for 11 of 336 kernels, and gain less.
+- **Pinned by:** the group `by_wait` of the linearizer suite; `scattered` and
+  `products_in_turn` of NVIDIA's selection suite;
+  `gated-nv/sum-of-quotients-16384` and `gated-nv/matmul-16x383x768x768` in
   `bench/bench_tolk.ml`, and `chains/lower-apart` there for the time the pass
   takes.
 
@@ -12352,8 +12505,7 @@ folded to another value.
   lanes of as few trips as 32`; the Codegen suite's `on CUDA, each adds a trip's
   lanes, then the trips`, `a share that ends inside a trip loads its terms
   alone` and `on CUDA, a share that ends inside a trip reduces its terms alone`;
-  tolk's bench rows `gated-nv/greatest-magnitude-f64-16384` and `-10000`
-  (baselines to record).
+  tolk's bench rows `gated-nv/greatest-magnitude-f64-16384` and `-10000`.
 
 ## D736. A host's unrolled lanes have running values of their own
 
@@ -12439,28 +12591,169 @@ folded to another value.
   a running operation's prefix is the prefix of its result`; rune's bench row
   `Jit/cumsum-float64-100x50500` (baseline to record).
 
-## D738. A copy of a loop nests where the loop does
+## D738. Each loop has a range of its own before reductions are lowered
 
-- **tinygrad:** `codegen/__init__.py` (`merge_reduce_ends`), which gives an end
-  whose range an earlier end closes a range numbered past every other;
-  `uop/render.py`, which writes an unbounded loop by the first part of its
-  identity.
-- **tolk:** `Codegen.merge_reduce_ends`, `Ops.copy_range` and
-  `Ops.original_id`; `Render`.
-- **Differs:** the copy's identity is the range's with a number after it, below
-  that of any trips of a block (D480), so the copy runs inside the loops that
-  the range runs inside, and around those it runs around. tinygrad's runs inside
-  every loop its end closes. No node or field is new: an identity is a list of
-  integers, a copy's ends in a negative one, and every other number that extends
-  an identity is zero or more. An unbounded loop is written with its whole
-  identity, as any other range is, which tells a copy from its loop.
-- **Reason:** (e): a sum over rows and columns, beside one over the rows alone,
-  adds column by column: its float terms in another order than the kernel
-  states, and a row apart in memory. Compiled with and without this for CUDA,
-  NVIDIA, AMD and the host, none of 25,038 recorded kernels adds float terms in
-  another order.
-- **Pinned by:** the Codegen suite's `two sums that share a loop, one over a loop
-  inside it too, each add their terms in order`, and the recorded kernels whose
-  `.tolk` names D738; the Ops suite's `copy_range and original_id`; the Gpudims
-  suite's `gives a copy of a range its range's hardware index`; the Render
-  suite's row `loop_of_parts`.
+- **tinygrad:** `codegen/__init__.py` `merge_reduce_ends`, which runs once the
+  reductions are lowered: it merges the ends of the same ranges in one context,
+  gives an end at another depth a range numbered past every other, and leaves
+  the ends of a range unmerged where one reaches another, which over a loop
+  `codegen/late/linearizer.py` `add_control_flow` refuses. `uop/render.py`
+  writes an unbounded loop by the first part of its identity.
+- **tolk:** `Own_ranges`, which `Codegen.full_rewrite_to_sink` applies before
+  the first loop is lowered and `Codegen.merge_reduce_ends` reads;
+  `Codegen.pm_reduce_lanes`;
+  `Ops.copy_range`; `Render`.
+- **Differs:** the reductions, ends, stages and back edges that close a range
+  are first told apart into loops. Reductions and ends run as one loop where
+  they close the same ranges within the same loops and none would wait for
+  another; a stage and a back edge are loops of their own. Of the loops over
+  one range the first keeps it and each other takes a copy, in one walk from
+  the sink that knows the ranges it is in, so a loop inside two others is
+  copied for each. The threads' ranges are left alone. The ends merge by the
+  same loops. The reductions of lanes alone are lowered before, in a pass of
+  their own, so that a loop that reads some of their values reads the ranges of
+  those lanes alone. A kernel compiles where a sum holds two that each close one of its
+  ranges and read the other, where two sums each read one over the other's
+  range, and where two stages close one range.
+  A copy's identity is the range's with a number after it, below that of any
+  trips of a block (D480), so the copy runs inside the loops that the range runs
+  inside, and around those it runs around. tinygrad's runs inside every loop its
+  end closes. No node or field is new: an identity is a list of integers, a
+  copy's ends in a negative one, and every other number that extends an identity
+  is zero or more. An unbounded loop is written with its whole identity, as any
+  other range is, which tells a copy from its loop.
+- **Reason:** (e). Once lowered, the reductions read each other through their
+  accumulators, and which nodes a loop holds can no longer be told from its
+  sources. As for the copy's place: a sum over rows and columns, beside one over
+  the rows alone, would add column by column, its float terms in another order
+  than the kernel states, and a row apart in memory. Compiled with and without
+  that place for CUDA, NVIDIA, AMD and the host, none of 25,038 recorded kernels
+  adds float terms in another order.
+- **Pinned by:** the Own_ranges suite; the Codegen suite's `reductions that share
+  a range` (every test), `two sums that share a loop, one over a loop inside it
+  too, each add their terms in order`, `effects run as often as written › a copy
+  reads the copy ended before it`, over upcast and loop ranges, apart and
+  shared, `› a copy that reads an end of its range along another range runs that
+  end once`, `full_rewrite_to_sink › each loop has an identity where a range
+  bounds another`, and over threads `lanes and threads › an end reading the
+  stores of an end of its threads runs after it on CUDA`; the recorded kernels
+  whose `.tolk` names D738; the Ops suite's `copy_range`; the Render suite's row
+  `loop_of_parts`; the shared instruction suite's `a loop repeats at each step`;
+  rune's Jit suite, `reductions of one axis give eager's values where a sum's
+  last block is short`.
+
+## D739. Where tolk writes a GPU's instructions, trips of a loop run as one
+
+- **tinygrad:** `codegen/__init__.py` (`lower_reduce`, one loop for each range
+  of a reduce).
+- **tolk:** `Trips.run_together`, which `Codegen.full_rewrite_to_sink` applies
+  between the loops told apart (D738) and their lowering;
+  `Unrolled.accumulated`.
+- **Differs:** where the instructions tolk writes state that a thread waits for
+  what it reads (`Isa.Waits`, today NVIDIA's), the innermost loop of a reduce
+  runs `k` of its `n` trips as one: `n / k` trips of `k` copies of its body,
+  then the `n mod k` trips left, written out. No loop is left where `k` is `n`.
+  `k` is the most whose copies load at most the values that the plan has a
+  thread keep in flight (`Heuristic.loads_in_flight`, 8 to 32), or 32 in a loop
+  that loads nothing from global memory, and whose values fit a thread's
+  registers with those the loop holds. A loop inside that is
+  written out counts as its copies. These run as tinygrad's do: a loop that
+  loads nothing, one whose trips act beyond the values they reduce, as by a
+  store beside a sum, one whose size is no constant, and one around an
+  accumulator or a group's shared memory. A product always has an accumulator:
+  written out, a sum around it would fuse with its last factor, a rounding
+  fewer. Each copy combines into the running value in its turn, so every bit is
+  that of the loop.
+- **Reason:** (d): a thread that loads one value a trip waits for each load in
+  turn. tinygrad leaves the loop to LLVM or NVRTC, and tolk's own instructions
+  have no compiler after them. Of 200 recorded kernels on an RTX 5000 Ada 73
+  change, and take 0.85 times what they did in the geometric mean, none more by
+  a step of the card's timer, 1 us. All 200 go from 1.08 times NVRTC's time to
+  1.03, and those over 1.25 times it from 45 to 22. The slowest of the 73 goes
+  from 817 us to 611, where NVRTC's code takes 690. Of 25,038 recorded kernels
+  2,618 change and take 1.47 times their lines; 7 use more of a thread's memory
+  than they did, and none of those is slower. The count of loads in flight is
+  for the bandwidth of global memory, and bounds nothing in a loop that loads
+  only what a workgroup shares: with 32 there, 23 of 336 kernels change. The
+  plan's own unroll (D735) stays: it unrolls axes that hold loops, whose lanes
+  then run together, and NVRTC's text has the same lanes. AMD's instructions
+  state no pace, and take the rule once they do.
+- **Pinned by:** the Trips suite; tolk's bench row
+  `gated-nv/sums-of-columns-u32-384x32768` and
+  `gated-nv/centred-8-73536x64` (baseline to record).
+
+## D740. A loop that reduces booleans joins bytes
+
+- **tinygrad:** `codegen/__init__.py` (`lower_reduce`), whose running value is
+  a boolean stored as a byte: each trip compares the byte with 0 and casts the
+  result back.
+- **tolk:** `Codegen.expander`.
+- **Differs:** the greatest of booleans over a range that stays a loop is the
+  greatest of their bytes, compared with 0 once after the loop, and their
+  product whether that of the opposite bytes is 0. Lanes that no loop is left of
+  join as booleans, as tinygrad's do.
+- **Reason:** (d): on a host a boolean in lanes is a mask as wide as what it was
+  compared from, so joining it to a stored byte widens the byte and narrows the
+  result on each trip. The tolk bench's rows `x86/rows_flagged` and
+  `x86/any_10000`, to re-measure on fudge. A GPU joins bytes too: on a CUDA
+  card the calls that hold a greatest take the time they took, within 2%, and
+  no card has timed a product in this form.
+- **Pinned by:** the Codegen suite's `a loop finds one that is not 0 in each
+  row` and `a loop finds that none is 0 in each row`.
+
+## D741. A host writes out a reduce of three inside the loop whose lanes it took
+
+- **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations`, which
+  upcasts a second reduce axis of at most 3 terms only where the last has at
+  most 3 too.
+- **tolk:** `Heuristic.unroll`.
+- **Differs:** where the last reduce axis is too long to upcast whole and took
+  lanes, a host also upcasts whole the last reduce axis of at most 3 terms that
+  a reduce inside its loop closes, within the budget of registers. A GPU takes
+  tinygrad's choice, and is owed: no card has timed the other.
+- **Reason:** (d): the inner reduce starts a running value in memory's form on
+  each trip of the long one. ymir's bench row `galactic-lat-1m/compiled`, to
+  re-measure on fudge.
+- **Pinned by:** the Heuristic suite's `a reduce of a few terms inside a long
+  one's loop`.
+
+## D742. A register is chosen by its bank among those a list has named
+
+- **tinygrad:** `codegen/late/regalloc.py` `LinearScanRegallocContext`, which
+  takes the first of the registers wanted last.
+- **tolk:** `Regalloc.allocate` (`apart`); `Isa.file`'s `banks`, 2 for NVIDIA's
+  general registers and 1 for every other file.
+- **Differs:** where the register that a value of one unit would take is free,
+  it takes another free one that the list has named, if the next line to read
+  the value reads fewer registers of that one's bank beside it. A list of single
+  units evicts nothing for it and names no more registers; beside longer ones a
+  unit may break a row that a later value wants. A file of one bank is allocated
+  as before.
+- **Reason:** (d): a thread of an NVIDIA GPU reads one register a cycle of each
+  parity. AMD's vector registers have four banks too, and stay at 1 until a card
+  has timed them.
+- **Pinned by:** the Regalloc suite (`test/codegen/late/regalloc`), `registers`,
+  whose laws draw the banks for lists of single units: `a list whose registers
+  fit the files spills none` and `a list names no more registers for its banks`;
+  `two values read together lie in two banks`; `values › a list computes the
+  same in registers of two banks`; the NVIDIA suite `test_allocated`, whose
+  lists hold pairs and overflow, on the card.
+
+## D743. An operation that only clears bits goes where they are clear or unread
+
+- **tinygrad:** `uop/symbolic.py` `symbolic_simple`, which drops a mask before a
+  right shift that drops the same bits, and leaves the others to the compiler
+  after it.
+- **tolk:** `Shape.symbolic_simple` (`uncleared`, `bits_read`).
+- **Differs:** a mask, or a conversion to a narrower unsigned type and back, is
+  its operand where every bit it clears is clear by the operand's bounds, or is
+  dropped by the operation that reads it: a left or a right shift by a constant
+  below the width, or a conversion to a narrower integer. A mask or a count is
+  constant where its bounds are one number. No reader further away is asked.
+- **Reason:** (d): no compiler follows tolk's instructions, and one that does
+  follow doesn't know the bounds of a kernel's loops. The bfloat16 values of
+  gpt-oss's router were masked and packed before a shift that dropped what the
+  mask cleared: `x86/gpt_oss_prefill_router` in `bench/bench_tolk.ml` takes 0.88
+  times as long without, on one core of an x86-64 machine.
+- **Pinned by:** the Shape suite's `cleared bits`, whose law compares values
+  over every integer type.

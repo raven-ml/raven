@@ -6723,10 +6723,7 @@ let identity (type v s) ~by (c : combine) (dt : (v, s) D.t) : v =
   match (c, D.kind dt) with
   | Add, D.Boolean -> invalid_argf "%s: %s has no sum" by (D.name dt)
   | (Set | Add), _ -> D.zero dt
-  | Max, D.Complex -> { Complex.re = Float.neg_infinity; im = neg_infinity }
-  | Min, D.Complex -> { Complex.re = Float.infinity; im = infinity }
-  | Max, _ -> D.min_value dt
-  | Min, _ -> D.max_value dt
+  | (Max | Min), _ -> Nx_kernel.neutral c dt
 
 let rows_of ~by x =
   if ndim x = 0 then invalid_argf "%s: %a has no rows" by pp_value x

@@ -1453,6 +1453,11 @@ module Make () : S = struct
             units
 
   let general_file = runs 1
+
+  (* A thread reads one register a cycle of the even ones and one of the odd,
+     and none for a source that was kept. Loops of [fmul], [fadd] and [ffma] on
+     an RTX 5000 Ada take as long as that says, within 2%. *)
+  let banks = 2
   let units_of dt n = ((n * bits dt) + 31) / 32
 
   let registers_of dt n =
@@ -2562,7 +2567,7 @@ module Make () : S = struct
       }
     in
     let sm = Cuda_plan.capability info.target in
-    Rig_nv_abi.Cubin.of_code ~sm ~name:Compiled_text.symbol entry
+    Rig_nv_abi.Cubin.of_code ~sm ~name:Renderer.symbol entry
       (assemble (settle lines))
 
   (* What takes no fixed time has a typical one: that of global memory, or of
@@ -2582,26 +2587,63 @@ module Make () : S = struct
       | Finished _ when Option.fold row ~none:false ~some:is_global -> global
       | Finished _ -> nearer
 
+  (* The sources of the words of 32 bits, which keep them for each other
+     ([takes_kept]). A compare is left out: compares in a row fill the few
+     predicates. *)
+  let kept u =
+    let operand { Word.kind; _ } = function
+      | [] -> None
+      | u :: nodes -> Some ((kind, u), nodes)
+    in
+    let source = function
+      | R (_, slot), s when not (Ops.is Op.Buffer s) -> Some (slot, s)
+      | _ -> None
+    in
+    match row_of u with
+    | Some ({ code = { time = Alu | Fma; _ }; _ } as row)
+      when not (Dtype.is_bool (Ops.dtype u)) ->
+        Lines.arguments operand row (Lines.nodes row u)
+        |> List.filter_map source
+    | _ -> []
+
+  (* A quarter of a processor runs up to [most_groups] and has
+     [quarter_registers] for each thread of a group, which takes them by
+     [registers_step]. Among a thread's is the stack pointer, which no file
+     holds. *)
+  let most_groups = 12
+  let quarter_registers = 512
+  let registers_step = 8
+
+  let groups = function
+    | [ _; _; general ] ->
+        let registers =
+          Helpers.round_up (general + 1 + kept_by_processor) registers_step
+        in
+        Int.min most_groups (quarter_registers / registers)
+    | _ -> invalid_arg "held registers are not of the set's three files"
+
   let isa =
     let files threads =
       let most = registers_left ~threads in
       let has r = (Ops.param_arg_of r).slot < most in
       let registers = List.filter has general_file in
-      let general = { Isa.registers; overflow = Frame } in
+      let general = { Isa.registers; overflow = Frame; banks } in
       [
-        { Isa.registers = convergence_file; overflow = Refused };
-        { registers = predicate_file; overflow = Into general };
+        { Isa.registers = convergence_file; overflow = Refused; banks = 1 };
+        { registers = predicate_file; overflow = Into general; banks = 1 };
         general;
       ]
     in
     Lines.isa ~reads_lanes:false ~selection ~guards:true
       ~meeting:(Some { enter; leave; waits = true })
-      ~files ~spill ~fill ~framed ~pace:(Waits latency) ~joins ~asm set
+      ~files ~spill ~fill ~framed
+      ~pace:(Waits { latency; kept; groups })
+      ~joins ~asm set
 
   let extra_matcher =
     Ops.Pattern_matcher.concat
       [
-        Cstyle.pm_defined_shift;
+        Decomp_op.pm_defined_shift;
         Decomp_dtype.pm_through_float32 Dtype.[ Bfloat16; Float16 ];
         pm_stacked_lanes;
       ]
@@ -2617,15 +2659,12 @@ module Make () : S = struct
     let types dt = not (Dtype.mem dt Dtype.fp8_ocp) in
     let cores (core : Tc.t) = Option.is_some (factor_of core.dtype_in) in
     Cuda_plan.renderer ~name:"NVIDIA" ~staging:Async ~launch_members:64 ~types
-      ~cores ~seeds ~extra_matcher ~code_for_op:Gpu.code_for_op
+      ~cores ~seeds ~extra_matcher ~operations:Gpu.operations
       ~render:(fun lines -> print (settle (listing lines)))
-      ~isa
-      ~compiler:(Renderer.Compiler.none "NVIDIA")
-      target
+      ~output:(Instructions isa) target
 end
 
-let made = Helpers.Memo.create ()
-let set () = Helpers.Memo.get made () (fun () -> (module Make () : S))
+let set = Helpers.once (fun () : (module S) -> (module Make ()))
 
 let rows () =
   let (module Set) = set () in

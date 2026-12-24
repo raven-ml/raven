@@ -323,6 +323,13 @@ val all : t list
 val mem : t -> t list -> bool
 (** [mem dt dts] is [true] iff [dt] is in [dts]. *)
 
+val unsigned : t -> t
+(** [unsigned dt] is the unsigned integer of [dt]'s {!itemsize}, which holds the
+    bits of a [dt] value ({!to_bits}).
+
+    Raises [Invalid_argument] if none is as wide, as for {!Void} and the weak
+    data types. *)
+
 (** {2:literals Literals} *)
 
 val of_const : [< const ] -> t

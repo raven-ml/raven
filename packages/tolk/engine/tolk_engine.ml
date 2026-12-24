@@ -74,21 +74,21 @@ let compiled_lock = Mutex.create ()
 let compiles d =
   match renderer d with
   | exception (Renderer.Uncomputable why | Failure why) -> Error why
-  | { isa = Some _; _ } -> Ok ()
-  | r -> (
-      let kept () = Hashtbl.find_opt compiled r.target in
+  | { output = Instructions _; _ } -> Ok ()
+  | { output = Source compiler; target; _ } -> (
+      let kept () = Hashtbl.find_opt compiled target in
       match Mutex.protect compiled_lock kept with
       | Some answer -> answer
       | None ->
           let answer =
             (* A blank line, since comgr refuses a source of no bytes. *)
-            match Renderer.Compiler.compile r.compiler "\n" with
+            match Renderer.Compiler.compile compiler "\n" with
             | (_ : string) -> Ok ()
             | exception (Renderer.Compiler.Compile_error why | Failure why) ->
                 Error why
           in
           Mutex.protect compiled_lock (fun () ->
-              Hashtbl.replace compiled r.target answer);
+              Hashtbl.replace compiled target answer);
           answer)
 
 let part d =
@@ -718,11 +718,28 @@ let nested b f =
 
 (* Launches *)
 
-(* The blocks a split launch of [extent] iterations, [ops] operations and
-   [bytes] bytes moved runs in, and the iterations of each but the last. *)
+(* The least divisor of [n] that is at least [k], for [1 <= k <= n]. Divisors
+   pair up, [d] with [n / d], and [d] counts up only while it is the smaller of
+   its pair and the larger is still at least [k]: at most [sqrt n] steps, and at
+   most [n / k]. *)
+let least_divisor n ~from:k =
+  let rec go d least =
+    let larger = n / d in
+    if larger < d || larger < k then least
+    else if larger * d <> n then go (d + 1) least
+    else if d >= k then d
+    else go (d + 1) larger
+  in
+  go 1 n
+
+(* The kernel trusts the grid: a product past [extent] writes past the
+   buffers. *)
 let blocks ~extent ~ops ~bytes =
-  let n = max 1 (min extent (Blocks.work ~ops ~bytes / Blocks.block_work)) in
-  (n, max 1 (((extent - 1) / n) + 1))
+  if extent < 1 || extent > Blocks.most_iterations then
+    fail "Tolk_engine.blocks" "a split loop of %d iterations" extent;
+  let worth = Blocks.work ~ops ~bytes / Blocks.block_work in
+  let groups = least_divisor extent ~from:(max 1 (min extent worth)) in
+  (groups, extent / groups)
 
 let le bytes at width v =
   match width with
@@ -825,7 +842,8 @@ let magnitude b (s : Ops.sint) =
         else min_int
 
 (* The grid of a host program that splits its loop of [extent] iterations into
-   blocks: a group of threads per block, a thread per iteration. *)
+   blocks: a group of threads per block, a thread per iteration. One that reads
+   a variable is found anew by the first run of other sizes than the last's. *)
 let split_grid b (extent : Ops.sint) (ops : Ops.sint) (bytes : Ops.sint) :
     grid * grid =
   match (extent, ops, bytes) with
@@ -835,12 +853,18 @@ let split_grid b (extent : Ops.sint) (ops : Ops.sint) (bytes : Ops.sint) :
   | extent, ops, bytes ->
       let extent = counter b extent in
       let ops = magnitude b ops and bytes = magnitude b bytes in
+      let last = ref ((1, 0, 0), (1, 1)) in
       let split env =
-        blocks ~extent:(extent env) ~ops:(ops env) ~bytes:(bytes env)
+        let ((extent, ops, bytes) as sizes) =
+          (extent env, ops env, bytes env)
+        in
+        if sizes <> fst !last then last := (sizes, blocks ~extent ~ops ~bytes);
+        snd !last
       in
-      let n env = fst (split env) and t env = snd (split env) in
       let computed f = of_affine (word (new_word b (Computed f))) in
-      ((computed n, fixed 1, fixed 1), (computed t, fixed 1, fixed 1))
+      let groups = computed (fun env -> fst (split env))
+      and threads = computed (fun env -> snd (split env)) in
+      ((groups, fixed 1, fixed 1), (threads, fixed 1, fixed 1))
 
 (* A kernel's vector accesses lie on their width only where each buffer it
    accesses starts at its storage's alignment and phase ({!Tolk.Codegen}).
@@ -981,7 +1005,7 @@ let launch b on call prg d : Rig_program.launch =
   b.kernels <- { device = d; name = kname; call; estimates } :: b.kernels;
   {
     image;
-    name = Codegen.symbol;
+    name = Renderer.symbol;
     label = kname;
     params = Bytes.to_string params;
     scalars = Iarray.of_list !scalars;
@@ -1804,7 +1828,7 @@ let device_keys ~targets fn =
   let devices = devices_of fn in
   let one d =
     let ren = Device.renderer (targets d) in
-    match Renderer.Compiler.cachekey ren.compiler with
+    match Renderer.cachekey ren with
     | None -> raise_notrace Exit
     | Some c ->
         String.concat " " [ d; ren.name; Helpers.Target.key ren.target; c ]

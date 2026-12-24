@@ -4593,14 +4593,14 @@ let row_scale dt rows cols =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index out [ at ]) v) [ r; c ] ]
 
-(* A map on a renderer with local indices upcasts by 4 an axis that both 3
-   and 4 divide and that its store reads at unit stride, in a type the
-   renderer has natively: gpt-oss-20b's norm of 512 tokens by 2880 takes 4
-   along each axis, its columns stored in place and its 512 rows, which 3
-   does not divide, and a map of 32 by 48 4 along its columns. On sm_75,
-   which emulates bfloat16, the norm's columns keep 3, and so do sm_89's in
-   float64, whose accesses a GPU does not merge; 1500 frames by 1280, stored
-   at a stride of 1280, keep 3 beside the columns' 4. *)
+(* A map on a renderer with local indices upcasts by 4 an axis that both 3 and 4
+   divide and that its store reads at unit stride, in a type the renderer has
+   natively: gpt-oss-20b's norm of 512 tokens by 2880 takes 4 along each axis,
+   its columns stored in place and its 512 rows, which 3 does not divide, and a
+   map of 32 by 4608 4 along its columns. On sm_75, which emulates bfloat16, the
+   norm's columns keep 3, and so do sm_89's in float64, whose accesses a GPU
+   does not merge; 1500 frames by 1280, stored at a stride of 1280, keep 3
+   beside the columns' 4. *)
 let maps_four_first =
   cases "a GPU map upcasts by 4 an axis it stores as a vector"
     ~id:(fun (t, dt, rows, cols, _) ->
@@ -4609,7 +4609,7 @@ let maps_four_first =
       ("CUDA:CUDA:sm_89", Dtype.Bfloat16, 512, 2880, [ 4; 4 ]);
       ("CUDA:CUDA:sm_75", Dtype.Float32, 512, 2880, [ 4; 4 ]);
       ("AMD:HIP:gfx942", Dtype.Bfloat16, 512, 2880, [ 4; 4 ]);
-      ("METAL:METAL:Apple9", Dtype.Float32, 32, 48, [ 4 ]);
+      ("METAL:METAL:Apple9", Dtype.Float32, 32, 4608, [ 4 ]);
       ("CUDA:CUDA:sm_75", Dtype.Bfloat16, 512, 2880, [ 3; 4 ]);
       ("CUDA:CUDA:sm_89", Dtype.Float32, 1500, 1280, [ 4; 3 ]);
       ("CUDA:CUDA:sm_89", Dtype.Float64, 512, 2880, [ 3; 4 ]);
@@ -4708,6 +4708,9 @@ let live_registers =
               Heuristic.live_registers sink));
     ]
 
+let v3 = "CPU:CLANG:x86_64,x86-64-v3"
+let arm64 = "CPU:CLANG:arm64,generic"
+
 (* The upcasts of [k] once optimised on [t]: each split's axis and amount, [0]
    for an axis taken whole. *)
 let upcasts_on t k =
@@ -4781,6 +4784,46 @@ let long_padded =
       in
       equal (list int) [ lanes ] (List.map snd (upcasts_on "CUDA:CUDA:sm_89" k)))
 
+(* [flagged ~apart small] is, of each of 1024 rows, a float32 sum of 4000 values
+   of which one counts where a flag of [small] of its own is set, or, [apart],
+   where a flag of [small] of its row is. The flags' range is numbered before
+   the sum's, as rune numbers it, so the sum's takes its lanes first. *)
+let flagged ~apart small =
+  let range size axis = Ops.range ~axis_type:Weak (Ops.Int size) [ axis ] in
+  let i = range 1024 0 and k = range small 1 and j = range 4000 2 in
+  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let values = 1024 * 4000 in
+  let row = Ops.O.((i * int 4000) + j) in
+  let place = if apart then i else row in
+  let flags = param 2 (values * small) Dtype.Float32 in
+  let flag = Ops.index flags [ Ops.O.((place * int small) + k) ] in
+  let set = Ops.ne flag (Ops.O.int 0) in
+  let any = Ops.reduce set Op.Max [ k ] in
+  let x = Ops.index (param 1 values Dtype.Float32) [ row ] in
+  let sum = Ops.reduce (Ops.where any x (Ops.O.int 0)) Op.Add [ j ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [
+      Ops.end_
+        (Ops.store (Ops.index (param 0 1024 Dtype.Float32) [ i ]) sum)
+        [ i ];
+    ]
+
+(* Whether the few terms are written out, beside the long sum's lanes. *)
+let few_inside =
+  cases "a reduce of a few terms inside a long one's loop"
+    ~id:(fun (name, _, _, _) -> name)
+    [
+      ("of 3 is written out on a host", v3, flagged ~apart:false 3, true);
+      ("of 4 stays a loop", v3, flagged ~apart:false 4, false);
+      ( "of 3 stays a loop on a GPU",
+        "CUDA:CUDA:sm_89",
+        flagged ~apart:false 3,
+        false );
+      ("of 3 in a loop of its own stays one", v3, flagged ~apart:true 3, false);
+    ]
+    (fun (_, t, k, written) ->
+      equal bool written (List.mem 0 (List.map snd (upcasts_on t k))))
+
 (* The greatest of each of 32 rows of 16 values, which 16 threads share: each
    has one value, and the threads' own axis is no loop to unroll. *)
 let whole_groups =
@@ -4798,19 +4841,19 @@ let whole_groups =
       let k = Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ i ] ] in
       equal (list (pair int int)) [] (upcasts_on t k))
 
-(* [out[i, j] = wide n (x[i]) y[j]] over 256 by 256 float32 values: [y] does not
-   vary along [i], nor [wide n] along [j]. *)
+(* [out[i, j] = wide n (x[i]) y[j]] over 1024 by 1024 float32 values: [y] does
+   not vary along [i], nor [wide n] along [j]. *)
 let outer n =
   let open Ops.O in
   let param slot size =
     Shape.param ~shape:[ Ops.Int size ] slot Dtype.Float32
   in
-  let out = param 0 65536 and xs = param 1 256 and ys = param 2 256 in
-  let i = Ops.range ~axis_type:Weak (Ops.Int 256) [ 0 ]
-  and j = Ops.range ~axis_type:Weak (Ops.Int 256) [ 1 ] in
+  let out = param 0 1048576 and xs = param 1 1024 and ys = param 2 1024 in
+  let i = Ops.range ~axis_type:Weak (Ops.Int 1024) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int 1024) [ 1 ] in
   let v = wide n (Ops.index xs [ i ]) * Ops.index ys [ j ] in
   Ops.sink ~kernel:(Ops.kernel_info ())
-    [ Ops.end_ (Ops.store (Ops.index out [ (i * int 256) + j ]) v) [ i; j ] ]
+    [ Ops.end_ (Ops.store (Ops.index out [ (i * int 1024) + j ]) v) [ i; j ] ]
 
 (* [out[i] = sum_k wide n (x[8 i + k])] over 65536 outputs of float32. *)
 let summed n =
@@ -4891,21 +4934,21 @@ let lanes_within_registers =
     [
       ( "map wide 62",
         cuda,
-        (fun () -> map Dtype.Float32 65536 (wide 62)),
+        (fun () -> map Dtype.Float32 131072 (wide 62)),
         [ (0, 4) ] );
-      ("map wide 63", cuda, (fun () -> map Dtype.Float32 65536 (wide 63)), []);
+      ("map wide 63", cuda, (fun () -> map Dtype.Float32 131072 (wide 63)), []);
       ( "map wide 63",
         amd,
-        (fun () -> map Dtype.Float32 65536 (wide 63)),
+        (fun () -> map Dtype.Float32 131072 (wide 63)),
         [ (0, 4) ] );
-      ("map wide 64", amd, (fun () -> map Dtype.Float32 65536 (wide 64)), []);
+      ("map wide 64", amd, (fun () -> map Dtype.Float32 131072 (wide 64)), []);
       ( "map wide 64",
         hip,
-        (fun () -> map Dtype.Float32 65536 (wide 64)),
+        (fun () -> map Dtype.Float32 131072 (wide 64)),
         [ (0, 4) ] );
       ( "map wide 63",
         metal,
-        (fun () -> map Dtype.Float32 65536 (wide 63)),
+        (fun () -> map Dtype.Float32 131072 (wide 63)),
         [ (0, 4) ] );
       ("outer 62", cuda, (fun () -> outer 62), [ (1, 4) ]);
       ("outer 62", metal, (fun () -> outer 62), [ (1, 4); (0, 4) ]);
@@ -4922,6 +4965,38 @@ let lanes_within_registers =
       ("masked 20", cuda, (fun () -> masked 20), [ (1, 0) ]);
       ("masked 70", cuda, (fun () -> masked 70), []);
       ("masked 70", metal, (fun () -> masked 70), [ (1, 0) ]);
+    ]
+    (fun (_, t, k, expected) ->
+      equal (list (pair int int)) expected (upcasts_on t (k ())))
+
+(* A GPU runs a map's outputs in threads, which lanes take: 4 of them pay where
+   the threads left still fill the device, 32768 on CUDA's and AMD's targets and
+   16384 on Metal's, whatever the type and whether an operand is shared. *)
+let lanes_filling_the_device =
+  let square x = Ops.O.(x * x) in
+  let map dt n () = map dt n square in
+  let cuda = "CUDA:CUDA:sm_89" and metal = "METAL:METAL:Apple9" in
+  let amd = "AMD:AMD:gfx1201" and hip = "AMD:HIP:gfx1201" in
+  cases "a GPU map takes lanes where the threads left fill the device"
+    ~id:(fun (name, t, _, _) -> Printf.sprintf "%s on %s" name t)
+    [
+      ("4 float32", cuda, map Dtype.Float32 4, []);
+      ("1024 float32", cuda, map Dtype.Float32 1024, []);
+      ("1024 float64", cuda, map Dtype.Float64 1024, []);
+      ("131068 float32", cuda, map Dtype.Float32 131068, []);
+      ("131072 float32", cuda, map Dtype.Float32 131072, [ (0, 4) ]);
+      ("131072 int8", cuda, map Dtype.Int8 131072, [ (0, 4) ]);
+      ("131072 float64", cuda, map Dtype.Float64 131072, [ (0, 4) ]);
+      ("131068 float32", amd, map Dtype.Float32 131068, []);
+      ("131072 float32", amd, map Dtype.Float32 131072, [ (0, 4) ]);
+      ("131068 float32", hip, map Dtype.Float32 131068, []);
+      ("131072 float32", hip, map Dtype.Float32 131072, [ (0, 4) ]);
+      ("65532 float32", metal, map Dtype.Float32 65532, []);
+      ("65536 float32", metal, map Dtype.Float32 65536, [ (0, 4) ]);
+      ( "64 by 512 float32 scaled",
+        cuda,
+        (fun () -> row_scale Dtype.Float32 64 512),
+        [] );
     ]
     (fun (_, t, k, expected) ->
       equal (list (pair int int)) expected (upcasts_on t (k ())))
@@ -4955,9 +5030,6 @@ let windows ?(gate = fun n _ j k -> Ops.O.(j + k < int (Stdlib.pred n)))
   let ranges = if one_row then [ i; j ] else [ row; i; j ] in
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index out [ place stored ]) s) ranges ]
-
-let v3 = "CPU:CLANG:x86_64,x86-64-v3"
-let arm64 = "CPU:CLANG:arm64,generic"
 
 (* The output axes left as loops, by their first id: [0] the chunks', [1] the
    elements', [3] the rows'. An upcast takes at most 16 of an axis, a conversion
@@ -5286,6 +5358,26 @@ let batched_heads_merge batch rows heads width cols =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index out [ at ]) sum) [ b; i; o ] ]
 
+(* The products of the first [rows] of the [rows + 1] rows of each of [batch]
+   matrices and the transpose of one of [cols] rows, over [depth] terms: the
+   batch and the rows are two axes that no index merges. *)
+let first_rows_product batch rows cols depth =
+  let open Ops.O in
+  let param slot size =
+    Shape.param ~shape:[ Ops.Int size ] slot Dtype.Float32
+  in
+  let stored = Stdlib.(batch * (rows + 1)) in
+  let b = Ops.range ~axis_type:Weak (Ops.Int batch) [ 1 ]
+  and i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 2 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int cols) [ 3 ]
+  and k = Ops.range ~axis_type:Weak (Ops.Int depth) [ 0 ] in
+  let at size c = (b * int Stdlib.((rows + 1) * size)) + (i * int size) + c in
+  let x = Ops.index (param 1 Stdlib.(stored * depth)) [ at depth k ]
+  and w = Ops.index (param 2 Stdlib.(cols * depth)) [ (j * int depth) + k ] in
+  let out = Ops.index (param 0 Stdlib.(stored * cols)) [ at cols j ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store out (Ops.reduce (x * w) Add [ k ])) [ b; i; j ] ]
+
 (* AION-1's projections into 12 heads of 64 over 768, and their merges, at a
    batch of 16 (8 at 581) objects whose tokens no padding-free layout blocks:
    4 divides neither 858 nor 581 nor 383, and 580 leaves 145 runs of 4, odd,
@@ -5390,6 +5482,32 @@ let staged_products =
           let ren = Lazy.force ren in
           let o = optimised ren (Lazy.force sink) in
           lacks "staged" (fun o -> Stage.stages_product ren (K.ast o)) o);
+      (* 16 threads along the rows take the least power of two of them that
+         holds every row, at most 4 in the short tile and 8 in the blocked one,
+         which products of more outputs take. *)
+      cases "holds no more outputs a thread than hold an axis"
+        ~id:(fun (batch, rows, cols, _) ->
+          Printf.sprintf "%d of %d by %d" batch rows cols)
+        [
+          (16, 16, 768, None);
+          (16, 17, 768, Some (2 * 4));
+          (16, 22, 768, Some (2 * 4));
+          (16, 32, 768, Some (2 * 4));
+          (16, 33, 768, Some (4 * 4));
+          (16, 64, 768, Some (4 * 4));
+          (64, 48, 768, Some (4 * 8));
+          (64, 64, 768, Some (4 * 8));
+          (128, 22, 768, Some (2 * 8));
+        ]
+        (fun (batch, rows, cols, outputs) ->
+          let ren = Lazy.force sm_89 in
+          let o = optimised ren (first_rows_product batch rows cols 768) in
+          let staged o = Stage.stages_product ren (K.ast o) in
+          match outputs with
+          | None -> lacks "staged" staged o
+          | Some n ->
+              shows "staged" staged o;
+              equal int n (lane_outputs_of o));
     ]
 
 (* A contraction on a GPU whose upcast loop finds no axis that 3 or 4
@@ -6079,9 +6197,11 @@ let () =
          group "the general rules"
            [
              lanes_within_registers;
+             lanes_filling_the_device;
              chunks_whole;
              shares_unrolled;
              whole_groups;
+             few_inside;
              long_padded;
              mapped_within_registers;
              mapped_short;

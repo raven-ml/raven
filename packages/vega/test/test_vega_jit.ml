@@ -900,7 +900,7 @@ let test_bytes_baseline () =
     adan                      2.000  refused    4.000    4.000  refused    4.000
     adafactor                 0.000  refused    0.000    2.000  refused    0.000
     adafactor, factored       4.000  refused    4.000    4.000  refused    4.000
-    lbfgs, history 4         11.667   11.667   24.000   14.667   14.667   28.000
+    lbfgs, history 4         10.000   10.000   24.000   11.667   11.667   19.000
     |}
 
 (* [Literal] writes each schedule's numbers into its arithmetic as literals for

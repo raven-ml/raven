@@ -348,3 +348,7 @@ module Memo : sig
   (** [try_get t key make] is [Some (get t key make)], except that it is [None]
       and waits for nothing when another domain is making [key]'s value. *)
 end
+
+val once : (unit -> 'a) -> unit -> 'a
+(** [once make] is a function that returns [make ()], made at its first call as
+    {!Memo.get} makes a value. *)

@@ -762,5 +762,7 @@ def written():
         for op, fn in r.code_for_op.items():
             arity = 1 if op in GroupOp.Unary else 3 if op in GroupOp.Ternary else 2
             for dt in WRITTEN_DTYPES:
+                # no UOp shifts a float
+                if op in (Ops.SHL, Ops.SHR) and dt != dtypes.int: continue
                 rows.append((*cells(TARGETS[name]), op, dt, fn(*"abc"[:arity], dt)))
     return [*TARGET_COLUMNS, "op", "dtype", "written"], rows

@@ -18,10 +18,13 @@ val store_reductions :
 
     - of the matrix products one kernel computes and a tensor core of its device
       takes ([cores]), neither reading the other, each but the first;
-    - a reduction of more than 32 terms that another reads inside the ranges it
-      closes, where the two run [2{^21}] terms or more.
+    - a reduction of more than 32 terms an element that another of its kernel
+      reads inside the ranges it closes, where that kernel has fewer outputs
+      than fill its device ([fill] of [cores]). Its own kernel's reductions are
+      then asked the same.
 
-    Their stages are kept. *)
+    A device that [cores] doesn't name keeps the second in their kernel. Their
+    stages are kept. *)
 
 val join_stores : Ops.t -> Ops.t
 (** [join_stores graph] is [graph] with the stores that compute the same

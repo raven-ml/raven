@@ -21,4 +21,4 @@ val v : Ops.t -> Renderer.t -> string
 (** [v ast ren] is the key under which {!Codegen.to_program} keeps the program
     of [ast] for [ren], in memory and on disk.
 
-    Raises what {!Renderer.Compiler.cachekey} raises. *)
+    Raises what {!Renderer.cachekey} raises. *)

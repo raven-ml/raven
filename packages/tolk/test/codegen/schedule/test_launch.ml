@@ -316,18 +316,12 @@ let reducing_write =
     bound = false;
   }
 
-(* Skips the test where a launch of [name] holds one kernel. *)
-let needs_members name =
-  if (Run.renderer (device name)).launch_members = 1 then
-    skip ~reason:"a launch holds one kernel" ()
-
 (* A member that reduces shares a launch of [name]'s target only with members
    whose workgroups have as many threads, so that each launch lowers without
    refusal ({!Uniform.check}); where a launch's members declare no workgroup
    memory ({!Renderer.t.launch_locals}), as on Metal, with none; on a target
    without workgroups, with every member. *)
 let reducing_members name p =
-  needs_members name;
   reject_unsupported name p.dtype;
   cover "reducing pieces of two kernels"
     (List.length (List.sort_uniq compare (List.filter reduces p.pieces)) > 1);
@@ -1182,54 +1176,14 @@ let pieces dtype rows =
 
 let launch_locals name = (Run.renderer (device name)).launch_locals
 
-(* The sources of the launch programs of [p]'s schedule compiled on [name]. *)
-let launch_sources name p =
-  let linear, _ = schedule (sink name p) in
-  List.filter_map
-    (fun e ->
-      match Ops.src e with
-      | prg :: _ when Ops.op e = Call && Ops.op prg = Program -> (
-          let source =
-            List.find_opt (fun u -> Ops.op u = Source) (Ops.src prg)
-          in
-          match (Ops.arg (Ops.nth prg 0), source) with
-          | Kernel { name = "launch"; _ }, Some src -> (
-              match Ops.arg src with String t -> Some t | _ -> None)
-          | _ -> None)
-      | _ -> None)
-    (Ops.src (compiled name linear))
-
-let occurrences sub s =
-  let n = String.length sub in
-  let rec go i k =
-    if i + n > String.length s then k
-    else if String.sub s i n = sub then go (i + n) (k + 1)
-    else go (i + 1) k
-  in
-  go 0 0
-
-(* The source of the one launch of sixteen alike elementwise members. *)
-let alike_source name =
-  needs_members name;
-  match launch_sources name (sixteen Elementwise Float32) with
-  | [ src ] -> src
-  | srcs -> failf "%d launches" (List.length srcs)
-
-(* The renderers name a member's body [member]: one definition, and a call from
-   each member. *)
-let one_body name () =
-  let src = alike_source name in
-  equal int ~msg:"bodies" 1 (occurrences "void member(" src);
-  equal int ~msg:"calls" 16 (occurrences "member(" src - 1)
-
 (* [test] on what Clang compiles, whichever renderer the host has. *)
 let in_c test () =
   ignore (Run.clang ());
   Setting.context [ B (Setting.machine_code, false) ] test
 
-(* The bytes of the host's program that runs [n] products of one kernel, a
-   launch from two on. *)
-let bytes_of_alike n =
+(* The bytes of [name]'s program that runs [n] products of one kernel, a launch
+   from two on. *)
+let bytes_of_alike name n =
   let one = sixteen Matmul Float32 in
   let p = { one with pieces = List.init n (fun _ -> List.hd one.pieces) } in
   let binary e =
@@ -1243,19 +1197,15 @@ let bytes_of_alike n =
           (Ops.src prg)
     | _ -> None
   in
-  let linear, _ = schedule (sink "CPU" p) in
-  match List.filter_map binary (Ops.src (compiled "CPU" linear)) with
+  let linear, _ = schedule (sink name p) in
+  match List.filter_map binary (Ops.src (compiled name linear)) with
   | [ bytes ] -> bytes
   | ps -> failf "%d programs" (List.length ps)
 
-let shared_code () =
-  let alone = bytes_of_alike 1 and sixteen = bytes_of_alike 16 in
+let shared_code name () =
+  let alone = bytes_of_alike name 1 and sixteen = bytes_of_alike name 16 in
   less int ~msg:"what sixteen more add" ~than:(4 * alone)
-    (bytes_of_alike 32 - sixteen)
-
-let out_of_line name attribute () =
-  equal int ~msg:"bodies out of line" 1
-    (occurrences attribute (alike_source name))
+    (bytes_of_alike name 32 - sixteen)
 
 (* A state of half again as many one-row stores as a launch of [name] holds, as
    many launches as compilation splits it into: one full, one of the rest. *)
@@ -1276,7 +1226,6 @@ let limit_listed kind () =
 (* Sixteen products of [16; 16] half matrices, on tensor cores on CUDA: one
    kernel's members, which reduce, and so join only each other. *)
 let products name () =
-  needs_members name;
   if not (launch_locals name) then skip ~reason:"no workgroup memory" ();
   let linear = same_as_apart name (sixteen Matmul Float16) in
   equal int ~msg:"launches" 1 (compiled_launches name linear)
@@ -1291,7 +1240,6 @@ let products_apart name () =
 (* On the host, a launch whose cost the engine splits into blocks of [2^18]
    operations, whose bounds fall inside members of unequal iterations. *)
 let blocks () =
-  needs_members "CPU";
   let p = pieces Float32 [ 100; 300; 37 ] in
   let linear = same_as_apart "CPU" p in
   let ops =
@@ -1448,9 +1396,6 @@ let radeon =
       renderer = "AMD";
       arch = "gfx1201";
     }
-
-(* A host in C, whose programs hold any number of kernels. *)
-let host = renderer_of "CPU" "CLANG" "x86_64,x86-64-v3"
 
 (* The threads of the kernel of each member of each launch that the launch of
    [ks] splits into for [ren]. *)
@@ -2231,7 +2176,7 @@ let () =
                  equal
                    (list (list int))
                    [ [ 64; 128; 128 ] ]
-                   (split_threads host
+                   (split_threads Kernel_calls.host
                       [
                         ([ 128 ], 128, 2); ([ 32; 4 ], 128, 3); ([ 64 ], 64, 5);
                       ]));
@@ -2272,15 +2217,11 @@ let () =
          group "to_program › launches"
            [
              test "on the host, members of one kernel share their code"
-               shared_code;
-             test "in C, members of one kernel are one body"
-               (in_c (one_body "CPU"));
-             test "on CUDA, members of one kernel are one body"
-               (one_body "CUDA");
-             test "in C, each member's body is out of line"
-               (in_c (out_of_line "CPU" "noinline"));
-             test "on CUDA, each member's body is out of line"
-               (out_of_line "CUDA" "__noinline__");
+               (shared_code "CPU");
+             test "in C, members of one kernel share their code"
+               (in_c (shared_code "CPU"));
+             test "on CUDA, members of one kernel share their code"
+               (shared_code "CUDA");
            ];
          group "GPUs" (List.map on_a_gpu Gpus.kinds);
        ]

@@ -273,9 +273,7 @@ let () =
                            sd      s0, 24(sp)
                            sd      s1, 16(sp)
                            sd      s2, 8(sp)
-                           lw      t0, 28(a0)
-                           min     t0, a2, t0
-                           addiw   t0, t0, 0
+                           addiw   t0, a2, 0
                            addiw   t1, a1, 0
                            subw    t0, t0, t1
                            bge     zero, t0, .L0
@@ -361,9 +359,7 @@ let () =
                  recorded scalars
                  @@ __POS_OF__
                       {|
-                           lw      t0, 28(a0)
-                           min     t0, a2, t0
-                           addiw   t0, t0, 0
+                           addiw   t0, a2, 0
                            addiw   t1, a1, 0
                            subw    t0, t0, t1
                            bge     zero, t0, .L0

@@ -1073,15 +1073,20 @@ let head_alone_jit =
 
 (* The bounds the .mli states are worst cases, far above what these float32
    calls make, eager and compiled. Their errors, rounded up to a power of two,
-   are kept as a baseline, so that a change that makes them less accurate
-   shows. *)
+   are kept as a baseline, so that a change that makes them less accurate shows.
+
+   The overwrites' values are chosen for the order that eager adds a block's
+   corrections in, 16 lanes, each with a running sum. A compiled call adds them
+   in the order its processor's registers give. On x86-64 with a multiply-add it
+   is eager's, at 2^12. Elsewhere each sum of 4 neighbours, which cancel, joins
+   one running sum, and the values are not chosen for that, at 2^4. So the
+   compiled call has eager's power as its limit, and no line. *)
 let baselines () =
   Compiled.here ();
   let fixed =
     [
       ("4,096 aligned tokens of 3 features", aligned ~s:1. ~beta:1e-8);
       ("4,096 aligned tokens of 256 features", Lazy.force aligned_wide);
-      ("4,096 overwrites across their key", Lazy.force overwriting);
       ("64 tokens decaying past 1e4", decaying);
     ]
   in
@@ -1095,12 +1100,18 @@ let baselines () =
     in
     Printf.sprintf "%s, %s: at most %s" name how at_most
   in
+  let overwrites = "4,096 overwrites across their key" in
   let lines =
     List.concat_map
       (fun (name, c) ->
         [ line name "eager" eager c; line name "compiled" jit c ])
       fixed
+    @ [ line overwrites "eager" eager (Lazy.force overwriting) ]
   in
+  at_most
+    ~msg:(overwrites ^ ", compiled")
+    float_exact ~than:(2. ** 13.)
+    (roundings jit (Lazy.force overwriting));
   expect (String.concat "\n" lines)
   @@ __POS_OF__
        {|
@@ -1108,10 +1119,9 @@ let baselines () =
     4,096 aligned tokens of 3 features, compiled: at most 2^5
     4,096 aligned tokens of 256 features, eager: at most 2^1
     4,096 aligned tokens of 256 features, compiled: at most 2^3
-    4,096 overwrites across their key, eager: at most 2^13
-    4,096 overwrites across their key, compiled: at most 2^4
     64 tokens decaying past 1e4, eager: at most 2^0
     64 tokens decaying past 1e4, compiled: at most 2^-1
+    4,096 overwrites across their key, eager: at most 2^13
     |}
 
 let mapped =

@@ -345,6 +345,8 @@ let lengths =
           (Dtype.Int64, [ (0, 4); (4, 4) ]);
           (Dtype.Uint64, [ (0, 4); (4, 4) ]);
           (Dtype.Uint8, [ (0, 8) ]);
+          (Dtype.Bfloat16, [ (0, 8) ]);
+          (Dtype.Uint16, [ (0, 8) ]);
           (Dtype.Bool, List.init 8 (fun i -> (i, 1)));
         ]
         (fun (dtype, expected) ->
@@ -363,6 +365,8 @@ let lengths =
           (Dtype.Uint64, [ (0, 4); (4, 4) ]);
           (Dtype.Float32, [ (0, 8) ]);
           (Dtype.Uint8, [ (0, 8) ]);
+          (Dtype.Bfloat16, [ (0, 8) ]);
+          (Dtype.Int16, [ (0, 8) ]);
         ]
         (fun (dtype, expected) ->
           let b = Shape.param ~shape:[ Int 64 ] 0 dtype

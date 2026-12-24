@@ -27,17 +27,6 @@ let cval u =
   | `Invalid -> invalid_arg "the invalid constant has no value"
 
 let is_ptr = function Some (Dtype.Global | Dtype.Local) -> true | _ -> false
-let alu_but_where = Op.Set.diff Op.Set.alu (Op.Set.of_list [ Op.Where ])
-
-(* The unsigned integer as wide as [dt]. *)
-let uint_sized dt =
-  match
-    List.find_opt (fun u -> Dtype.itemsize u = Dtype.itemsize dt) Dtype.uints
-  with
-  | Some u -> u
-  | None ->
-      invalid_arg
-        (Format.asprintf "no unsigned integer is as wide as %a" Dtype.pp dt)
 
 (* Python's str.format on positional arguments: {} and {i}, {{ and }}. *)
 let format fmt args =
@@ -258,7 +247,7 @@ let f32_literal l c =
    (unsigned long)(0x7ff0000020000000ul))]. *)
 let nan_const ctx x v =
   let dt = dtype x in
-  let u = uint_sized dt in
+  let u = Dtype.unsigned dt in
   let bits = Dtype.Value.to_z (Dtype.bitcast dt u (`Float v)) in
   let suffix =
     if Dtype.equal u Dtype.Uint64 then "u" ^ ctx.lang.suffix64 else "u"
@@ -593,136 +582,10 @@ let pm_wrap_signed =
         rule (Upat.v ~op:wrapping ~dtype:Dtype.sints ~name:"x" ()) (fun m ->
             let x = m "x" in
             if defined x then None
-            else Some (computed_in (uint_sized (computed (dtype x))) x));
+            else Some (computed_in (Dtype.unsigned (computed (dtype x))) x));
       ])
-
-(* C leaves a signed division of the least value by -1 undefined, and x86 traps
-   on it, on a vector lane of any width too. The least value's quotient by -1
-   wraps to it and its remainder is 0. A division whose operands' bounds reach
-   the least value and -1 computes on magnitudes in the unsigned type and takes
-   its sign after: -2^31 / -1 is 2^31 / 1, negated to -2^31. *)
-let pm_defined_div =
-  let reaches v (lo, hi) = Dtype.Value.(lo <= v && v <= hi) in
-  (* [x] on its operands' magnitudes in the unsigned type, its sign taken after:
-     a quotient's is negative where exactly one operand is, a remainder's where
-     the dividend is. *)
-  let on_magnitudes x =
-    let a = nth x 0 and b = nth x 1 in
-    let negative v = O.(v < int 0) and minus v = alu v Op.Neg [] in
-    let magnitude v =
-      let w = cast v (uint_sized (dtype x)) in
-      where (negative v) (minus w) w
-    in
-    let r = alu (magnitude a) (op x) [ magnitude b ] in
-    let sign =
-      if Op.equal (op x) Op.Truncdiv then
-        alu (negative a) Op.Cmpne [ negative b ]
-      else negative a
-    in
-    cast (where sign (minus r) r) (dtype x)
-  in
-  let division x =
-    let bounds i = operand_bounds x (nth x i) in
-    if
-      reaches (Dtype.min (dtype x)) (bounds 0)
-      && reaches (Dtype.Value.of_int (-1)) (bounds 1)
-    then Some (on_magnitudes x)
-    else None
-  in
-  let op = Op.Set.of_list Op.[ Truncdiv; Truncmod ] in
-  Pattern_matcher.v (fun () ->
-      [
-        rule (Upat.v ~op ~dtype:Dtype.sints ~name:"x" ()) (fun m ->
-            division (m "x"));
-      ])
-
-(* A shift by a count at or past the width of its operand, or of its lane, is
-   undefined in C, and a machine takes part of the count's bits. It is the exact
-   shift wrapped: 0, or -1 for a negative value shifted right. A shift whose
-   count's bounds leave the width shifts by the count's low bits and selects the
-   result past it. *)
-let pm_defined_shift =
-  let shift x =
-    let a = nth x 0 and k = nth x 1 and dt = dtype x in
-    let w = Dtype.bitsize dt in
-    if Dtype.Value.(of_int 0 <= vmin k && vmax k < of_int w) then None
-    else
-      let last = O.int (w - 1) in
-      let inside = O.(k < int w) and low n = O.(n land last) in
-      if Op.equal (op x) Op.Shr && List.mem dt Dtype.sints then
-        Some (replace x ~src:[ a; low (where inside k last) ])
-      else
-        Some
-          (where inside
-             (replace x ~src:[ a; low k ])
-             (vconst_like x (`Int Bigint.zero)))
-  in
-  let op = Op.Set.of_list Op.[ Shl; Shr ] in
-  Pattern_matcher.v (fun () ->
-      [
-        rule (Upat.v ~op ~dtype:Dtype.ints ~name:"x" ()) (fun m ->
-            shift (m "x"));
-      ])
-
-let pm_defined_div_shift =
-  Pattern_matcher.concat [ pm_defined_div; pm_defined_shift ]
 
 (* Non-native floats *)
-
-let create_non_native_float_pats ?(casting = true) dts =
-  let computing =
-    Pattern_matcher.v (fun () ->
-        (* An operation whose operands meet at an emulated type computes in
-           float32: each operand is committed to that type, a weak constant
-           included, then widened, and the result is cast back to the
-           operation's type. *)
-        [
-          rule (Upat.v ~op:alu_but_where ~name:"x" ()) (fun m ->
-              let x = m "x" in
-              let dt = promo_dtype (src x) in
-              if not (Dtype.mem dt dts) then None
-              else
-                let widened s = cast (ccast s dt) Dtype.Float32 in
-                let wide = replace x ~src:(List.map widened (src x)) in
-                Some (cast wide (dtype x)));
-        ])
-  in
-  if casting then
-    Pattern_matcher.concat [ computing; Decomp_dtype.pm_through_float32 dts ]
-  else computing
-
-(* bfloat16 is float32's top 16 bits, so a narrowing rounds the low 16 away, to
-   nearest with ties to even. A carry past the fraction moves the exponent, as
-   it must. A NaN sets its quiet bit first, since the bits that made it a NaN
-   may be among those dropped. *)
-let cast_float_to_bf16 x =
-  let bits = bitcast x Dtype.Uint32 in
-  let rounded =
-    O.(
-      where (x <> x)
-        (bits lor int 0x400000)
-        (bits + ((bits lsr int 16) land int 1) + int 0x7fff))
-  in
-  bitcast (cast O.(rounded lsr int 16) Dtype.Uint16) Dtype.Bfloat16
-
-(* Conversions between float32 and bfloat16 on their bits, which need no
-   compiler intrinsic. *)
-let pm_manual_bf16_cast =
-  Pattern_matcher.v (fun () ->
-      [
-        rule
-          (Upat.op ~dtype:[ Dtype.Float32 ]
-             ~src:[ Upat.var ~dtype:[ Dtype.Bfloat16 ] "x" ]
-             Op.Cast)
-          (fun m ->
-            let bits = cast (bitcast (m "x") Dtype.Uint16) Dtype.Uint32 in
-            Some (bitcast O.(bits lsl int 16) Dtype.Float32));
-        rule
-          (Upat.op ~dtype:[ Dtype.Bfloat16 ]
-             ~src:[ Upat.var ~dtype:[ Dtype.Float32 ] "x" ]
-             Op.Cast)
-          (fun m -> Some (cast_float_to_bf16 (m "x")));
-      ])
 
 (* A bfloat16 held as an unsigned short writes a constant as its bits. *)
 let pm_bf16_ushort_const =
@@ -930,6 +793,8 @@ let cstyle =
     code_for_op;
     string_rewrite = base_rewrite;
   }
+
+let operations lang = Op.Set.of_list (List.map fst lang.code_for_op)
 
 let param_name u =
   match arg u with
@@ -1198,7 +1063,8 @@ let render_uops l uops =
     | Op.Cast when is Op.Const (nth u 0) -> true
     | Op.Cast | Op.Bitcast -> is_ptr (addrspace u) || read_once ()
     | Op.Stack -> read_once ()
-    | o -> Op.Set.mem o alu_but_where && read_once ()
+    | Op.Where -> false
+    | o -> Op.Set.mem o Op.Set.alu && read_once ()
   in
   let visit u =
     match op u with
@@ -2183,7 +2049,7 @@ let clang_extra_matcher =
     [
       pm_narrow_uint;
       pm_wrap_signed;
-      pm_defined_div_shift;
+      Decomp_op.pm_defined_div_shift;
       Pattern_matcher.v (fun () ->
           [
             rule
@@ -2204,8 +2070,8 @@ let clang_extra_matcher =
                   Some
                     (cast (Decomp_dtype.narrow x Dtype.Float64) Dtype.Float32));
           ]);
-      create_non_native_float_pats [ Dtype.Bfloat16 ];
-      pm_manual_bf16_cast;
+      Decomp_dtype.create_non_native_float_pats [ Dtype.Bfloat16 ];
+      Decomp_dtype.pm_manual_bf16_cast;
     ]
 
 (* A vector on the CPU device is aligned to its element, so that it may be
@@ -2470,11 +2336,12 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
     ~private_max:(Renderer.host_stack * 3 / 4)
     ~vector_lanes:clang_lanes ~has_local:false ~local_threads_max:1
     ~simd_threads:1 ~global_max:[ 1; 0; 0 ] ~extra_matcher:clang_extra_matcher
-    ~packed_args:true ~code_for_op:lang.code_for_op ~native ~fma:once
+    ~packed_args:true ~operations:(operations lang) ~native ~fma:once
     ~render:
       (if target.device = "CPU" then render_host ~piece ~long lang
        else render (clang_kernel ~cpu:false) lang)
-    ~compiler:(Compiler_cpu.clang arch) target
+    ~output:(Source (Compiler_cpu.clang arch))
+    target
 
 let clang = clang_cut ~piece:piece_ops ~long:long_ops
 let clang_in_pieces ~piece = clang_cut ~piece ~long:0
@@ -2561,9 +2428,9 @@ let metal_extra_matcher =
     [
       pm_narrow_uint;
       pm_wrap_signed;
-      pm_defined_div_shift;
+      Decomp_op.pm_defined_div_shift;
       in_float32;
-      pm_manual_bf16_cast;
+      Decomp_dtype.pm_manual_bf16_cast;
     ]
 
 (* Apple7's compiler service fails on a product of bfloat16 matrices with an
@@ -2661,9 +2528,10 @@ let metal_with compiler (target : Helpers.Target.t) =
     ~local_threads_max ~staging:Waited ~core_threads ~stream_threads
     ~tensor_cores:(if from 7 then Tc.metal else [])
     ~extra_matcher:metal_extra_matcher ~packed_args:true
-    ~code_for_op:metal_lang.code_for_op ~native ~fma
+    ~operations:(operations metal_lang) ~native ~fma
     ~render:(render metal_kernel metal_lang)
-    ~compiler:(compiler ()) target
+    ~output:(Source (compiler ()))
+    target
 
 let metal target = metal_with Compiler_metal.compiler target
 
@@ -2881,8 +2749,8 @@ let cuda_extra_matcher ver =
     ([
        pm_narrow_uint;
        pm_wrap_signed;
-       pm_defined_div_shift;
-       create_non_native_float_pats ~casting:false Dtype.fp8s;
+       Decomp_op.pm_defined_div_shift;
+       Decomp_dtype.create_non_native_float_pats ~casting:false Dtype.fp8s;
        pm_fp8_to_fp8;
      ]
     @ if ver < 90 then [ pm_int_to_bf16 ] else [])
@@ -3036,8 +2904,8 @@ let cuda_renderer ~sync compiler (target : Helpers.Target.t) =
   let launch_members = 64 in
   let staging : Renderer.staging = if async_copy then Async else Waited in
   Cuda_plan.renderer ~name ~staging ~launch_members
-    ~extra_matcher:(cuda_extra_matcher ver) ~code_for_op:cuda_lang.code_for_op
-    ~render:render_cuda ~compiler target
+    ~extra_matcher:(cuda_extra_matcher ver) ~operations:(operations cuda_lang)
+    ~render:render_cuda ~output:(Source compiler) target
 
 (* A cubin on every device: the disk cache keeps the GPU's code, which the
    driver loads as it is, where it would translate PTX at each load and keep its
@@ -3295,9 +3163,9 @@ let hip_extra_matcher arch =
     ([
        pm_narrow_uint;
        pm_wrap_signed;
-       pm_defined_div_shift;
-       create_non_native_float_pats (Dtype.Bfloat16 :: Dtype.fp8s);
-       pm_manual_bf16_cast;
+       Decomp_op.pm_defined_div_shift;
+       Decomp_dtype.create_non_native_float_pats (Dtype.Bfloat16 :: Dtype.fp8s);
+       Decomp_dtype.pm_manual_bf16_cast;
      ]
     @ (if String.starts_with ~prefix:"gfx12" arch then [ pm_select_gated_loads ]
        else [])
@@ -3509,9 +3377,10 @@ let hip_with compiler (target : Helpers.Target.t) =
   let rdna4 = List.equal Tc.equal (Tc.amd arch) Tc.amd_rdna4 in
   (* __builtin_fmaf16 is LLVM's fma of halves, V_FMA_F16. *)
   Amd_plan.renderer ~name:"HIPRenderer" ~extra_matcher:(hip_extra_matcher arch)
-    ~code_for_op:lang.code_for_op
+    ~operations:(operations lang)
     ~render:(render (hip_kernel arch ~rdna4) lang)
-    ~compiler:(compiler arch) target
+    ~output:(Source (compiler arch))
+    target
 
 let hip target = hip_with Compiler_amd.hip target
 

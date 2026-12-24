@@ -12,8 +12,8 @@
     that work and makes none of its accesses.
 
     The branches need no node of their own: whatever orders, lists and allocates
-    loops handles them. C writes one as the loop it is, and instructions as a
-    compare and a jump ({!Isa.ranges}). *)
+    loops handles them. C writes one as an [if], and instructions as a compare
+    and a jump ({!Isa.ranges}). *)
 
 val split : Ops.t -> Ops.t
 (** [split sink] is the kernel [sink], its gates on its memory accesses and each
@@ -67,14 +67,27 @@ val split : Ops.t -> Ops.t
 
     {b When a branch pays.} A branch that the processor predicts costs what
     selecting the store's address does, and leaves its work out. One it predicts
-    wrong costs some 64 operations more. So a store has a branch if:
-    - the branch leaves out a loop, or at least that many operations;
-    - or its gate reads from memory, in the innermost loop, only what its
-      address reads too. Such a gate is the same on each trip of that loop, or
-      follows from its count, or tells whether the address is in bounds, as a
-      scatter's does. It is taken to be predicted: a scatter of positions half
-      of which are out of bounds at random loses by its branch.
+    wrong costs some 64 operations more. So a branch, of one store or of
+    several, is taken by:
+    - all the clauses, if it leaves out a loop that is no branch, or at least
+      that many operations;
+    - else those that read from memory, in the innermost loop, only what the
+      address of a store reads too. Such a clause is the same on each trip of
+      that loop, or follows from its count, or tells whether the address is in
+      bounds, as a scatter's does. It is taken to be predicted: a scatter of
+      positions half of which are out of bounds at random loses by its branch.
 
-    Any other store keeps its gate, and so does a store to a register, which
-    keeps what the register holds where the gate fails, and a load whose value
-    is also read outside the branch. *)
+    The other clauses stay as a gate in the branch. If every store in it keeps
+    such a gate, the branch must leave out a load of memory, else it only adds a
+    jump and is not made. So where a store keeps the greatest value, whether its
+    place is in bounds is a branch around the load of what the place holds, and
+    whether that is less is the store's gate.
+
+    A store that no such clause gates keeps its gate, and so does a store to a
+    register, which keeps what the register holds where the gate fails, and a
+    load whose value is also read outside the branch. *)
+
+val splits : Ops.t -> bool
+(** [splits sink] is whether {!split} may change what [sink] runs: a store to
+    memory is gated, or is made two by a selection. It reads [sink] alone,
+    whether or not its effects are pinned ({!Simplify.pinned}). *)

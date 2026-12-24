@@ -438,21 +438,14 @@ let resolve_function c =
 
 (* Bitcasts *)
 
-let uint_of_bytes = function
-  | 1 -> Dtype.Uint8
-  | 2 -> Dtype.Uint16
-  | 4 -> Dtype.Uint32
-  | 8 -> Dtype.Uint64
-  | n -> invalid_arg (Printf.sprintf "no unsigned integer of %d bytes" n)
-
 (* A bitcast that changes the element size is shifts on unsigned integers. *)
 let expand_bitcast bc =
   let x = nth bc 0 in
   let ns = Dtype.itemsize (dtype bc) and os = Dtype.itemsize (dtype x) in
   if ns = os || on_disk x then None
   else
-    let new_uint = uint_of_bytes ns in
-    let tmp = bitcast x (uint_of_bytes os) in
+    let new_uint = Dtype.unsigned (dtype bc) in
+    let tmp = bitcast x (Dtype.unsigned (dtype x)) in
     if (ns > os) [@mutate off "equal sizes are left alone above"] then
       let rate = ns / os in
       let lead = List.take (ndim x - 1) (shape x)
@@ -605,7 +598,7 @@ let store_into_cut bc first n x =
   let per = element_size src0 / element_size bc in
   let start = first / per and stop = (first + n + per - 1) / per in
   let whole = shrink (flatten src0) [ Some (Int start, Int stop) ] in
-  let word = uint_of_bytes (element_size bc) in
+  let word = Dtype.unsigned (dtype bc) in
   let words = bitcast whole word in
   let lo = first - (start * per) and m = (stop - start) * per in
   let kept a b =

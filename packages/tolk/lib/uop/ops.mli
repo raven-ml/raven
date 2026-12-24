@@ -549,6 +549,10 @@ module Nodes : sig
   val mem : node -> t -> bool
   (** [mem u s] is [true] iff [u] is in [s]. *)
 
+  val of_list : node list -> t
+  (** [of_list us] is the set of the distinct nodes [us], which join it in
+      order. *)
+
   val to_list : t -> node list
   (** [to_list s] is the nodes of [s] in the order they joined it. *)
 
@@ -683,12 +687,6 @@ val axis_id : t -> int list
 
     Raises [Invalid_argument] if [r] is not a range. *)
 
-val original_id : t -> int list
-(** [original_id r] is the identity of the range that the range [r] copies
-    ({!copy_range}), and [r]'s own if it copies none.
-
-    Raises [Invalid_argument] if [r] is not a range. *)
-
 val axis_type : t -> Axis_type.t
 (** [axis_type r] is the role of the range [r].
 
@@ -729,6 +727,12 @@ val compare_range_arg : t -> t -> int
     before its extensions.
 
     Raises [Invalid_argument] if [r0] or [r1] is not a range. *)
+
+val closed_ranges : t -> t list
+(** [closed_ranges e] is the ranges that [e], an {!Op.End} or a reduce, closes,
+    innermost first: each once, those among its sources after the first and the
+    ranges its other sources after the first run inside ({!val-ranges}), the
+    greatest by argument innermost ({!compare_range_arg}). *)
 
 val range_str : ?color:bool -> t -> string
 (** [range_str ~color r] is [r]'s identity written with underscores, a negative

@@ -1471,13 +1471,14 @@ val scatter :
     [u]: [Set] (default) keeps the last; [Add] gives the element plus its
     updates, with no [+0] added, so a [-0.] element and [-0.] updates give
     [-0.]; [Max] and [Min] give the largest or smallest of the element and its
-    updates, or a NaN where one of them is. Where no update lands, the element
-    keeps its bits, a signalling NaN's included, except where [p] and [u] are
-    cut along [axis] (below). A position outside [\[0, d)] writes nothing. A
-    float [Add] gives the same bits on every run, adding in an order its kernel
-    library states. For finite operands, barring overflow, it is within
-    [γ(n + 1) (|x| + Σ |ui|)] of the exact sum of an element [x] and its [n]
-    updates ({!section-dtypes}). Without {!donate} it costs a copy of [x];
+    updates, or a NaN where one of them is: which NaN is unspecified, and a
+    complex number with a NaN part is a NaN to them. Where no update lands, the
+    element keeps its bits, a signalling NaN's included, except where [p] and
+    [u] are cut along [axis] (below). A position outside [\[0, d)] writes
+    nothing. A float [Add] gives the same bits on every run, adding in an order
+    its kernel library states. For finite operands, barring overflow, it is
+    within [γ(n + 1) (|x| + Σ |ui|)] of the exact sum of an element [x] and its
+    [n] updates ({!section-dtypes}). Without {!donate} it costs a copy of [x];
     [scatter ~axis p u (donate x)] writes only the updates, into [x]'s memory,
     where {!donate} lets the consumer write there. Where [x] is cut along
     [axis], each device writes the updates whose positions fall in its window,

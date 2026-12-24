@@ -19,7 +19,7 @@ val take : Renderer.t -> Ops.t -> Ops.t
     set. Such a loop:
     - is an {!Ops.Axis_type.Loop}, or an {!Ops.Axis_type.Weak} range whose trips
       threads cannot share ({!Blocks.can_split}). It is the innermost that its
-      {!Op.End} closes ({!Linearizer.closed_ranges});
+      {!Op.End} closes ({!Ops.closed_ranges});
     - has a constant number of trips, no fewer than the lanes a vector register
       has of the widest type it moves;
     - closes stores alone, each of other storage than the others, without a

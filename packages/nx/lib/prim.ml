@@ -1807,11 +1807,8 @@ let joined (prog : P.t) summed =
   | Some d ->
       let identity ~negative e =
         let (D.Any dt) = P.E.any_dtype e in
-        let zero = P.E.const dt (D.zero dt) in
-        match D.kind dt with
-        | (D.Float | D.Complex) when negative -> P.E.any (P.E.neg zero)
-        | D.Float | D.Complex | D.Signed | D.Unsigned | D.Boolean ->
-            P.E.any zero
+        let zero = if negative then Nx_kernel.neutral Add dt else D.zero dt in
+        P.E.any (P.E.const dt zero)
       in
       (* Each node's expression and whether it reads a sum. *)
       let term ~negative (e, sums) = if sums then e else identity ~negative e in

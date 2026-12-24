@@ -133,33 +133,54 @@ let products ~cores nodes =
   List.iter split (stored_values nodes);
   apart
 
-(* A reduction of [nested_terms] terms or more that another reduction reads
-   inside the ranges it closes is stored. Inlined, its terms run inside the
-   enclosing reduction's loop, which no thread split, tile or tensor core takes:
-   on an RTX 5000 Ada the sum of a weighted 4096 x 512 x 4096 float32
-   contraction took 46.8 ms inlined and 1.0 stored, the sum of the squared row
-   sums of 4096 x 4096 5.4 and 0.12. Storing costs a kernel and a buffer of the
-   result's shape; [2{^21}] terms at the inlined rate take about a launch's 10
-   us. A reduction of at most [inline_terms] terms an element costs little
-   inside the other's loop and stays: Q8_0's sum of each block of 32 codes,
-   stored, took gpt-oss's 512-token prefill from 86 ms to 250. On a host, whose
-   few threads lose less inside the loop, storing gained 4x on the row sums of
-   2048 x 2048 and lost 1.4x on a sum over 64 of 4096 x 64 x 64. A reduction in
-   a loop a back edge repeats stays in its kernel. *)
-let nested_terms = 2097152. (* 2^21 *)
-let inline_terms = 32.
+(* Adds to [apart] the reductions that a kernel of too few outputs to fill its
+   device runs inside another's loop. There one thread or few run them, where
+   apart each element of theirs is an output. On an RTX 5000 Ada the sum of the
+   squared row sums of 2048 x 2048 takes 816 us inlined and 21 stored; on a host
+   529 and 25.
 
-let nested nodes =
-  let reductions = List.filter (fun u -> op u = Op.Reduce) nodes in
-  let reduced = dedup_nodes (List.concat_map closed reductions) in
-  List.filter
-    (fun u ->
-      let inside = Nodes.to_list (ranges u) in
-      List.exists (fun r -> List.memq r reduced) inside
-      && (not (in_backedge u))
-      && extent (closed u) > inline_terms
-      && extent (closed u @ inside) >= nested_terms)
-    reductions
+   A kernel that fills its device keeps them, and so does one that writes them
+   out, as Q8_0's sums of blocks of 32 codes: stored, they took gpt-oss's
+   512-token prefill from 86 ms to 250. A reduction in a loop that a back edge
+   repeats stays in its kernel.
+
+   The kernel of a reduction that is cut is itself one that others may be cut
+   from, by its own outputs. *)
+let nested ~cores apart nodes =
+  let is_loop u =
+    op u = Op.Reduce
+    && (not (in_backedge u))
+    && extent (closed u) > Float.of_int Heuristic_host.unroll_whole
+  in
+  let is_starved value outputs =
+    match Heuristic.find_cores cores value with
+    | Some c -> extent (Nodes.to_list outputs) < Float.of_int c.fill
+    | None -> false
+  in
+  let rec cut value =
+    let outputs = ranges value in
+    let is_output r = Nodes.mem r outputs in
+    let goes u =
+      is_loop u
+      && (not (Tbl.mem apart u))
+      && not (List.for_all is_output (Nodes.to_list (ranges u)))
+    in
+    let stays u =
+      (not (kernel_boundary u || is_removable u))
+      && (u == value || not (Tbl.mem apart u || goes u))
+    in
+    let store u =
+      if goes u then begin
+        Tbl.replace apart u ();
+        cut u
+      end
+    in
+    if is_starved value outputs then
+      toposort ~calls:Skip ~gate:stays value
+      |> List.concat_map src |> dedup_nodes |> List.iter store
+  in
+  let products = List.filter (Tbl.mem apart) nodes in
+  List.iter cut (stored_values nodes @ products)
 
 let store_reductions ~cores fresh tsink =
   let nodes = toposort ~calls:Skip tsink in
@@ -167,7 +188,7 @@ let store_reductions ~cores fresh tsink =
   let apart =
     if List.exists has_tensor cores then products ~cores nodes else Tbl.create 4
   in
-  List.iter (fun u -> Tbl.replace apart u ()) (nested nodes);
+  nested ~cores apart nodes;
   let store u x =
     if Tbl.mem apart u then stage_apart ?device:(device tsink) fresh x else x
   in
@@ -208,6 +229,9 @@ type store = {
   slice : Nodes.t Lazy.t; (* All it waits for. *)
 }
 
+(* What the store of end [e], over the state [listed], runs after. *)
+let runs_after e listed = Ops.sink (e :: Option.to_list listed)
+
 let store_of ~listed at e =
   let st = nth e 0 in
   let value = nth st 1 in
@@ -228,8 +252,7 @@ let store_of ~listed at e =
       List.filter
         (fun u -> op u = Op.Index && is_removable (nth u 0))
         (region value);
-    slice =
-      lazy (backward_slice ~calls:Skip (Ops.sink (e :: Option.to_list listed)));
+    slice = lazy (backward_slice ~calls:Skip (runs_after e listed));
   }
 
 (* [u], a node of [b]'s, over [a]'s ranges. *)
@@ -246,9 +269,9 @@ let read_alike a b =
   let within us vs = List.for_all (fun u -> List.memq u vs) us in
   within (both a.reads theirs) theirs && within (both theirs a.reads) a.reads
 
-(* Whether [a] must run before or after [b]: it reads what [b] writes, or the
-   state [b] writes over, or it waits for a write over storage that [b] reads as
-   it was. *)
+(* Whether the state of some storage puts [a] before or after [b]: [a] reads the
+   state [b] writes over, or waits for a write over storage that [b] reads as it
+   was. Whether it waits for [b] itself, [reaches] tells of their groups. *)
 let ordered a b =
   let sa = Lazy.force a.slice and sb = Lazy.force b.slice in
   let overwrites =
@@ -265,7 +288,7 @@ let ordered a b =
         && Nodes.mem p (backward_slice ~calls:Skip a.e)
     | None -> false
   in
-  Nodes.mem b.e sa || Nodes.mem b.state sa || overwrites || reads_listed
+  Nodes.mem b.state sa || overwrites || reads_listed
 
 let joinable a b =
   let dst s = nth (nth s.e 0) 0 in
@@ -304,16 +327,21 @@ let join_stores tsink =
   let groups = Tbl.create 16 in
   List.iter (fun s -> Tbl.replace groups s.e [ s ]) stores;
   let group s = Tbl.find groups s.e in
-  (* The other stores each store waits for, listed once: most wait for none. *)
+  (* The other stores each store waits for, listed once. The walk stops at them:
+     what they wait for in turn, [reaches] finds through their groups. *)
   let waits = Tbl.create 16 in
   let waits_for s =
     match Tbl.find_opt waits s.e with
     | Some ends -> ends
     | None ->
-        let add u ends =
-          if u != s.e && Tbl.mem groups u then u :: ends else ends
+        let other u = u != s.e && Tbl.mem groups u in
+        let ends =
+          toposort ~calls:Skip
+            ~gate:(fun u -> not (other u))
+            (runs_after s.e s.listed)
+          |> List.concat_map src_without_body
+          |> List.filter other |> dedup_nodes
         in
-        let ends = Nodes.fold add (Lazy.force s.slice) [] in
         Tbl.replace waits s.e ends;
         ends
   in

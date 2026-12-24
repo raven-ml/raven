@@ -700,6 +700,10 @@ module Memo = struct
             Some (made e make))
 end
 
+let once make =
+  let e : _ Memo.entry = { lock = Mutex.create (); value = Atomic.make None } in
+  fun () -> Mutex.protect e.lock (fun () -> Memo.made e make)
+
 (* Programs *)
 
 let with_temp_file contents f =

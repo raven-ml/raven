@@ -69,6 +69,17 @@ type 'i segments =
 
 type combine = Set | Add | Max | Min
 
+let neutral (type v s) (c : combine) (dt : (v, s) D.t) : v =
+  match (c, D.kind dt) with
+  | Set, _ -> invalid_arg "Nx_kernel.neutral: Set has no neutral value"
+  | Add, D.Float -> -0.
+  | Add, D.Complex -> { Complex.re = -0.; im = -0. }
+  | Add, (D.Signed | D.Unsigned | D.Boolean) -> D.zero dt
+  | Max, D.Complex -> { Complex.re = neg_infinity; im = neg_infinity }
+  | Min, D.Complex -> { Complex.re = infinity; im = infinity }
+  | Max, _ -> D.min_value dt
+  | Min, _ -> D.max_value dt
+
 let accumulates (type v s) (dt : (v, s) D.t) =
   match D.kind dt with
   | D.Boolean -> false

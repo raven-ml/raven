@@ -141,6 +141,63 @@ let rare_after_exit =
       equal int 1 (List.length (List.filter is_jump before));
       equal int 1 (List.length (List.filter is_jump after)))
 
+(* Each of 20 sums adds the products of 8 values by those of a row of a matrix,
+   as a thread computes several elements of a product. All but the last product
+   by a value can leave it to the next, 152 in all, and as many groups of
+   threads run as where they don't. *)
+let products_in_turn =
+  test "products by one factor follow one another" (fun () ->
+      let rows = 20 and columns = 8 in
+      let load slot n k =
+        Ops.load (at (buffer slot n Dtype.Float32) (Ops.int k)) []
+      in
+      let sum row =
+        let factor k = load 2 (rows * columns) ((columns * row) + k) in
+        List.init columns (fun k -> Ops.mul (load 1 columns k) (factor k))
+        |> List.fold_left Ops.O.( + ) (load 3 rows row)
+      in
+      let store row =
+        Ops.store (at (buffer 0 rows Float32) (Ops.int row)) (sum row)
+      in
+      let k = sink "products" [ Ops.group (List.init rows store) ] in
+      let listed = lines (listing (compile (Lazy.force renderer) k)) in
+      let products = List.filter (contains "fmul") listed in
+      let keeping = List.filter (contains "keep") products in
+      equal int (rows * columns) (List.length products);
+      greater int ~than:120 (List.length keeping))
+
+(* A list that holds [n] registers names at least the file's first [n], and a
+   thread takes all up to the highest, with two that the processor keeps. A
+   group in step in each quarter of a processor is 128 threads, and a launch
+   admits 1024. *)
+let groups_admitted =
+  test "as many groups run as a launch admits with the registers held"
+    (fun () ->
+      let isa =
+        match (Lazy.force renderer).output with
+        | Instructions isa -> isa
+        | Source _ -> fail "a compiler writes the instructions"
+      in
+      let groups =
+        match isa.pace with
+        | Some (Waits { groups; _ }) -> groups
+        | _ -> fail "no thread waits"
+      in
+      let general = List.nth (isa.files 1) 2 in
+      List.iteri
+        (fun i r ->
+          let taken = (Ops.param_arg_of r).slot + 1 + 2 in
+          let admits n =
+            taken <= Rig_nv_abi.Launch.max_registers ~threads:(128 * n)
+          in
+          let admitted = List.length (List.filter admits (List.init 8 succ)) in
+          let held = i + 1 in
+          equal int
+            ~msg:(Printf.sprintf "%d registers held" held)
+            admitted
+            (Int.min 8 (groups [ 0; 0; held ])))
+        general.registers)
+
 let machine kind = Vendor.machine kind ~widths:[ 1 ] ~threads:[ 1 ]
 
 (* The element at [from] of a buffer of [values], copied to one place of another
@@ -376,6 +433,8 @@ let () =
          comparisons;
          extrema;
          rare_after_exit;
+         products_in_turn;
+         groups_admitted;
          on "CUDA";
          on "NV";
          group "in NVIDIA's instructions" suite;

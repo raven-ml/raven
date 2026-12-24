@@ -114,8 +114,8 @@ let rebuilt ?name ?registers ?private_max ?has_shared ?staging ?tensor_cores
     ~l2:r.l2 ?seeds:r.seeds ~extra_matcher:r.extra_matcher
     ~launch_members:r.launch_members ~launch_args:r.launch_args
     ~launch_locals:r.launch_locals ~packed_args:r.packed_args
-    ~code_for_op:r.code_for_op ~native:(or_own native r.native) ~fma:r.fma
-    ~render:(or_own render r.render) ?isa:r.isa ~compiler:r.compiler r.target
+    ~operations:r.operations ~native:(or_own native r.native) ~fma:r.fma
+    ~render:(or_own render r.render) ~output:r.output r.target
 
 let unstaged (r : Renderer.t) =
   rebuilt

@@ -2981,13 +2981,6 @@ let copy_range n u =
   let axis_id, axis_type = range_arg u in
   replace u ~arg:(Range { axis_type; axis_id = axis_id @ [ -n ] })
 
-let original_id u =
-  let rec original = function
-    | n :: (_ :: _ as id) when n < 0 -> original id
-    | id -> id
-  in
-  List.rev (original (List.rev (axis_id u)))
-
 let reduce_arg u =
   match u.arg with
   | Reduce { op; num_axes } -> (op, num_axes)
@@ -3024,6 +3017,11 @@ let compare_range_arg r0 r1 =
   let id0, t0 = range_arg r0 and id1, t1 = range_arg r1 in
   let c = Axis_type.compare t0 t1 in
   if c <> 0 then c else List.compare Int.compare id0 id1
+
+let closed_ranges e =
+  let closed s = if s.op = Op.Range then [ s ] else Nodes.to_list (ranges s) in
+  dedup_nodes (List.concat_map closed (List.tl e.src))
+  |> List.stable_sort (fun r0 r1 -> compare_range_arg r1 r0)
 
 let multirange_str ?color ?pad rs =
   let s =

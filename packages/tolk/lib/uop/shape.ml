@@ -1417,12 +1417,8 @@ let at dt v =
   if not (convertible dt v) then raise_notrace Not_a_number;
   Dtype.truncate dt (number (Dtype.const dt v))
 
-(* [all_ones x n] is whether [n] is -1 as a constant of [x]'s type, every bit
-   set: an unsigned type wraps it. *)
-let all_ones x n =
-  Dtype.equal_const
-    (Dtype.const (dtype x) (`Int n))
-    (Dtype.const (dtype x) (`Int Bigint.minus_one))
+(* The [n] low bits. *)
+let low_bits n = Bigint.(pred (shift_left one n))
 
 (* The types rules match on. *)
 let boolean = [ Dtype.Bool ]
@@ -2133,6 +2129,50 @@ let nowhere =
     ~src:[ Upat.wild; invalid_pat ] ~allow_any_len:true ()
   |> Upat.or_casted
 
+(* The effects that [srcs] wait for, the last of each chain. Those that made a
+   state of storage that [srcs] read are there as that state: listed apart, they
+   would be read as writers of the storage that what follows names. *)
+let awaited srcs =
+  let silent = ops [ Op.Range; Op.Noop; Op.Stack; Op.After ] in
+  let is_void u = dtype u = Dtype.Void && op u <> Op.Range in
+  let is_effect u = is_void u && not (Op.Set.mem (op u) silent) in
+  let is_state u =
+    op u = Op.After
+    && addrspace u = Some Dtype.Global
+    && List.for_all is_void (List.tl (src u))
+  in
+  let seen = Tbl.create 16 and found = ref [] in
+  let rec visit u =
+    if not (Tbl.mem seen u) then begin
+      Tbl.replace seen u ();
+      if is_effect u || is_state u then found := u :: !found
+      else List.iter visit (src_without_body u)
+    end
+  in
+  List.iter visit srcs;
+  List.rev !found
+
+(* A store that writes nothing keeps what follows it after the effects before
+   it. An order after its loads too would leave them in the kernel, past the end
+   of the loops they read. *)
+let idle srcs = after (v Op.Noop) (awaited srcs)
+
+(* The end [e] of a no-op after [deps], over the ranges alone that [deps] and
+   what the ranges' lengths wait for run in: nothing is ordered relative to
+   another, whose loop does nothing. *)
+let dead_end e deps =
+  let closed = closed_ranges e in
+  let kept = List.filter (fun s -> op s <> Op.Range) deps in
+  let left = after (v Op.Noop) (kept @ awaited (List.tl (src e))) in
+  match List.filter (fun r -> Nodes.mem r (ranges left)) closed with
+  | [] -> Some left
+  | used when List.compare_lengths used closed = 0 -> None
+  | used -> Some (end_ left used)
+
+(* Whether [u] does nothing: a no-op, or the group of no effects. *)
+let is_nothing u =
+  match (op u, src u) with Op.Noop, _ | Op.Stack, [] -> true | _ -> false
+
 let pm_data_invalid =
   pm (fun () ->
       [
@@ -2223,10 +2263,21 @@ let pm_data_invalid =
            and a load from one is its alternative, or 0. *)
         rule
           (Upat.op Op.Store ~name:"x" ~src:[ Upat.wild; invalid_pat ])
-          (fun m -> Some (after (v Op.Noop) (src (m "x"))));
+          (fun m -> Some (idle (src (m "x"))));
         rule
           (Upat.op Op.Store ~name:"x" ~src:[ nowhere; Upat.wild ])
-          (fun m -> Some (after (v Op.Noop) (src (m "x"))));
+          (fun m -> Some (idle (src (m "x"))));
+        (* The end of nothing is what its length waits for, and nothing waits
+           for nothing. *)
+        rule (Upat.op Op.End ~name:"x") (fun m ->
+            if is_nothing (nth (m "x") 0) then dead_end (m "x") [] else None);
+        rule (Upat.op Op.After ~name:"x") (fun m ->
+            let x = m "x" in
+            let deps = List.tl (src x) in
+            if not (List.exists is_nothing deps) then None
+            else
+              let deps = List.filter (Fun.negate is_nothing) deps in
+              Some (after (nth x 0) deps));
         rule (Upat.op Op.Load ~allow_any_len:true ~name:"x" ~src:[ nowhere ])
           (fun m ->
             let x = m "x" in
@@ -2239,13 +2290,11 @@ let pm_data_invalid =
 let in_shape_of w u =
   if equal_shape (shape u) (shape w) then u else expand u (shape w)
 
-(* A selection by a constant is the branch it picks; a weak constant picked by a
+(* A selection by a constant is the branch it picks; a weak branch picked by a
    committed selection is committed to the selection's type. *)
 let fold_const_where gate c0 c1 w =
   let ret = if Value.to_bool (num gate) then c0 else c1 in
-  in_shape_of w
-    (if is_const ret && weak ret && not (weak w) then ccast ret (dtype w)
-     else ret)
+  in_shape_of w (if weak ret && not (weak w) then ccast ret (dtype w) else ret)
 
 (* A scalar computed from values ordered after effects is computed from the
    values, after the effects: a fold of the computation, such as [x * 0] to [0],
@@ -2264,6 +2313,61 @@ let lift_value_after x =
       dedup_nodes (List.concat_map (fun a -> List.tl (src a)) afters)
     in
     Some (after (replace x ~src:(List.map unwrap (src x))) deps)
+
+(* The number that the integer [u] is, in every lane, by its bounds. *)
+let known u = if Value.(vmin u = vmax u) then Some (vmin u) else None
+
+(* [y] and the bits of it that [u] keeps, where [u] only clears the others: [y
+   land c], or a conversion to fewer bits, unsigned, and back. *)
+let clearing u =
+  let kept c = Value.to_z (at (dtype u) c) in
+  match (op u, src u) with
+  | Op.And, [ a; b ] -> (
+      match (known a, known b) with
+      | _, Some c -> Some (a, kept c)
+      | Some c, None -> Some (b, kept c)
+      | None, None -> None)
+  | Op.Cast, [ n ] when op n = Op.Cast && Dtype.is_unsigned (dtype n) ->
+      let y = nth n 0 in
+      if Dtype.equal (dtype y) (dtype u) then
+        Some (y, low_bits (Dtype.bitsize (dtype n)))
+      else None
+  | _ -> None
+
+(* [u] without the operation that only clears bits, where none of them is set in
+   the operand, by its bounds, and [read] by what reads [u]. *)
+let uncleared ?(read = Bigint.minus_one) u =
+  let settable y =
+    if Value.(vmin y < zero) then Bigint.minus_one
+    else low_bits (Bigint.numbits (Value.to_z (vmax y)))
+  in
+  match clearing u with
+  | Some (y, kept) ->
+      let lost = Bigint.(logand (logand read (settable y)) (lognot kept)) in
+      if Bigint.equal lost Bigint.zero then
+        Some (in_shape_of u (if weak y then ccast y (dtype u) else y))
+      else None
+  | None -> None
+
+(* The bits of its first operand that [u] reads, where it drops some: those a
+   shift by a constant moves out, or those a narrower type lacks. *)
+let bits_read u =
+  let x = nth u 0 in
+  let w = Dtype.bitsize (dtype x) in
+  let by_count f =
+    match known (nth u 1) with
+    | Some k when Value.(zero <= k && k < of_int w) ->
+        Some (f (Bigint.to_int (Value.to_z k)))
+    | _ -> None
+  in
+  match op u with
+  | Op.Shr -> by_count (fun k -> Bigint.lognot (low_bits k))
+  (* A weak integer has no top bits to drop. *)
+  | _ when not (Dtype.mem (dtype x) Dtype.ints) -> None
+  | Op.Shl -> by_count (fun k -> low_bits (w - k))
+  | Op.Cast when Dtype.bitsize (dtype u) < w ->
+      Some (low_bits (Dtype.bitsize (dtype u)))
+  | _ -> None
 
 let symbolic_simple =
   Pattern_matcher.concat
@@ -2395,24 +2499,25 @@ let symbolic_simple =
             rule
               Upat.(var "x" land int 0)
               (fun m -> Some (const_v (m "x") zero));
-            (* [(x land mask) lsr k] is [x lsr k] when [mask] clears only bits
-               below [k], [mask lor (2^k - 1)] being all ones at [x]'s type. *)
+            (* What only clears bits is its operand, where they are clear
+               already or its reader drops them. *)
             rule
-              Upat.((var "x" land cvar "mask") lsr cvar "k")
+              (Upat.v
+                 ~op:(ops [ Op.And; Op.Cast ])
+                 ~dtype:int_like ~name:"u" ())
+              (fun m -> uncleared (m "u"));
+            rule
+              (Upat.v
+                 ~op:(ops [ Op.Shl; Op.Shr; Op.Cast ])
+                 ~dtype:int_like ~name:"u" ())
               (fun m ->
-                let mask = Value.to_z (num (m "mask")) in
-                let k = Value.to_z (num (m "k")) in
-                let width = Dtype.bitsize (dtype (m "x")) in
-                (* Past the width the fill reads the sign the mask may clear. *)
-                if Bigint.sign k < 0 || Bigint.geq k (Bigint.of_int width) then
-                  None
-                else
-                  let k = Bigint.to_int k in
-                  if
-                    all_ones (m "x")
-                      Bigint.(logor mask (pred (shift_left one k)))
-                  then Some (shr (m "x") (lit (`Int (Bigint.of_int k))))
-                  else None);
+                let u = m "u" in
+                let x = nth u 0 in
+                let without read =
+                  let of_operand y = replace u ~src:(y :: List.tl (src u)) in
+                  Option.map of_operand (uncleared ~read x)
+                in
+                Option.bind (bits_read u) without);
             (* [x = x] is true for integers and booleans. *)
             rule
               Upat.(eq (var ~dtype:int_or_bool "x") (var "x"))
@@ -2649,19 +2754,6 @@ let symbolic_simple =
 
 (* Phase 2: rules that match deeper *)
 
-(* An end can go if it ends only ranges nothing ordered after it uses: the
-   after's first source is a no-op, so nothing is ordered relative to a range
-   among its sources. *)
-let dead_end e a n =
-  let ended = List.tl (src e) and deps = List.tl (src a) in
-  let uses s =
-    List.exists
-      (fun r -> r != s && List.memq r ended)
-      (Nodes.to_list (ranges s))
-  in
-  if List.exists uses deps then None
-  else Some (after n (List.filter (fun s -> op s <> Op.Range) deps))
-
 (* Write [x] as [d * y + p], with [d] the greatest common divisor of the
    coefficients other than 1 and [p] the terms of coefficient 1. Then [x < c] is
    [y < ceildiv (c - p) d], which folds when that bound is the same at [p]'s
@@ -2742,14 +2834,26 @@ let guards_partial cond u =
          | None -> false)
        (toposort ~calls:Skip u)
 
+(* [u], or the branch it picks where it is a selection by [cond] and [cond] is
+   [b]. *)
+let picked cond b u =
+  match (op u, src u) with
+  | Op.Where, [ c; t; f ] when c == cond -> fold_const_where (bool b) t f u
+  | _ -> u
+
 (* In [where cond t f], [cond] is true within [t] and false within [f]. *)
 let fold_where_closure cond t f =
+  let t' = picked cond true t and f' = picked cond false f in
   if not (Dtype.equal (dtype cond) Dtype.Bool) then None
   else if
     (* A constant condition, broadcast or not, assumes nothing: the same node is
        every other use of that constant. *)
     is_const (base cond)
   then None
+  else if t' != t || f' != f then
+    (* Whatever they read: a branch takes its selection's place, and no address
+       changes. *)
+    Some (where cond t' f')
   else if
     (* The gates of accesses belong to the rules of valids and of coalesced
        stores. Asked before the search below, which walks the branches. *)
@@ -3134,17 +3238,13 @@ let symbolic =
                   ~src:
                     [
                       op Op.After ~name:"a" ~allow_any_len:true
-                        ~src:[ op Op.Noop ~name:"n" ];
+                        ~src:[ op Op.Noop ];
                     ])
-              (fun m -> dead_end (m "e") (m "a") (m "n"));
+              (fun m -> dead_end (m "e") (List.tl (src (m "a"))));
             (* An after or an end of one source is that source. *)
             rule
               (Upat.v ~op:(ops [ Op.After; Op.End ]) ~src:[ Upat.var "s" ] ())
               (fun m -> Some (m "s"));
-            rule
-              (Upat.op Op.End ~allow_any_len:true
-                 ~src:[ Upat.op Op.Noop ~name:"n" ])
-              (fun m -> Some (m "n"));
           ]);
       div_and_mod_symbolic;
       (* The rules above key on bare constants, so a committed constant that

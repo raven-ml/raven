@@ -27,6 +27,14 @@
     reads it reads the constant from memory itself. One of several units, or
     whose unit is one of a longer register, is kept as any other value.
 
+    Where a file has several {{!Isa.type-file}banks}, a value of one unit that
+    would take a free register takes another free one that the list has named
+    already, if the next line to read the value reads fewer registers of that
+    one's bank beside it. No value is evicted for a bank, and where every
+    register is of one unit the list names no more of them than without banks.
+    Beside longer registers, a unit may take one of a row that a later value
+    wants whole, which then evicts another or names a higher one.
+
     A sum kept in a register buffer is copied out of it, added to and copied
     back. Before any register is chosen, the two registers of each {!Isa.copy}
     become one where they have the same choices and neither is written while the

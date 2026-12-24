@@ -673,12 +673,12 @@ let rec by_run = function
    [placed]. Some units then have homes: [new_home ~restoring i p] is one for
    what the physical unit [p] holds at the line [i], which ends a loop and puts
    registers back if [restoring]. *)
-let scan (isa : Isa.t) ~file ~size ~new_home placed lines lives =
+let scan (isa : Isa.t) ~file ~size ~banks ~new_home placed lines lives =
   let n = Array.length lines and count = Array.length lives.live in
-  (* The physical unit that holds each unit, and the unit in each physical
-     one. *)
+  (* The physical unit that holds each unit, the unit in each physical one, and
+     whether each physical one has held any. *)
   let real = Array.make count (-1) in
-  let held = Array.make size None in
+  let held = Array.make size None and named = Array.make size false in
   (* The units with a home whose lines were passed. *)
   let housed = ref [] in
   find_made lines lives;
@@ -737,7 +737,10 @@ let scan (isa : Isa.t) ~file ~size ~new_home placed lines lives =
   let hold r p =
     if real.(r.id) >= 0 then held.(real.(r.id)) <- None;
     real.(r.id) <- p;
-    if p >= 0 then held.(p) <- Some r
+    if p >= 0 then begin
+      held.(p) <- Some r;
+      named.(p) <- true
+    end
   in
   let give_home r p =
     if Option.is_none r.home then begin
@@ -771,12 +774,38 @@ let scan (isa : Isa.t) ~file ~size ~new_home placed lines lives =
     Option.value (Array.find_map start run.units) ~default:(-1)
   in
 
+  (* How many units of a physical one's bank the next line to read the unit [r],
+     from line [i] on, reads beside it. *)
+  let clashes i r =
+    let beside =
+      match next r i with
+      | i when i = n -> []
+      | i ->
+          let read = List.concat lines.(i).operands in
+          let is_beside r' = r' != r && real.(r'.id) >= 0 in
+          if List.memq r read then List.filter is_beside read else []
+    in
+    let shares p r' = (p - real.(r'.id)) mod banks = 0 in
+    fun p -> List.length (List.filter (shares p) beside)
+  in
+
+  (* Of the free [p] and the [firsts] that are free and were named before, the
+     one of fewest clashes for the unit [r], and of equals [p]. *)
+  let apart i ~is_free ~firsts r p =
+    let clashes = clashes i r in
+    let better best q =
+      if named.(q) && is_free q && clashes q < clashes best then q else best
+    in
+    if clashes p = 0 then p else Array.fold_left better p firsts
+  in
+
   (* The physical unit that the run of [units] starts from, where they are in
      none of [taken]: where it is, if one of its units there is live. If not,
      the one of its choices where no unit holds a register mentioned from line
      [i] on, [preferred] if it is one, or else no live one, or else any: each
-     time the one mentioned furthest, and of equals the first. It is [-1] where
-     each meets [taken]. *)
+     time the one mentioned furthest, and of equals the first. Where that one is
+     free, a run of one unit may take another for its bank ([apart]). It is [-1]
+     where each meets [taken]. *)
   let take i ?(preferred = -1) ~taken units =
     let run = (List.hd units).run in
     let { firsts; member; _ } = run.choices in
@@ -816,7 +845,13 @@ let scan (isa : Isa.t) ~file ~size ~new_home placed lines lives =
     in
     if start >= 0 && Array.exists is_there run.units && is_open start then start
     else if is_preferred preferred then preferred
-    else furthest (-1) (-1) 0
+    else
+      let p = furthest (-1) (-1) 0 in
+      let is_alone = Array.length run.units = 1 in
+      if banks = 1 || p < 0 || not (is_alone && is_free p) then p
+      else
+        let is_free p = is_open p && is_free p in
+        apart i ~is_free ~firsts run.units.(0) p
   in
   let take_or_refuse i ?preferred ~taken units =
     let p = take i ?preferred ~taken units in
@@ -1156,7 +1191,8 @@ let allocate ~threads (isa : Isa.t) ctx nodes =
     (* A copy that is gone reads nothing. *)
     let lives = if is_merged then find_lives lines count else lives in
     let new_home = new_home file in
-    scan isa ~file:index ~size:(size file) ~new_home placed lines lives
+    scan isa ~file:index ~size:(size file) ~banks:file.banks ~new_home placed
+      lines lives
   in
   List.iteri allocate_file files;
   rewrite isa lines placed

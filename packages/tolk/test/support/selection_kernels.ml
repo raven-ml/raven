@@ -729,6 +729,12 @@ let patterns dt =
     in
     lanes length lane
   in
+  (* Every other lane of one vector from its [k]th, then of the other. *)
+  let every_other k =
+    lanes n (fun i ->
+        let place = (2 * (i mod half)) + k in
+        if i < half then First place else Second place)
+  in
   let within i = i / (16 / Dtype.itemsize dt) * (16 / Dtype.itemsize dt) in
   let apart from i =
     (* in each 16 bytes alike *)
@@ -746,6 +752,8 @@ let patterns dt =
     lanes half (in_turn 0);
     lanes half (in_turn (half / 2));
     lanes half (fun i -> if 2 * i < half then First i else Second i);
+    every_other 0;
+    every_other 1;
     halves 0 0;
     halves 0 1;
     halves 1 0;

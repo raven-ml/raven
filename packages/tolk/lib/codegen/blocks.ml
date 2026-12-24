@@ -71,11 +71,15 @@ let greatest f = function
       let most = List.fold_left (fun n (m, _) -> max n m) min_int measured in
       List.filter_map (fun (m, x) -> if m = most then Some x else None) measured
 
+(* The most groups or threads an axis of a launch's grid holds. *)
+let most_iterations = (1 lsl 32) - 1
+
 (* A weak loop's steps are independent, so a block computes what the whole loop
    would for its iterations. A loop that runs in order ({!Axis_type.Loop}),
    whose iterations may read each other's writes, never qualifies, nor does a
    loop a back edge repeats: each block would repeat it apart, around a
-   condition another block writes. *)
+   condition another block writes. Nor does a loop that no grid may end with:
+   one of no trip, or of more than an axis holds, which may be prime. *)
 let can_split all =
   let effects = List.filter is_effect all in
   let repeated = Postrange.in_backedges all in
@@ -84,6 +88,8 @@ let can_split all =
     && axis_type r = Axis_type.Weak
     && known_at_launch r
     && trips r >= 2
+    && Dtype.Value.(of_int 1 <= vmin (nth r 0))
+    && trips r <= most_iterations
     && effects <> []
     && (not (List.exists (Postrange.misses r) effects))
     && not (List.memq r repeated)

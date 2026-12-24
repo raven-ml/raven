@@ -345,7 +345,7 @@ let cache_key ~part ~max_uops ~allow_test_size amt s =
        string_of_bool allow_test_size;
        ren.name;
        Helpers.Target.key ren.target;
-       Option.value (Renderer.Compiler.cachekey ren.compiler) ~default:"";
+       Option.value (Renderer.cachekey ren) ~default:"";
        part;
      ]
     @ List.map (fun (k, v) -> k ^ "=" ^ v) (Setting.shaping ()))
@@ -413,11 +413,14 @@ let beam_search ~part ~link ~time ~samples ?(max_uops = 3000)
       (* Candidates compile through the compiler's disk cache. *)
       let ren =
         let ren = K.ren s in
-        Renderer.with_compiler
-          (Renderer.Compiler.v
-             ~disassemble:(Renderer.Compiler.disassemble ren.compiler)
-             (Renderer.Compiler.compile_cached ren.compiler))
-          ren
+        match ren.output with
+        | Instructions _ -> ren
+        | Source c ->
+            Renderer.with_compiler
+              (Renderer.Compiler.v
+                 ~disassemble:(Renderer.Compiler.disassemble c)
+                 (Renderer.Compiler.compile_cached c))
+              ren
       in
       let device = ren.target.device in
       (* [f i k] applied to each kernel [k] of [ks], the [i]th, and its

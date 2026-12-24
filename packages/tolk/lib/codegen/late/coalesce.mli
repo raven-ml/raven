@@ -52,7 +52,7 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
       constants, nor all lanes of elementwise operations on vectors, of one
       vector or several, or a group of byte loads any of which a computation
       reads alone, which merge as below; stores of constants and of such lanes
-      merge so for {!Dtype.Int64} and {!Dtype.Uint64} too;
+      merge so for every type but {!Dtype.Bool};
     - otherwise of [4] or [2] elements, if {!merges_four} holds of their type.
       Where every access of a group (one operation, buffer, base index, gate,
       argument and depth) copies into shared memory, as a load of global memory

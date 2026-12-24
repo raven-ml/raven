@@ -251,7 +251,10 @@ let isa m : Isa.t =
     reads_lanes = false;
     pre_regalloc_matcher = each (before_allocation m);
     files =
-      Fun.const [ { Isa.registers = general m @ vector m; overflow = Frame } ];
+      Fun.const
+        [
+          { Isa.registers = general m @ vector m; overflow = Frame; banks = 1 };
+        ];
     guards = false;
     choices = choices m;
     writes;
@@ -286,25 +289,28 @@ let scalars o = registers_from 72 o.scalars
 let tokens o = registers_from 80 o.tokens
 
 let with_others o m : Isa.t =
-  let general : Isa.file = { registers = general m; overflow = Frame } in
-  let scalars : Isa.file = { registers = scalars o; overflow = Into general } in
+  let general : Isa.file =
+    { registers = general m; overflow = Frame; banks = 1 }
+  in
+  let scalars : Isa.file =
+    { registers = scalars o; overflow = Into general; banks = 1 }
+  in
   {
     (isa m) with
     files =
       Fun.const
         [
-          { Isa.registers = tokens o; overflow = Refused };
-          { registers = predicates o; overflow = Into scalars };
+          { Isa.registers = tokens o; overflow = Refused; banks = 1 };
+          { registers = predicates o; overflow = Into scalars; banks = 1 };
           scalars;
           general;
-          { registers = vector m; overflow = Frame };
+          { registers = vector m; overflow = Frame; banks = 1 };
         ];
   }
 
 let renderer ?(wrap = Fun.id) m =
-  let code_for_op =
-    List.map
-      (fun o -> (o, fun _ _ -> ""))
+  let operations =
+    Op.Set.of_list
       Op.
         [
           Sqrt;
@@ -323,10 +329,10 @@ let renderer ?(wrap = Fun.id) m =
           Max;
         ]
   in
-  Renderer.v ~name:"TOY" ~code_for_op ~vector_lanes:max_int
+  Renderer.v ~name:"TOY" ~operations ~vector_lanes:max_int
     ~registers:{ count = m.vector; bytes = 32; chains = Some (m.vector / 2) }
     ~render:(fun _ -> "")
-    ~isa:(wrap (isa m))
+    ~output:(Instructions (wrap (isa m)))
     ~has_local:false ~global_max:[]
     (Kernel_calls.target_of_string "TOY:TOY:toy")
 

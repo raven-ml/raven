@@ -2092,7 +2092,7 @@ let gen_copied =
     (ids0, n0, ids1, n1))
 
 let copied_ranges =
-  group "copy_range and original_id"
+  group "copy_range"
     [
       prop "a copy nests where its range does, inside the range" gen_copied
         (fun (ids0, n0, ids1, n1) ->
@@ -2106,17 +2106,6 @@ let copied_ranges =
             equal int order (sign (Ops.compare_range_arg c0 r1));
             equal int order (sign (Ops.compare_range_arg c0 c1))
           end);
-      prop "the original's identity is that of the range copied" gen_copied
-        (fun (ids, n, _, m) ->
-          let r = range_of (Local, ids) in
-          equal (list int) ids (Ops.original_id r);
-          equal (list int) ids (Ops.original_id (Ops.copy_range n r));
-          equal (list int) ids
-            (Ops.original_id (Ops.copy_range m (Ops.copy_range n r))));
-      cases "keeps the first number of an identity, whatever its sign"
-        ~id:string_of_int [ -1; 0; 2 ] (fun n ->
-          let r = range_of (Loop, [ n ]) in
-          equal (list int) [ n ] (Ops.original_id (Ops.copy_range 1 r)));
       cases "a copy has its range's bound and role" ~id:show_axis_type
         axis_types (fun a ->
           let r = range_of (a, [ 0 ]) in
@@ -2126,8 +2115,7 @@ let copied_ranges =
       test "raises on a copy below 1" (fun () ->
           rejects (fun () -> Ops.copy_range 0 (weak_range 0)));
       cases "raises on anything else" ~id:fst not_ranges (fun (_, u) ->
-          rejects (fun () -> Ops.copy_range 1 u);
-          rejects (fun () -> Ops.original_id u));
+          rejects (fun () -> Ops.copy_range 1 u));
     ]
 
 let range_strs =

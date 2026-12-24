@@ -1509,6 +1509,15 @@ let late =
          integer: a boolean, a float or [`Invalid] there is declined. *)
       test "a product by 2.0 is no shift" (fun () ->
           keeps (late_with (ops [ Shl ])) (Ops.alu x Mul [ Ops.float 2. ]));
+      test "a float divided by a power of two keeps the lanes of its divisor"
+        (fun () ->
+          let x = Ops.cast x Float32 in
+          let four n = Ops.float ~dtype:Float32 n in
+          let lanes u = Shape.expand u [ Int 4 ] in
+          equal Uops.uop
+            (lanes (Ops.alu x Mul [ four 0.25 ]))
+            (late_with ~fast_idiv:true (ops [ Fdiv ])
+               (Ops.alu x Fdiv [ lanes (four 4.) ])));
       test "a truncating division by 2.0 is no shift" (fun () ->
           keeps (late_with (ops [ Shr ])) (Ops.alu x Truncdiv [ Ops.float 2. ]));
       cases "fast_idiv's rule declines a divisor that is no integer" ~id:fst
@@ -1550,9 +1559,6 @@ let beside_lanes =
         (Ops.where (Ops.lt x (int Int32 5)) (int Int32 3) (int Int32 6))
         Xor
         [ lanes (int Int32 (-1)) ] );
-    ( "a float divided by a power of two",
-      Ops.alu (Ops.cast x Float32) Fdiv [ lanes (Ops.float ~dtype:Float32 4.) ]
-    );
     ( "a narrowed shift of wider lanes",
       Ops.cast (Ops.alu (Ops.cast b Int16) Shl [ lanes (int Int16 3) ]) Int8 );
   ]

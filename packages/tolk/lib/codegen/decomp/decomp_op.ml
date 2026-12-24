@@ -294,6 +294,79 @@ let simplifying_patterns ops =
             ];
         ])
 
+(* Divisions and shifts past what a target defines *)
+
+(* C leaves a signed division of the least value by -1 undefined, and x86 traps
+   on it, on a vector lane of any width too. The least value's quotient by -1
+   wraps to it and its remainder is 0. A division whose operands' bounds reach
+   the least value and -1 computes on magnitudes in the unsigned type and takes
+   its sign after: -2^31 / -1 is 2^31 / 1, negated to -2^31. *)
+let pm_defined_div =
+  let reaches v (lo, hi) = Dtype.Value.(lo <= v && v <= hi) in
+  (* [x] on its operands' magnitudes in the unsigned type, its sign taken after:
+     a quotient's is negative where exactly one operand is, a remainder's where
+     the dividend is. *)
+  let on_magnitudes x =
+    let a = nth x 0 and b = nth x 1 in
+    let negative v = O.(v < int 0) and minus v = alu v Op.Neg [] in
+    let magnitude v =
+      let w = cast v (Dtype.unsigned (dtype x)) in
+      where (negative v) (minus w) w
+    in
+    let r = alu (magnitude a) (op x) [ magnitude b ] in
+    let sign =
+      if Op.equal (op x) Op.Truncdiv then
+        alu (negative a) Op.Cmpne [ negative b ]
+      else negative a
+    in
+    cast (where sign (minus r) r) (dtype x)
+  in
+  let division x =
+    let bounds i = operand_bounds x (nth x i) in
+    if
+      reaches (Dtype.min (dtype x)) (bounds 0)
+      && reaches (Dtype.Value.of_int (-1)) (bounds 1)
+    then Some (on_magnitudes x)
+    else None
+  in
+  let op = Op.Set.of_list Op.[ Truncdiv; Truncmod ] in
+  Pattern_matcher.v (fun () ->
+      [
+        rule (Upat.v ~op ~dtype:Dtype.sints ~name:"x" ()) (fun m ->
+            division (m "x"));
+      ])
+
+(* A shift by a count at or past the width of its operand, or of its lane, is
+   undefined in C, and a machine takes part of the count's bits. It is the exact
+   shift wrapped: 0, or -1 for a negative value shifted right. A shift whose
+   count's bounds leave the width shifts by the count's low bits and selects the
+   result past it. *)
+let pm_defined_shift =
+  let shift x =
+    let a = nth x 0 and k = nth x 1 and dt = dtype x in
+    let w = Dtype.bitsize dt in
+    if Dtype.Value.(of_int 0 <= vmin k && vmax k < of_int w) then None
+    else
+      let last = O.int (w - 1) in
+      let inside = O.(k < int w) and low n = O.(n land last) in
+      if Op.equal (op x) Op.Shr && List.mem dt Dtype.sints then
+        Some (replace x ~src:[ a; low (where inside k last) ])
+      else
+        Some
+          (where inside
+             (replace x ~src:[ a; low k ])
+             (vconst_like x (`Int Bigint.zero)))
+  in
+  let op = Op.Set.of_list Op.[ Shl; Shr ] in
+  Pattern_matcher.v (fun () ->
+      [
+        rule (Upat.v ~op ~dtype:Dtype.ints ~name:"x" ()) (fun m ->
+            shift (m "x"));
+      ])
+
+let pm_defined_div_shift =
+  Pattern_matcher.concat [ pm_defined_div; pm_defined_shift ]
+
 (* Nested extremes *)
 
 (* Answers of {!holds}, a table of nodes per float type. *)
@@ -423,6 +496,26 @@ let greatest a b = where O.(a < b) b a
 let least a b = where O.(b < a) b a
 
 (* Late patterns *)
+
+(* The constant every lane of [u] is, if it is one. *)
+let constant u =
+  let x = Option.value (Lanes.uniform u) ~default:u in
+  if is_literal x then Some x else None
+
+(* A division by a power of two is the product by its reciprocal, where that is
+   a float of the type: both round one number. *)
+let exact_reciprocal a b =
+  let dt = dtype a in
+  let product c =
+    let x = Dtype.Value.to_float (vmin c) in
+    let r = `Float (1. /. x) in
+    let is_power = Float.abs (fst (Float.frexp x)) = 0.5 in
+    let is_held = Dtype.Value.(Dtype.truncate dt r = r) in
+    if is_power && is_held && Float.is_finite (1. /. x) then
+      Some (mul a (const_like a r))
+    else None
+  in
+  Option.bind (constant b) product
 
 let late_made = Helpers.Memo.create ()
 
@@ -588,17 +681,22 @@ let late_patterns ~fast_idiv:divides ops =
                 (Upat.reciprocal (var "x"))
                 (fun m -> Some (alu (float 1.0) Fdiv [ m "x" ]));
             ];
+          only
+            (divides && has Fdiv)
+            [
+              rule
+                (Upat.op Fdiv ~name:"u" ~src:[ var "a"; var "b" ])
+                (fun m ->
+                  Option.map
+                    (in_shape_of (m "u"))
+                    (exact_reciprocal (m "a") (m "b")));
+            ];
         ])
 
 (* What a compiler folds
 
    No compiler reads a kernel whose instructions are selected here, so what one
    folds in C is folded before. *)
-
-(* The constant every lane of [u] is, if it is one. *)
-let constant u =
-  let x = Option.value (Lanes.uniform u) ~default:u in
-  if is_literal x then Some x else None
 
 let is_int u = Dtype.mem (dtype u) Dtype.ints
 
@@ -642,21 +740,6 @@ let complemented_twice u =
   match complement u with
   | Some y when y == a && is_int u -> complement a
   | _ -> None
-
-(* A division by a power of two is the product by its reciprocal, where that is
-   a float of the type: both round one number. *)
-let exact_reciprocal a b =
-  let dt = dtype a in
-  let product c =
-    let x = Dtype.Value.to_float (vmin c) in
-    let r = `Float (1. /. x) in
-    let is_power = Float.abs (fst (Float.frexp x)) = 0.5 in
-    let is_held = Dtype.Value.(Dtype.truncate dt r = r) in
-    if is_power && is_held && Float.is_finite (1. /. x) then
-      Some (mul a (const_like a r))
-    else None
-  in
-  Option.bind (constant b) product
 
 (* The low bits of the shift [x] of wider lanes are the shift in lanes of their
    own width, which a register holds more of. [u] converts [x] to them. *)
@@ -811,9 +894,6 @@ let uncompiled_patterns =
           (complement_of (Op.Set.of_list [ Op.Where; Op.Cast ]))
           (fun m -> complemented_twice (m "u"));
         rule (Upat.op Op.Max ~name:"u") (fun m -> repeated_max (m "u"));
-        rule
-          (Upat.op Op.Fdiv ~name:"u" ~src:[ var "a"; var "b" ])
-          (fun m -> exact_reciprocal (m "a") (m "b"));
         rule (Upat.op Op.Cast ~name:"u" ~dtype:Dtype.ints ~src:[ shift ])
           (fun m -> narrow_shift (m "u") (m "x"));
         rule (Upat.v ~op:Op.Set.elementwise ~name:"u" ()) (fun m ->

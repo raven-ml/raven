@@ -962,7 +962,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Reference:** `mixin/op.py:1099` (`_pre_scatter`), `:1149`
   (`scatter_reduce` sum: the masked updates summed, then `x` added), `:1190`
   (`scatter` through `_masked_merge`, one `where` per update along the axis).
-- **Raven:** `lower_index.ml` (`scatter`, `looped`, `walk`, `merge`).
+- **Raven:** `lower_index.ml` (`scatter`, `looped`, `walk`).
 - **Differs:** every scatter combines in a kernel of its own, into storage
   that holds `x`, where the reference meets each element with each update
   in a mask, `n k` work for `n` positions and `k` updates along the axis.
@@ -973,12 +973,16 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   - Where the updates of a row land apart, a host combines 16 of them at a
     time as lanes, and then the rest of the row.
   - Where the targets are few, threads take chunks of the updates in C
-    order, each combined apart, and the chunks combine in chunk order.
+    order, each combined apart from the combine's neutral value, and `x`
+    combines with the reduction of its chunks where one of them moved.
+    `Set` keeps the number of each chunk's last update, reduces them by
+    their greatest and reads that update.
   - `Set`: the last update in C order that reaches a position. `Max`,
     `Min`: the extreme of `x` and those updates, as `Nx.maximum` and
     `Nx.minimum` compile.
   - `Add`: from `x`, in the carrier, each chunk's updates in C order, then
-    the chunks' sums in order; integers wrap on the unsigned pattern (R2).
+    the chunks' sums as a reduction associates them, each part of a complex
+    number by itself; integers wrap on the unsigned pattern (R2).
   - The kernel reads updates that view storage through their view, as the
     reference's merge reads them in its kernel. Updates that view a
     computed value are stored first, a copy kernel the merge does not take.

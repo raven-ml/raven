@@ -87,10 +87,20 @@
    flag is off branches past its loads. Beside them, the product of a [4; 64]
    and a [64; 128] matrix of float32, plus a bias: the threads of a workgroup
    sum in parallel, and one of them adds up their sums and stores the result,
-   which the others branch past. A workgroup finds the greatest magnitude of
-   16384 float64 likewise, each thread loading many of its 512 values at once.
-   Another sums 16384 quotients of float32, whose loads need not wait for the
-   divisions before them. Without such a GPU the group is empty.
+   which the others branch past. The products of 16 matrices of 383 rows of 768
+   by the transpose of a [768; 768] matrix, as in the aion app, read tiles that
+   a workgroup copies into its shared memory: each thread loads the values of
+   its sums at once. A workgroup finds the greatest magnitude of 16384 float64
+   likewise, each thread loading many of its 512 values at once. Another sums
+   16384 quotients of float32, whose loads need not wait for the divisions
+   before them. The sums of the 32768 columns of 384 rows of uint32, 4 columns a
+   thread, load many rows at once. The 64 values of each of 73536 rows lose
+   their mean 8 times over, each a sum of what the workgroup's threads share.
+   The products of 22 of the 23 rows of each of 16 matrices of 768 columns and
+   the transpose of a [768; 768] matrix of float32 fill two thirds of the rows
+   their threads hold. Each of 4 million float32 elements is divided by 8, 32
+   times. Each of 4 million float64 elements is the exponent of a power of two.
+   Without such a GPU the group is empty.
 
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
@@ -109,8 +119,11 @@
    launch of 256 alike pieces up to its C, and [launch/instructions/lower-800]
    that of 800 up to its instructions, which takes 3 times as long where each
    call is looked for in the whole launch: the compile work that grows with the
-   pieces. [launch/split-1600] fits a launch of 1600 to what the host's programs
-   hold, which takes 25 times as long where each piece counts all the arguments
+   pieces. [launch/instructions/render-400] writes the text of the instructions
+   of the product and 400 such pieces, each a program of its own, which takes 9
+   times as long where each program's lines are appended to all before them.
+   [launch/split-1600] fits a launch of 1600 to what the host's programs hold,
+   which takes 25 times as long where each piece counts all the arguments
    again. *)
 
 open Tolk
@@ -319,12 +332,17 @@ let lorenz =
 
 (* An element of a buffer a host's kernel reads. The dividends of remainder_200,
    remainder_16 and remainder_100_i8 are of either sign, and some are past the
-   divisor. *)
+   divisor. The positions and the updates of a scatter are drawn over all its
+   places, each apart from the other. *)
 let host_element kernel dt n i : Dtype.value =
   match kernel with
   | "remainder_200" | "remainder_16" ->
       `Int (Bigint.of_int ((i * 7919 mod 100003) - 50001))
   | "remainder_100_i8" -> `Int (Bigint.of_int ((i * 37 mod 256) - 128))
+  | "scatter_add" when Dtype.is_int dt ->
+      `Int (Bigint.of_int (Hashtbl.hash i mod 16))
+  | "scatter_most" ->
+      `Int (Bigint.of_int (Hashtbl.hash (Dtype.itemsize dt, i) mod 4096))
   | _ -> element dt n i
 
 let host_kernel ?renderer (kernel, text) =
@@ -332,34 +350,82 @@ let host_kernel ?renderer (kernel, text) =
     [
       Thumper.bench_with_setup
         ~setup:(fun () ->
-          compiled ?renderer
-            ~scratch:(values (host_element kernel))
-            Rig.host
-            (lorenz_kernel ~heuristic:true text))
+          let made = ref [] in
+          let scratch d dt n =
+            let b = values (host_element kernel) d dt n in
+            made := (n, b) :: !made;
+            b
+          in
+          let run =
+            compiled ?renderer ~scratch Rig.host
+              (lorenz_kernel ~heuristic:true text)
+          in
+          if kernel <> "scatter_most" then run
+          else
+            (* The greatest values of one run would leave the next nothing to
+               store: each run sets its 8 chunks of places back to the least, in
+               under 1% of its time. *)
+            let places = List.assoc (8 * 4096) !made in
+            fun () ->
+              Rig.Buffer.fill places '\x80';
+              run ())
         "heuristic"
         (fun run -> run ());
     ]
 
+(* Loops of a prime count, which no number of blocks but the count divides, each
+   run in a block an iteration: [rows] sums of [cols] floats, worth two or three
+   blocks, and the double of each of a million floats, worth a few dozen. *)
+let prime_loops =
+  let buffer slot n = Shape.param ~shape:[ Ops.Int n ] slot Dtype.Float32 in
+  let range n axis = Ops.range ~axis_type:Weak (Int n) [ axis ] in
+  let storing name n i value =
+    Ops.sink ~kernel:(Ops.kernel_info ~name ())
+      [ Ops.end_ (Ops.store (Ops.index (buffer 0 n) [ i ]) value) [ i ] ]
+  in
+  let sums ~rows ~cols =
+    let i = range rows 0 and j = range cols 1 in
+    let at = Ops.O.((i * int cols) + j) in
+    let x = Ops.index (buffer 1 (rows * cols)) [ at ] in
+    storing "sums" rows i (Ops.reduce x Add [ j ])
+  in
+  let doubles n =
+    let i = range n 0 in
+    storing "doubles" n i Ops.O.(Ops.index (buffer 1 n) [ i ] * float 2.)
+  in
+  let row name kernel =
+    Thumper.bench_with_setup
+      ~setup:(fun () -> compiled ~scratch:(values element) Rig.host (kernel ()))
+      name
+      (fun run -> run ())
+  in
+  Thumper.group "prime_loops"
+    [
+      row "sums-43" (fun () -> sums ~rows:43 ~cols:4096);
+      row "doubles-1000003" (fun () -> doubles 1_000_003);
+    ]
+
 let host =
   Thumper.group "host"
-    (List.map (fun kernel -> host_kernel kernel) Host_kernels.all)
+    (prime_loops :: List.map (fun kernel -> host_kernel kernel) Host_kernels.all)
 
 (* Products of float32 and of float64, a sum of narrow rows and one of products
    in pairs: kernels of accumulators in vector registers, and a matrix by a
    vector, whose rows are transposed in registers, and rows of 3, whose columns
-   are gathered. Then a product by a matrix of bfloat16, whose loads are merged.
-   The rest reduce nothing: a selection by a mask, an axis cut into vectors and
-   a rest, scatters of elements and of rows, which skip a position out of
-   bounds, a store where a mask holds, which skips less than a wrong prediction
-   costs, a binary search, which selects by one comparison after another, sines
-   that hold more constants than there are registers, random bits, which rotate
-   and multiply integers, whether any integer is -1, whose lanes are combined
-   last, values gathered or NaN, by a flag that no loop changes, weights decoded
-   from bytes, divisions by a constant, the greatest of values no vector
-   divides, lanes in an order of their own, the least of integers, divisions by
-   a power of two, a block longer than a processor holds at once, signed shifts
-   of 64-bit lanes, a greatest that is stored and compared, and sums of one
-   output a row, whose lanes have running sums of their own. *)
+   are gathered. Then products by matrices of bfloat16, whose loads are merged
+   and whose values lose masks that a shift makes needless. The rest reduce
+   nothing: a selection by a mask, an axis cut into vectors and a rest, scatters
+   of elements and of rows, which skip a position out of bounds, a store where a
+   mask holds, which skips less than a wrong prediction costs, a binary search,
+   which selects by one comparison after another, sines that hold more constants
+   than there are registers, random bits, which rotate and multiply integers,
+   whether any integer is -1, whose lanes are combined last, values gathered or
+   NaN, by a flag that no loop changes, weights decoded from bytes, divisions by
+   a constant, the greatest of values no vector divides, lanes in an order of
+   their own, the least of integers, divisions by a power of two, a block longer
+   than a processor holds at once, signed shifts of 64-bit lanes, a greatest
+   that is stored and compared, and sums of one output a row, whose lanes have
+   running sums of their own. *)
 let instruction_kernels =
   [
     "matmul";
@@ -369,6 +435,7 @@ let instruction_kernels =
     "conv";
     "paired_products";
     "gpt_oss_kv";
+    "gpt_oss_prefill_router";
     "select_mask";
     "multiply_add_1027";
     "scatter_add";
@@ -682,6 +749,22 @@ let biased_product m n k =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store place (sum + bias)) [ row; column ] ]
 
+(* The products of [batch] [m; n] matrices of float32 by the transpose of one of
+   [k; n]. *)
+let batched_product batch m n k =
+  let open Ops.O in
+  let param slot size = Shape.param ~shape:[ Int size ] slot Float32 in
+  let over axis size = Ops.range ~axis_type:Weak (Int size) [ axis ] in
+  let j = over 0 n and b = over 1 batch in
+  let i = over 2 m and column = over 3 k in
+  let at width k = (i * int width) + k + (b * int Stdlib.(m * width)) in
+  let x = Ops.index (param 1 Stdlib.(batch * m * n)) [ at n j ] in
+  let y = Ops.index (param 2 Stdlib.(n * k)) [ (column * int n) + j ] in
+  let sum = Ops.reduce (x * y) Op.Add [ j ] in
+  let out = param 0 Stdlib.(batch * m * k) in
+  let store = Ops.store (Ops.index out [ at k column ]) sum in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ b; i; column ] ]
+
 (* The greatest magnitude of [n] float64. *)
 let greatest_magnitude n =
   let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
@@ -698,6 +781,73 @@ let sum_of_quotients n =
   let sum = Ops.reduce Ops.O.(x / y) Op.Add [ i ] in
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.store (Ops.index (param 0 1) [ Ops.int 0 ]) sum ]
+
+(* [times] divisions by 8 of each of [n] elements, each of the sum of the
+   quotient before it and the element. *)
+let eighths times n =
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let at slot = Ops.index (Shape.param ~shape:[ Int n ] slot Float32) [ i ] in
+  let x = Ops.load (at 1) [] in
+  let eighth y _ = Ops.alu (Ops.add y x) Fdiv [ Ops.float ~dtype:Float32 8. ] in
+  let y = List.fold_left eighth x (List.init times Fun.id) in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ (Ops.store (at 0) y) [ i ] ]
+
+(* The powers of two of [n] float64s. *)
+let powers n =
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let at slot = Ops.index (Shape.param ~shape:[ Int n ] slot Float64) [ i ] in
+  let y = Ops.exp2 (Ops.load (at 1) []) in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ (Ops.store (at 0) y) [ i ] ]
+
+(* The sums of the columns of an [m; n] matrix of uint32. *)
+let sums_of_columns m n =
+  let param slot size = Shape.param ~shape:[ Int size ] slot Dtype.Uint32 in
+  let column = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let row = Ops.range ~axis_type:Weak (Int m) [ 1 ] in
+  let x = Ops.index (param 1 (m * n)) [ Ops.O.((row * int n) + column) ] in
+  let sum = Ops.reduce x Op.Add [ row ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index (param 0 n) [ column ]) sum) [ column ] ]
+
+(* The sums of the squares of each row of an [m; n] matrix of float32, less its
+   mean [times] times over: each time the mean is of what the time before
+   left. *)
+let centred times m n =
+  let param slot size = Shape.param ~shape:[ Int size ] slot Dtype.Float32 in
+  let row = Ops.range ~axis_type:Weak (Int m) [ 0 ] in
+  let x i = Ops.index (param 1 (m * n)) [ Ops.O.((row * int n) + i) ] in
+  let sum axis f =
+    let i = Ops.range ~axis_type:Weak (Int n) [ axis ] in
+    Ops.reduce (f i) Op.Add [ i ]
+  in
+  let size = Ops.float ~dtype:Float32 (Float.of_int n) in
+  let less_mean x k =
+    let mean = Ops.alu (sum (k + 2) x) Fdiv [ size ] in
+    fun i -> Ops.sub (x i) mean
+  in
+  let left = List.fold_left less_mean x (List.init times Fun.id) in
+  let squares = sum 1 (fun i -> Ops.mul (left i) (left i)) in
+  let out = Ops.index (param 0 m) [ row ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store out squares) [ row ] ]
+
+(* The product of the first [m] rows of each matrix of a [b; rows; n] stack and
+   the transpose of an [n; n] matrix, of float32. *)
+let transposed_product b ~rows m n =
+  let open Ops.O in
+  let param slot size = Shape.param ~shape:[ Int size ] slot Float32 in
+  let j = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let matrix = Ops.range ~axis_type:Weak (Int b) [ 1 ] in
+  let row = Ops.range ~axis_type:Weak (Int m) [ 2 ] in
+  let column = Ops.range ~axis_type:Weak (Int n) [ 3 ] in
+  let size = Stdlib.(b * rows * n) in
+  let at c = (matrix * int Stdlib.(rows * n)) + (row * int n) + c in
+  let x = Ops.index (param 1 size) [ at j ] in
+  let y = Ops.index (param 2 Stdlib.(n * n)) [ (column * int n) + j ] in
+  let sum = Ops.reduce (x * y) Op.Add [ j ] in
+  let place = Ops.index (param 0 size) [ at column ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store place sum) [ matrix; row; column ] ]
 
 let gated_nv open_device =
   let every_other d n =
@@ -718,9 +868,15 @@ let gated_nv open_device =
     [
       ("eight-loads-every-other-block-off", gated_sum (1 lsl 21));
       ("matmul-bias-4x64x128", biased_product 4 64 128);
+      ("matmul-16x383x768x768", batched_product 16 383 768 768);
       ("greatest-magnitude-f64-16384", greatest_magnitude 16384);
       ("greatest-magnitude-f64-10000", greatest_magnitude 10000);
       ("sum-of-quotients-16384", sum_of_quotients 16384);
+      ("sums-of-columns-u32-384x32768", sums_of_columns 384 32768);
+      ("centred-8-73536x64", centred 8 73536 64);
+      ("matmul-transposed-16x22x768x768", transposed_product 16 ~rows:23 22 768);
+      ("eighths-32x4194304", eighths 32 (1 lsl 22));
+      ("powers-f64-4194304", powers (1 lsl 22));
     ]
 
 (* Searches *)
@@ -925,13 +1081,12 @@ let product_before within =
     ~setup:(fun () -> within setup)
     (fun run -> run ())
 
-(* The call of the launch of [n] alike pieces, to split and lower for the host:
+(* The call of the launch that [big] schedules, to split and lower for the host:
    its members' work and the launch's own grow with the pieces, the cost of a
    first compile before any compiler. *)
-let launch_call n =
+let launch_call big =
   let linear, _ =
-    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
-      (assembly "CPU" ~n ~width:64 ~k:1)
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false big
   in
   match
     List.find_opt
@@ -941,7 +1096,9 @@ let launch_call n =
   | Some e -> e
   | None -> failwith "bench: no launch"
 
-let launch_kernel n = Ops.body (launch_call n)
+(* [n] alike pieces. *)
+let alike n = assembly "CPU" ~n ~width:64 ~k:1
+let launch_kernel big = Ops.body (launch_call big)
 
 (* The launches on the host as tolk's own machine code, where tolk writes its
    instructions. *)
@@ -962,12 +1119,19 @@ let launch_instructions () =
         (fun (name, (n, width, k)) ->
           row name (fun () -> assembly "LAUNCH" ~n ~width ~k))
         launch_cases
-      @ [
-          product_before in_instructions;
-          Thumper.bench_with_setup "lower-800"
-            ~setup:(fun () -> (launch_kernel 800, in_instructions written))
-            (fun (k, renderer) -> Codegen.linearize k renderer);
-        ]
+      @ [ product_before in_instructions ]
+      @ staged
+          ~setup:(fun () ->
+            (launch_kernel (alike 800), in_instructions written))
+          "lower-800"
+          (fun (k, renderer) -> Codegen.linearize k renderer)
+      @ staged
+          ~setup:(fun () ->
+            let renderer = in_instructions written in
+            let ast = launch_kernel (uneven "CPU" ~n:400) in
+            (Ops.src (Ops.nth (Codegen.linearize ast renderer) 1), renderer))
+          "render-400"
+          (fun (uops, renderer) -> renderer.render uops)
 
 (* The source text of [prg], a program. *)
 let source prg =
@@ -1000,31 +1164,34 @@ let cold_launches d =
           (Ops.src compiled)
       in
       let longest a b = if String.length b > String.length a then b else a in
-      ((Tolk_engine.renderer d).compiler, List.fold_left longest "" texts))
+      match (Tolk_engine.renderer d).output with
+      | Source compiler -> (compiler, List.fold_left longest "" texts)
+      | Instructions _ -> invalid_arg "compile-256 times a compiler")
     "compile-256"
     (fun (compiler, text) -> Renderer.Compiler.compile compiler text)
 
 let launch device =
   Thumper.group "launch"
-    [
-      Thumper.group "host"
-        (launch_rows (fun () -> Rig.host) @ [ product_before Fun.id ]);
-      Thumper.group "instructions" (launch_instructions ());
-      gpu_group device "cuda" (fun open_device ->
-          let target d = { (Tolk_engine.target d) with renderer = "NVIDIA" } in
-          launch_rows open_device
-          @ [
-              cold_launches open_device;
-              Thumper.group "instructions" (launch_rows ~target open_device);
-            ]);
-      Thumper.bench_with_setup
-        ~setup:(fun () -> launch_kernel 256)
+    ([
+       Thumper.group "host"
+         (launch_rows (fun () -> Rig.host) @ [ product_before Fun.id ]);
+       Thumper.group "instructions" (launch_instructions ());
+       gpu_group device "cuda" (fun open_device ->
+           let target d = { (Tolk_engine.target d) with renderer = "NVIDIA" } in
+           launch_rows open_device
+           @ [
+               cold_launches open_device;
+               Thumper.group "instructions" (launch_rows ~target open_device);
+             ]);
+     ]
+    @ staged
+        ~setup:(fun () -> launch_kernel (alike 256))
         "lower-256"
-        (fun k -> Codegen.linearize k renderer);
-      Thumper.bench_with_setup "split-1600"
-        ~setup:(fun () -> launch_call 1600)
-        (Compile.split_launch renderer);
-    ]
+        (fun k -> Codegen.linearize k renderer)
+    @ staged
+        ~setup:(fun () -> launch_call (alike 1600))
+        "split-1600"
+        (Compile.split_launch renderer))
 
 (* Loops of lanes *)
 

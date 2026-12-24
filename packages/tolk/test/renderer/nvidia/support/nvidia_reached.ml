@@ -336,7 +336,7 @@ let kernel_of prg =
   match Rig_nv_abi.Cubin.of_string (binary prg) with
   | Error e -> refuse "%s" e
   | Ok cubin -> (
-      match Rig_nv_abi.Cubin.kernel cubin Compiled_text.symbol with
+      match Rig_nv_abi.Cubin.kernel cubin Renderer.symbol with
       | Some k ->
           let image = Rig_nv_abi.Cubin.image cubin ~base:0 in
           (k, String.sub image k.code k.code_bytes)

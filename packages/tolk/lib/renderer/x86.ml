@@ -648,6 +648,16 @@ module Make () : S = struct
         let name = if elt = 16 then "vpacksswb" else "vpackssdw" in
         reading v (vex name opcode (rvm v)))
 
+  (* As [vpackss], for elements that the half holds without a sign. *)
+  let vpackus =
+    by_element
+      [ (16, 0x67); (32, 0x2b) ]
+      (fun elt opcode v ->
+        let name, map =
+          if elt = 16 then ("vpackuswb", m0f) else ("vpackusdw", m0f38)
+        in
+        reading v (vex ~map name opcode (rvm v)))
+
   let vpshufd =
     family vectors (fun v -> reading v (vex "vpshufd" 0x70 (rm v @ [ imm8 ])))
 
@@ -687,7 +697,7 @@ module Make () : S = struct
         all [ vpsll_imm; vpsrl_imm; vpsra_imm; vpsllv; vpsrlv; vpsrav ];
         all [ vblendvps; vpblendvb ];
         all [ vpmovsx; vpmovzx ];
-        all [ vpbroadcast; vpunpckl; vpunpckh; vpackss ];
+        all [ vpbroadcast; vpunpckl; vpunpckh; vpackss; vpackus ];
         List.map snd load_broadcast;
         all [ vpextr; vpshufb; vpshufd; vshufps ];
         all [ vpinsr ];
@@ -1171,7 +1181,7 @@ module Make () : S = struct
       ~own:
         (Ops.Pattern_matcher.v (fun () ->
              on_ints composed :: on_ints widened :: steps))
-      ~shifts:Cstyle.pm_defined_div_shift
+      ~shifts:Decomp_op.pm_defined_div_shift
       ~split:(in_registers ~in_vector ~joins_masks:true (8 * vector_bytes))
 
   (* Selected instructions *)
@@ -1467,9 +1477,9 @@ module Make () : S = struct
     | _ -> None
 
   (* [gather dt w lanes] is the vector of [lanes], of [w] bits each: what one
-     instruction gives, or else the first half and the rest, each gathered,
-     joined. [anew] is whether an address may be loaded from again: the elements
-     of 16 bytes are then each loaded into their place. *)
+     instruction gives, or a pack, or else the first half and the rest, each
+     gathered, joined. [anew] is whether an address may be loaded from again:
+     the elements of 16 bytes are then each loaded into their place. *)
   let rec gather ?(anew = Fun.const false) dt w lanes =
     let n = List.length lanes in
     if n * w > 8 * vector_bytes then
@@ -1537,7 +1547,8 @@ module Make () : S = struct
             | None -> halves ()))
 
   (* The vector of [lanes] where one instruction gives it from one or two
-     vectors. Those on 32 bytes act on each 16 alike. *)
+     vectors, or packs what is kept of two. Those on 32 bytes act on each 16
+     alike. *)
   and shuffled dt w lanes =
     let half = 128 / w in
     let low = List.take half lanes and high = List.drop half lanes in
@@ -1635,9 +1646,29 @@ module Make () : S = struct
           && List.for_all Fun.id (List.mapi at lanes)
         in
         let alternate = List.for_all Fun.id (List.mapi from lanes) in
+        (* Whether the lanes are the low halves of the elements of [a], then of
+           [b], or with [k] = 1 the high ones. *)
+        let are_halves k =
+          let quarter = half / 2 in
+          let at i (v, k') =
+            (v == if i < quarter then a else b)
+            && k' = (2 * (i mod quarter)) + k
+          in
+          w < 32
+          && List.length lanes = half
+          && List.for_all Fun.id (List.mapi at lanes)
+        in
+        let pack part = apply (2 * w, bits) vpackus [ part a; part b ] in
+        let low v =
+          let kept = constant dt (2 * w) (Int64.of_int ((1 lsl w) - 1)) in
+          ins dt (of_width bits vpand) [ v; kept ]
+        in
+        let high v = ins dt (of_width (2 * w, bits) vpsrl_imm) [ v; imm w ] in
         if interleaved 0 then apply (w, bits) vpunpckl [ a; b ]
         else if interleaved (half / 2) then apply (w, bits) vpunpckh [ a; b ]
         else if by_halves then apply bits vshufps [ a; b; picks words ]
+        else if are_halves 0 then pack low
+        else if are_halves 1 then pack high
         else if alternate && bits = 128 && w < 32 then
           (* [blended] takes no lanes so narrow. *)
           let of_ x =
@@ -2548,7 +2579,10 @@ module Make () : S = struct
       ~meeting:None
       ~files:
         (Fun.const
-           [ { Isa.registers = general_file @ vector_file; overflow = Frame } ])
+           [
+             { Isa.registers = general_file; overflow = Frame; banks = 1 };
+             { Isa.registers = vector_file; overflow = Frame; banks = 1 };
+           ])
       ~spill ~fill ~framed
       ~pace:(Holds { latency; held; starts })
       ~asm:(Host.asm ~machine:em_x86_64 (fun lines -> assemble (listing lines)))
@@ -2579,8 +2613,7 @@ module Make () : S = struct
       target
 end
 
-let made = Helpers.Memo.create ()
-let set () = Helpers.Memo.get made () (fun () -> (module Make () : S))
+let set = Helpers.once (fun () : (module S) -> (module Make ()))
 
 let rows () =
   let (module Set) = set () in

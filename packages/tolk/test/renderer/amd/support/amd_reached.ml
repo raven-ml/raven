@@ -537,7 +537,7 @@ let kernel_of prg =
   match of_string (binary prg) with
   | Error e -> refuse "%s" e
   | Ok obj -> (
-      match kernel obj Compiled_text.symbol with
+      match kernel obj Renderer.symbol with
       | Some k -> (k, image obj)
       | None -> refuse "the object has no kernel")
 

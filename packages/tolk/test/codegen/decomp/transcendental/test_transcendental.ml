@@ -50,13 +50,10 @@ let width dt = Dtype.bitsize dt
 let mantissa dt = snd (Dtype.finfo dt)
 let greatest_exponent dt = (1 lsl fst (Dtype.finfo dt)) - 2
 
-let uint_of dt : Dtype.t =
-  match width dt with 8 -> Uint8 | 16 -> Uint16 | 32 -> Uint32 | _ -> Uint64
-
 (* [of_bits dt z] is the float of [dt] whose bits are [z], and [bits_of dt v]
    the bits of [v]; {!Dtype.bitcast} moves a NaN's bits by hand. *)
-let of_bits dt z = as_float (Dtype.bitcast (uint_of dt) dt (`Int z))
-let bits_of dt v = as_z (Dtype.bitcast dt (uint_of dt) (`Float v))
+let of_bits dt z = as_float (Dtype.bitcast (Dtype.unsigned dt) dt (`Int z))
+let bits_of dt v = as_z (Dtype.bitcast dt (Dtype.unsigned dt) (`Float v))
 
 (* [drawn dt ~exponents:(lo, hi)] draws a float of [dt], of either sign, whose
    exponent field is in [lo, hi] and whose mantissa bits are drawn alike. *)
@@ -242,8 +239,9 @@ let xexp2 =
         ~id:(fun (v, _) -> Printf.sprintf "%g" v)
         [ (128., Float.infinity); (-149., Float.ldexp 1. (-149)); (-151., 0.) ]
         (fun (v, expected) ->
-          equal const (`Float expected) (at Dtype.Float32 T.xexp2 v));
-      graphs "xexp2" T.xexp2;
+          equal const (`Float expected)
+            (at Dtype.Float32 (T.xexp2 ~fused:false) v));
+      graphs "xexp2" (T.xexp2 ~fused:false);
     ]
 
 (* Estimates as wrong as [Renderer.seeds] allows: two units from the right
@@ -253,7 +251,7 @@ let xexp2 =
 let exp2_from =
   let dt = Dtype.Float32 in
   let wrong error d =
-    let y = Ops.cast (T.xexp2 (Ops.cast d Dtype.Float64)) dt in
+    let y = Ops.cast (T.xexp2 ~fused:false (Ops.cast d Dtype.Float64)) dt in
     let off = Ops.bitcast Ops.O.(Ops.bitcast y Int32 + int error) dt in
     let is_whole = Ops.eq d (Ops.alu d Op.Trunc []) in
     let is_finite = Ops.O.(y < float Float.infinity) in
@@ -317,7 +315,7 @@ let xlog2 =
 let unary = function
   | "xsin" -> T.xsin ?fast:None ?switch_over:None
   | "xsin_fast" -> T.xsin ~fast:true ?switch_over:None
-  | "xexp2" -> T.xexp2
+  | "xexp2" -> T.xexp2 ~fused:false
   | "xlog2" -> T.xlog2
   | f -> invalid_arg f
 
@@ -525,10 +523,10 @@ let rewrite ops sink =
   Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
     (After_sources (T.patterns (Op.Set.of_list ops)))
 
-(* [rewritten op dt] is [op] of a [dt] input, rewritten by the patterns of a
-   target that has none of the operations. *)
-let rewritten op dt =
-  match Ops.src (rewrite [] (Ops.sink [ op (x dt) ])) with
+(* [rewritten ~has op dt] is [op] of a [dt] input, rewritten by the patterns of
+   a target that has only the operations [has], none by default. *)
+let rewritten ?(has = []) op dt =
+  match Ops.src (rewrite has (Ops.sink [ op (x dt) ])) with
   | [ u ] -> u
   | _ -> invalid_arg "a sink of one node"
 
@@ -542,7 +540,7 @@ let fp8s = Dtype.[ Fp8e4m3; Fp8e5m2; Fp8e4m3fnuz; Fp8e5m2fnuz ]
 
 let transcendental_functions =
   [
-    ("exp2", Ops.exp2, T.xexp2);
+    ("exp2", Ops.exp2, T.xexp2 ~fused:false);
     ("log2", Ops.log2, T.xlog2);
     ("sin", sin, T.xsin ?fast:None ?switch_over:None);
   ]
@@ -581,7 +579,7 @@ let float32_value =
 
 (* [decode dt c] is the value of [dt]'s code [c]. *)
 let decode dt c =
-  as_float (Dtype.bitcast (uint_of dt) dt (`Int (Bigint.of_int c)))
+  as_float (Dtype.bitcast (Dtype.unsigned dt) dt (`Int (Bigint.of_int c)))
 
 (* The rewrite on a narrow float is the float32 function at its widening,
    rounded once to the narrow float: the law checks that composition, at every
@@ -653,6 +651,12 @@ let patterns =
                (fun u -> List.mem (Ops.op u) all_ops)
                (Ops.toposort ~calls:Enter (rewrite [] (transcendentals dt)))));
       narrow_law;
+      cases "an exp2 is fused where the target has a multiply-add" ~id:name
+        Dtype.[ Float32; Float64 ]
+        (fun dt ->
+          equal Uops.uop
+            (T.xexp2 ~fused:true (x dt))
+            (rewritten ~has:[ Op.Mulacc ] Ops.exp2 dt));
       test "equal arguments give one matcher" (fun () ->
           equal same
             (T.patterns (Op.Set.of_list Op.[ Exp2; Sqrt ]))
@@ -753,6 +757,10 @@ let accuracy =
          (fun (f, op) ->
            List.map (fun dt -> ((f, alias dt), rewritten op dt)) sixteen_up)
          accuracy_of)
+  and fused =
+    List.map
+      (fun dt -> (alias dt, lazy (rewritten ~has:[ Op.Mulacc ] Ops.exp2 dt)))
+      sixteen_up
   in
   let fast = Dtype.[ Float32; Float64 ] in
   let row cell =
@@ -761,6 +769,8 @@ let accuracy =
     let v = as_float (value_of_cell (cell "x"))
     and expected = as_float (value_of_cell (cell "result")) in
     within_ulp dt (List.assoc (f, alias dt) (Lazy.force rewrites)) v expected;
+    if f = "exp2" then
+      within_ulp dt (Lazy.force (List.assoc (alias dt) fused)) v expected;
     (* below 30, the fast sine too, defined in float32 and float64 *)
     if f = "sin" && Float.abs v < 30. && List.mem dt fast then
       within_ulp dt (T.xsin ~fast:true (x dt)) v expected
@@ -787,7 +797,7 @@ let errors =
     [
       refuse ~also:float16 "xsin" (T.xsin ?fast:None ?switch_over:None);
       refuse ~also:float16 "xsin ~fast" (T.xsin ~fast:true ?switch_over:None);
-      refuse ~also:float16 "xexp2" T.xexp2;
+      refuse ~also:float16 "xexp2" (T.xexp2 ~fused:false);
       refuse ~also:float16 "xlog2" T.xlog2;
     ]
 

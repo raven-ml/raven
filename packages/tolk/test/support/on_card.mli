@@ -22,7 +22,8 @@ val run : listing:string -> (unit -> 'a) -> 'a
     waited for.
 
     If [f] raises {!Rig.Lost}, it ends the process, and windtrap fails the test
-    by its name and runs the next in a new process, which opens the GPU anew.
+    by its name and runs the next in a new process, which opens the GPU anew. On
+    Windows, where windtrap runs every test in one process, the run ends there.
     The listing stays unless the loss was a bad address. It stays too where [f]
     passes the test's time limit, or the process ends in [f].
 

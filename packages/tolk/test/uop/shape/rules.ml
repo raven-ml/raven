@@ -289,9 +289,52 @@ let invalid_values =
               Max [ reduce_range ] );
         ]
         folds;
-      test "a store to an invalid index does nothing after its sources"
-        (fun () ->
-          folds_to (Ops.store index f) (Ops.after (raw Noop []) [ index; f ]));
+      cases
+        "a store to an invalid index is a no-op after the states and effects \
+         before it"
+        ~id
+        (let first = Ops.store (Ops.index buf [ a ]) f in
+         let second = Ops.store (Ops.index (Ops.after buf [ first ]) [ b ]) g in
+         let read after =
+           Ops.load (Ops.index (Ops.after buf after) [ r0 ]) []
+         in
+         [
+           ("none", Ops.store index (read []), raw Noop []);
+           ( "one its value reads",
+             Ops.store index (read [ first ]),
+             Ops.after (raw Noop []) [ Ops.after buf [ first ] ] );
+           ( "the last of a chain",
+             Ops.store index (read [ second ]),
+             Ops.after (raw Noop []) [ Ops.after buf [ second ] ] );
+           ( "those a value waits for",
+             Ops.store index (Ops.after (Ops.cast a Float32) [ first; second ]),
+             Ops.after (raw Noop []) [ first; second ] );
+           ( "one before its loop",
+             Ops.store index
+               (Ops.cast
+                  (Ops.range (Sym (Ops.after a [ first ])) [ 1 ])
+                  Float32),
+             Ops.after (raw Noop []) [ first ] );
+         ])
+        folds;
+      cases "the end of nothing is nothing, and nothing waits for it" ~id
+        (let ended srcs = raw End (srcs @ [ r0 ]) in
+         let read = Ops.store index (Ops.load (Ops.index buf [ r0 ]) []) in
+         let st = Ops.store (Ops.index buf [ r0 ]) f in
+         let j = Ops.cast (Ops.range ~dtype:Int32 (Int 4) [ 1 ]) Weak_int in
+         [
+           ("the end of a store", ended [ read ], raw Noop []);
+           ("of a cast counter", raw End [ read; j; r0 ], raw Noop []);
+           ("of a group", ended [ Ops.group [ read; read ] ], raw Noop []);
+           ( "of a loop whose length waits for an effect",
+             raw End [ read; Ops.range (Sym (Ops.after a [ st ])) [ 2 ] ],
+             Ops.after (raw Noop []) [ st ] );
+           ("a value after it", Ops.after f [ ended [ read ] ], f);
+           ( "a group with an effect",
+             Ops.after f [ Ops.group [ read; st ]; read ],
+             Ops.after f [ raw After [ raw Stack []; st ] ] );
+         ])
+        folds;
       cases "a load from an invalid index is its alternative value, or 0" ~id
         [
           ("no alternative", Ops.load index [], Ops.float ~dtype:Float32 0.);
@@ -441,7 +484,6 @@ let recombination =
     ]
 
 let zeros =
-  let u = var ~dtype:Uint32 "u" 0 255 in
   group "zeros"
     [
       test "x < x is false" (fun () -> folds_to Ops.O.(a < a) (Ops.bool false));
@@ -467,16 +509,136 @@ let zeros =
         folds;
       test "a float x * 0. stays" (fun () ->
           folds_to Ops.O.(f * float 0.) Ops.O.(f * float 0.));
-      test "a mask that clears only bits a right shift drops is removed"
-        (fun () ->
-          folds_to Ops.O.((u land int (-4)) lsr int 2) Ops.O.(u lsr int 2));
-      cases "a mask that clears a bit the result keeps stays" ~id:fst
+    ]
+
+(* An operation [clears] that only clears bits of [x], and the operation [reads]
+   that reads its result. [at] holds the bounds of [x] and a value between. *)
+type clearing = {
+  x : Ops.t;
+  at : Bigint.t list;
+  clears : Ops.t -> Ops.t;
+  reads : Ops.t -> Ops.t;
+}
+
+(* A value of any integer type and any count of bits, cleared by a mask or by a
+   narrower type that cuts within those bits or above them, and any reader. *)
+let gen_clearing =
+  let open Gen in
+  let* dt = of_list ~pp:Dtype.pp Dtype.ints in
+  let least, greatest = Dtypes.int_bounds dt in
+  let width = Dtype.bitsize dt in
+  let ones n = Bigint.(pred (shift_left one n)) in
+  let* hi = map (fun n -> Bigint.min greatest (ones n)) (int_range 1 width) in
+  let* lo = of_list ~pp:(Testable.pp Dtypes.z) Bigint.[ zero; one; least ] in
+  let x = Ops.variable ~dtype:dt "x" (`Int lo) (`Int hi) in
+  let count = int_range 0 (width - 1) in
+  let mask m u =
+    let m = (Dtype.truncate dt (`Int m) :> Dtype.const) in
+    Ops.O.(u land Ops.const ~dtype:dt m)
+  in
+  let there_and_back n u = Ops.cast (Ops.cast u n) dt in
+  let pp ppf c = Ops.pp ppf (c.reads (c.clears c.x)) in
+  with_pp pp
+  @@
+  let+ clears =
+    one_of
+      [
+        map (fun n -> mask (ones n)) count;
+        map (fun n -> mask (Bigint.lognot (ones n))) count;
+        map there_and_back (of_list ~pp:Dtype.pp Dtype.uints);
+      ]
+  and+ reads =
+    one_of
+      [
+        of_list [ Fun.id ];
+        map (fun k u -> Ops.O.(u lsl int k)) count;
+        map (fun k u -> Ops.O.(u lsr int k)) count;
+        map (fun n u -> Ops.cast u n) (of_list ~pp:Dtype.pp Dtype.ints);
+      ]
+  in
+  let middle = Bigint.(shift_right (add lo hi) 1) in
+  { x; at = [ lo; middle; hi ]; clears; reads }
+
+let cleared_bits =
+  let u = var ~dtype:Uint32 "u" 0 255 in
+  let any dtype name =
+    Ops.variable ~dtype name (`Int Bigint.zero) (Dtype.max dtype)
+  in
+  let word = any Uint32 "w" and long = any Uint64 "l" in
+  let low = Ops.const ~dtype:Uint64 (`Int (Bigint.of_int 0xFFFFFFFF)) in
+  let through dt x = Ops.cast (Ops.cast x dt) (Ops.dtype x) in
+  let mask m = Ops.const ~dtype:Uint32 (`Int (Bigint.of_int m)) in
+  let pair = raw Stack [ u; var ~dtype:Uint32 "v" 0 255 ] in
+  let weak = var "n" 0 1000 in
+  group "cleared bits"
+    [
+      cases "an operation that clears only bits that are clear is its operand"
+        ~id
         [
-          ("shifted by 2", Ops.O.((u land int (-8)) lsr int 2));
+          ("masked", Ops.O.(u land int 255), u);
+          ( "masked after a shift",
+            Ops.O.((long lsr int 32) land low),
+            Ops.O.(long lsr int 32) );
+          ("through a narrower type", through Uint8 u, u);
+          ( "lanes of one mask",
+            Ops.O.(pair land raw Stack [ mask 255; mask 255 ]),
+            pair );
+        ]
+        folds;
+      cases "an operation that clears only bits its reader drops is its operand"
+        ~id
+        [
+          ( "a mask shifted right",
+            Ops.O.((u land int (-4)) lsr int 2),
+            Ops.O.(u lsr int 2) );
+          ( "a mask shifted left",
+            Ops.O.((long land low) lsl int 32),
+            Ops.O.(long lsl int 32) );
+          ( "a mask converted to the bits it keeps",
+            Ops.cast Ops.O.(long land low) Uint32,
+            Ops.cast long Uint32 );
+          ( "a narrower type shifted left",
+            Ops.O.(through Uint16 word lsl int 16),
+            Ops.O.(word lsl int 16) );
+          ( "a weak integer's mask shifted right",
+            Ops.O.((weak land int (-4)) lsr int 2),
+            Ops.O.(weak lsr int 2) );
+        ]
+        folds;
+      cases "an operation that clears a bit its reader keeps stays" ~id:fst
+        [
+          ("masked", Ops.O.(u land int 127));
+          ("through a narrower type", through Uint16 word);
+          ("shifted right by 2", Ops.O.((u land int (-8)) lsr int 2));
+          ("shifted left by 15", Ops.O.(through Uint16 word lsl int 15));
+          ("a weak integer shifted left", Ops.O.((weak land int (-4)) lsl int 2));
+          ( "lanes of two masks",
+            Ops.O.(pair land raw Stack [ mask 255; mask 15 ]) );
           ("divided by 4", Ops.O.(u land int (-8) // int 4));
           ("divided by 3", Ops.O.(u land int (-4) // int 3));
         ]
         stays;
+      prop "a reader of an operation that clears bits keeps its value"
+        ~count:1000 gen_clearing (fun c ->
+          let e = c.reads (c.clears c.x) in
+          let after = rewrite Shape.symbolic_simple e in
+          let clears u =
+            match (Ops.op u, Ops.src u) with
+            | And, _ -> true
+            | Cast, [ n ] -> Ops.op n = Cast
+            | _ -> false
+          in
+          let is_kept = List.exists clears (Ops.toposort ~calls:Skip after) in
+          cover "the operation goes" (not is_kept);
+          cover "the operation stays" is_kept;
+          List.iter
+            (fun v ->
+              let vars = [ ("x", `Int v) ] in
+              equal
+                ~msg:(Format.asprintf "at %a" (Testable.pp Dtypes.z) v)
+                Dtypes.const (Interpreter.eval ~vars e)
+                (Interpreter.eval ~vars after))
+            c.at);
     ]
 
 (* An arithmetic operation on two constants of one type. *)
@@ -1047,6 +1209,9 @@ let selections =
               (var ~dtype:Float16 "h" 0 3),
             Ops.float ~dtype:Float16 0. );
           ("int32", Ops.where (Ops.bool true) (Ops.int 0) x, int32 0);
+          ( "of a value that is no constant",
+            raw Where [ Ops.bool true; b; x ],
+            Ops.cast b Int32 );
         ]
         folds;
       (let lanes slot = Shape.param ~shape:[ Int 4 ] slot Dtype.Bool in
@@ -1088,6 +1253,7 @@ let symbolic_simple =
       identities;
       recombination;
       zeros;
+      cleared_bits;
       constants;
       numbers;
       booleans;
@@ -1218,7 +1384,7 @@ let symbolic_selections =
             Ops.where c (Ops.where c x (Ops.where c y x)) y );
           ( "a condition reaching an index",
             let c = Ops.O.(Ops.index buf [ a ] < float 1.) in
-            Ops.where c (Ops.where c f g) (Shape.param 3 Dtype.Float32) );
+            Ops.where c Ops.O.(Ops.where c f g + f) g );
           ( (* The access memory coalescing makes of four loads: its address is
                a shrink of the buffer, where one load's is an index. *)
             "a condition reaching a load of several elements",
@@ -1227,20 +1393,75 @@ let symbolic_selections =
             in
             let lanes u = Ops.broadcast u 4 in
             let c = Ops.O.(load < lanes (float 1.)) in
-            Ops.where c (Ops.where c (lanes f) (lanes g)) load );
+            Ops.where c Ops.O.(Ops.where c (lanes f) (lanes g) + lanes f) load
+          );
           ( "branches reaching a load of several elements",
             let load =
               Ops.load (Ops.v Op.Shrink ~src:[ buf; a; Ops.int 4 ]) []
             in
             let c = Ops.broadcast cond 4 in
             let inner = Ops.where c load (Ops.broadcast f 4) in
-            Ops.where c Ops.O.(inner + load) inner );
+            Ops.where c Ops.O.(inner + load) (Ops.broadcast g 4) );
           ( "a guard of a conversion of a float to an integer",
             let near = Ops.O.(f < float 4096.) in
             let q = Ops.cast (Ops.where near f (Ops.O.float 0.)) Dtype.Int32 in
             Ops.where near q x );
         ]
         (fun (_, sel) -> equal uop sel (symbolic sel));
+      cases
+        "a branch that is a selection by the same condition is the branch that \
+         one picks, whatever is read"
+        ~id
+        (let read = Ops.load (Ops.index buf [ a ]) [] in
+         let far = Shape.param 3 Dtype.Float32 in
+         let by_read = Ops.O.(read < float 1.) in
+         let inside = Ops.where other a Ops.invalid in
+         let gated = Ops.load (Ops.index buf [ inside ]) [] in
+         [
+           ( "the true branch",
+             Ops.where cond (Ops.where cond read f) g,
+             Ops.where cond read g );
+           ( "the false branch",
+             Ops.where cond f (Ops.where cond g read),
+             Ops.where cond f read );
+           ( "both branches",
+             Ops.where cond (Ops.where cond read f) (Ops.where cond g far),
+             Ops.where cond read far );
+           ( "a condition that reads",
+             Ops.where by_read (Ops.where by_read f g) far,
+             Ops.where by_read f far );
+           ( "a load whose address has a gate of its own",
+             Ops.where cond (Ops.where cond gated f) g,
+             Ops.where cond gated g );
+         ])
+        simplifies;
+      cases "the branch it picks keeps the selection's type and shape" ~id:fst
+        (let wide = Shape.param ~shape:[ Ops.Int 16 ] 0 Dtype.Float64 in
+         let x = Ops.load (Ops.index wide [ a ]) [] in
+         let row = Shape.param ~shape:[ Ops.Int 4 ] 0 Dtype.Float32 in
+         let read = Ops.load (Ops.index buf [ a ]) [] in
+         let sel ?(x = x) t f =
+           raw Where [ cond; raw Where [ cond; t; x ]; f ]
+         in
+         let weak u = Ops.cast u Weak_float in
+         [
+           ( "a weak constant beside a committed value",
+             sel (Ops.float 1.) (Ops.float 0.) );
+           ("weak values beside a committed one", sel (weak a) (weak b));
+           ( "weak values beside a committed one that reads nothing",
+             sel ~x:(Shape.param 0 Dtype.Float64) (weak a) (weak b) );
+           ( "a scalar beside a row",
+             Ops.where cond (Ops.where cond read row) (Ops.float 0.) );
+         ])
+        (fun (_, sel) ->
+          let folded = symbolic sel in
+          let is_selection u = Ops.op u = Op.Where in
+          let selections =
+            List.filter is_selection (Ops.toposort ~calls:Skip folded)
+          in
+          equal int 1 (List.length selections);
+          equal Dtypes.dtype (Ops.dtype sel) (Ops.dtype folded);
+          equal (list int) (Shape.max_shape sel) (Shape.max_shape folded));
       test "where g x 0 <> 0 is g land (x <> 0)" (fun () ->
           by_symbolic
             Ops.O.(Ops.where cond b (int 0) <> int 0)
@@ -1275,6 +1496,23 @@ let symbolic_selections =
             Ops.where cond t e );
         ]
         simplifies;
+      (let x = var ~dtype:Float32 "x" 0 10 in
+       let held = Ops.where cond x (Ops.float 0.)
+       and sign = Ops.where cond (Ops.int 1) (Ops.int (-1))
+       and either = Ops.where cond (Ops.int 2) (Ops.int 3) in
+       cases "an operation of a selection on itself" ~id
+         [
+           ( "whose branches are constants of one square",
+             Ops.O.(sign * sign),
+             Ops.int 1 );
+           ( "whose branches are constants",
+             Ops.O.(either * either),
+             Ops.where cond (Ops.int 4) (Ops.int 9) );
+           ( "whose other branch stays zero",
+             Ops.O.(held * held),
+             Ops.where cond Ops.O.(x * x) (Ops.float 0.) );
+         ]
+         simplifies);
       cases "an operation on selections without a constant pair stays" ~id:fst
         [
           ("a sum", Ops.O.(Ops.where cond t e + Ops.where cond e t));
@@ -1558,6 +1796,18 @@ let ordering =
       test "an end of ranges nothing after it reads is no wait" (fun () ->
           let value = Ops.cast r0 Dtype.Float32 in
           by_symbolic (Ops.after f [ Ops.reduce value Op.Add [ r0 ] ]) f);
+      cases "an end of nothing stays for an effect in a range that it lists"
+        ~id:fst
+        (let st = Ops.store (Ops.index buf [ r0 ]) f in
+         let ended counters =
+           raw End (Ops.after (raw Noop []) [ st ] :: counters)
+         in
+         [
+           ("itself", ended [ r0 ]);
+           ("cast", ended [ Ops.cast r0 Dtype.Int32 ]);
+           ("in two parts", ended Ops.O.[ r0 // int 2; r0 % int 2 ]);
+         ])
+        stays_symbolic;
       test "an after waits on the sources of any other node" (fun () ->
           by_symbolic
             (Ops.after f [ Ops.O.(g + float 1.); store ])

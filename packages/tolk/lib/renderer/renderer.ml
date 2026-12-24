@@ -102,6 +102,12 @@ module Estimates = struct
     in
     (* The operations of indices count no flops. *)
     let excluded = if ignore_indexing then indexing uops else Tbl.create 0 in
+    (* nor does the number of a branch's trips, which its condition is *)
+    let exclude_trips u =
+      if Option.is_some (Isa.branch_condition u) then
+        Tbl.replace excluded (without_after (nth u 0)) ()
+    in
+    List.iter exclude_trips uops;
     let counted u = not (Tbl.mem excluded u) in
     let bytes u dt = Int (max_numel u * Dtype.itemsize dt) in
     let times n = Exact.(n * !mults) in
@@ -196,30 +202,11 @@ module Compiler = struct
     disassemble : string -> unit;
   }
 
-  (* [once f] is [f ()], computed at the first call that returns, by one domain
-     at a time. *)
-  let once f =
-    let lock = Mutex.create () and value = ref None in
-    fun () ->
-      Mutex.protect lock @@ fun () ->
-      match !value with
-      | Some v -> v
-      | None ->
-          let v = f () in
-          value := Some v;
-          v
-
   let batch ?cachekey ?(disassemble = ignore) compile =
-    { cachekey = Option.map once cachekey; compile; disassemble }
+    { cachekey = Option.map Helpers.once cachekey; compile; disassemble }
 
   let v ?cachekey ?disassemble compile =
     batch ?cachekey ?disassemble (List.map compile)
-
-  (* The encoder is in the digest of this library, which keys what it keeps. *)
-  let none name =
-    v
-      ~cachekey:(fun () -> name ^ " instructions")
-      (fun _ -> invalid_arg (name ^ " compiles no source"))
 
   let cachekey c = Option.map (fun key -> key ()) c.cachekey
 
@@ -328,6 +315,7 @@ type seeds = {
 }
 
 type staging = Direct | Waited | Async
+type output = Source of Compiler.t | Instructions of Isa.t
 
 type t = {
   name : string;
@@ -364,12 +352,11 @@ type t = {
   launch_args : int;
   launch_locals : bool;
   packed_args : bool;
-  code_for_op : (Op.t * (string list -> Dtype.t -> string)) list;
+  operations : Op.Set.t;
   native : Dtype.t -> bool;
   fma : Dtype.t -> bool;
   render : Ops.t list -> string;
-  isa : Isa.t option;
-  compiler : Compiler.t;
+  output : output;
 }
 
 let host_stack = 128 * 1024
@@ -393,10 +380,11 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     ?(in_flight = 0) ?(l2 = 0) ?seeds
     ?(extra_matcher = Pattern_matcher.v (fun () -> []))
     ?(launch_members = max_int) ?(launch_args = max_int) ?(launch_locals = true)
-    ?(packed_args = false) ?(code_for_op = []) ?(native = fun _ -> true)
+    ?(packed_args = false) ?(operations = Op.Set.of_list [])
+    ?(native = fun _ -> true)
     ?(fma = fun dt -> Dtype.mem dt Dtype.[ Float32; Float64 ])
-    ?(render = fun _ -> invalid_arg "needs a renderer") ?isa
-    ?(compiler = Compiler.v Fun.id) target =
+    ?(render = fun _ -> invalid_arg "needs a renderer")
+    ?(output = Source (Compiler.v Fun.id)) target =
   {
     name;
     target;
@@ -432,19 +420,31 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     launch_args;
     launch_locals;
     packed_args;
-    code_for_op;
+    operations;
     native;
     fma;
     render;
-    isa;
-    compiler;
+    output;
   }
 
-let with_compiler compiler r = { r with compiler }
-let with_isa isa r = { r with isa = Some isa }
-let selects r = Option.is_some r.isa
+let symbol = "tolk_kernel"
+let with_compiler compiler r = { r with output = Source compiler }
+
+let variant ~name ?isa ?seeds r =
+  let output = Option.fold isa ~none:r.output ~some:(fun i -> Instructions i)
+  and seeds = if Option.is_some seeds then seeds else r.seeds in
+  { r with name = r.name ^ " " ^ name; output; seeds }
+
+let selects r = match r.output with Instructions _ -> true | Source _ -> false
+
+(* The digest of this library, which keys whatever a program's key does, names
+   the encoder. *)
+let cachekey r =
+  match r.output with
+  | Source compiler -> Compiler.cachekey compiler
+  | Instructions _ -> Some "instructions"
+
 let fills_vectors r = selects r && Option.is_some r.registers
-let with_seeds ~name s r = { r with name = r.name ^ " " ^ name; seeds = Some s }
 
 let takes_core r (tc : Tc.t) =
   let device = r.target.device in
