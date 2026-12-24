@@ -27,6 +27,11 @@ let through p q r =
 
 let move m c = Kind.move "Circle.move" Kind.circle m c
 
+(* The factor restores the normal's length, which scaling divides by it. *)
+let scale c factor =
+  let c, factor = Kind.(two "Circle.scale" circle c number factor) in
+  Numbers.scale factor (Kind.scale "Circle.scale" Kind.circle c factor)
+
 (* Reading *)
 
 (* The image of infinity is the center. *)

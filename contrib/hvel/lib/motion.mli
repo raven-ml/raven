@@ -18,6 +18,7 @@ val interpolate : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 val exp : ('b, 'd) x -> ('b, 'd) x
 val log : ('b, 'd) x -> ('b, 'd) x
 val normalize : ('b, 'd) x -> ('b, 'd) x
+val scale_translation : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 val translation : ('b, 'd) x -> ('b, 'd) x
 val to_quaternion_wxyz : ('b, 'd) x -> ('b, 'd) x
 val to_matrix : ('b, 'd) x -> ('b, 'd) x

@@ -6,6 +6,10 @@
 let read s = Kind.read Kind.sphere s
 let weight s = Algebra.coefficient [ Origin ] s
 
+(* From the center to [p], times the weight. For a plane, its normal. *)
+let outward s p =
+  Nx.sub (Numbers.scale (Numbers.item 4 s) p) (Numbers.part 0 3 s)
+
 (* Building *)
 
 let of_point p =
@@ -16,6 +20,15 @@ let of_plane p =
   let p = Kind.(one "Sphere.of_plane" plane p) in
   let p = Kind.(read plane p) in
   Kind.write Kind.sphere Algebra.(-p)
+
+(* Every sum of the point and the plane touches the plane at the point. *)
+let of_surface ~point:p ~normal ~curvature =
+  let p, normal, curvature =
+    Kind.(three "Sphere.of_surface" point p vector normal number curvature)
+  in
+  let plane = Conversions.across (Numbers.unit normal) p in
+  let p = Conversions.of_point p in
+  Kind.write Kind.sphere Algebra.((of_number curvature * p) - plane)
 
 let around center square_radius =
   let half = Algebra.of_number (Nx.mul_s square_radius 0.5) in
@@ -36,6 +49,8 @@ let through p q r s =
   around (Nx.add p x) (Numbers.square x)
 
 let move m s = Kind.move "Sphere.move" Kind.sphere m s
+let scale s factor = Kind.scale "Sphere.scale" Kind.sphere s factor
+let normalize s = Kind.normalize "Sphere.normalize" Kind.sphere s
 
 (* Reading *)
 
@@ -44,6 +59,20 @@ let square_radius s = Nx.div (Algebra.norm2 s) (Nx.square (weight s))
 
 let radius s =
   Numbers.root (square_radius (read Kind.(one "Sphere.radius" sphere s)))
+
+let curvature s =
+  let s = Kind.(one "Sphere.curvature" sphere s) in
+  let n2 = Algebra.norm2 (read s) in
+  let ok = Nx.greater_s n2 0. in
+  Numbers.quotient ok (Numbers.item 4 s) (Numbers.root n2)
+
+(* At the center every direction is a normal. *)
+let normal_at s p =
+  let s, p = Kind.(two "Sphere.normal_at" sphere s point p) in
+  let v = outward s p in
+  let center = Nx.equal_s (Numbers.square v) 0. in
+  let v = Algebra.(where center (blade [ E 3 ]) (Kind.read Kind.vector v)) in
+  Numbers.unit (Kind.write Kind.vector v)
 
 (* Measures *)
 
@@ -60,13 +89,17 @@ let signed_distance s p =
   let s, p = Kind.(two "Sphere.signed_distance" sphere s point p) in
   let element = read s in
   let weight = weight element in
-  let d = Numbers.norm (Nx.sub (Numbers.scale weight p) (Numbers.part 0 3 s)) in
+  let d = Numbers.norm (outward s p) in
   let r = Numbers.root (Algebra.norm2 element) in
   let product = Algebra.inner element (Conversions.of_point p) in
   let close = Nx.greater (Nx.mul_s r 2.) d in
   Nx.where close
     (Numbers.quotient close (Nx.mul_s product (-2.)) (Nx.add d r))
     (Numbers.quotient (Nx.logical_not close) (Nx.sub d r) weight)
+
+let closest s p =
+  let s, p = Kind.(two "Sphere.closest" sphere s point p) in
+  Nx.sub p (Numbers.scale (signed_distance s p) (normal_at s p))
 
 (* Meetings *)
 

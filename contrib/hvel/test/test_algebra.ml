@@ -942,6 +942,23 @@ let printing =
 
 (* Kinds *)
 
+let bases =
+  [
+    test "the bases are the blades of the kinds" (fun () ->
+        let is name expected basis =
+          equal ~msg:name bool true (basis = expected)
+        in
+        is "vector" axes A.vector_basis;
+        is "line" line A.line_basis;
+        is "plane" plane A.plane_basis;
+        is "sphere" sphere A.sphere_basis;
+        let pairs = List.filter (fun b -> List.length b = 2) in
+        is "circle" (pairs (A.blades conformal)) A.circle_basis;
+        let m = Hvel.Motion.exp (vec [ 0.3; -0.4; 0.7; 1.; 2.; -1. ]) in
+        equal exactly (floats m)
+          (floats (A.write A.motion_basis (A.of_motion m))));
+  ]
+
 let conversions =
   let open Hvel in
   let element ?msg eps a b =
@@ -1318,6 +1335,99 @@ let recipes =
         Space.same 1e-10 (Space.of_v q) second);
   ]
 
+(* Numbers and parts of an element *)
+
+let refuses f name =
+  match f () with
+  | _ -> fail (name ^ " raises nothing")
+  | exception Invalid_argument m ->
+      let prefix = "Hvel.Algebra." ^ name ^ ": " in
+      equal ~msg:m bool true (String.starts_with ~prefix m)
+
+let parts =
+  let ball = [ 1.; 2.; 3.; 5.; 1. ] in
+  [
+    test "inner and norm2" (fun () ->
+        let s = row sphere ball and t = row sphere [ 0.; 1.; 0.; 2.; 3. ] in
+        equal exactly [| -15. |] (floats (A.inner s t));
+        same_matrix (inner s t) (A.inner s t);
+        equal exactly [| 4. |] (floats (A.norm2 s));
+        let turn = A.blade [ A.E 1; A.E 2 ] in
+        let turn = A.(of_number (vec [ 3. ]) * turn) in
+        equal exactly [| -9. |] (floats (A.inner turn turn));
+        equal exactly [| 9. |] (floats (A.norm2 turn)));
+    test "coefficient and without" (fun () ->
+        let s = row sphere ball in
+        equal exactly [| 2. |] (floats (A.coefficient [ E 2 ] s));
+        equal exactly [| 0. |] (floats (A.coefficient [ E 1; E 2 ] s));
+        let turn = row [ [ E 1; E 2 ] ] [ 7. ] in
+        equal exactly [| -7. |] (floats (A.coefficient [ E 2; E 1 ] turn));
+        equal exactly [| 1.; 2.; 3.; 5. |]
+          (floats (A.write plane (A.without [ [ Origin ] ] s))));
+    test "where has the parts of both, over the batch of all three" (fun () ->
+        let c = Nx.create Nx.bool [| 3 |] [| true; false; true |] in
+        let a = row [ [ E 1 ] ] [ 1. ] and b = row [ [ E 2 ] ] [ 2. ] in
+        let x = A.write [ [ E 1 ]; [ E 2 ] ] (A.where c a b) in
+        equal (array int) [| 3; 2 |] (Nx.shape x);
+        equal exactly [| 1.; 0.; 0.; 2.; 1.; 0. |] (floats x);
+        let batch = A.of_number (Nx.zeros f64 [| 2; 1 |]) in
+        equal (array int) [| 2; 3 |]
+          (Nx.shape (A.to_number (A.where c batch batch))));
+    test "they refuse floats alone, and shapes that do not broadcast" (fun () ->
+        let one = A.of_float 1. in
+        refuses (fun () -> A.inner one one) "inner";
+        refuses (fun () -> A.norm2 one) "norm2";
+        refuses (fun () -> A.coefficient [] one) "coefficient";
+        refuses (fun () -> A.coefficient [ E 1; E 1 ] one) "coefficient";
+        refuses (fun () -> A.write axes (A.without [] one)) "without";
+        let c = Nx.create Nx.bool [| 2 |] [| true; false |] in
+        refuses (fun () -> A.to_number (A.where c one one)) "where";
+        let three = A.of_number (Nx.zeros f64 [| 3 |]) in
+        refuses (fun () -> A.to_number (A.where c three three)) "where");
+  ]
+
+let matrices =
+  let motion =
+    Hvel.Motion.exp
+      (Nx.create f64 [| 2; 6 |]
+         [| 0.3; -0.4; 0.7; 1.; 2.; -1.; 0.; 0.; 0.; 3.; 0.; 1. |])
+  in
+  (* A turned vector is what the image of a plane has besides its offset. *)
+  let flat = A.without [ [ Infinity ] ] in
+  [
+    cases "its product with numbers is the map of the element"
+      ~id:(fun (name, _, _) -> name)
+      [
+        ("vector", A.vector_basis, flat);
+        ("line", A.line_basis, Fun.id);
+        ("plane", A.plane_basis, Fun.id);
+        ("sphere", A.sphere_basis, Fun.id);
+        ("circle", A.circle_basis, Fun.id);
+      ]
+      (fun (_, basis, part) ->
+        let moved m x = part (A.sandwich (A.of_motion m) x) in
+        let n = List.length basis in
+        let x =
+          Nx.init f64 [| n |] (fun i -> 1. +. (0.5 *. float_of_int i.(0)))
+        in
+        let matrix m = A.matrix basis (moved m) in
+        let table = matrix motion in
+        equal (array int) [| 2; n; n |] (Nx.shape table);
+        let expected = A.write basis (moved motion (A.read basis x)) in
+        equal (near 1e-13) (floats expected) (floats (Nx.matmul table x));
+        equal (near 1e-13) (floats table) (floats (Rune.jit' matrix motion)));
+    test "a column of floats, and a map that leaves the basis" (fun () ->
+        let f x = A.(x + (of_number (inner x (row axes [ 1.; 0.; 0. ])) * x)) in
+        equal exactly
+          [| 2.; 0.; 0.; 0.; 1.; 0.; 0.; 0.; 1. |]
+          (floats (A.matrix axes f));
+        refuses (fun () -> A.matrix axes Fun.id) "matrix";
+        refuses
+          (fun () ->
+            A.matrix axes (fun x -> A.wedge x (row [ [ E 4 ] ] [ 1. ])))
+          "matrix");
+  ]
+
 let () =
   exit
     (run "hvel algebra"
@@ -1334,6 +1444,9 @@ let () =
          group "transformations" transformations;
          group "devices" devices;
          group "printing" printing;
+         group "bases" bases;
          group "conversions" conversions;
          group "recipes" recipes;
+         group "parts" parts;
+         group "matrix" matrices;
        ])

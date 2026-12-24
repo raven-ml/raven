@@ -37,6 +37,10 @@ let building =
         same 1e-12
           (plane (apply m p) (turn m n))
           (Plane.move (motion m) (plane p n)));
+    prop "scale is through the scaled point"
+      (Gen.triple place direction (Gen.float_range 0.2 5.))
+      (fun (p, n, f) ->
+        same 1e-13 (plane (f *: p) n) (Plane.scale (plane p n) (scalar f)));
     test "normalize scales the normal to 1" (fun () ->
         check 1e-15 [| 0.; 0.6; 0.8; 2. |]
           (Plane.normalize (tensor [ 0.; 3.; 4.; 10. ]));

@@ -102,12 +102,25 @@ let several f k xs =
 (* Elements *)
 
 let read kind x = Algebra.read kind.blades x
+let blades kind = kind.blades
 let write_by f kind a = Algebra.write_by ~by:("Hvel." ^ f) kind.blades a
 let write kind a = Algebra.write kind.blades a
 
 let move f kind m x =
   let m, x = two f motion m kind x in
   write kind (Algebra.sandwich (read motion m) (read kind x))
+
+(* Scaling space by [c] takes [Infinity] to [c Infinity] and [Origin] to [Origin
+   / c]. *)
+let scale f kind x c =
+  let x, c = two f kind x number c in
+  let weight b =
+    match (List.mem Algebra.Infinity b, List.mem Algebra.Origin b) with
+    | true, false -> c
+    | false, true -> Nx.recip c
+    | true, true | false, false -> Nx.ones_like c
+  in
+  Nx.mul x (Nx.stack ~axis:(-1) (List.map weight kind.blades))
 
 (* The square [a (reverse a)] is [s + p], where [s] is a number and [p] has
    grade 4 and square 0. The inverse of its root is [(1 - p / 2s) / √s], and [p]

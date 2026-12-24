@@ -41,6 +41,9 @@ val shift : t
 val axes : Algebra.basis
 (** The blades of a vector's numbers. *)
 
+val blades : t -> Algebra.basis
+(** [blades kind] is the blades of [kind]'s numbers, in order. *)
+
 (** {1:arguments Arguments}
 
     Each function checks that every argument has the last axis of its kind and
@@ -94,6 +97,11 @@ val move : string -> t -> ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 (** [move f kind m x] is [x] moved by the motion [m]. It is of degree 2 in the
     numbers of [m] and 1 in those of [x], and divides by nothing. *)
 
+val scale : string -> t -> ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
+(** [scale f kind x c] is [x] scaled from the origin by the number [c]. A
+    product of elements scaled alike is their product scaled, so an inner
+    product does not change. *)
+
 val normalize : string -> t -> ('b, 'd) x -> ('b, 'd) x
-(** [normalize f kind x] is the motion, the line or the plane that the free
-    numbers [x] stand for. *)
+(** [normalize f kind x] is the motion, the line, the plane or the sphere that
+    the free numbers [x] stand for. *)

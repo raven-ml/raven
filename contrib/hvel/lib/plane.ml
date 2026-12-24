@@ -9,10 +9,7 @@ let normal_part p = Numbers.part 0 3 p
 (* Building *)
 
 let across normal p =
-  let n = Numbers.unit normal in
-  let k = Algebra.of_number (Nx.vecdot n p) in
-  let n = Kind.(read vector n) in
-  Kind.write Kind.plane Algebra.(n + (k * blade [ Infinity ]))
+  Kind.write Kind.plane (Conversions.across (Numbers.unit normal) p)
 
 let make ~point:p ~normal =
   let p, normal = Kind.(two "Plane.make" point p vector normal) in
@@ -23,6 +20,7 @@ let through p q r =
   across (Nx.cross (Nx.sub q p) (Nx.sub r p)) p
 
 let move m p = Kind.move "Plane.move" Kind.plane m p
+let scale p factor = Kind.scale "Plane.scale" Kind.plane p factor
 let normalize p = Kind.normalize "Plane.normalize" Kind.plane p
 
 (* Reading *)

@@ -202,6 +202,11 @@ module Motion : sig
       whose last layer starts at zero. With 1 added to the first number, that
       network starts at the identity. *)
 
+  val scale_translation : ('b, 'd) motion -> ('b, 'd) number -> ('b, 'd) motion
+  (** [scale_translation m factor] is [m] with its translation times [factor].
+      It moves an object scaled by [factor] as [m] moves the object. The chain
+      of two such motions is that of the chain of the two. *)
+
   (** {1:reading Reading} *)
 
   val translation : ('b, 'd) motion -> ('b, 'd) point
@@ -233,6 +238,18 @@ module Twist : sig
   val velocity : ('b, 'd) twist -> ('b, 'd) point -> ('b, 'd) vector
   (** [velocity v p] is the velocity at [p], given in the frame of [v], of a
       body that moves with [v]. *)
+
+  val rate_vector : ('b, 'd) twist -> ('b, 'd) vector -> ('b, 'd) vector
+  (** [rate_vector v u] is the rate of change of a vector [u] that turns with
+      [v]. {!velocity} is that of a point. *)
+
+  val rate_sphere : ('b, 'd) twist -> ('b, 'd) sphere -> ('b, 'd) sphere
+  (** [rate_sphere v s] is the rate of change of the five numbers of a sphere
+      [s] that moves with [v]. They are no sphere, but may be added to one. *)
+
+  val scale_linear : ('b, 'd) twist -> ('b, 'd) number -> ('b, 'd) twist
+  (** [scale_linear v factor] is [v] with its linear velocity times [factor].
+      Its {!Motion.exp} is that of [v] under {!Motion.scale_translation}. *)
 
   val move : ('b, 'd) motion -> ('b, 'd) twist -> ('b, 'd) twist
   (** [move world_of_tool v] is [v] in the world's frame, where [v] is given in
@@ -314,6 +331,10 @@ module Line : sig
   val move : ('b, 'd) motion -> ('b, 'd) line -> ('b, 'd) line
   (** [move m l] is [l] moved by [m]. *)
 
+  val scale : ('b, 'd) line -> ('b, 'd) number -> ('b, 'd) line
+  (** [scale l factor] is [l] scaled from the origin by [factor], which must be
+      positive. *)
+
   val distance : ('b, 'd) line -> ('b, 'd) point -> ('b, 'd) number
   (** [distance l p] is the distance from [p] to [l]. *)
 
@@ -372,6 +393,10 @@ module Plane : sig
   val move : ('b, 'd) motion -> ('b, 'd) plane -> ('b, 'd) plane
   (** [move m p] is [p] moved by [m]. *)
 
+  val scale : ('b, 'd) plane -> ('b, 'd) number -> ('b, 'd) plane
+  (** [scale p factor] is [p] scaled from the origin by [factor], which must be
+      positive. *)
+
   val signed_distance : ('b, 'd) plane -> ('b, 'd) point -> ('b, 'd) number
   (** [signed_distance p x] is the distance from [x] to [p], positive on the
       side [p]'s normal points to. *)
@@ -401,22 +426,26 @@ end
 
 (** Spheres, and points and planes among them.
 
-    Spheres may be added and averaged, and {!Sphere.inner_product} is linear in
-    each argument. A mean has the mean of the centers, and its squared radius is
-    the mean of the squared radii less the centers' mean squared distance to
-    their mean. Where that is negative, as for the mean of two points, no point
-    satisfies the five numbers, and {!Sphere.signed_distance} is the distance to
-    the center.
+    {!Sphere.inner_product} is linear in each argument, and spheres whose last
+    number is 1 may be averaged. {!Sphere.make}, {!Sphere.through} and
+    {!Sphere.of_point} return such spheres. Their mean has the mean of the
+    centers, and its squared radius is the mean of the squared radii less the
+    centers' mean squared distance to their mean. Where that is negative, as for
+    the mean of two points, no point satisfies the five numbers, and
+    {!Sphere.signed_distance} is the distance to the center.
+
+    {!Sphere.of_surface}, {!Sphere.normalize} and {!Sphere.scale} return another
+    last number. In a mean each center counts in proportion to it.
 
     The five numbers hold a squared distance to the origin. With [d] the
     greatest distance of the centers to the origin and [ε] the dtype's epsilon,
-    an inner product has an error of about [d² ε], a radius [r] of about
-    [d² ε / r], and the radius of a point, which should be 0, of about [d √ε].
-    {!Sphere.signed_distance} has the radius's error, so for a point it is
-    coarser than {!Point.distance}. The gradient by the five numbers of a point
-    is large for the same reason. Where that matters, a program must work in a
-    frame near the spheres, or keep centers and radii and measure with
-    {!Point.distance}. *)
+    an inner product has an error of about [d² ε] times the last numbers of both
+    spheres, a radius [r] of about [d² ε / r], and the radius of a point, which
+    should be 0, of about [d √ε]. {!Sphere.signed_distance} has the radius's
+    error, so for a point it is coarser than {!Point.distance}. The gradient by
+    the five numbers of a point is large for the same reason. Where that
+    matters, a program must work in a frame near the spheres, or keep centers
+    and radii and measure with {!Point.distance}. *)
 module Sphere : sig
   val make : center:('b, 'd) point -> radius:('b, 'd) number -> ('b, 'd) sphere
   (** [make ~center ~radius] is the sphere of center [center] and radius
@@ -439,8 +468,31 @@ module Sphere : sig
   (** [of_plane p] is [p] among the spheres. Its outside is the side its normal
       points to. *)
 
+  val of_surface :
+    point:('b, 'd) point ->
+    normal:('b, 'd) vector ->
+    curvature:('b, 'd) number ->
+    ('b, 'd) sphere
+  (** [of_surface ~point ~normal ~curvature] is the sphere through [point] that
+      has there the normal [normal], of any length but 0, and the curvature
+      [curvature], the inverse of its radius. Its outside is the side [normal]
+      points to. Where [curvature] is negative the normal points to the center,
+      and where it is 0 the sphere is a plane.
+
+      Its {!inner_product} with itself is 1 up to rounding, so {!normalize}
+      leaves it as it is. It has finite derivatives at every curvature. A
+      program that fits a sphere or a plane, whichever is closer, can descend on
+      these seven numbers. *)
+
   val move : ('b, 'd) motion -> ('b, 'd) sphere -> ('b, 'd) sphere
   (** [move m s] is [s] moved by [m]. *)
+
+  val scale : ('b, 'd) sphere -> ('b, 'd) number -> ('b, 'd) sphere
+  (** [scale s factor] is [s] scaled from the origin by [factor], which must be
+      positive. It divides the last of the five numbers by [factor], so that the
+      {!inner_product} of two spheres scaled alike does not change. On the
+      scaled radii and distances the formulas of {!inner_product} give [factor²]
+      times that. *)
 
   val center : ('b, 'd) sphere -> ('b, 'd) point
   (** [center s] is the center of [s]. It is not finite for a plane. *)
@@ -451,11 +503,29 @@ module Sphere : sig
       rounding may leave those of a point. [inner_product s s] is negative
       there. *)
 
+  val curvature : ('b, 'd) sphere -> ('b, 'd) number
+  (** [curvature s] is the inverse of the {!radius} of [s]. It is 0 for a plane
+      and negative for a negative multiple of a sphere. It is 0 with a zero
+      gradient where [inner_product s s] is not positive, so for a point it is 0
+      or, by rounding, any great number. *)
+
+  val normal_at : ('b, 'd) sphere -> ('b, 'd) point -> ('b, 'd) vector
+  (** [normal_at s p] is the vector of length 1 along which {!signed_distance}
+      grows at [p], which need not be on [s]. It is [(0, 0, 1)] at the center of
+      [s]. *)
+
   val signed_distance : ('b, 'd) sphere -> ('b, 'd) point -> ('b, 'd) number
   (** [signed_distance s p] is the distance from [p] to the surface of [s],
       negative inside. For a point it is the distance, and for a plane
       {!Plane.signed_distance}, so that one call measures a set that mixes them.
   *)
+
+  val closest : ('b, 'd) sphere -> ('b, 'd) point -> ('b, 'd) point
+  (** [closest s p] is the point of [s] closest to [p], [p] less its
+      {!signed_distance} along {!normal_at}. From the center of a sphere it is
+      the point whose z is greatest, or least for a negative multiple. At the
+      center its derivative is that of a shift of [p]. It is the center where no
+      point satisfies [s]. *)
 
   val inner_product : ('b, 'd) sphere -> ('b, 'd) sphere -> ('b, 'd) number
   (** [inner_product s t] compares two spheres, points or planes. With [d] the
@@ -481,6 +551,16 @@ module Sphere : sig
       [t]'s center to [s]'s, and a negative multiple of one of the two turns it
       around. It misses where the centers are equal up to rounding, and where
       both are planes, which {!Plane.meet} takes. *)
+
+  val normalize : (float, 'b, 'd) Nx.t -> ('b, 'd) sphere
+  (** [normalize s] is the positive multiple of the five numbers [s], such as a
+      mean of spheres, whose {!inner_product} with itself is 1. The product of
+      two of them that cross is the cosine of the angle between their normals.
+
+      It is NaN where no point satisfies [s]. For a point it is not finite or,
+      by rounding, holds great numbers. A network should put out the arguments
+      of {!of_surface}, which make a sphere or a plane for any normal but 0,
+      within this module's rounding. *)
 end
 
 (** Circles. *)
@@ -503,6 +583,10 @@ module Circle : sig
 
   val move : ('b, 'd) motion -> ('b, 'd) circle -> ('b, 'd) circle
   (** [move m c] is [c] moved by [m]. *)
+
+  val scale : ('b, 'd) circle -> ('b, 'd) number -> ('b, 'd) circle
+  (** [scale c factor] is [c] scaled from the origin by [factor], which must be
+      positive. *)
 
   val center : ('b, 'd) circle -> ('b, 'd) point
   (** [center c] is the center of [c]. *)
@@ -644,8 +728,8 @@ module Algebra : sig
   val to_number : ('b, 'd) t -> ('b, 'd) number
   (** [to_number a] is the number that {!of_number} takes to [a]. The inner
       product of two elements [u] and [v] of grade 1 is
-      [to_number (grade 0 (u * v))]. For a point and a plane [p] whose normal
-      has length 1, it is their {!Plane.signed_distance}.
+      [to_number (grade 0 (u * v))], or {!inner}[ u v]. For a point and a plane
+      [p] whose normal has length 1, it is their {!Plane.signed_distance}.
       {!Sphere.inner_product} gives the opposite, since the element of
       [Sphere.of_plane p] is [-of_plane p].
 
@@ -708,6 +792,47 @@ module Algebra : sig
   (** [grade k a] is the parts of [a] on the blades of [k] vectors. The parts
       that it leaves out have been computed. *)
 
+  val inner : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) number
+  (** [inner a b] is [to_number (grade 0 (a * b))], and computes no other part.
+
+      Raises [Invalid_argument] if [a] and [b] are made of floats alone. *)
+
+  val norm2 : ('b, 'd) t -> ('b, 'd) number
+  (** [norm2 a] is [inner a (reverse a)], the sum of the squares of [a]'s
+      numbers where its blades hold only [E i] of square 1.
+
+      Raises [Invalid_argument] if [a] is made of floats alone. *)
+
+  val coefficient : basis_vector list -> ('b, 'd) t -> ('b, 'd) number
+  (** [coefficient b a] is the number of [a] on [blade b], zero if it has none.
+
+      Raises [Invalid_argument] if {!blade} raises on [b], or if [a] is made of
+      floats alone. *)
+
+  val without : basis -> ('b, 'd) t -> ('b, 'd) t
+  (** [without basis a] is [a] less its parts on the blades of [basis].
+
+      Raises [Invalid_argument] where {!read} raises on [basis]. *)
+
+  val where : 'd Nx.bool_t -> ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
+  (** [where c a b] is [a] where [c] holds and [b] elsewhere. It has the parts
+      of both. The shape of [c] broadcasts with their batch.
+
+      Raises [Invalid_argument] if the shapes do not broadcast, or if [a] and
+      [b] are both made of floats alone. *)
+
+  val matrix : basis -> (('b, 'd) t -> ('b, 'd) t) -> (float, 'b, 'd) Nx.t
+  (** [matrix basis f] is the matrix of the linear map [f], whose column [i] is
+      [f] of the [i]th blade as {!write} gives it. Its product with the column
+      [x] is [write basis (f (read basis x))].
+
+      [f] is given blades whose coefficients are floats, so a function that
+      refuses an element made of floats alone, such as {!coefficient}, raises on
+      its argument. {!inner} with an element that holds a tensor does not.
+
+      Raises [Invalid_argument] if [f] of a blade has a part on a blade that is
+      not in [basis], or if [f] of every blade is made of floats alone. *)
+
   val sandwich : ('b, 'd) t -> ('b, 'd) t -> ('b, 'd) t
   (** [sandwich m x] is the parts of [m * x * reverse m] of the grades that [x]
       has. For a motion or a plane [m] the others are zero up to rounding, and
@@ -748,6 +873,29 @@ module Algebra : sig
       still go through {!Line.normalize}. It raises [Invalid_argument] if [a]
       has a part on a blade that the kind lacks, or if [a] is made of floats
       alone. *)
+
+  val vector_basis : basis
+  (** [vector_basis] and the bases below are the blades of each kind's numbers,
+      in order, for {!read}, {!write} and {!matrix}. [vector_basis] is [E 1],
+      [E 2] and [E 3]. The {!sandwich} of a vector by a motion also has a part
+      on [Infinity], and {!without} it is the turned vector.
+
+      A point has no such basis, since its element also has parts that its three
+      numbers do not hold. {!of_point} computes them. *)
+
+  val line_basis : basis
+  (** The blades of a line and of a twist. *)
+
+  val plane_basis : basis
+  val sphere_basis : basis
+
+  val circle_basis : basis
+  (** The blades of a circle. They hold a line too:
+      [write circle_basis (of_line l)] is the limit of circles whose radii grow
+      without end. {!Circle.move} moves it as {!Line.move} moves [l], and the
+      functions that read a circle are not for it. *)
+
+  val motion_basis : basis
 
   val of_motion : ('b, 'd) motion -> ('b, 'd) t
   (** [of_motion m] is [m] as a product of planes. The element of
@@ -810,18 +958,20 @@ module Algebra : sig
         where a line or a circle [b] lies on the plane or the sphere.
       - The rate of change of an [x] of grade [k] that moves with the twist [v]
         is [grade k (x * of_line v)]. It must be read with {!write}, since
-        {!to_line} and its like would scale it.
+        {!to_line} and its like would scale it. {!Twist.rate_sphere} is that of
+        a sphere.
       - A {e scaling} by [s > 0] from the origin is the {!sandwich} by
         [d = s + of_float 1. - (s - of_float 1.) * blade [Infinity; Origin]],
         where [s] is the {!of_number} of the factor. From the point to which a
         motion [m] shifts the origin, it is
-        [sandwich m (sandwich d (sandwich (reverse m) x))].
+        [sandwich m (sandwich d (sandwich (reverse m) x))]. {!Sphere.scale} and
+        its like scale the kinds from the origin.
       - The {e transversion} by the vector [a] inverts a point [x] to
         [x / |x|²], adds [a] and inverts the sum. It is the {!sandwich} by
-        [of_float 1. - read [ [E 1]; [E 2]; [E 3] ] a * blade [Origin]]. It
-        takes spheres and planes to spheres, and circles and lines to circles.
-        What goes through [-a / |a|²] has a plane or a line for image, where
-        {!to_circle} is not finite or, by rounding, any large circle.
+        [of_float 1. - read vector_basis a * blade [Origin]]. It takes spheres
+        and planes to spheres, and circles and lines to circles. What goes
+        through [-a / |a|²] has a plane or a line for image, where {!to_circle}
+        is not finite or, by rounding, any large circle.
       - The {e point pair} of two points [p] and [q] is their outer product [a].
         Its outer product with a point is zero where the point is [p] or [q].
         With [e] the vector [grade 1 (blade [Infinity] * a)] and [h] the

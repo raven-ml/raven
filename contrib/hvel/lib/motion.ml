@@ -159,6 +159,9 @@ let interpolate a b t =
 
 let normalize m = Kind.normalize "Motion.normalize" Kind.motion m
 
+let scale_translation m factor =
+  Kind.scale "Motion.scale_translation" Kind.motion m factor
+
 (* Reading *)
 
 (* The image of the origin. *)

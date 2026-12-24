@@ -12,6 +12,7 @@ val make :
 
 val through : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 val move : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
+val scale : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 val center : ('b, 'd) x -> ('b, 'd) x
 val normal : ('b, 'd) x -> ('b, 'd) x
 val radius : ('b, 'd) x -> ('b, 'd) x

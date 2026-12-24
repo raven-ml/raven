@@ -8,6 +8,7 @@ open Hvel
 open Space
 
 let along_z = line (1., 0., 0.) (0., 0., 1.)
+
 (* Building *)
 
 let building =
@@ -34,6 +35,10 @@ let building =
         same 1e-12
           (line (apply m p) (turn m d))
           (Line.move (motion m) (line p d)));
+    prop "scale is through the scaled point"
+      (Gen.triple place direction (Gen.float_range 0.2 5.))
+      (fun (p, d, f) ->
+        same 1e-13 (line (f *: p) d) (Line.scale (line p d) (scalar f)));
   ]
 
 (* Points *)

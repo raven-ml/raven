@@ -25,6 +25,7 @@ let through p q =
   along p (Nx.sub q p)
 
 let move m l = Kind.move "Line.move" Kind.line m l
+let scale l factor = Kind.scale "Line.scale" Kind.line l factor
 let normalize l = Kind.normalize "Line.normalize" Kind.line l
 let direction l = direction_part Kind.(one "Line.direction" line l)
 

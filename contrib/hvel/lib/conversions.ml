@@ -3,6 +3,15 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+(* Bases *)
+
+let vector_basis = Kind.blades Kind.vector
+let line_basis = Kind.blades Kind.line
+let plane_basis = Kind.blades Kind.plane
+let sphere_basis = Kind.blades Kind.sphere
+let circle_basis = Kind.blades Kind.circle
+let motion_basis = Kind.blades Kind.motion
+
 (* To elements *)
 
 let of_kind f kind x = Kind.read kind (Kind.one f kind x)
@@ -21,6 +30,10 @@ let of_point p =
   + blade [ Origin ]
 
 (* To tensors *)
+
+let across n p =
+  let k = Algebra.of_number (Nx.vecdot n p) in
+  Algebra.(Kind.read Kind.vector n + (k * blade [ Infinity ]))
 
 (* [infinity ⌋ (u ∧ v)] is [(infinity · u) v - (infinity · v) u], which is [u]
    for a plane [u] and a sphere [v] of weight 1. *)

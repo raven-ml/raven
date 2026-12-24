@@ -410,6 +410,19 @@ let reading =
         let q = Motion.to_quaternion_wxyz (motion m) in
         equal (Windtrap.array int) [| 4 |] (Nx.shape q);
         same 1e-15 (motion m) (Motion.of_quaternion_wxyz q));
+    prop "scale_translation moves a scaled point as the motion moves the point"
+      (Gen.quad rigid rigid place (Gen.float_range 0.2 5.))
+      (fun (a, b, p, f) ->
+        let factor = scalar f in
+        let scaled m = Motion.scale_translation (motion m) factor in
+        same 1e-12
+          (of_v (f *: apply a p))
+          (Point.move (scaled a) (of_v (f *: p)));
+        same 1e-12
+          (Motion.scale_translation
+             (Motion.chain [ motion a; motion b ])
+             factor)
+          (Motion.chain [ scaled a; scaled b ]));
   ]
 
 let () =

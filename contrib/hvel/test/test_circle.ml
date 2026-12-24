@@ -273,6 +273,32 @@ let range =
     read "radius" { f = Circle.radius };
   ]
 
+let scaling =
+  [
+    prop "scale is the circle of the scaled center and radius"
+      (Gen.quad place direction size (Gen.float_range 0.2 5.))
+      (fun (c, n, r, f) ->
+        same 1e-11
+          (circle (f *: c) n (f *. r))
+          (Circle.scale (circle c n r) (scalar f)));
+    circle_far "scale"
+      (fun s -> Circle.scale (ring_of s) (single (scalar 3.)))
+      ~center:(fun d -> 9. *. d)
+      (fun s ->
+        { s with center = Nx.mul_s s.center 3.; radius = Nx.mul_s s.radius 3. });
+  ]
+
+let lines =
+  [
+    prop "a line on the blades of a circle moves as the line"
+      (Gen.triple rigid place direction) (fun (m, p, d) ->
+        let l = line p d and m = motion m in
+        let among_circles l = Algebra.(write circle_basis (of_line l)) in
+        same 1e-12
+          (among_circles (Line.move m l))
+          (Circle.move m (among_circles l)));
+  ]
+
 let () =
   exit
     (run "hvel circle"
@@ -282,4 +308,6 @@ let () =
          group "normalize" normalizing;
          group "rounding" rounding;
          group "range of float32" range;
+         group "scale" scaling;
+         group "lines" lines;
        ])

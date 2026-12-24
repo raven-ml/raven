@@ -74,6 +74,36 @@ let suite =
         same 1e-12
           (sum (apply m p) (turn m f) (apply m q) (turn m g))
           (Twist.move (motion m) (sum p f q g)));
+    prop "scale_linear is the twist of the motion with a scaled translation"
+      (Gen.triple direction place (Gen.float_range 0.2 5.))
+      (fun (w, u, f) ->
+        let v = Twist.make ~angular:(of_v w) ~linear:(of_v u) in
+        let factor = scalar f in
+        let scaled = Twist.scale_linear v factor in
+        same 1e-14 (of_v w) (Twist.angular scaled);
+        same 1e-14 (of_v (f *: u)) (Twist.linear scaled);
+        same 1e-12
+          (Motion.scale_translation (Motion.exp v) factor)
+          (Motion.exp scaled));
+    prop "rate_vector is the derivative of Vector.move"
+      (Gen.triple direction place place) (fun (w, u, x) ->
+        let v = Twist.make ~angular:(of_v w) ~linear:(of_v u) in
+        let path t = Vector.move (Motion.exp (Nx.mul v t)) (of_v x) in
+        let _, rate = Rune.jvp' path (scalar 0.) (scalar 1.) in
+        same 1e-13 rate (Twist.rate_vector v (of_v x)));
+    prop "rate_sphere is the derivative of Sphere.move"
+      (Gen.quad direction place place (Gen.pair direction size))
+      (fun (w, u, p, (n, r)) ->
+        let v = Twist.make ~angular:(of_v w) ~linear:(of_v u) in
+        let check_kind name s =
+          let path t = Sphere.move (Motion.exp (Nx.mul v t)) s in
+          let _, rate = Rune.jvp' path (scalar 0.) (scalar 1.) in
+          same ~msg:name 1e-11 rate (Twist.rate_sphere v s)
+        in
+        check_kind "point" (Sphere.of_point (of_v p));
+        check_kind "sphere" (Sphere.make ~center:(of_v p) ~radius:(scalar r));
+        check_kind "plane"
+          (Sphere.of_plane (Plane.make ~point:(of_v p) ~normal:(of_v n))));
   ]
 
 let () = exit (run "hvel twist" [ group "twists" suite ])

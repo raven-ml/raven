@@ -58,6 +58,12 @@ guarantee.
   part outside its basis, `grade` and `sandwich` say what is dropped.
 - An element keeps the batch of its tensors when their parts vanish, so a
   result's shape follows from shapes alone.
+- A scaling multiplies each number by a power of the factor that its blade
+  gives, so `Kind.scale` serves every kind. It keeps inner products, which
+  divides a sphere's weight by the factor. `Circle.scale` multiplies by the
+  factor once more, to keep the normal's length.
+- `Sphere.normalize` is NaN where no point satisfies the numbers. A sphere put
+  in their place would depend on the origin and jump where the radius is 0.
 - `Algebra.exp` is the exponential of the textbooks. The factor -1/2 between
   a twist and its motion is written where a twist is meant.
 - `Numbers.with_series` computes a function whose closed form is 0 / 0 at
