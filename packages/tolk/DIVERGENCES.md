@@ -11638,6 +11638,14 @@ folded to another value.
   known, `x86/polar_angles` among them, at 1.07. In one of the worst, at 1.17, one
   loop loses it all, with as many instructions, and stores put back early regain a
   third.
+  `matvec_f64` of `bench/bench_tolk.ml` is another, at 1.16: a sum that a loop
+  keeps for its next trip is not counted, so one of its two is kept on the stack.
+  Three other rules mend it: counting such a sum; taking of a row's two orders the
+  one that would store less; and allocating the whole list in both, to keep the one
+  with fewer lines at the stack in loops. Each changes about 1,000 programs, level
+  in the mean. Of those over 1 us, 23 to 32 then take over 1.05 times as long and
+  13 to 16 under 0.95. Fewer lines at the stack don't tell which order is faster:
+  11 of the 23 slower by the last rule have fewer.
   Kernels listed so for other processors of x86-64 are untimed.
 
   arm64 and riscv64 state nothing, as neither is timed, and are listed by need.
