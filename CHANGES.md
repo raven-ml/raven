@@ -249,6 +249,10 @@ covers files.
 - Where tolk writes a kernel's instructions itself, the `Invalid_argument` of a
   kernel that calls C code, or a kernel compiled on its own, names the setting
   that compiles it, such as `GPU_RENDERERS=CUDA`.
+- A matrix product under a mask runs on vectors on CPUs where one flag selects a
+  term for several outputs, as a padding mask's or a causal one's does. A
+  `float32` product of 256 by 512 by 256 takes 1.2 ms on one core of a Core Ultra
+  5 235, where it took 7.7, and with `MACHINE_CODE=1` 0.9, where it took 6.5.
 - A `float32` or `float64` sum of products adds each product rounded once also
   where the sum is padded or a mask selects its products against 0, as
   `Codegen` states. The last bits of such sums change: on GPUs, of products

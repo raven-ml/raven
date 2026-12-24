@@ -32,9 +32,7 @@ let v (ren : Renderer.t) =
 
 (* Operands *)
 
-(* The scalar every lane of [x] holds, if [x] expands one. A stack that repeats
-   one ({!Lanes.uniform}) is left a vector: read as a scalar it would leave an
-   operation lanes that repeat, each to be computed apart ([distinct_lanes]). *)
+(* The scalar every lane of [x] holds, if [x] expands one. *)
 let splat x =
   if is Op.Expand x && shape (nth x 0) = [] then Some (nth x 0) else None
 
@@ -127,14 +125,18 @@ let rec in_order vs n x =
     | _ -> None
 
 (* What an operation of [n] lanes on vectors reads its source [x] as: the scalar
-   every lane reads, the invalid value among them, or the vector of its lanes in
-   order. *)
+   it expands, the invalid value among them, or the vector of its lanes in
+   order. Lanes that do not move into a vector are read as the scalar they all
+   are, if they are one, as the flag that selects a run of a masked product. A
+   repeated lane of a vector does move: the stack is a shuffle, where the scalar
+   would leave the vector and be broadcast again. *)
 let operand vs n x =
   if is_invalid (base x) then Some (base x)
   else
     match splat x with
     | Some c -> Some c
-    | None when Dtype.mem (dtype x) vs.dtypes -> in_order vs n x
+    | None when Dtype.mem (dtype x) vs.dtypes -> (
+        match in_order vs n x with Some v -> Some v | None -> Lanes.uniform x)
     | None -> None
 
 (* Whether an operation of [n] lanes on [operands] computes each lane once. A

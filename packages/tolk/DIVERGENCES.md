@@ -3487,7 +3487,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     broadcasts, permutations, stacks) of constants (a literal), of loads (an
     accumulator's in register memory among them), of lanes of vectors and of
     vector operations, a load or a lane in as many lanes as read it (a
-    shuffle), or a scalar that every lane reads;
+    shuffle), or a scalar that every lane reads, whatever computes it, as the
+    flag that selects a run of a masked product;
   - no two of its lanes read the same sources: a lane of a vector operation is
     its own, a lane of a stack its element.
 

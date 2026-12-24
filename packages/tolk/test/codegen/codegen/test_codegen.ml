@@ -6903,6 +6903,20 @@ let tiled_product ?flags t =
     ~kernel:(Ops.kernel_info ~opts_to_apply ())
     [ Ops.end_ (Ops.store (Ops.index c [ (i * int n) + j ]) sum) [ i; j ] ]
 
+(* A product of 4 rows by 8 columns at a time, each row two vectors or one, 4
+   terms a trip, and the flags that leave its terms on vectors. *)
+let masked_tile =
+  {
+    dt = Float64;
+    computed = 0;
+    trips = 10;
+    unroll = 4;
+    shape = (8, 32);
+    tile = (4, 8);
+  }
+
+let masks_in_vectors = [ ("a flag that a row's columns share", `Rows) ]
+
 let pp_tiled ppf { dt; computed; trips; unroll; shape = m, n; tile = tm, tn } =
   Format.fprintf ppf
     "%a, %d factors computed, %d trips of %d, %dx%d in tiles of %dx%d" Dtype.pp
@@ -7302,6 +7316,33 @@ let multiply_adds =
                  let ren, run = on () in
                  masked_as_zeroed ren run x))
            fused_on);
+      test
+        "a sum with rows that repeat, each entry computed apart, is no vector"
+        (fun () ->
+          let p slot = Shape.param ~shape:[ Int 4 ] slot Dtype.Float32 in
+          let load slot i = Ops.load (Ops.index (p slot) [ Ops.int i ]) [] in
+          let row =
+            Shape.stack Ops.O.[ load 1 0 * load 1 1; load 1 2 * load 1 3 ]
+          in
+          let rows = Shape.stack [ row; row ] in
+          let loaded =
+            Shape.reshape (Shape.stack (List.init 4 (load 2))) [ Int 2; Int 2 ]
+          in
+          let vectors = Vectors.v (Lazy.force host) in
+          is_none (Vectors.operation vectors Ops.O.(rows + loaded)));
+      cases "a host product under a mask adds no term in one lane"
+        ~id:(fun ((name, _), (flags, _)) -> name ^ ", " ^ flags)
+        (List.concat_map
+           (fun ren -> List.map (fun flags -> (ren, flags)) masks_in_vectors)
+           [ ("the host's renderer", host); ("Clang", host_clang) ])
+        (fun ((_, ren), (_, flags)) ->
+          let k = tiled_product ~flags masked_tile in
+          let in_one_lane u = Ops.is Op.Mulacc u && Shape.shape u = [] in
+          equal int 0
+            (List.length
+               (List.filter in_one_lane
+                  (Ops.toposort ~calls:Skip
+                     (Codegen.full_rewrite_to_sink k (Lazy.force ren))))));
       group
         "a sum of products padded computes the bits of its factors with zeros \
          appended"

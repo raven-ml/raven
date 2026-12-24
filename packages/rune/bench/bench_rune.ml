@@ -894,6 +894,23 @@ let jit_rows () =
   and linear_w = between f32 64 (-1.) 1. [| 1792; 440 |] in
   let narrow_x = between f32 81 (-1.) 1. [| 1024; 440 |]
   and narrow_w = between f32 82 (-1.) 1. [| 128; 440 |] in
+  let masked_a = between f32 101 (-1.) 1. [| 256; 512 |]
+  and masked_b = between f32 102 (-1.) 1. [| 512; 256 |]
+  and squares_x = between f64 106 (-1.) 1. [| 1024; 2048 |]
+  and squares_y = between f64 107 (-1.) 1. [| 1024; 2048 |] in
+  let kept key shape =
+    host (Nx.less_s (Nx.Rng.uniform ~key:(Nx.Rng.key key) f32 shape) 0.75)
+  in
+  let masked_product kept () =
+    Rune.jit (pair_fn ()) (fun a b ->
+        let terms =
+          Nx.mul (Nx.unsqueeze ~axes:[ 2 ] a) (Nx.unsqueeze ~axes:[ 0 ] b)
+        in
+        Nx.sum ~axes:[ 1 ]
+          (Nx.where
+             (Nx.unsqueeze ~axes:[ 2 ] kept)
+             terms (Nx.scalar_like terms 0.)))
+  in
   let few_a = between f32 83 (-1.) 1. [| 64; 1024 |]
   and few_b = between f32 84 (-1.) 1. [| 1024; 128 |] in
   let long_a = between f32 85 (-1.) 1. [| 512; 8192 |]
@@ -1095,6 +1112,23 @@ let jit_rows () =
     warm "matmul-f32-256x300x512"
       (fun () -> Rune.jit (pair_fn ()) Nx.matmul)
       (fun f -> synced (f wide_a wide_b));
+    (* Products and a sum of squares whose masked terms count for nothing: a
+       flag for each of the 512 terms, one for each element of the first matrix,
+       and one for each square. *)
+    warm "matmul-masked-f32-256x512x256"
+      (masked_product (kept 103 [| 1; 512 |]))
+      (fun f -> synced (f masked_a masked_b));
+    warm "matmul-masked-each-f32-256x512x256"
+      (masked_product (kept 104 [| 256; 512 |]))
+      (fun f -> synced (f masked_a masked_b));
+    warm "squares-masked-f64-1024x2048"
+      (fun () ->
+        let kept = kept 105 [| 1024; 2048 |] in
+        Rune.jit (pair_fn ()) (fun x y ->
+            let d = Nx.sub x y in
+            Nx.sum ~axes:[ 1 ]
+              (Nx.where kept (Nx.mul d d) (Nx.scalar_like d 0.))))
+      (fun f -> synced (f squares_x squares_y));
     (* 64 rows by a matrix whose terms lie 512 bytes apart: the host reads it in
        place, since a panel of it would not repay its copy. *)
     warm "matmul-f32-64x1024x128"

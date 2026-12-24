@@ -25,8 +25,11 @@ let at u idx = index u (List.map int idx)
 
 let uniform x =
   match src x with
-  | s :: rest when is Op.Stack x && List.for_all (( == ) s) rest -> Some s
-  | s :: _ when is Op.Expand x && shape s = [] -> Some s
+  | s :: rest when shape s = [] -> (
+      match op x with
+      | Op.Expand -> Some s
+      | Op.Stack when List.for_all (( == ) s) rest -> Some s
+      | _ -> None)
   | _ -> None
 
 let rec lane_of u =

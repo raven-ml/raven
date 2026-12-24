@@ -36,8 +36,9 @@ val operation : t -> Ops.t -> Ops.t option
     holds its lanes in order, and no two lanes read the same sources. A source
     holds its lanes in order if it is, through reshapes, an operation on a
     vector of them, or a view (reshapes, expansions, permutations, stacks) of
-    constants, loads, lanes of vectors and operations on vectors. An operation
-    of more lanes than a vector's is computed in several vectors.
+    constants, loads, lanes of vectors and operations on vectors. A stack of one
+    scalar that is none of these, as a computed flag, is read as the scalar. An
+    operation of more lanes than a vector's is computed in several vectors.
 
     Where tolk fills vector registers, a vector of booleans computed apart from
     places alone holds its lanes in order too, and a conversion of places that a
