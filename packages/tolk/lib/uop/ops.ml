@@ -1583,9 +1583,24 @@ let reaches ?(gate = fun _ -> true) ~calls u x =
   || x.id < u.id
      && match toposort ~calls ~gate u with _ -> false | exception Exit -> true
 
-let rec split_uop u sep =
-  if Op.equal u.op sep then List.concat_map (fun s -> split_uop s sep) u.src
-  else [ u ]
+let split_uop u sep =
+  (* A node an idempotent operation has met gives nothing more: walked again at
+     each of its readers, shared operands take time exponential in the depth. *)
+  let once = Op.Set.mem sep Op.Set.idempotent in
+  let met = lazy (Tbl.create 16) in
+  let is_met u =
+    let met = Lazy.force met in
+    Tbl.mem met u
+    ||
+    (Tbl.replace met u ();
+     false)
+  in
+  let rec add found u =
+    if once && is_met u then found
+    else if Op.equal u.op sep then List.fold_left add found u.src
+    else u :: found
+  in
+  if Op.equal u.op sep then List.rev (add [] u) else [ u ]
 
 (* Structural order *)
 

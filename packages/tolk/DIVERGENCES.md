@@ -12854,6 +12854,28 @@ folded to another value.
   `tc_cuda_{6,7}_basic`; on CUDA and NV, the Codegen suite's `a product of
   matrices of 8-bit floats › keeps its small terms`.
 
+## D747. The operands of an idempotent operation are listed once
+
+- **tinygrad:** `uop/ops.py` `split_uop`, which walks a tree of one operation
+  and gives an operand as often as it is met.
+- **tolk:** `Ops.split_uop`, `Symbolic.simplify_valid`.
+- **Differs:** of an `AND`, an `OR` or a `MAX`, each operand is given once, at
+  its first place, and each node is entered once. A gate's clauses are ordered
+  by how many of them depend on each (`uop/symbolic.py` `_valid_priority`),
+  where a repeated clause counts once, so some gates state them in another
+  order. `simplify_valid` finds a repeated clause by the number of the gate's
+  nodes.
+- **Reason:** (e): a gate that selections make holds the gate before it twice,
+  and `pm_data_invalid`'s rule for a reduction lists its clauses and builds a
+  chain of them. A maximum of three at `float4_e2m1fn` had a gate of 20 clauses,
+  listed 301,939 times, and compiling it raised that the rewrite does not
+  terminate.
+- **Pinned by:** the Ops suite's `gives an operand of an idempotent operation
+  once, at its first place` and `gives each clause once of conjunctions that
+  share theirs`; the Shape suite's `a gate grows by as many nodes at each
+  selection under a reduction`; rune's `nested maxima of padded 4-bit floats
+  give eager's bits`.
+
 ## D748. An instruction is no function of its name
 
 - **tinygrad:** `uop/ops.py` `UOp.ins`, which makes an instruction a call of a

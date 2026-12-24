@@ -393,6 +393,11 @@ let simplify_valid =
       test "removes duplicate clauses" (fun () ->
           let c = Ops.O.(a < int 5) in
           equal some (Some c) (Symbolic.simplify_valid Ops.O.(c land c)));
+      test "removes a clause that a shared conjunction repeats" (fun () ->
+          let c = Ops.O.(a < int 5) and d = Ops.O.(b < int 5) in
+          let both = Ops.O.(c land d) in
+          equal some (Some both)
+            (Symbolic.simplify_valid Ops.O.(both land (d land both))));
       test "orders first a clause on an expression others depend on" (fun () ->
           let x = var "x" 0 100 and y = var "y" 0 1 in
           let valid = Ops.O.((x + y < int 3) land (x < int 2)) in

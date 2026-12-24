@@ -2705,6 +2705,23 @@ let test_wrapped_max () =
     (fun (msg, want) y -> equal ~msg codes_t want y)
     expected (Batch.run calls)
 
+(* An odd count of values of 4 bits is padded to whole bytes, and a value's
+   shift reads its place: the padding gates each value, and each selection of a
+   maximum, of its decode and of its encode. *)
+let test_padded_maxima () =
+  Compiled.here ();
+  let f (x, y) =
+    let flipped = Nx.maximum (Nx.flip ~axes:[ 0 ] x) (Nx.abs x) in
+    Nx.maximum (Nx.max ~axes:[ 1 ] ~keepdims:true x) (Nx.maximum y flipped)
+  in
+  let x =
+    Nx.create Nx.float4_e2m1fn [| 3; 3 |]
+      [| 1.; -6.; 0.5; -0.; 3.; -2.; 4.; 0.; -1.5 |]
+  in
+  let y = Nx.transpose x in
+  let compiled = Batch.call T.(pair tensor tensor) (x, y) T.tensor f codes in
+  equal codes_t (codes (f (x, y))) (List.hd (Batch.run [ compiled ]))
+
 (* An evaluated program holds a value from the operation that makes it until
    the last that reads it, as eager code does: a chain of eight functions of a
    value cut across two devices, evaluated for a check of the value's sum,
@@ -10073,6 +10090,8 @@ let () =
              test "a square of a product whose constant squares to 0 is 0"
                test_square_wraps;
              test "an integer maximum of a running sum wraps" test_wrapped_max;
+             test "nested maxima of padded 4-bit floats give eager's bits"
+               test_padded_maxima;
              Windtrap.cases "a selection of a value and a zero is exact"
                ~id:(fun (c, _) -> Format.asprintf "%a" pp_zero_selection c)
                zero_selections test_zero_selection;

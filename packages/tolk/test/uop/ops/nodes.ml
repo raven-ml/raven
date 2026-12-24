@@ -1716,6 +1716,31 @@ let splitting =
            ("another operation", a, Op.Mul, [ a ]);
          ])
         (fun (_, u, o, expected) -> equal uops expected (Ops.split_uop u o));
+      cases
+        "gives an operand of an idempotent operation once, at its first place"
+        ~id:(fun (what, _, _, _) -> what)
+        (let a = var "a" 0 4 and b = var "b" 0 4 and c = var "c" 0 4 in
+         let p = Ops.O.(a < b) and q = Ops.O.(b < c) and r = Ops.O.(c < a) in
+         [
+           ( "a conjunction",
+             Ops.O.(p land q land (r land p) land q),
+             Op.And,
+             [ p; q; r ] );
+           ("a disjunction", Ops.O.(p lor q lor (p lor r)), Op.Or, [ p; q; r ]);
+           ( "a maximum",
+             Ops.maximum (Ops.maximum a b) (Ops.maximum b c),
+             Op.Max,
+             [ a; b; c ] );
+         ])
+        (fun (_, u, o, expected) -> equal uops expected (Ops.split_uop u o));
+      test "gives each clause once of conjunctions that share theirs" (fun () ->
+          let clause i = Ops.O.(var "a" 0 64 < int i) in
+          let share g i = Ops.O.(g land clause i land g) in
+          let clauses = List.init 12 (fun i -> clause (i + 1)) in
+          let gate =
+            List.fold_left share (clause 1) (List.init 11 (fun i -> i + 2))
+          in
+          equal uops clauses (Ops.split_uop gate Op.And));
     ]
 
 (* Shapes *)

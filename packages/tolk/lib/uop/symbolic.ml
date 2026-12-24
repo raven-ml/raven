@@ -153,6 +153,10 @@ let simplify_valid valid =
   if reaches_access valid then None
   else
     let valids = by_priority (split_uop valid Op.And) in
+    (* A conjunction of [n] clauses that states each once is [n - 1] nodes, and
+       one that repeats a clause, or shares a part, is more. *)
+    let ands = toposort ~gate:(fun u -> op u = Op.And) ~calls:Skip valid in
+    let repeats = List.compare_lengths ands valids >= 0 in
     let given ret clause =
       let clause =
         match ret with
@@ -161,8 +165,9 @@ let simplify_valid valid =
       in
       clause :: ret
     in
-    let ret = List.rev (List.fold_left given [] (dedup_nodes valids)) in
-    if List.equal ( == ) ret valids then None else Some (conj ret)
+    let ret = List.rev (List.fold_left given [] valids) in
+    if (not repeats) && List.equal ( == ) ret valids then None
+    else Some (conj ret)
 
 (* The complete symbolic *)
 

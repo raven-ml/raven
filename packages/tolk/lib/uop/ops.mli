@@ -651,7 +651,9 @@ val reaches : ?gate:(t -> bool) -> calls:calls -> t -> t -> bool
 
 val split_uop : t -> Op.t -> t list
 (** [split_uop u op] is the operands of the tree of [op] nodes rooted at [u],
-    left to right: [[u]] if [u]'s operation is not [op]. *)
+    left to right: [[u]] if [u]'s operation is not [op]. Where [op] is in
+    {!Op.Set.idempotent}, each operand is given once, at its first place, in
+    time linear in the nodes the tree shares. *)
 
 (** {1:shapes Shapes} *)
 

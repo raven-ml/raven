@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- `Rune.jit` compiles nested maxima, and other nested selections, of padded
+  values that are computed from their places, as an odd count of 4-bit floats
+  is. It raised `Invalid_argument` ("graph_rewrite does not terminate"), and
+  took seconds where the selections were fewer.
 - Where tolk writes a kernel's instructions itself, a kernel that calls a C
   function by a name that is also an instruction's, such as `exp2` on NVIDIA
   GPUs or `copy` on any device, is refused. It ran the instruction, and gave its

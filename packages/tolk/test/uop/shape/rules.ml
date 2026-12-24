@@ -289,6 +289,25 @@ let invalid_values =
               Max [ reduce_range ] );
         ]
         folds;
+      (* A step reads its value [x] twice, once in a selection, so that each
+         gate holds the one before it twice. The constant arm keeps the two
+         apart. *)
+      test "a gate grows by as many nodes at each selection under a reduction"
+        (fun () ->
+          let i = Shape.valid reduce_range on_range in
+          let ints = Shape.param ~shape:[ Int 4 ] 3 Dtype.Int32 in
+          let read = Ops.O.(Ops.index ints [ i ] + Ops.cast i Int32) in
+          let step x = Ops.O.(x * Ops.where (x < int 7) (int32 3) x) in
+          let rec after n = if n = 0 then read else step (after (n - 1)) in
+          let size n =
+            let u = symbolic (Ops.reduce (after n) Add [ reduce_range ]) in
+            List.length (Ops.toposort ~calls:Skip u)
+          in
+          let growth n = size (n + 1) - size n in
+          let ns = List.init 12 (fun n -> n + 2) in
+          equal (list int)
+            (List.map (fun _ -> growth 2) ns)
+            (List.map growth ns));
       cases
         "a store to an invalid index is a no-op in its trip, after the states \
          and effects before it"
