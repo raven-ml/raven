@@ -2034,6 +2034,11 @@ let closing =
       test "closes both ranges that one counter is made of" (fun () ->
           let merged = Ops.O.((i * Ops.int 4) + k) in
           equal (list Uops.uop) [ i; k ] (Ops.counters merged));
+      test "closes the one that two counters are the parts of" (fun () ->
+          let length = Ops.O.(i + Ops.int 1) in
+          let n = Ops.range (Sym Ops.O.(Ops.int 2 * length)) [ 3 ] in
+          equal (list Uops.uop) [ n ] (Ops.counters Ops.O.(n // length));
+          equal (list Uops.uop) [ n ] (Ops.counters Ops.O.(n % length)));
     ]
 
 (* A range's argument: its axis type and a short identity, so that drawn

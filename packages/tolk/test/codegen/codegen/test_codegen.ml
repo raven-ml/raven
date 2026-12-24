@@ -3541,6 +3541,36 @@ let nests_store name renderer =
         (List.map (fun (_, a) -> Array.map value a) leaves)
         (List.map held leaves))
 
+(* Rows [i] of two loops that one end closes, the inner of [i + 1] trips, and no
+   trip reads either's counter: they may run as one loop, whose length reads [i]
+   too. *)
+let counts_trips_of_two name renderer =
+  cases
+    ("two loops in one end run as many trips as their row says, by " ^ name)
+    ~id:fst
+    [ ("weak counters", Dtype.Weak_int); ("int32 counters", Dtype.Int32) ]
+    (fun (_, dtype) ->
+      let loop n id = Ops.range ~dtype ~axis_type:Loop n [ id ] in
+      let i = loop (Int 3) 0 and a = loop (Int 2) 1 in
+      let b = loop (Sym (Ops.add i (Ops.int ~dtype 1))) 2 in
+      let int32 = Ops.int ~dtype:Int32 in
+      let out = Shape.param ~shape:[ Int 3 ] 0 Dtype.Int32 in
+      let cell = Shape.placeholder ~slot:9 ~addrspace:Reg [ 1 ] Dtype.Int32 in
+      let at deps = Ops.index (Ops.after cell deps) [ Ops.int 0 ] in
+      let start = Ops.store (at [ i ]) (int32 0) in
+      let trip = at [ start; a; b ] in
+      let count = Ops.store trip Ops.O.(Ops.load trip [] + int32 1) in
+      let counted = Ops.load (at [ Ops.end_ count [ a; b ] ]) [] in
+      let row = Ops.end_ (Ops.store (Ops.index out [ i ]) counted) [ i ] in
+      let sink = Ops.sink ~kernel:(Ops.kernel_info ~name:"counts" ()) [ row ] in
+      let values = Array.map (fun v -> `Int (Bigint.of_int v)) in
+      let left =
+        Run.on_host
+          (Codegen.to_program sink (renderer ()))
+          [ (0, values [| 0; 0; 0 |]) ]
+      in
+      equal (array Dtypes.value) (values [| 2; 4; 6 |]) (List.assoc 0 left))
+
 (* The statements of a loop's trip, which run in turn over two cells. *)
 type act =
   | Keep  (** Stores the cell's own value. *)
@@ -15990,6 +16020,8 @@ let () =
            length_of_no_store;
            nests_store "instructions" Run.instructions;
            nests_store "Clang" Run.clang;
+           counts_trips_of_two "instructions" Run.instructions;
+           counts_trips_of_two "Clang" Run.clang;
            after_idle_stores "instructions" Run.instructions;
            after_idle_stores "Clang" Run.clang;
            trips_run_in_turn "instructions" Run.instructions;

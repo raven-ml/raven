@@ -731,8 +731,9 @@ val compare_range_arg : t -> t -> int
 val counters : t -> t list
 (** [counters s] is the ranges whose counters [s] is computed from, each once:
     [s] itself if it is a range, both ranges of [(i * 4) + j], the range of a
-    cast counter. A loop that only the bound of one of them reads runs around
-    it, and is not among them. *)
+    cast counter, the one of [n / s] and [n mod s]. A loop that only the bound
+    of one of them reads, or only the divisor [s], runs around it, and is not
+    among them. *)
 
 val closed_ranges : t -> t list
 (** [closed_ranges e] is the ranges that [e], an {!Op.End} or a reduce, closes,

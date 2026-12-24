@@ -2970,9 +2970,12 @@ and counters s =
   let rec visit u =
     if not (Tbl.mem seen u) then begin
       Tbl.replace seen u ();
-      if u.op = Op.After then visit (List.hd u.src)
-      else if u.op <> Op.Range then List.iter visit u.src
-      else if Nodes.mem u open_ranges then found := u :: !found
+      match u.op with
+      | Op.Range -> if Nodes.mem u open_ranges then found := u :: !found
+      (* Two loops run as one count [n / length] and [n mod length]. *)
+      | Op.After | Op.Div | Op.Mod | Op.Truncdiv | Op.Truncmod ->
+          visit (List.hd u.src)
+      | _ -> List.iter visit u.src
     end
   in
   if s.op = Op.Range then [ s ]

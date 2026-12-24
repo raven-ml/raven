@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- Two nested loops run as many trips as their row says where the inner one's
+  length depends on it, as `i + 1`, and nothing reads their counters. Every row
+  ran as many as the last.
 - In a loop, a statement after a store that writes nothing, such as one of a
   cell's own value, reads what its trip finds. It could read what the first trip
   found on every trip, and the loop left a wrong value.

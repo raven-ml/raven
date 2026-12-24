@@ -12782,9 +12782,13 @@ folded to another value.
 - **tolk:** `Ops.counters`, which `Ops.ranges`, `Ops.closed_ranges` and
   `Simplify.pm_flatten_range` take of such a source.
 - **Differs:** they are the ranges whose counters the source is computed from. A
-  range that only the bound of one of them reads stays open.
+  range that only the bound of one of them reads stays open, and so does one
+  that only a divisor reads.
 - **Reason:** (e): an `END` over the cast counter of `j < n[i]` closed the loop
-  over `i` too, and what follows it in the trip of `i` lay outside.
-- **Pinned by:** the Ops suite, `an end of a loop whose length an outer loop
+  over `i` too, and what follows it in the trip of `i` lay outside. So did one
+  over the two parts of a loop of `2 * (i + 1)` trips, which two loops merged
+  to: every row ran the trips of the last.
+- **Pinned by:** the Codegen suite, `two loops in one end run as many trips as
+  their row says`; the Ops suite, `an end of a loop whose length an outer loop
   reads`; the Shape suite's `the end of nothing is nothing, and nothing waits for
   it`.
