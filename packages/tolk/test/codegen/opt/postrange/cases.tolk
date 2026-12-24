@@ -1,4 +1,4 @@
-# tolk D29 D101 D220 D270 D488 golden=cfec0d528ea53b28166bd1644f209ca0
+# tolk D29 D101 D220 D270 D488 D746 golden=cfec0d528ea53b28166bd1644f209ca0
 case	kernel	renderer	opts	context	outcome	refused
 swap_invalid_arg_0	add_one	metal	(Opt(op=OptOps.SWAP, axis=0, arg=99),)		KernelOptError	0
 swap_invalid_arg_1	add_one	metal	(Opt(op=OptOps.SWAP, axis=0, arg=-1),)		KernelOptError	0
@@ -255,8 +255,8 @@ tc_cuda_2_basic	tc_cuda_2	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLO
 tc_cuda_3_basic	tc_cuda_3	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	ok	
 tc_cuda_4_basic	tc_cuda_4	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	ok	
 tc_cuda_5_basic	tc_cuda_5	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	ok	
-tc_cuda_6_basic	tc_cuda_6	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	ok	
-tc_cuda_7_basic	tc_cuda_7	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	ok	
+tc_cuda_6_basic	tc_cuda_6	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	KernelOptError	0
+tc_cuda_7_basic	tc_cuda_7	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	KernelOptError	0
 tc_cuda_tiled_extra_locals	tc_cuda_tiled	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)))	ALLOW_TF32=1	ok	
 tc_cuda_tiled_use_tc_2	tc_cuda_tiled	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 2)),)	ALLOW_TF32=1	ok	
 tc_cuda_tiled_use_tc_2_upcast	tc_cuda_tiled	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 2)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)))	ALLOW_TF32=1	ok	

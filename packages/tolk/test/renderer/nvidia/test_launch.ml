@@ -173,8 +173,6 @@ let products =
     ("hmma.16.8.8.f32.f16 r128, r64, r, r128", 8, Float16, Float32);
     ("hmma.16.8.8.f16.f16 r64, r64, r, r64", 8, Float16, Float16);
     ("hmma.16.8.8.f32.tf32 r128, r128, r64, r128", 8, Float32, Float32);
-    ("qmma.16.8.32.f32.e4m3 r128, r128, r64, r128", 32, Fp8e4m3, Float32);
-    ("qmma.16.8.32.f32.e5m2 r128, r128, r64, r128", 32, Fp8e5m2, Float32);
   ]
 
 (* Where thread [t]'s elements stand in matrices of [width] columns, which the
@@ -236,12 +234,8 @@ let factor_of dt x =
 
 (* What {!Nvidia} says that an entry of [length] products is off by at most, of
    the sum of their magnitudes. *)
-let lost length factor sum =
-  let unit =
-    if Dtype.itemsize factor = 1 then 0x1p-13
-    else if sum = Dtype.Float16 then 0x1p-14
-    else 0x1p-24
-  in
+let lost length sum =
+  let unit = if sum = Dtype.Float16 then 0x1p-14 else 0x1p-24 in
   2. *. float_of_int length *. unit
 
 let least_normal dt =
@@ -327,7 +321,7 @@ let products_agree device =
               Int32.float_of_bits (String.get_int32_le sums at)
             else of_bits sum (String.get_uint16_le sums at)
           in
-          let bound = lost length factor sum *. sizes in
+          let bound = lost length sum *. sizes in
           let is_near =
             if Float.is_finite want then Float.abs (got -. want) <= bound
             else Float.equal got want

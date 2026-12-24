@@ -1343,7 +1343,16 @@ let tile_steps () =
   let open Tolk in
   let cores =
     List.concat
-      Tc.[ cuda_sm75; cuda_sm80; cuda_sm89; amd_rdna3; amd_rdna4; amd_cdna3; amd_cdna4; metal ]
+      Tc.
+        [
+          cuda_sm75;
+          cuda_sm80;
+          amd_rdna3;
+          amd_rdna4;
+          amd_cdna3;
+          amd_cdna4;
+          metal;
+        ]
   in
   let check tc =
     let n, _, k = Tc.dims tc in

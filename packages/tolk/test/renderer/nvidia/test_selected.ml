@@ -433,8 +433,7 @@ let tensor_products kind =
     let { Tc.dtype_in; dtype_out; _ } = core and _, _, tile = Tc.dims core in
     let product sizes =
       Vendor.agrees kind
-        ~under:
-          [ B (Setting.allow_tf32, true); B (Setting.allow_fp8_core, true) ]
+        ~under:[ B (Setting.allow_tf32, true) ]
         (tensor_product ~core:n sizes dtype_in dtype_out)
     in
     group

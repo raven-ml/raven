@@ -174,11 +174,11 @@ let conversions =
     [ ("f2f", 0x104); ("f2i", 0x105); ("i2f", 0x106); ("frnd", 0x107) ]
 
 let products =
-  let product mnemonic opcode ~wide (a, fixed) =
+  let product (a, fixed) =
     List.map
       (fun (is_wide, c) ->
-        thread mnemonic (Like (Product a)) opcode
-          ~fixed:((wide, 1, Bool.to_int is_wide) :: fixed)
+        thread "hmma" (Like (Product a)) 0x23c
+          ~fixed:((76, 1, Bool.to_int is_wide) :: fixed)
           [
             rd ~units:c ();
             reg ~units:a 24;
@@ -188,16 +188,12 @@ let products =
       [ (false, 2); (true, 4) ]
   in
   (* Bit 83 says factors of 32 bits. *)
-  List.concat_map
-    (product "hmma" 0x23c ~wide:76)
+  List.concat_map product
     [
       (2, [ (75, 1, 0); (83, 1, 0) ]);
       (4, [ (75, 1, 1); (83, 1, 0) ]);
       (4, [ (75, 1, 0); (83, 1, 1) ]);
     ]
-  @ List.concat_map
-      (product "qmma" 0x27a ~wide:77)
-      [ (2, [ (75, 1, 0) ]); (4, [ (75, 1, 1) ]) ]
 
 let rows =
   let a = reg 24 and d = rd () in

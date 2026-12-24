@@ -127,10 +127,8 @@ let factor tc u =
   else
     let x = Ops.nth u 0 in
     if Dtype.equal (Ops.dtype x) tc.dtype_in then Some x
-    else if
-      Dtype.is_int (Ops.dtype x)
-      && Dtype.can_lossless_cast (Ops.dtype x) tc.dtype_in
-    then Some (Ops.cast x tc.dtype_in)
+    else if Dtype.can_lossless_cast (Ops.dtype x) tc.dtype_in then
+      Some (Ops.cast x tc.dtype_in)
     else None
 
 let takes tc ~acc a b =
@@ -243,23 +241,18 @@ let cuda_81616 =
     (fun (di, dout) -> mma 16 di dout)
     Dtype.[ (Float16, Float32); (Bfloat16, Float32); (Float16, Float16) ]
 
-let cuda_81632_f8 =
-  List.map (fun di -> mma 32 di Float32) Dtype.[ Fp8e4m3; Fp8e5m2 ]
-
 let cuda_8168_f16 =
   List.map (fun dout -> mma 8 Float16 dout) Dtype.[ Float32; Float16 ]
 
 let cuda_8168_tf32 = [ mma 8 Float32 Float32 ]
 let cuda_sm75 = cuda_8168_f16
 let cuda_sm80 = cuda_81616 @ cuda_8168_f16 @ cuda_8168_tf32
-let cuda_sm89 = cuda_sm80 @ cuda_81632_f8
 
 let cuda arch =
   let n = String.length arch - 3 in
   let ver = if n < 0 then None else Setting.parse_int (String.sub arch 3 n) in
   match ver with
   | None -> invalid_arg (Printf.sprintf "%S has no compute capability" arch)
-  | Some v when v >= 89 -> cuda_sm89
   | Some v when v >= 80 -> cuda_sm80
   | Some v when v >= 75 -> cuda_sm75
   | Some _ -> []
@@ -286,12 +279,12 @@ let amd_rdna4 =
     ~frag_c:(frag [ N 0; N 1; N 2; N 3; M 3 ] [ M 0; M 1; M 2 ])
     Dtype.
       [
+        (Fp8e4m3, Float32);
+        (Fp8e5m2, Float32);
         (Float16, Float32);
         (Float16, Float16);
         (Bfloat16, Float32);
         (Bfloat16, Bfloat16);
-        (Fp8e4m3, Float32);
-        (Fp8e5m2, Float32);
         (Int8, Int32);
       ]
 

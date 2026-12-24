@@ -1,4 +1,4 @@
-# tolk D29 D101 D220 D270 D488 golden=2534455a54627ee2e993b5342fd7c739
+# tolk D29 D101 D220 D270 D488 D746 golden=2534455a54627ee2e993b5342fd7c739
 case	shape_len	full_shape	axis_types	reduce_axes	upcastable_dims	upcastable_reduce_dims	upcast_size	group_for_reduces	reduceops	bufs	colored_shape	made
 local_and_grouped_reduce_0	3	[1024, 2, 128]	[AxisType.GLOBAL, AxisType.LOCAL, AxisType.WEAK]	[2]	[0, 1]	[2]	1	0	1	3	1024    2  128	1:1024:GLOBAL 2:2:LOCAL
 local_and_grouped_reduce_1	3	[128, 16, 128]	[AxisType.GLOBAL, AxisType.LOCAL, AxisType.WEAK]	[2]	[0, 1]	[2]	1	0	1	3	 128   16  128	1:128:GLOBAL 2:16:LOCAL
@@ -188,8 +188,6 @@ tc_cuda_2_basic	4	[32, 2, 2, 2]	[AxisType.WARP, AxisType.UPCAST, AxisType.UPCAST
 tc_cuda_3_basic	3	[32, 2, 2]	[AxisType.WARP, AxisType.UPCAST, AxisType.UPCAST]	[]	[]	[]	4	0	1	3	  32    2    2	2:1:GLOBAL 1:1:GLOBAL 0:1:WEAK
 tc_cuda_4_basic	3	[32, 2, 2]	[AxisType.WARP, AxisType.UPCAST, AxisType.UPCAST]	[]	[]	[]	4	0	1	3	  32    2    2	2:1:GLOBAL 1:1:GLOBAL 0:1:WEAK
 tc_cuda_5_basic	3	[32, 2, 2]	[AxisType.WARP, AxisType.UPCAST, AxisType.UPCAST]	[]	[]	[]	4	0	1	3	  32    2    2	2:1:GLOBAL 1:1:GLOBAL 0:1:WEAK
-tc_cuda_6_basic	5	[32, 2, 2, 2, 2]	[AxisType.WARP, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST]	[]	[]	[]	16	0	1	3	  32    2    2    2    2	2:1:GLOBAL 1:1:GLOBAL 0:1:WEAK
-tc_cuda_7_basic	5	[32, 2, 2, 2, 2]	[AxisType.WARP, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST]	[]	[]	[]	16	0	1	3	  32    2    2    2    2	2:1:GLOBAL 1:1:GLOBAL 0:1:WEAK
 tc_cuda_tiled_extra_locals	8	[8, 2, 2, 2, 32, 2, 2, 2]	[AxisType.GLOBAL, AxisType.LOCAL, AxisType.LOCAL, AxisType.LOCAL, AxisType.WARP, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST]	[]	[0, 1, 2, 3]	[]	8	0	1	3	   8    2    2    2   32    2    2    2	1:1:GLOBAL 11:2:LOCAL
 tc_cuda_tiled_use_tc_2	9	[8, 8, 32, 2, 2, 2, 2, 2, 2]	[AxisType.GLOBAL, AxisType.GLOBAL, AxisType.WARP, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST]	[5, 6, 7, 8]	[0, 1]	[]	64	0	1	3	   8    8   32    2    2    2    2    2    2	2:8:GLOBAL 1:8:GLOBAL 0:1:WEAK
 tc_cuda_tiled_use_tc_2_upcast	10	[2, 8, 32, 2, 2, 4, 2, 2, 2, 2]	[AxisType.GLOBAL, AxisType.GLOBAL, AxisType.WARP, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST, AxisType.UPCAST]	[6, 7, 8, 9]	[0, 1]	[]	256	0	1	3	   2    8   32    2    2    4    2    2    2    2	1:2:GLOBAL 9:4:UPCAST

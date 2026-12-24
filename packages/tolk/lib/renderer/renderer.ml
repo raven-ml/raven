@@ -449,7 +449,6 @@ let fills_vectors r = selects r && Option.is_some r.registers
 let takes_core r (tc : Tc.t) =
   match (r.target.device, tc.dtype_in) with
   | ("CUDA" | "NV"), Dtype.Float32 -> Setting.value Setting.allow_tf32
-  | ("CUDA" | "NV"), (Fp8e4m3 | Fp8e5m2) -> Setting.value Setting.allow_fp8_core
   | _ -> true
 
 (* double can't be bitcast to anything without long support *)

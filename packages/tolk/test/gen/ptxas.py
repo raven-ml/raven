@@ -269,7 +269,6 @@ def copies():
 
 def of_bytes():
     """The kernels on floats of 8 bits, which sm_80 has none of."""
-    yield from products((32, "f32", "e4m3"), (32, "f32", "e5m2"))
     for factor in ("e4m3", "e5m2"):
         yield (f"ld.global.u16 %h1, [%rd0]; cvt.rn.f16x2.{factor}x2 %r1, %h1;"
                "mov.b32 {%h2, %h3}, %r1; cvt.f32.f16 %f1, %h2;"
@@ -277,9 +276,8 @@ def of_bytes():
 
 
 def products(*cores):
-    sizes_of = {"tf32": 4, "e4m3": 1, "e5m2": 1}
     for elements, out, factor in cores:
-        registers = elements * sizes_of.get(factor, 2) // 8
+        registers = elements * (4 if factor == "tf32" else 2) // 8
         sizes = (registers, registers // 2, 4 if out == "f32" else 2)
         starts = (10, 20, 30)
         a, b, c = ("{" + ",".join(f"%r{at + n}" for n in range(size)) + "}"

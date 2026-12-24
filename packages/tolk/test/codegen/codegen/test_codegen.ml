@@ -1683,7 +1683,6 @@ let caching =
                ("BEAM", B (beam, 1));
                ("JITBEAM", B (jitbeam, Some 1));
                ("ALLOW_TF32", B (allow_tf32, true));
-               ("ALLOW_FP8_CORE", B (allow_fp8_core, true));
                ("TUPLE_ORDER", B (tuple_order, false));
                ("a setting its caller declares", B (declared, 1));
              ]);
@@ -4520,7 +4519,6 @@ let tensor_core_targets =
     ("Metal", target "METAL" "METAL" "Apple9", Tc.metal);
     ("CUDA sm_75", target "CUDA" "CUDA" "sm_75", Tc.cuda_sm75);
     ("CUDA sm_80", target "CUDA" "CUDA" "sm_80", Tc.cuda_sm80);
-    ("CUDA sm_89", target "CUDA" "CUDA" "sm_89", Tc.cuda_sm89);
     ("RDNA 3", target "AMD" "HIP" "gfx1100", Tc.amd_rdna3);
     ("RDNA 4", target "AMD" "HIP" "gfx1201", Tc.amd_rdna4);
     ("CDNA 3", target "AMD" "HIP" "gfx942", Tc.amd_cdna3);
@@ -14966,7 +14964,7 @@ let lanes_and_threads =
                [ (0, int_values x); (1, int_values trips) ]));
       test "a reduction inside a back edge takes no tensor core" (fun () ->
           let r =
-            Renderer.v ~tensor_cores:Tc.cuda_sm89 (target "CUDA" "CUDA" "sm_89")
+            Renderer.v ~tensor_cores:Tc.cuda_sm80 (target "CUDA" "CUDA" "sm_89")
           in
           let s = Postrange.Scheduler.v (repeated_product ()) r in
           let first =

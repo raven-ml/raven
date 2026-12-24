@@ -758,7 +758,8 @@ OUTCOMES = {name: result for name, kernel, renderer, opts, context in CASES
             if (result := attempt(name, lambda: outcome(kernel, renderer, opts, context)))}
 for kernel in list(KERNELS):
     declare(kernel, lambda kernel=kernel: kernel_input(kernel))
-# Cases tolk refuses (D488), which leave no kernel to compare with tinygrad's.
-REFUSED_BY_TOLK = {"ten_sums_group", "ten_shared_sums_group_unfit", "local_whole_axis_beyond_host_integers"}
+# Cases tolk refuses (D488, D746), which leave no kernel to compare with tinygrad's.
+REFUSED_BY_TOLK = {"ten_sums_group", "ten_shared_sums_group_unfit", "local_whole_axis_beyond_host_integers",
+                   "tc_cuda_6_basic", "tc_cuda_7_basic"}
 for name, (result, optimized) in OUTCOMES.items():
     if result == "ok" and name not in REFUSED_BY_TOLK: declare(name, lambda optimized=optimized: optimized)

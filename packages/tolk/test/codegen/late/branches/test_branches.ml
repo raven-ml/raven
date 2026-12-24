@@ -1023,7 +1023,7 @@ let padded_product =
       let sum = Ops.reduce (Ops.cast term Float32) Op.Add [ k ] in
       let place = O.((r * Ops.int columns) + c) in
       let out = Shape.param ~shape:[ Int (rows * columns) ] 0 Dtype.Float32 in
-      let core = Opt.Tc { axis = 0; tc_select = 0; tc_opt = 2; use_tc = 1 } in
+      let core = Opt.Tc { axis = 0; tc_select = -1; tc_opt = 2; use_tc = 1 } in
       let sink =
         Ops.sink
           ~kernel:(Ops.kernel_info ~name:"product" ~opts_to_apply:[ core ] ())

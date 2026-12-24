@@ -1054,7 +1054,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   exceed it is disabled. A core with a narrow output takes no widened operand,
   since its sum rounds to the narrow type. A `float32` operand that is not
   such a cast takes no core, and tolk never narrows one by a cast that rounds
-  (an integer the narrow type holds exactly enters at it, D451): a `bfloat16`
+  (a type the narrow one holds exactly enters at it, D451): a `bfloat16`
   core would round a value the program did not round, outside
   `Nx.contract`'s bound. So attention's values, `float32` weights by
   `bfloat16` values, run without a core. A program that wants the core rounds
@@ -8782,24 +8782,27 @@ folded to another value.
   Codegen suite's `tensor cores on each GPU › CUDA › a convolution of three
   reduce axes takes a core and is the exact result`.
 
-## D451. A float32 cast of an integer enters a narrow core
+## D451. A float32 cast of what a narrow core holds enters it
 
 - **tinygrad:** `codegen/opt/postrange.py` (`_apply_tc_opt`: an operand is its
   own value, of the core's input type, or tolk's float32 cast of it, D29).
 - **tolk:** `Tc.factor`.
-- **Differs:** a float32 cast of an integer that the core's narrow input holds
-  exactly (`Dtype.can_lossless_cast`, so `fp8` is refused) enters the core at
-  that input. The cast through the narrow float is what a fold removed:
-  `Cast(float32, Cast(bfloat16, int8))` is `Cast(float32, int8)`.
+- **Differs:** a float32 cast of a type that the core's narrow input holds
+  exactly (`Dtype.can_lossless_cast`) enters the core at that input: an `int8`
+  in `bfloat16`, an 8-bit float in `float16`. The cast through the narrow float
+  is what a fold removed: `Cast(float32, Cast(bfloat16, int8))` is
+  `Cast(float32, int8)`. A bool enters the first core too, which on RDNA 4 and
+  CDNA is one of 8-bit floats. How CDNA's rounds is not known, so a long count
+  may lose there what `float32` holds; no recorded graph has one.
 - **Reason:** (d): a Q8_0 product's codes (rune's L9). An `int8` times a
   `bfloat16` is exact in float32 barring overflow, as the float32 product of
   the program is. On fudge's RTX 5000 Ada, kaun's former
   `GptOss/prefill-512-Q8_0` (random weights) took 141 ms against 2.11 s with the
   codes cast to float32 and the products off the cores. The decode step's Q8_0
   products take no core and are unchanged.
-- **Pinned by:** the Heuristic suite's `rows_codes_{metal,cuda,amd}`,
-  `q8_0_partial_{metal,cuda,amd}`; rune's `Jit_gpu › quantised products`;
-  gpt-oss's `prefill-q8_0/512`.
+- **Pinned by:** the Tc suite's `factor`; the Heuristic suite's
+  `rows_codes_{metal,cuda,amd}`, `q8_0_partial_{metal,cuda,amd}`; rune's
+  `Jit_gpu › quantised products`; gpt-oss's `prefill-q8_0/512`.
 
 ## D467. A group pads a long reduce axis that 16 does not divide
 
@@ -12826,19 +12829,23 @@ folded to another value.
 - **Pinned by:** the Rangeify suite's `a destination that reads its storage at
   another element is staged`.
 
-## D746. NVIDIA's tensor core of 8-bit floats is taken only when asked for
+## D746. NVIDIA's tensor cores of 8-bit floats are left out
 
-- **tinygrad:** `codegen/opt/postrange.py` `_apply_tc_opt`, which asks for a
-  variable, `ALLOW_TF32`, before the TF32 core of CUDA and NV alone.
-- **tolk:** `Renderer.takes_core`, `Setting.allow_fp8_core`.
-- **Differs:** on CUDA and NV, a product of `fp8e4m3` or `fp8e5m2` runs on a
-  tensor core only under `ALLOW_FP8_CORE`, `false` by default. Otherwise it is
-  computed in `float32`. AMD's cores of 8-bit floats are taken unasked.
-- **Reason:** (e): the core drops of each product what is below 2^-13 of the
-  running `float32` sum. Where one core's sum goes into the next, a sum of terms
-  of one sign loses more the longer it is: on an RTX 5000 Ada, with positive
-  factors, entries of 2,048 terms were 3% low in `fp8e4m3` and those of 16,384
-  terms 25%. A program that asks for a `float32` sum does not expect it.
-- **Pinned by:** the Renderer suite's `takes_core`; on CUDA and NV, the Codegen
-  suite's `a product of matrices of 8-bit floats › keeps its small terms`. The
-  recorded cases are read with the core allowed (`Kernel_opts`).
+- **tinygrad:** `renderer/tc.py` (`cuda_sm89`; `amd_rdna4`'s order).
+- **tolk:** `Tc.cuda`, `Tc.amd_rdna4`.
+- **Differs:** `sm_89` has the cores of `sm_80`. A product of 8-bit floats
+  widened to `float32` enters the `float16` core (D451). One that multiplies in
+  the 8-bit type, and so rounds each product, takes no core; AMD's 8-bit cores
+  take it, as tinygrad's do, and do not round each. RDNA 4's cores of 8-bit
+  floats come first, so that they still take these products; its indices
+  (`Opt.Tc`'s `tc_select`) differ from tinygrad's.
+- **Reason:** (e): NVIDIA's 8-bit core drops of each product what is below 2^-13
+  of the running `float32` sum, and one core's sum goes into the next. On an RTX
+  5000 Ada, entries of 16,384 terms, with factors drawn evenly from 0 to 1, came
+  out 25% low. A program that asks for a `float32` sum does not expect it. RDNA
+  4's core truncates near 2^-26 of the sum, so it stays. A product of 2048 by
+  2048 in `fp8e4m3` takes 0.20 ms on the `float16` core with NVRTC against 0.18
+  on the other, and 0.23 against 0.16 in tolk's instructions.
+- **Pinned by:** the Tc suite's `targets`; the Postrange suite's
+  `tc_cuda_{6,7}_basic`; on CUDA and NV, the Codegen suite's `a product of
+  matrices of 8-bit floats › keeps its small terms`.

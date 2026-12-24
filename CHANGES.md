@@ -242,17 +242,16 @@ covers files.
 
 ### Tolk (new)
 
-- On NVIDIA GPUs, a graph written with `Ops` that multiplies matrices of 8-bit
-  floats gets the sums that `float32` gives. It ran on a tensor core that drops
-  of each product what is below 2^-13 of the sum: entries of 16,384 positive
-  terms came out 25% low. A product of 2048 by 2048 now takes 0.25 ms on an RTX
-  5000 Ada, where it took 0.17. `ALLOW_FP8_CORE=1` (`Setting.allow_fp8_core`)
-  takes the core.
+- A graph written with `Ops` that multiplies matrices of 8-bit floats, each cast
+  to `float32`, runs on the tensor core of `float16`, which holds them exactly,
+  on NVIDIA GPUs, and on AMD GPUs that have no core for them. NVIDIA's own core
+  of 8-bit floats drops of each product what is below 2^-13 of the sum: entries
+  of 16,384 terms came out 25% low. A product of 2048 by 2048 in `fp8e4m3` takes
+  0.20 ms on an RTX 5000 Ada, where it took 0.18.
 - With `GPU_RENDERERS=NVIDIA`, a product of matrices of `float32` under
-  `ALLOW_TF32`, or of 8-bit floats under `ALLOW_FP8_CORE`, runs on the tensor
-  cores, as it does with NVRTC. On an RTX 5000 Ada, one of 2048 by 2048 takes
-  0.15 ms in `fp8e4m3`, where it took 3.84 ms, and 0.24 ms in `float32`, where
-  it took 0.67 ms.
+  `ALLOW_TF32`, or of 8-bit floats, runs on the tensor cores, as it does with
+  NVRTC. On an RTX 5000 Ada, one of 2048 by 2048 takes 0.24 ms in `float32`,
+  where it took 0.67 ms, and 0.23 ms in `fp8e4m3`, where it took 3.84 ms.
 - A kernel that stores a value made by many selections compiles faster, for every
   target. One of 16 stores that select 576 ways takes 0.95 s to write in
   NVIDIA's instructions, where it took 2.45 s.

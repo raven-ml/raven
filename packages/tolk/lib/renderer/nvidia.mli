@@ -12,10 +12,9 @@
 
     NVIDIA does not say how a tensor core rounds. What follows is tolk's own,
     from measurements on an RTX 5000 Ada, and a test holds each core to it. One
-    instruction adds [k] products, 8, 16 or 32, to an entry. Of each product it
+    instruction adds [k] products, 8 or 16, to an entry. Of each product it
     drops what is below a unit: [2^-24] of the greatest magnitude it adds if the
-    sum is a float32, [2^-14] if it is a float16, and [2^-13] if the factors are
-    floats of 8 bits, whose core cuts the entry so too. The entry is off by less
+    sum is a float32, and [2^-14] if it is a float16. The entry is off by less
     than [2k] such units of the sum of the magnitudes, where one below the
     type's least normal number counts as that number. The core of float32 also
     cuts its factors to 10 bits of fraction.

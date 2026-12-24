@@ -1526,46 +1526,39 @@ let renderers =
 
 (* takes_core *)
 
-(* On CUDA and NV, a kernel takes a core of float32 only under ALLOW_TF32, and
-   one of 8-bit floats only under ALLOW_FP8_CORE. Every other core, and those of
-   another device, it takes. *)
+(* A float32 core rounds its inputs to TF32 on CUDA and NV, which a kernel takes
+   only under ALLOW_TF32; every other core, and a float32 core of another
+   device, it takes. *)
 let cores_taken =
-  let taken device (tf32, fp8) =
+  let taken device allow =
     let target = { Helpers.Target.empty with device; renderer = device } in
-    let r = Renderer.v ~tensor_cores:Tc.cuda_sm89 target in
+    let r = Renderer.v ~tensor_cores:Tc.cuda_sm80 target in
     Setting.context
-      Setting.[ B (allow_tf32, tf32); B (allow_fp8_core, fp8) ]
+      [ Setting.B (Setting.allow_tf32, allow) ]
       (fun () ->
         List.map
           (fun (tc : Tc.t) -> (tc.dtype_in, Renderer.takes_core r tc))
           r.tensor_cores)
   in
-  let expected device (tf32, fp8) =
-    let asked = List.mem device [ "CUDA"; "NV" ] in
+  let expected device allow =
     List.map
       (fun (tc : Tc.t) ->
-        let allowed =
-          if Dtype.equal tc.dtype_in Float32 then tf32
-          else (not (Dtype.mem tc.dtype_in Dtype.fp8_ocp)) || fp8
+        let tf32 =
+          Dtype.equal tc.dtype_in Float32 && List.mem device [ "CUDA"; "NV" ]
         in
-        (tc.dtype_in, allowed || not asked))
-      Tc.cuda_sm89
+        (tc.dtype_in, allow || not tf32))
+      Tc.cuda_sm80
   in
   group "takes_core"
     [
       cases
-        "takes every core, but on CUDA and NV one of float32 only under \
-         ALLOW_TF32 and one of 8-bit floats only under ALLOW_FP8_CORE"
-        ~id:(fun (device, (tf32, fp8)) ->
-          Printf.sprintf "%s, ALLOW_TF32=%b, ALLOW_FP8_CORE=%b" device tf32 fp8)
+        "takes every core but a float32 one on CUDA or NV, which it takes \
+         under ALLOW_TF32"
+        ~id:(fun (device, allow) ->
+          Printf.sprintf "%s%s" device
+            (if allow then " under ALLOW_TF32" else ""))
         (List.concat_map
-           (fun d ->
-             [
-               (d, (false, false));
-               (d, (true, false));
-               (d, (false, true));
-               (d, (true, true));
-             ])
+           (fun d -> [ (d, false); (d, true) ])
            [ "CUDA"; "NV"; "AMD"; "METAL" ])
         (fun (device, allow) ->
           equal

@@ -1267,32 +1267,24 @@ module Make () : S = struct
       | _ -> invalid_arg "a tensor core that has no row"
     in
     let keys = List.map key (Tc.cuda "sm_89") in
-    family keys (fun ((factor, k, sum) as core) ->
+    family keys (fun (factor, k, sum) ->
         let units = k * Dtype.itemsize factor / 8 in
         let sum_units = Dtype.itemsize sum in
-        let hmma name source =
-          let long = field 75 1 (Bool.to_int (k = 16)) in
-          let wide = field 76 1 (Bool.to_int (sum_units = 4)) in
-          ("hmma", name, 0x23c, [ long; wide; field 82 2 source ])
-        in
-        (* Bit 75 is set for 32 elements, 77 for a sum of float32, and 78 and 79
-           are a factor's type each. ptxas sets 74 in all. *)
-        let qmma name formats =
-          let fixed = [ bit 74; bit 75; bit 77; field 78 2 formats ] in
-          ("qmma", name, 0x27a, fixed)
-        in
-        let mnemonic, name, opcode, fixed =
-          match core with
-          | Dtype.Float16, (8 | 16), Dtype.(Float16 | Float32) -> hmma "f16" 0
-          | Bfloat16, 16, Float32 -> hmma "bf16" 1
-          | Float32, 8, Float32 -> hmma "tf32" 2
-          | Fp8e4m3, 32, Float32 -> qmma "e4m3" 0
-          | Fp8e5m2, 32, Float32 -> qmma "e5m2" 3
+        let name, source =
+          match factor with
+          | Dtype.Float16 -> ("f16", 0)
+          | Bfloat16 -> ("bf16", 1)
+          | Float32 -> ("tf32", 2)
           | _ -> invalid_arg "a tensor core that has no row"
         in
         row
-          (strf "%s.16.8.%d.f%d.%s" mnemonic k (8 * sum_units) name)
-          (Product units) opcode fixed
+          (strf "hmma.16.8.%d.f%d.%s" k (8 * sum_units) name)
+          (Product units) 0x23c
+          [
+            field 75 1 (Bool.to_int (k = 16));
+            field 76 1 (Bool.to_int (sum_units = 4));
+            field 82 2 source;
+          ]
           [
             rd ~units:sum_units ();
             a ~units ();

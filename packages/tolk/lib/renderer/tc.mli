@@ -111,10 +111,11 @@ val factor : t -> Ops.t -> Ops.t option
 (** [factor tc u] is what [tc] multiplies for a factor [u] of a product: [u] at
     [tc]'s input type, or the narrow float that [u] widens to float32 where [tc]
     adds float32 products, since it multiplies two narrow floats exactly, as
-    float32 does. Where [tc] adds float32 products of a narrow float, an integer
-    widened to float32 that the input type holds exactly, as a Q8_0 code in
-    bfloat16, enters cast to that type: the cast through the narrow float keeps
-    every value. It is [None] otherwise. *)
+    float32 does. Where [tc] adds float32 products of a narrow float, [u] may
+    also widen a value of another type that the input type holds exactly
+    ({!Dtype.can_lossless_cast}), such as a Q8_0 code in bfloat16 or an 8-bit
+    float in float16. It is then that value cast to the input type. It is [None]
+    otherwise. *)
 
 val takes : t -> acc:Dtype.t -> Ops.t -> Ops.t -> bool
 (** [takes tc ~acc a b] is [true] iff [tc] computes a sum of the products of [a]
@@ -172,7 +173,9 @@ val transpose : t -> t
 
 (** {1:targets Targets}
 
-    The tensor cores of each target, one per tile shape and pair of types. *)
+    The tensor cores of each target, one per tile shape and pair of types. The
+    first of a list that {!takes} a product computes it, so a core comes before
+    those that take its factors converted. *)
 
 val cuda_sm75 : t list
 (** [cuda_sm75] is NVIDIA's tensor cores from compute capability 7.5:
@@ -184,16 +187,14 @@ val cuda_sm80 : t list
     tiles of {!Dtype.Float16} and {!Dtype.Bfloat16}, and [8 x 16 x 8] tiles of
     {!Dtype.Float32}. *)
 
-val cuda_sm89 : t list
-(** [cuda_sm89] is those from compute capability 8.9: [cuda_sm80] and
-    [8 x 16 x 32] tiles of the two 8-bit floats. *)
-
 val cuda : string -> t list
 (** [cuda arch] is the tensor cores of the NVIDIA architecture [arch], named
-    [sm_] followed by its compute capability: {!cuda_sm89} from [89],
-    {!cuda_sm80} from [80], {!cuda_sm75} from [75], and none below. The
-    capability is the integer after [arch]'s first three characters, read by
-    {!Setting.parse_int}.
+    [sm_] followed by its compute capability: {!cuda_sm80} from [80],
+    {!cuda_sm75} from [75], and none below. The capability is the integer after
+    [arch]'s first three characters, read by {!Setting.parse_int}. From [89] a
+    GPU also has cores of the two 8-bit floats. They are left out: they drop of
+    each product what is below [2^-13] of the sum, and a core of
+    {!Dtype.Float16} multiplies the same factors ({!factor}).
 
     Raises [Invalid_argument] if [arch] has no such integer after its first
     three characters. *)

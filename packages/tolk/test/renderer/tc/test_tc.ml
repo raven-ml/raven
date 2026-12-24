@@ -2,31 +2,6 @@ open Windtrap
 open Tolk
 open Dtypes
 
-let targets =
-  [
-    ("cuda_sm75", Tc.cuda_sm75);
-    ("cuda_sm80", Tc.cuda_sm80);
-    ("cuda_sm89", Tc.cuda_sm89);
-    ("amd_rdna3", Tc.amd_rdna3);
-    ("amd_rdna4", Tc.amd_rdna4);
-    ("amd_cdna3", Tc.amd_cdna3);
-    ("amd_cdna4", Tc.amd_cdna4);
-    ("metal", Tc.metal);
-  ]
-
-(* Every core, named by its target and position: [metal[0]]. *)
-let named_cores =
-  List.concat_map
-    (fun (target, cores) ->
-      List.mapi (fun i tc -> (Printf.sprintf "%s[%d]" target i, tc)) cores)
-    targets
-
-(* Every core and its transpose, [metal[0]] and [metal[0] transposed]. *)
-let cores_and_transposes =
-  List.concat_map
-    (fun (name, tc) -> [ (name, tc); (name ^ " transposed", Tc.transpose tc) ])
-    named_cores
-
 let core = Testable.make ~pp:Tc.pp ~equal:Tc.equal
 
 (* A bit as the cells write it: its dimension in lower case and its index. *)
@@ -80,10 +55,38 @@ let coords_text lanes =
       |> String.concat " ")
   |> String.concat " | "
 
-(* [core_of_cell "metal[2]"] is the third core of [Tc.metal]. *)
-let core_of_cell s =
-  Scanf.sscanf s "%[a-z0-9_][%d]" (fun target i ->
-      List.nth (List.assoc target targets) i)
+(* Every core, made with [Tc.v] from its row of tensor_cores.golden and named by
+   its target and its place there: [metal[0]]. *)
+let named_cores =
+  Golden.rows "tensor_cores.golden"
+  |> List.map (fun cell ->
+      ( cell "core",
+        Tc.v
+          ~dtype_in:(dtype_of_cell (cell "dtype_in"))
+          ~dtype_out:(dtype_of_cell (cell "dtype_out"))
+          ~frag_a:(fragment_of_cell (cell "frag_a"))
+          ~frag_b:(fragment_of_cell (cell "frag_b"))
+          ~frag_c:(fragment_of_cell (cell "frag_c")) ))
+
+let core_of_cell name = List.assoc name named_cores
+
+let targets =
+  [
+    ("cuda_sm75", Tc.cuda_sm75);
+    ("cuda_sm80", Tc.cuda_sm80);
+    ("cuda_sm89", Tc.cuda_sm80);
+    ("amd_rdna3", Tc.amd_rdna3);
+    ("amd_rdna4", Tc.amd_rdna4);
+    ("amd_cdna3", Tc.amd_cdna3);
+    ("amd_cdna4", Tc.amd_cdna4);
+    ("metal", Tc.metal);
+  ]
+
+(* Every core and its transpose, [metal[0]] and [metal[0] transposed]. *)
+let cores_and_transposes =
+  List.concat_map
+    (fun (name, tc) -> [ (name, tc); (name ^ " transposed", Tc.transpose tc) ])
+    named_cores
 
 (* [recorded claim column check] is the test [claim] that [check] holds of each
    core and its cell in [column] of tensor_cores.golden. *)
@@ -562,6 +565,18 @@ let factors =
             half_float,
             widened Uint8,
             Some (Ops.cast (value Uint8) Float16) );
+          ( "an fp8e4m3 widened, on a half core adding float32",
+            half_float,
+            widened Fp8e4m3,
+            Some (Ops.cast (value Fp8e4m3) Float16) );
+          ( "a bool widened, on a half core adding float32",
+            half_float,
+            widened Bool,
+            Some (Ops.cast (value Bool) Float16) );
+          ( "an fp8e4m3 widened, on an fp8e5m2 core, which holds it inexactly",
+            typed Fp8e5m2 Float32,
+            widened Fp8e4m3,
+            None );
           ( "an int32 widened, on a bfloat16 core, which holds it inexactly",
             bf16_float,
             widened Int32,
@@ -905,20 +920,19 @@ let transposition =
 
 (* Targets *)
 
-(* The cores tensor_cores.golden records for [target], in order, made with
-   [Tc.v] from their cells. *)
-let recorded_cores target =
-  Golden.rows "tensor_cores.golden"
-  |> List.filter_map (fun cell ->
-      if String.starts_with ~prefix:(target ^ "[") (cell "core") then
-        Some
-          (Tc.v
-             ~dtype_in:(dtype_of_cell (cell "dtype_in"))
-             ~dtype_out:(dtype_of_cell (cell "dtype_out"))
-             ~frag_a:(fragment_of_cell (cell "frag_a"))
-             ~frag_b:(fragment_of_cell (cell "frag_b"))
-             ~frag_c:(fragment_of_cell (cell "frag_c")))
-      else None)
+(* The cores of [target], in order: those of tensor_cores.golden, but that sm_89
+   is without its two of 8-bit floats, and that those of RDNA 4 come first
+   (D746). *)
+let listed_cores target =
+  let is_listed (name, _) = String.starts_with ~prefix:(target ^ "[") name in
+  let cores = List.map snd (List.filter is_listed named_cores) in
+  let small, others =
+    List.partition (fun (tc : Tc.t) -> List.mem tc.dtype_in Dtype.fp8s) cores
+  in
+  match target with
+  | "cuda_sm89" -> others
+  | "amd_rdna4" -> small @ others
+  | _ -> cores
 
 let cuda_cores cell =
   let arch = Scanf.sscanf (cell "arch") "%S" Fun.id in
@@ -932,19 +946,10 @@ let listed =
   [
     group "targets"
       [
-        cases "a target lists its cores in order, as their golden rows state"
-          ~id:fst targets (fun (target, cores) ->
-            equal (list core) (recorded_cores target) cores);
+        cases "a target lists its cores in order" ~id:fst targets
+          (fun (target, cores) -> equal (list core) (listed_cores target) cores);
         test "cuda_sm80 holds every core of cuda_sm75" (fun () ->
             List.iter (fun c -> mem core c Tc.cuda_sm80) Tc.cuda_sm75);
-        test "cuda_sm89 is cuda_sm80 then two cores of 8-bit floats" (fun () ->
-            let n = List.length Tc.cuda_sm80 in
-            equal (list core) Tc.cuda_sm80
-              (List.filteri (fun i _ -> i < n) Tc.cuda_sm89);
-            equal (list dtype)
-              [ Dtype.Fp8e4m3; Dtype.Fp8e5m2 ]
-              (List.filteri (fun i _ -> i >= n) Tc.cuda_sm89
-              |> List.map (fun (tc : Tc.t) -> tc.dtype_in)));
         test "amd_rdna4 has two cores of 8-bit floats into floats" (fun () ->
             let fp8 =
               List.filter

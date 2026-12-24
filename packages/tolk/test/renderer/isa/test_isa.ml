@@ -803,8 +803,8 @@ let kernel_of (op : Op.t) =
   | Stack | If | Endif -> Some (gated_rows Below Int32).sink
   | Buffer | After | Barrier -> Some (overwritten ~threads:1 ~again:false)
   | Special -> Some (numbering ~groups:[ 2 ] ~threads:[ 4 ] ~room:8)
-  (* The first core of both GPUs. *)
-  | Wmma -> Some (tensor_product ~core:0 (16, 16, 16) Float16 Float32).sink
+  (* On the first core that takes it. *)
+  | Wmma -> Some (tensor_product ~core:(-1) (16, 16, 16) Float16 Float32).sink
   | Binary -> Some (table "table")
   | Call -> Some calls_programs
   | Native -> Some calls_an_address
@@ -831,7 +831,7 @@ let operations =
     else
       [
         (Op.Special, "cannot limit dim dims=(2), max_sizes=(1, 0, 0)");
-        (Wmma, "tensor core opts must have valid tc_select");
+        (Wmma, "no tensor core available");
       ]
   in
   group "operations"

@@ -288,7 +288,6 @@ let check_oob = bool ~reach:Process "CHECK_OOB" false
 let tuple_order = bool ~reach:Output "TUPLE_ORDER" true
 let ccache = bool ~reach:Process "CCACHE" true
 let allow_tf32 = bool ~reach:Output "ALLOW_TF32" false
-let allow_fp8_core = bool ~reach:Output "ALLOW_FP8_CORE" false
 let scache = int ~reach:Process "SCACHE" 2
 let beam_strict_mode = bool ~reach:Process "BEAM_STRICT_MODE" false
 let beam_log_surpass_max = bool ~reach:Process "BEAM_LOG_SURPASS_MAX" false
