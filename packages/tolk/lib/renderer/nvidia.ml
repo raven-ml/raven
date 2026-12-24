@@ -2608,7 +2608,8 @@ module Make () : S = struct
 
   (* A quarter of a processor runs up to [most_groups] and has
      [quarter_registers] for each thread of a group, which takes them by
-     [registers_step]. *)
+     [registers_step]. Among a thread's is the stack pointer, which no file
+     holds. *)
   let most_groups = 12
   let quarter_registers = 512
   let registers_step = 8
@@ -2616,7 +2617,7 @@ module Make () : S = struct
   let groups = function
     | [ _; _; general ] ->
         let registers =
-          Helpers.round_up (general + kept_by_processor) registers_step
+          Helpers.round_up (general + 1 + kept_by_processor) registers_step
         in
         Int.min most_groups (quarter_registers / registers)
     | _ -> invalid_arg "held registers are not of the set's three files"

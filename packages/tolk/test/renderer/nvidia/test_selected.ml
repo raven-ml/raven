@@ -166,6 +166,38 @@ let products_in_turn =
       equal int (rows * columns) (List.length products);
       greater int ~than:120 (List.length keeping))
 
+(* A list that holds [n] registers names at least the file's first [n], and a
+   thread takes all up to the highest, with two that the processor keeps. A
+   group in step in each quarter of a processor is 128 threads, and a launch
+   admits 1024. *)
+let groups_admitted =
+  test "as many groups run as a launch admits with the registers held"
+    (fun () ->
+      let isa =
+        match (Lazy.force renderer).output with
+        | Instructions isa -> isa
+        | Source _ -> fail "a compiler writes the instructions"
+      in
+      let groups =
+        match isa.pace with
+        | Some (Waits { groups; _ }) -> groups
+        | _ -> fail "no thread waits"
+      in
+      let general = List.nth (isa.files 1) 2 in
+      List.iteri
+        (fun i r ->
+          let taken = (Ops.param_arg_of r).slot + 1 + 2 in
+          let admits n =
+            taken <= Rig_nv_abi.Launch.max_registers ~threads:(128 * n)
+          in
+          let admitted = List.length (List.filter admits (List.init 8 succ)) in
+          let held = i + 1 in
+          equal int
+            ~msg:(Printf.sprintf "%d registers held" held)
+            admitted
+            (Int.min 8 (groups [ 0; 0; held ])))
+        general.registers)
+
 let machine kind = Vendor.machine kind ~widths:[ 1 ] ~threads:[ 1 ]
 
 (* The element at [from] of a buffer of [values], copied to one place of another
@@ -402,6 +434,7 @@ let () =
          extrema;
          rare_after_exit;
          products_in_turn;
+         groups_admitted;
          on "CUDA";
          on "NV";
          group "in NVIDIA's instructions" suite;
