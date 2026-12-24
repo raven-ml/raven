@@ -11,13 +11,16 @@
     8.6, 8.7 and 8.9 ([sm_80] to [sm_89]).
 
     NVIDIA does not say how a tensor core rounds. What follows is tolk's own,
-    from measurements on an RTX 5000 Ada, and a test holds each core to it. One
-    instruction adds [k] products, 8 or 16, to an entry. Of each product it
-    drops what is below a unit: [2^-24] of the greatest magnitude it adds if the
-    sum is a float32, and [2^-14] if it is a float16. The entry is off by less
-    than [2k] such units of the sum of the magnitudes, where one below the
-    type's least normal number counts as that number. The core of float32 also
-    cuts its factors to 10 bits of fraction.
+    from measurements on an RTX 5000 Ada. One instruction adds [k] products, 8
+    or 16, to an entry. Let [u] be [2^-24] if the sum is a float32, and [2^-14]
+    if it is a float16. Where the entry is the greatest number added, the core
+    drops of each product what is below about [u] times the entry. The core of
+    float32 first cuts its factors to 10 bits of fraction.
+
+    A test holds each core to a bound: the result is off by less than [2 k u]
+    times the magnitudes of the entry and of the products, those of the cut
+    factors for float32, added up. An entry below its type's least normal number
+    counts as that number.
 
     A longer sum goes through one instruction after another, and their losses
     add up: of terms of one sign, it loses more the longer it is. *)
