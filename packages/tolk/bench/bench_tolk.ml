@@ -1080,12 +1080,11 @@ let launch_instructions () =
         (fun (name, (n, width, k)) ->
           row name (fun () -> assembly "LAUNCH" ~n ~width ~k))
         launch_cases
-      @ [
-          product_before in_instructions;
-          Thumper.bench_with_setup "lower-800"
-            ~setup:(fun () -> (launch_kernel 800, in_instructions written))
-            (fun (k, renderer) -> Codegen.linearize k renderer);
-        ]
+      @ [ product_before in_instructions ]
+      @ staged
+          ~setup:(fun () -> (launch_kernel 800, in_instructions written))
+          "lower-800"
+          (fun (k, renderer) -> Codegen.linearize k renderer)
 
 (* The source text of [prg], a program. *)
 let source prg =
@@ -1126,25 +1125,26 @@ let cold_launches d =
 
 let launch device =
   Thumper.group "launch"
-    [
-      Thumper.group "host"
-        (launch_rows (fun () -> Rig.host) @ [ product_before Fun.id ]);
-      Thumper.group "instructions" (launch_instructions ());
-      gpu_group device "cuda" (fun open_device ->
-          let target d = { (Tolk_engine.target d) with renderer = "NVIDIA" } in
-          launch_rows open_device
-          @ [
-              cold_launches open_device;
-              Thumper.group "instructions" (launch_rows ~target open_device);
-            ]);
-      Thumper.bench_with_setup
+    ([
+       Thumper.group "host"
+         (launch_rows (fun () -> Rig.host) @ [ product_before Fun.id ]);
+       Thumper.group "instructions" (launch_instructions ());
+       gpu_group device "cuda" (fun open_device ->
+           let target d = { (Tolk_engine.target d) with renderer = "NVIDIA" } in
+           launch_rows open_device
+           @ [
+               cold_launches open_device;
+               Thumper.group "instructions" (launch_rows ~target open_device);
+             ]);
+     ]
+    @ staged
         ~setup:(fun () -> launch_kernel 256)
         "lower-256"
-        (fun k -> Codegen.linearize k renderer);
-      Thumper.bench_with_setup "split-1600"
+        (fun k -> Codegen.linearize k renderer)
+    @ staged
         ~setup:(fun () -> launch_call 1600)
-        (Compile.split_launch renderer);
-    ]
+        "split-1600"
+        (Compile.split_launch renderer))
 
 (* Loops of lanes *)
 
