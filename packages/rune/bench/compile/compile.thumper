@@ -5,6 +5,7 @@
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
 # pending: wall_time of devices/dirichlet-f16-2, to record on a quiet machine
+# pending: wall_time of cuda/binomial-f32, now timed on a GPU held open, to record on a quiet machine
 
 cuda/binomial-f32	wall_time	batch=1	n=3	3.713e+00	3.701e+00 3.713e+00 3.713e+00
 devices/dp-step-16	wall_time	batch=1	n=3	1.774e+00	1.762e+00 1.774e+00 1.821e+00
@@ -26,6 +27,7 @@ wide/sum-1e6	wall_time	batch=1	n=3	1.768e+00	1.762e+00 1.768e+00 1.777e+00
 # machine: baccbeca132e3ae9
 # host: nonnormal · Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# pending: wall_time of amd/mlp-step, now timed on a GPU held open, to record on a quiet machine
 
 amd/mlp-step	wall_time	batch=1	n=3	9.120e-01	8.992e-01 9.120e-01 9.488e-01
 devices/dp-step-16	wall_time	batch=1	n=3	1.770e+00	1.769e+00 1.770e+00 1.783e+00
@@ -53,6 +55,7 @@ wide/sum-1e6	wall_time	batch=1	n=3	7.285e-01	7.277e-01 7.285e-01 7.349e-01
 # machine: d5a7e0f0caad05ce
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# pending: wall_time of the cuda rows, now timed on a GPU held open, to record on a quiet machine
 
 complex/pow-c128	wall_time	batch=1	n=3	1.607e-01	1.578e-01 1.607e-01 1.615e-01
 cuda/binomial-f32	wall_time	batch=1	n=3	4.188e+00	4.171e+00 4.188e+00 4.195e+00

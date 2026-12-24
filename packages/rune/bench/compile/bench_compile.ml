@@ -8,19 +8,22 @@
    Each sample runs this executable again as [--cold case] over an empty disk
    cache, so a sample is a fresh process's whole first call of a compiled
    function: tracing, lowering, tolk's passes and the kernel compiler, and the
-   process's start, on a GPU that is awake. A warm process cannot hold this
-   cost: tolk's disk cache serves a program after its first compile. A case
-   takes three samples. The cases are those whose compile time rune's lowering,
-   tolk's vectors, a library's stores of its intermediates or the number of
-   devices a program spans decide. The [cuda/] cases run on CUDA's first GPU,
-   whose driver also loads each binary, the [amd/] cases on AMD's first GPU,
-   through Linux's amdgpu driver, and the [metal/] cases on the Mac's GPU, whose
-   pipelines Metal builds: each is left out without its GPU.
+   process's start, on a GPU that another process holds open. A warm process
+   cannot hold this cost: tolk's disk cache serves a program after its first
+   compile. A case takes three samples. The cases are those whose compile time
+   rune's lowering, tolk's vectors, a library's stores of its intermediates or
+   the number of devices a program spans decide. The [cuda/] cases run on CUDA's
+   first GPU, whose driver also loads each binary, the [amd/] cases on AMD's
+   first GPU, through Linux's amdgpu driver, and the [metal/] cases on the Mac's
+   GPU, whose pipelines Metal builds: each is left out without its GPU.
 
    A [warm/] case's sample is a later process's first call: the case's setup
    compiles it into a disk cache, which each sample's process reads its
    schedules and programs back from, on as many domains as tolk's default
    [PARALLEL] gives.
+
+   [--hold GPU] opens a vendor's first GPU, says so on its output and keeps it
+   open until its input ends.
 
    [--cold ID] runs one case's first call and prints its milliseconds over the
    disk cache [CACHEDB], then the CPU milliseconds of the processes it ran: a
@@ -759,18 +762,29 @@ let first_call ?(env = [||]) dir id =
 
 let temp_dir () = Filename.temp_dir "bench-compile" ""
 
-(* One sample: a fresh process compiling [id] over an empty disk cache.
+(* A GPU that no process holds takes longer to open, by 110 ms or more on an RTX
+   5000 Ada. A user's first call pays it where nothing else has the GPU open.
+   These rows leave it out: they are here to show what a change does to
+   compiling, and who else uses the GPU would move them. So a process holds the
+   GPU of a case while its samples are taken. Held or not, a GPU left alone for
+   a minute takes its first process 100 ms longer, so each case takes its own
+   hold. *)
+let hold gpu =
+  let exe = Sys.executable_name in
+  let holder = Unix.open_process_args exe [| exe; "--hold"; gpu |] in
+  match input_line (fst holder) with
+  | _ -> holder
+  | exception End_of_file ->
+      ignore (Unix.close_process holder);
+      failwith ("bench_compile: no process could hold the GPU of " ^ gpu)
 
-   A GPU left alone for some seconds may lower its clocks: the first process
-   that opens an RTX 5000 Ada then takes 70 to 140 ms longer. A user's first
-   compile pays that too. These rows leave it out: they are here to show what a
-   change does to compiling, and which rows ran before one would move its few
-   samples. So a child opens the GPU before them. The call that primes a warm
-   case does so there. *)
+let release holder = ignore (Unix.close_process holder)
+
+(* One sample: a fresh process compiling [id] over an empty disk cache. *)
 let cold ?(parallel = false) id =
   let env = if parallel then [||] else [| "PARALLEL=1" |] in
-  let wake () = Option.iter (fun gpu -> ignore (opens gpu)) (gpu_of id) in
-  Thumper.bench_with_setup id ~setup:wake ~teardown:ignore (fun () ->
+  let setup () = Option.map hold (gpu_of id) in
+  Thumper.bench_with_setup id ~setup ~teardown:(Option.iter release) (fun _ ->
       let dir = temp_dir () in
       Fun.protect
         ~finally:(fun () -> remove dir)
@@ -779,15 +793,20 @@ let cold ?(parallel = false) id =
 (* Prime the disk cache once per trial. Thumper only tears down a setup that
    returned. *)
 let warm id =
+  let teardown (dir, holder) =
+    remove dir;
+    Option.iter release holder
+  in
   let setup () =
-    let dir = temp_dir () in
-    match first_call dir id with
-    | () -> dir
+    let holder = Option.map hold (gpu_of id) in
+    let primed = (temp_dir (), holder) in
+    match first_call (fst primed) id with
+    | () -> primed
     | exception e ->
-        remove dir;
+        teardown primed;
         raise e
   in
-  Thumper.bench_with_setup ("warm/" ^ id) ~setup ~teardown:remove (fun dir ->
+  Thumper.bench_with_setup ("warm/" ^ id) ~setup ~teardown (fun (dir, _) ->
       first_call dir id)
 
 let rows cases =
@@ -808,6 +827,14 @@ let config =
 
 let () =
   match Array.to_list Sys.argv with
+  | [ _; "--hold"; gpu ] -> (
+      match Rig_gpus.open_ gpu with
+      | Ok _ -> (
+          print_endline "open";
+          try ignore (read_line ()) with End_of_file -> ())
+      | Error why ->
+          prerr_endline ("bench_compile: " ^ why);
+          exit 2)
   | [ _; "--cold"; id ] -> (
       match List.find_opt (fun (name, _, _) -> name = id) cases with
       | Some (_, _, f) ->
