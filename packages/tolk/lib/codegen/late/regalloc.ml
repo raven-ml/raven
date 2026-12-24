@@ -794,7 +794,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home placed lines lives =
   let apart i ~is_free ~firsts r p =
     let clashes = clashes i r in
     let better best q =
-      if clashes q < clashes best && named.(q) && is_free q then q else best
+      if named.(q) && is_free q && clashes q < clashes best then q else best
     in
     if clashes p = 0 then p else Array.fold_left better p firsts
   in

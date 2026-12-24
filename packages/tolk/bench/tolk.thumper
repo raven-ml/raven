@@ -231,6 +231,7 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-copies-fresh chains/lower-apart-fresh under load 8.9 on 6 cores
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-copies-fresh chains/lower-apart-fresh under load 7.5 on 6 cores
 # forced: blessed gated-nv/matmul-16x383x768x768 gated-nv/greatest-magnitude-f64-16384 gated-nv/greatest-magnitude-f64-10000 gated-nv/sum-of-quotients-16384 under load 3.6 on 6 cores
+# forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-apart-fresh under load 7.4 on 14 cores
 
 adam_mlp/codegen	wall_time	batch=1	n=20	5.167e-02	4.860e-02 4.884e-02 4.977e-02 4.981e-02 5.027e-02 5.062e-02 5.075e-02 5.085e-02 5.087e-02 5.153e-02 5.181e-02 5.237e-02 5.271e-02 5.303e-02 5.408e-02 5.546e-02 5.603e-02 5.698e-02 6.133e-02 6.993e-02
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=11	1.284e+07	1.281e+07 1.283e+07 1.283e+07 1.284e+07 1.284e+07 1.284e+07 1.285e+07 1.286e+07 1.287e+07 1.287e+07 1.291e+07
@@ -269,15 +270,15 @@ chains/loads-first-fresh	alloc_words	exact	1988376
 chains/loads-first-loop	wall_time	batch=1	n=20	3.820e-02	3.427e-02 3.452e-02 3.529e-02 3.563e-02 3.575e-02 3.582e-02 3.644e-02 3.714e-02 3.749e-02 3.774e-02 3.866e-02 3.899e-02 3.938e-02 3.962e-02 4.006e-02 4.067e-02 4.134e-02 4.269e-02 4.646e-02 4.936e-02
 chains/loads-first-loop-fresh	alloc_words	exact	24395513
 chains/lower-apart	wall_time	batch=1	n=20	1.759e-01	1.691e-01 1.734e-01 1.738e-01 1.751e-01 1.755e-01 1.756e-01 1.756e-01 1.757e-01 1.758e-01 1.758e-01 1.761e-01 1.765e-01 1.775e-01 1.794e-01 1.798e-01 1.802e-01 1.808e-01 1.842e-01 1.856e-01 1.858e-01
-chains/lower-apart-fresh	alloc_words	exact	40278294
+chains/lower-apart-fresh	alloc_words	batch=1	n=20	3.974e+07	3.948e+07 3.949e+07 3.959e+07 3.963e+07 3.964e+07 3.966e+07 3.968e+07 3.971e+07 3.973e+07 3.974e+07 3.975e+07 3.975e+07 3.975e+07 3.984e+07 3.988e+07 3.988e+07 3.991e+07 3.994e+07 3.999e+07 4.000e+07
 chains/lower-copies	wall_time	batch=1	n=20	1.199e-01	1.134e-01 1.134e-01 1.135e-01 1.147e-01 1.159e-01 1.163e-01 1.175e-01 1.176e-01 1.192e-01 1.198e-01 1.199e-01 1.218e-01 1.223e-01 1.224e-01 1.226e-01 1.227e-01 1.231e-01 1.240e-01 1.257e-01 1.268e-01
 chains/lower-copies-fresh	alloc_words	exact	20766660
 chains/lower-divisions	wall_time	batch=1	n=20	1.510e-01	1.272e-01 1.300e-01 1.337e-01 1.454e-01 1.455e-01 1.458e-01 1.470e-01 1.484e-01 1.499e-01 1.508e-01 1.513e-01 1.515e-01 1.518e-01 1.522e-01 1.531e-01 1.532e-01 1.535e-01 1.548e-01 1.551e-01 1.572e-01
-chains/lower-divisions-fresh	alloc_words	batch=1	n=20	3.852e+07	3.816e+07 3.819e+07 3.841e+07 3.842e+07 3.842e+07 3.844e+07 3.845e+07 3.851e+07 3.851e+07 3.852e+07 3.853e+07 3.854e+07 3.856e+07 3.857e+07 3.871e+07 3.872e+07 3.881e+07 3.888e+07 3.893e+07 3.922e+07
+chains/lower-divisions-fresh	alloc_words	batch=1	n=20	3.436e+07	3.413e+07 3.415e+07 3.416e+07 3.426e+07 3.427e+07 3.427e+07 3.428e+07 3.429e+07 3.431e+07 3.435e+07 3.436e+07 3.436e+07 3.440e+07 3.440e+07 3.449e+07 3.454e+07 3.455e+07 3.458e+07 3.463e+07 3.470e+07
 chains/lower-gated-divisions	wall_time	batch=1	n=20	1.757e-01	1.646e-01 1.660e-01 1.680e-01 1.681e-01 1.695e-01 1.718e-01 1.738e-01 1.740e-01 1.747e-01 1.754e-01 1.759e-01 1.761e-01 1.764e-01 1.765e-01 1.767e-01 1.778e-01 1.791e-01 1.794e-01 1.802e-01 1.809e-01
 chains/lower-gated-divisions-amd	wall_time	batch=1	n=20	1.718e-01	1.429e-01 1.475e-01 1.541e-01 1.600e-01 1.617e-01 1.623e-01 1.705e-01 1.708e-01 1.710e-01 1.717e-01 1.718e-01 1.723e-01 1.729e-01 1.733e-01 1.741e-01 1.742e-01 1.744e-01 1.755e-01 1.775e-01 1.804e-01
 chains/lower-gated-divisions-amd-fresh	alloc_words	exact	38072061
-chains/lower-gated-divisions-fresh	alloc_words	batch=1	n=20	4.428e+07	4.397e+07 4.398e+07 4.400e+07 4.403e+07 4.406e+07 4.412e+07 4.412e+07 4.425e+07 4.427e+07 4.428e+07 4.429e+07 4.434e+07 4.437e+07 4.438e+07 4.448e+07 4.456e+07 4.466e+07 4.490e+07 4.506e+07 4.532e+07
+chains/lower-gated-divisions-fresh	alloc_words	exact	40181459
 chains/render-sum	alloc_words	exact	21292778
 chains/render-sum	wall_time	batch=1	n=20	8.998e-02	8.558e-02 8.648e-02 8.705e-02 8.777e-02 8.780e-02 8.822e-02 8.843e-02 8.858e-02 8.917e-02 8.945e-02 9.051e-02 9.193e-02 9.193e-02 9.209e-02 9.222e-02 9.275e-02 9.287e-02 9.431e-02 9.444e-02 9.545e-02
 contract/batched-biased-f32	wall_time	batch=8	n=20	7.986e-04	7.951e-04 7.955e-04 7.958e-04 7.959e-04 7.960e-04 7.966e-04 7.968e-04 7.974e-04 7.984e-04 7.986e-04 7.986e-04 7.993e-04 8.001e-04 8.001e-04 8.001e-04 8.004e-04 8.009e-04 8.014e-04 8.022e-04 8.030e-04
