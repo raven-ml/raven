@@ -645,8 +645,9 @@ let storage_order ~makes ~frees ~entry { writes; order; edges; _ } =
       prevs.(j) <- i :: prevs.(j);
       nexts.(i) <- j :: nexts.(i))
     edges;
-  (* The buffers each entry takes that the order counts, each once: two views of
-     one buffer are that buffer, and a view of a given parameter is given. *)
+  (* The buffers each entry takes that the order counts, by number, each once:
+     two views of one buffer are that buffer, and a view of a given parameter is
+     given. *)
   let written = Tbl.create 16 in
   List.iter (fun w -> Tbl.replace written (whole (buf_uop w.made)) ()) writes;
   let given b = op b = Op.Extern || op b = Op.Param in
@@ -660,25 +661,25 @@ let storage_order ~makes ~frees ~entry { writes; order; edges; _ } =
     (not (on_disk b))
     && if given b then makes_it b || frees_it b else Tbl.mem written b
   in
-  let counted e =
-    dedup_nodes (List.filter is_counted (List.map whole (Memory.taken e)))
+  let buffer_numbers = Ordered.create () in
+  let number_of b = Ordered.find_or_add buffer_numbers b Fun.id in
+  let storage_of e =
+    let counted = List.filter is_counted (List.map whole (Memory.taken e)) in
+    List.sort_uniq Int.compare (List.map number_of counted)
   in
-  let taken = Array.map counted entries in
-  (* Those buffers and their devices by number. *)
-  let buffers = dedup_nodes (List.concat (Array.to_list taken)) in
-  let buffer_number = Tbl.create count in
-  List.iteri (fun i b -> Tbl.replace buffer_number b i) buffers;
-  let storage = Array.map (List.map (Tbl.find buffer_number)) taken in
-  let buffers = Array.of_list buffers in
+  let storage = Array.map storage_of entries in
+  let buffers =
+    Array.of_list (List.map fst (Ordered.bindings buffer_numbers))
+  in
   let bytes = Array.map (fun b -> max_numel b * element_size b) buffers in
-  let device_name b = Option.value (device b) ~default:"" in
-  let devices =
-    List.sort_uniq String.compare (List.map device_name (Array.to_list buffers))
+  let device_names =
+    Array.map (fun b -> Option.value (device b) ~default:"") buffers
   in
-  let device_number b =
-    Option.get (List.find_index (String.equal (device_name b)) devices)
+  let devices = List.sort_uniq String.compare (Array.to_list device_names) in
+  let device_number name =
+    Option.get (List.find_index (String.equal name) devices)
   in
-  let device_of = Array.map device_number buffers in
+  let device_of = Array.map device_number device_names in
   (* The kernels left to take each buffer, the caller among them where it keeps
      it, and the buffers made so far. *)
   let takers = Array.map (fun b -> Bool.to_int (not (frees_it b))) buffers in
@@ -785,7 +786,7 @@ let storage_order ~makes ~frees ~entry { writes; order; edges; _ } =
     match arg e with
     | Call info when op (body e) = Op.Sink && not (is_kernel_sink (body e)) ->
         let holds bs a =
-          match Tbl.find_opt buffer_number (whole (storage_base a)) with
+          match Ordered.find_opt buffer_numbers (whole (storage_base a)) with
           | Some b -> List.mem b bs
           | None -> false
         in
@@ -799,7 +800,7 @@ let storage_order ~makes ~frees ~entry { writes; order; edges; _ } =
   in
   (* Runs the kernels [set], each once it is ready, the lowest number first. *)
   let rec run_set set (ready, ran) =
-    match Seq.find (fun k -> Iset.mem k set) (Iset.to_seq ready) with
+    match Iset.min_elt_opt (Iset.inter set ready) with
     | None -> (ready, ran)
     | Some k ->
         has_run.(k) <- true;
