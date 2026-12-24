@@ -55,7 +55,7 @@ let element d param ~bytes ~n ~spare =
    read or write, and a kernel that uses another is lost. Each row that takes
    one, of constants too, is timed [Memory] and is not among these. *)
 let computing =
-  [ Alu; Fma; Wide; Half; Half_alu; Half_f32; Product 8; Product 16 ]
+  [ Alu; Fma; Wide; Half; Half_alu; Half_f32; Product 2; Product 4 ]
   @ [ Double; Late ]
 
 (* A line of a row of one of [times], each time as likely as another, with

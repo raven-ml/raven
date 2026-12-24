@@ -109,11 +109,13 @@ let differences ~given want got =
   | [] -> []
   | wrong -> wrong @ List.map start given
 
-let agrees kind (k : Selection_kernels.kernel) =
+let agrees ?(under = []) kind (k : Selection_kernels.kernel) =
   let programs =
     lazy
       (let d = Gpus.gpu kind in
-       let program r = Selection_kernels.compile r k.sink in
+       let program r =
+         Setting.context under (fun () -> Selection_kernels.compile r k.sink)
+       in
        (d, program (instructions kind d), program (Tolk_engine.renderer d)))
   in
   prop k.name ~count:5 (Gen.int_range 0 0xffff) (fun seed ->

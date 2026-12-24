@@ -268,12 +268,16 @@ let conversion_rules =
   in
   (* The first source is the high half. A NaN is the one of every bit but the
      sign's. *)
+  let half dt x = if Float.is_nan x then 0x7fffL else to_bits dt x in
+  let halves dt x y =
+    Int64.logor (Int64.shift_left (half dt x) 16) (half dt y)
+  in
   let pack dt =
-    let half x =
-      let x = of_bits Float32 x in
-      if Float.is_nan x then 0x7fffL else to_bits dt x
-    in
-    binary (fun x y -> Int64.logor (Int64.shift_left (half x) 16) (half y))
+    binary (fun x y -> halves dt (of_bits Float32 x) (of_bits Float32 y))
+  in
+  let unpack dt =
+    let byte n x = of_bits dt (Int64.shift_right_logical x (8 * n)) in
+    unary (fun x -> halves Float16 (byte 1 x) (byte 0 x))
   in
   each
     [ (false, 32); (false, 64); (true, 32); (true, 64) ]
@@ -308,6 +312,8 @@ let conversion_rules =
       ("hadd2.f32", rule f16 ~result:f32 (unary of_f16));
       ("f2fp.f16", rule f32 ~result:f16 (pack Float16));
       ("f2fp.bf16", rule f32 ~result:bf16 (pack Bfloat16));
+      ("f2fp.f16.e4m3", rule integer ~result:f16 (unpack Fp8e4m3));
+      ("f2fp.f16.e5m2", rule integer ~result:f16 (unpack Fp8e5m2));
     ]
 
 (* Estimates take a subnormal for a zero, and a power of two gives one so. *)

@@ -149,7 +149,7 @@ let taken =
     ((Wide, Alu), [ 0 ]);
     ((Half, Half), [ 0; 1 ]);
     ((Half_f32, Half_f32), every);
-    ((Product 16, Product 16), [ 0; 1 ]);
+    ((Product 4, Product 4), [ 0; 1 ]);
   ]
 
 let check_controls words =

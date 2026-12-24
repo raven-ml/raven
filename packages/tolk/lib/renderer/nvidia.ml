@@ -139,7 +139,7 @@ let table writers rows =
 
 let register_table =
   table
-    [ Alu; Fma; Wide; Half; Half_alu; Half_f32; Product 8; Product 16; Double ]
+    [ Alu; Fma; Wide; Half; Half_alu; Half_f32; Product 2; Product 4; Double ]
 
 let flag_table = table [ Alu; Fma; Half_alu; Double ]
 
@@ -153,8 +153,8 @@ let read_after_write =
       (Plain Half, [ 5; 5; 5; 4; 5; 5; 16; 24; 10 ]);
       (Plain Half_alu, [ 5; 5; 5; 5; 4; 5; 16; 24; 10 ]);
       (Plain Half_f32, [ 5; 5; 5; 5; 5; 5; 16; 24; 10 ]);
-      (Plain (Product 8), [ 7; 7; 7; 7; 7; 7; 16; 24; 11 ]);
-      (Plain (Product 16), [ 7; 7; 7; 7; 7; 7; 16; 24; 11 ]);
+      (Plain (Product 2), [ 7; 7; 7; 7; 7; 7; 16; 24; 11 ]);
+      (Plain (Product 4), [ 7; 7; 7; 7; 7; 7; 16; 24; 11 ]);
       (Plain Double, [ 6; 6; 6; 6; 6; 6; 16; 24; 6 ]);
       (Plain Late, [ 4; 4; 4; 4; 4; 4; 14; 22; 6 ]);
       (Plain Memory, [ 5; 5; 5; 5; 5; 5; 15; 23; 7 ]);
@@ -171,8 +171,8 @@ let write_after_write =
       (Plain Half, [ 1; 1; 1; 1; 1; 1; 12; 20; 6 ]);
       (Plain Half_alu, [ 1; 1; 1; 1; 1; 1; 12; 20; 6 ]);
       (Plain Half_f32, [ 1; 1; 1; 1; 1; 1; 11; 19; 5 ]);
-      (Plain (Product 8), [ 2; 2; 2; 2; 2; 2; 8; 16; 2 ]);
-      (Plain (Product 16), [ 2; 2; 2; 2; 2; 2; 8; 16; 2 ]);
+      (Plain (Product 2), [ 2; 2; 2; 2; 2; 2; 8; 16; 2 ]);
+      (Plain (Product 4), [ 2; 2; 2; 2; 2; 2; 8; 16; 2 ]);
       (Plain Double, [ 1; 1; 1; 1; 1; 1; 10; 18; 2 ]);
       (Plain Late, [ 6; 6; 6; 6; 6; 6; 15; 23; 10 ]);
       (Plain Memory, [ 6; 6; 6; 6; 6; 6; 15; 23; 10 ]);
@@ -207,13 +207,14 @@ let timed { rows; longest } earlier later =
   | Some cycles -> cycles
   | None -> invalid_arg "two instructions that share a register have no time"
 
-(* A product over 16 elements reads its sources for longer. After one, another
-   product and what takes no fixed time may write at once. *)
+(* A product that reads 4 registers of its first factor reads its sources for
+   longer. After one, another product and what takes no fixed time may write at
+   once. *)
 let write_after_read earlier later =
   match (earlier, later) with
-  | Plain (Product 16), None -> 7
+  | Plain (Product 4), None -> 7
   | Plain (Product _), Some (Plain (Product _ | Double | Late | Memory)) -> 1
-  | Plain (Product 16), Some _ -> 7
+  | Plain (Product 4), Some _ -> 7
   | Plain (Product _), None | (Flag _ | Guard), _ -> 1
   | Plain _, (None | Some (Plain (Product _ | Late | Memory))) -> 2
   | Plain _, Some _ -> 1
@@ -290,7 +291,7 @@ let takes_kept earlier later slot =
   match (earlier, later) with
   | (Alu | Fma), (Alu | Fma | Wide) | Half_f32, Half_f32 -> true
   | Wide, Alu -> slot = 0
-  | Half, Half | Product 16, Product 16 -> slot < 2
+  | Half, Half | Product 4, Product 4 -> slot < 2
   | _ -> false
 
 let kept line next =
@@ -1108,6 +1109,14 @@ module Make () : S = struct
   let f2fp_f16 = pack "f2fp.f16" []
   let f2fp_bf16 = pack "f2fp.bf16" [ bit 76 ]
 
+  (* The halves equal to the lowest two bytes. *)
+  let f16_of_f8 =
+    let unpack name fixed =
+      let fixed = field 24 8 zero :: field 64 8 zero :: bit 74 :: fixed in
+      row ("f2fp.f16." ^ name) Alu 0x23e (bit 89 :: fixed) [ rd (); rb ]
+    in
+    [ (Dtype.Fp8e4m3, unpack "e4m3" [ bit 73 ]); (Fp8e5m2, unpack "e5m2" []) ]
+
   (* The others say the base-2 logarithm of the bytes they write from bit 75,
      and of those they read from 84. One that moves 64 bits has an opcode of its
      own, 12 more. *)
@@ -1248,37 +1257,47 @@ module Make () : S = struct
 
   (* Products of a tensor core
 
-     [d, a, b, c] adds to [c] the product of a warp's 16 rows and 8 columns,
-     over 16 elements or 8. By the rows of the sum, the elements, the type of
-     the factors. *)
-  type factor = F16 | Bf16
-
-  let hmma =
-    let keys =
-      [
-        ((F16, 16), 32);
-        ((Bf16, 16), 32);
-        ((F16, 16), 16);
-        ((F16, 8), 32);
-        ((F16, 8), 16);
-      ]
+     [d, a, b, c] adds to [c] the product of a warp's 16 rows and 8 columns. By
+     the type of the factors, the elements summed over and the type of the sum,
+     one for each core that [sm_89] has, the most of the capabilities here. *)
+  let products =
+    let key (core : Tc.t) =
+      match Tc.dims core with
+      | 8, 16, k -> (core.dtype_in, k, core.dtype_out)
+      | _ -> invalid_arg "a tensor core that has no row"
     in
-    family keys (fun ((factor, k), bits) ->
-        let units = k / 4 and sum = bits / 8 in
-        let name = match factor with F16 -> "f16" | Bf16 -> "bf16" in
+    let keys = List.map key (Tc.cuda "sm_89") in
+    family keys (fun ((factor, k, sum) as core) ->
+        let units = k * Dtype.itemsize factor / 8 in
+        let sum_units = Dtype.itemsize sum in
+        let hmma name source =
+          let long = field 75 1 (Bool.to_int (k = 16)) in
+          let wide = field 76 1 (Bool.to_int (sum_units = 4)) in
+          ("hmma", name, 0x23c, [ long; wide; field 82 2 source ])
+        in
+        (* Bit 75 is set for 32 elements, 77 for a sum of float32, and 78 and 79
+           are a factor's type each. ptxas sets 74 in all. *)
+        let qmma name formats =
+          let fixed = [ bit 74; bit 75; bit 77; field 78 2 formats ] in
+          ("qmma", name, 0x27a, fixed)
+        in
+        let mnemonic, name, opcode, fixed =
+          match core with
+          | Dtype.Float16, (8 | 16), Dtype.(Float16 | Float32) -> hmma "f16" 0
+          | Bfloat16, 16, Float32 -> hmma "bf16" 1
+          | Float32, 8, Float32 -> hmma "tf32" 2
+          | Fp8e4m3, 32, Float32 -> qmma "e4m3" 0
+          | Fp8e5m2, 32, Float32 -> qmma "e5m2" 3
+          | _ -> invalid_arg "a tensor core that has no row"
+        in
         row
-          (strf "hmma.16.8.%d.f%d.%s" k bits name)
-          (Product k) 0x23c
+          (strf "%s.16.8.%d.f%d.%s" mnemonic k (8 * sum_units) name)
+          (Product units) opcode fixed
           [
-            field 75 1 (Bool.to_int (k = 16));
-            field 76 1 (Bool.to_int (bits = 32));
-            field 82 1 (Bool.to_int (factor = Bf16));
-          ]
-          [
-            rd ~units:sum ();
+            rd ~units:sum_units ();
             a ~units ();
             b ~units:(units / 2) ();
-            c ~units:sum ();
+            c ~units:sum_units ();
           ])
 
   (* Control *)
@@ -1323,10 +1342,11 @@ module Make () : S = struct
         all [ trunc ];
         [ s2r; sgxt; prmt; plop3; ex2; rcp; rsq; rcp64h; rsq64h; hsetp2 ];
         [ f32_of_f16; f2fp_f16; f2fp_bf16 ];
+        all [ f16_of_f8 ];
         all [ ldg; stg; lds; sts; ldl; stl ];
         all [ ldc ];
         all [ ldgsts ];
-        all [ hmma ];
+        all [ products ];
         all [ bra ];
         [ commit; bssy; bsync; exit; bar_sync; nop ];
       ]
@@ -2226,6 +2246,9 @@ module Make () : S = struct
     | true, true -> (
         match (dx, dt) with
         | Dtype.Float16, Dtype.Float32 -> ins dt f32_of_f16 [ general x ]
+        | (Fp8e4m3 | Fp8e5m2), Float32 ->
+            let half = ins Float16 (of_width dx f16_of_f8) [ general x ] in
+            ins dt f32_of_f16 [ half ]
         | Bfloat16, Float32 -> shift dt "shf.l.u32" (general x) (Imm, imm 16) rz
         | Float32, Float16 -> ins dt f2fp_f16 [ rz; general x ]
         | Float32, Bfloat16 -> ins dt f2fp_bf16 [ rz; general x ]
@@ -2294,23 +2317,12 @@ module Make () : S = struct
       of_halves dt (rz, ins Dtype.Uint32 of_high [ snd (halves x) ])
     else ins dt estimate [ general x ]
 
-  (* The tensor cores used here, by the type of their factors. *)
-  let factor_of = function
-    | Dtype.Float16 -> Some F16
-    | Bfloat16 -> Some Bf16
-    | _ -> None
-
   (* A product of a tensor core, whose operands and sum are in runs. *)
   let product u =
     match Ops.arg u with
     | Ops.Wmma { dims = 8, 16, k; dtype_in; _ } ->
-        let of_factor f =
-          let dt = dtype u in
-          ins dt
-            (of_width ((f, k), bits dt) hmma)
-            (List.map general (Ops.src u))
-        in
-        Option.map of_factor (factor_of dtype_in)
+        let row = of_width (dtype_in, k, dtype u) products in
+        Some (ins (dtype u) row (List.map general (Ops.src u)))
     | _ -> None
 
   (* Launches
@@ -2648,6 +2660,7 @@ module Make () : S = struct
     Ops.Pattern_matcher.concat
       [
         Decomp_op.pm_defined_shift;
+        Gpu.pm_held_floats Dtype.fp8_ocp;
         Decomp_dtype.pm_through_float32 Dtype.[ Bfloat16; Float16 ];
         pm_stacked_lanes;
       ]
@@ -2660,10 +2673,8 @@ module Make () : S = struct
          8.7 or 8.9, and this one is %s: NVRTC compiles for it once \
          GPU_RENDERERS is unset"
         target.arch;
-    let types dt = not (Dtype.mem dt Dtype.fp8_ocp) in
-    let cores (core : Tc.t) = Option.is_some (factor_of core.dtype_in) in
-    Cuda_plan.renderer ~name:"NVIDIA" ~staging:Async ~launch_members:64 ~types
-      ~cores ~seeds ~extra_matcher ~operations:Gpu.operations
+    Cuda_plan.renderer ~name:"NVIDIA" ~staging:Async ~launch_members:64 ~seeds
+      ~extra_matcher ~operations:Gpu.operations
       ~render:(fun lines -> print (settle (listing lines)))
       ~output:(Instructions isa) target
 end

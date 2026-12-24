@@ -428,26 +428,23 @@ let copies_ahead kind =
   List.concat_map of_type
     Dtype.[ (Float32, 2); (Float32, 4); (Float16, 4); (Uint8, 16); (Int32, 1) ]
 
-(* The cores of 16-bit factors, which have instructions of their own. *)
 let tensor_products kind =
   let of_core n (core : Tc.t) =
     let { Tc.dtype_in; dtype_out; _ } = core and _, _, tile = Tc.dims core in
     let product sizes =
-      Vendor.agrees kind (tensor_product ~core:n sizes dtype_in dtype_out)
+      Vendor.agrees kind
+        ~under:[ B (Setting.allow_tf32, true) ]
+        (tensor_product ~core:n sizes dtype_in dtype_out)
     in
     group
       (Printf.sprintf "core %d, %d at a time" n tile)
       (List.map product
          [ (32, 32, 32); (32, 16, 14); (30, 16, 16); (16, 13, 24) ])
   in
-  let is_half (core : Tc.t) = Dtype.itemsize core.dtype_in = 2 in
-  let cores = List.mapi (fun n core -> (n, core)) (Tc.cuda "sm_89") in
-  List.filter (fun (_, core) -> is_half core) cores
-  |> List.map (fun (n, core) -> of_core n core)
+  List.mapi of_core (Tc.cuda "sm_89")
 
-(* No instruction here computes on floats of 8 bits, whose kernels hold them as
-   bytes: they are read from bytes here, and each result is stored as its bits,
-   or -1 for a NaN, whose sign is any. *)
+(* The floats of 8 bits are read from bytes, and each result is stored as its
+   bits, or -1 for a NaN, whose sign is any. *)
 let small_floats kind =
   let small = Dtype.(fp8_ocp @ fp8_fnuz) in
   let is_small dt = Dtype.mem dt small in

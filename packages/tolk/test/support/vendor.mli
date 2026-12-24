@@ -30,8 +30,13 @@ val differences :
     [given], with its size and first elements. It is empty where none differs.
 *)
 
-val agrees : string -> Selection_kernels.kernel -> Windtrap.test
+val agrees :
+  ?under:Tolk.Setting.binding list ->
+  string ->
+  Selection_kernels.kernel ->
+  Windtrap.test
 (** [agrees kind k] is the test that [k], in the instructions of the first GPU
     of [kind], writes the values that the code of its vendor's compiler does, on
-    buffers made from drawn seeds. It fails with the {!differences}. It skips as
-    {!Gpus.gpu} does. *)
+    buffers made from drawn seeds. Both are compiled with the settings [under]
+    (none by default). It fails with the {!differences}. It skips as {!Gpus.gpu}
+    does. *)

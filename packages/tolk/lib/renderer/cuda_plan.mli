@@ -30,8 +30,6 @@ val renderer :
   name:string ->
   staging:Renderer.staging ->
   launch_members:int ->
-  ?types:(Dtype.t -> bool) ->
-  ?cores:(Tc.t -> bool) ->
   ?seeds:Renderer.seeds ->
   extra_matcher:(unit, Ops.t) Ops.Pattern_matcher.t ->
   operations:Op.Set.t ->
@@ -40,9 +38,6 @@ val renderer :
   Helpers.Target.t ->
   Renderer.t
 (** [renderer ... target] is the renderer of [target] with these fields
-    ({!Renderer.t}), and those that follow from its capability. Of the data
-    types and the tensor cores that the capability has, it takes those that
-    [types] and [cores] hold for (every one by default): it computes the others'
-    values in types it has, and their products without a core. Renderers of
+    ({!Renderer.t}), and those that follow from its capability. Renderers of
     other [staging] lay a contraction out otherwise, and so may order its sums
     otherwise. *)

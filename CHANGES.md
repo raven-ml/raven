@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, a product of matrices of 8-bit floats, or of
+  `float32` under `ALLOW_TF32`, runs on the tensor cores, as it does with NVRTC.
+  On an RTX 5000 Ada, one of 2048 by 2048 takes 0.15 ms in `fp8e4m3`, where it
+  took 3.84 ms, and 0.24 ms in `float32`, where it took 0.67 ms.
 - A kernel that stores a value made by many selections compiles faster, for every
   target. One of 16 stores that select 576 ways takes 0.95 s to write in
   NVIDIA's instructions, where it took 2.45 s.

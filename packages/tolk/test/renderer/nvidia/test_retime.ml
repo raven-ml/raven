@@ -138,8 +138,8 @@ let timed =
     "half";
     "half_alu";
     "half_f32";
-    "product 8";
-    "product 16";
+    "product 2";
+    "product 4";
     "double";
     "late";
     "memory";

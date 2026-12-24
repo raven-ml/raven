@@ -29,11 +29,11 @@ CORPUS = TEST / "renderer/nvidia/encodings.txt"
 ARCHS = ("sm_80", "sm_89")
 
 HEAD = """
-.version 8.0
-.target sm_80
+.version 8.4
+.target {arch}
 .address_size 64
 .visible .entry k(.param .u64 a, .param .u32 i, .param .u32 j, .param .f32 f,
-                  .param .f32 g, .param .f64 d, .param .f64 e, .param .u64 l) {
+                  .param .f32 g, .param .f64 d, .param .f64 e, .param .u64 l) {{
   .reg .b64 %rd<99>; .reg .b32 %r<99>; .reg .b16 %h<99>; .reg .f32 %f<99>;
   .reg .f64 %d<99>; .reg .pred %p<99>;
   .shared .align 16 .b8 group[4096]; .local .align 16 .b8 own[256];
@@ -211,7 +211,9 @@ def kernels():
     yield from accesses()
     yield from places()
     yield from copies()
-    yield from products()
+    yield from products((16, "f32", "f16"), (16, "f32", "bf16"),
+                        (16, "f16", "f16"), (8, "f32", "f16"),
+                        (8, "f16", "f16"), (8, "f32", "tf32"))
     yield ("mov.u32 %r1, 0; setp.lt.u32 %p1, %r0, %r8; @!%p1 bra END;\n"
            "LOOP: ld.global.u32 %r2, [%rd0]; add.u32 %r2, %r2, %r1;"
            "st.global.u32 [%rd0], %r2; add.u32 %r1, %r1, 3;"
@@ -265,11 +267,20 @@ def copies():
                "ld.shared.u32 %r1, [%r7]; st.global.u32 [%rd0], %r1;")
 
 
-def products():
-    for elements, out, factor in ((16, "f32", "f16"), (16, "f32", "bf16"),
-                                  (16, "f16", "f16"), (8, "f32", "f16"),
-                                  (8, "f16", "f16")):
-        sizes = (elements // 4, elements // 8, 4 if out == "f32" else 2)
+def of_bytes():
+    """The kernels on floats of 8 bits, which sm_80 has none of."""
+    yield from products((32, "f32", "e4m3"), (32, "f32", "e5m2"))
+    for factor in ("e4m3", "e5m2"):
+        yield (f"ld.global.u16 %h1, [%rd0]; cvt.rn.f16x2.{factor}x2 %r1, %h1;"
+               "mov.b32 {%h2, %h3}, %r1; cvt.f32.f16 %f1, %h2;"
+               "st.global.f32 [%rd0], %f1;")
+
+
+def products(*cores):
+    sizes_of = {"tf32": 4, "e4m3": 1, "e5m2": 1}
+    for elements, out, factor in cores:
+        registers = elements * sizes_of.get(factor, 2) // 8
+        sizes = (registers, registers // 2, 4 if out == "f32" else 2)
         starts = (10, 20, 30)
         a, b, c = ("{" + ",".join(f"%r{at + n}" for n in range(size)) + "}"
                    for at, size in zip(starts, sizes))
@@ -301,7 +312,7 @@ def is_kept(word):
 def compile(ptxas, arch, body):
     with tempfile.TemporaryDirectory() as tmp:
         source, out = Path(tmp) / "k.ptx", Path(tmp) / "k.cubin"
-        source.write_text(f"{HEAD}{body}  ret;\n}}\n")
+        source.write_text(f"{HEAD.format(arch=arch)}{body}  ret;\n}}\n")
         done = subprocess.run([ptxas, f"-arch={arch}", source, "-o", out],
                               capture_output=True, text=True)
         if done.returncode:
@@ -314,8 +325,9 @@ def main():
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--ptxas", default="ptxas")
     args = parser.parse_args()
-    given = dict.fromkeys(w.hex() for body in kernels()
-                          for arch in ARCHS
+    bodies = [(body, arch) for body in kernels() for arch in ARCHS]
+    bodies += [(body, "sm_89") for body in of_bytes()]
+    given = dict.fromkeys(w.hex() for body, arch in bodies
                           for w in compile(args.ptxas, arch, body)
                           if is_kept(w))
     old = CORPUS.read_text().splitlines() if CORPUS.exists() else []

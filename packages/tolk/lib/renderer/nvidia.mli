@@ -8,7 +8,20 @@
     encoding and their text.
 
     The instructions and their times are those of the compute capabilities 8.0,
-    8.6, 8.7 and 8.9 ([sm_80] to [sm_89]). *)
+    8.6, 8.7 and 8.9 ([sm_80] to [sm_89]).
+
+    NVIDIA does not say how a tensor core rounds. What follows is tolk's own,
+    from measurements on an RTX 5000 Ada, and a test holds each core to it. One
+    instruction adds [k] products, 8, 16 or 32, to an entry. Of each product it
+    drops what is below a unit: [2^-24] of the greatest magnitude it adds if the
+    sum is a float32, [2^-14] if it is a float16, and [2^-13] if the factors are
+    floats of 8 bits, whose core cuts the entry so too. The entry is off by less
+    than [2k] such units of the sum of the magnitudes, where one below the
+    type's least normal number counts as that number. The core of float32 also
+    cuts its factors to 10 bits of fraction.
+
+    A longer sum goes through one instruction after another, and their losses
+    add up: of terms of one sign, it loses more the longer it is. *)
 
 (**/**)
 
@@ -63,7 +76,9 @@ type time =
   | Half
   | Half_alu
   | Half_f32
-  | Product of int  (** Of a tensor core, over that many elements. *)
+  | Product of int
+      (** Of a tensor core that reads that many registers of its first factor.
+      *)
   | Double
   | Late  (** Takes no fixed time. *)
   | Memory  (** The same, on memory. *)
@@ -242,8 +257,7 @@ val reader : row list -> string -> int -> word option
 val renderer : Helpers.Target.t -> Renderer.t
 (** [renderer target] writes the kernels of an NVIDIA GPU in these instructions.
     They are planned as those that NVIDIA compiles ({!Cuda_plan}), so that a sum
-    has the same bits, but for what those compute on floats of 8 bits, which
-    have no instructions here, or on the tensor core of [float32].
+    has the same bits.
 
     Raises [Failure] if [target] is of another compute capability than those
     above, and [Invalid_argument] if it names none. *)

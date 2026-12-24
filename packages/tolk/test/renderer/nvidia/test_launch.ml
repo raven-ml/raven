@@ -151,38 +151,45 @@ let blocks_agree device =
 
 (* Products
 
-   The 32 threads of a warp each hold a part of every matrix. Thread [t] has two
-   neighbouring elements, from [2 * (t mod 4)], along the axis summed and along
-   the sum's columns: in the rows [t / 4] and [t / 4 + 8] of the first factor
-   and of the sum, and in the column [t / 4] of the second. Over 16 elements it
-   has those 8 further along too. *)
+   The 32 threads of a warp each hold a part of every matrix. Along the axis
+   summed, thread [t] has the [t mod 4]-th run of elements that fills a
+   register, in the rows [t / 4] and [t / 4 + 8] of the first factor and in the
+   column [t / 4] of the second. Where they are 8 runs it has the fourth after
+   that too. Of the sum it has the same rows and the [t mod 4]-th pair of
+   columns. *)
 
 let warp = 32
-let side = 16
+let rows = 16
+let width = 32
 
 let products =
   [
     ( "hmma.16.8.16.f32.f16 r128, r128, r64, r128",
-      side,
+      16,
       Dtype.Float16,
       Dtype.Float32 );
-    ("hmma.16.8.16.f32.bf16 r128, r128, r64, r128", side, Bfloat16, Float32);
-    ("hmma.16.8.16.f16.f16 r64, r128, r64, r64", side, Float16, Float16);
+    ("hmma.16.8.16.f32.bf16 r128, r128, r64, r128", 16, Bfloat16, Float32);
+    ("hmma.16.8.16.f16.f16 r64, r128, r64, r64", 16, Float16, Float16);
     ("hmma.16.8.8.f32.f16 r128, r64, r, r128", 8, Float16, Float32);
     ("hmma.16.8.8.f16.f16 r64, r64, r, r64", 8, Float16, Float16);
+    ("hmma.16.8.8.f32.tf32 r128, r128, r64, r128", 8, Float32, Float32);
+    ("qmma.16.8.32.f32.e4m3 r128, r128, r64, r128", 32, Fp8e4m3, Float32);
+    ("qmma.16.8.32.f32.e5m2 r128, r128, r64, r128", 32, Fp8e5m2, Float32);
   ]
 
-(* Where thread [t]'s elements stand in matrices of [side] columns, which the
+(* Where thread [t]'s elements stand in matrices of [width] columns, which the
    second factor's rows are. *)
-let thread_elements length t =
-  let first = 2 * (t mod 4) and line = t / 4 in
-  let pair line at = [ (line * side) + at; (line * side) + at + 1 ] in
-  let rows at = pair line at @ pair (line + 8) at in
-  if length = side then
-    ( rows first @ rows (first + 8),
-      pair line first @ pair line (first + 8),
-      rows first )
-  else (rows first, pair line first, rows first)
+let thread_elements factor length t =
+  let line = t / 4 and place = t mod 4 in
+  let run n line at = List.init n (fun i -> (line * width) + at + i) in
+  let both n at = run n line at @ run n (line + 8) at in
+  let n = 4 / Dtype.itemsize factor in
+  let starts =
+    List.filter (fun at -> at < length) [ n * place; n * (place + 4) ]
+  in
+  ( List.concat_map (both n) starts,
+    List.concat_map (run n line) starts,
+    both 2 (2 * place) )
 
 (* Each thread reads three rows of 16 bytes for each product and writes one. *)
 let products_kernel =
@@ -214,55 +221,127 @@ let products_kernel =
       @ [ ins "exit" [] ];
   }
 
+let to_bits dt x = Bigint.to_int (Dtype.to_bits dt (`Float x))
+
+let of_bits dt bits =
+  match Dtype.of_bits dt (Bigint.of_int bits) with
+  | `Float x -> x
+  | _ -> invalid_arg "a product is of floats"
+
+(* A factor as its core reads it: of a float32, the ten highest bits of the
+   fraction. *)
+let factor_of dt x =
+  let bits = to_bits dt x in
+  of_bits dt (if dt = Dtype.Float32 then bits land lnot 0x1fff else bits)
+
+(* What {!Nvidia} says that an entry of [length] products is off by at most, of
+   the sum of their magnitudes. *)
+let lost length factor sum =
+  let unit =
+    if Dtype.itemsize factor = 1 then 0x1p-13
+    else if sum = Dtype.Float16 then 0x1p-14
+    else 0x1p-24
+  in
+  2. *. float_of_int length *. unit
+
+let least_normal dt =
+  let exponent, _ = Dtype.finfo dt in
+  Float.ldexp 1. (2 - (1 lsl (exponent - 1)))
+
 let products_agree device =
   let d = lazy (device ()) in
   let kernel = lazy (load (Lazy.force d) products_kernel) in
-  let matrix = Gen.(array ~size:(constant (side * side)) (int_range (-9) 9)) in
-  prop ~count:20 "a tensor core's products" (Gen.triple matrix matrix matrix)
+  let element =
+    let open Gen in
+    (* Of exponents far apart, so that some sums hide some terms. *)
+    let rounded =
+      map
+        (fun (x, e) -> Float.ldexp x e)
+        (pair (float_range (-1.) 1.) (int_range (-6) 4))
+    in
+    let special = of_list [ nan; infinity; neg_infinity; 0.; -0. ] in
+    frequency [ (200, rounded); (1, special) ]
+  in
+  let matrix element = Gen.array ~size:(Gen.constant (rows * width)) element in
+  let any = Gen.triple (matrix element) (matrix element) (matrix element) in
+  (* All the products of an entry are alike and smaller than it, so that a core
+     that cuts each by itself loses the most. *)
+  let alike =
+    let open Gen in
+    let line = map (fun (x, e) -> Float.ldexp x e) in
+    let line = line (pair (float_range 1. 2.) (int_range (-13) 0)) in
+    let lines =
+      map
+        (fun l -> Array.init (rows * width) (fun at -> l.(at / width)))
+        (array ~size:(constant rows) line)
+    in
+    triple lines lines (matrix (float_range 1. 2.))
+  in
+  prop ~count:40 "a tensor core's products"
+    (Gen.one_of [ any; alike ])
     (fun (x, y, z) ->
       let d = Lazy.force d in
       (* 16 bytes of the elements [at] of a matrix, zeros after them. *)
       let row dt m at =
         let b = Bytes.make 16 '\000' in
         let put n at =
-          let bits =
-            Bigint.to_int @@ Dtype.to_bits dt (`Float (float_of_int m.(at)))
-          in
-          if Dtype.itemsize dt = 2 then Bytes.set_uint16_le b (2 * n) bits
-          else Bytes.set_int32_le b (4 * n) (Int32.of_int bits)
+          let bits = to_bits dt m.(at) in
+          match Dtype.itemsize dt with
+          | 1 -> Bytes.set_uint8 b n bits
+          | 2 -> Bytes.set_uint16_le b (2 * n) bits
+          | _ -> Bytes.set_int32_le b (4 * n) (Int32.of_int bits)
         in
         List.iteri put at;
         Bytes.unsafe_to_string b
       in
-      let each_product f =
-        String.concat ""
-          (List.concat_map
-             (fun t -> List.map (f t) products)
-             (List.init warp Fun.id))
+      let given t (_, length, factor, sum) =
+        let first, second, summed = thread_elements factor length t in
+        row factor x first ^ row factor y second ^ row sum z summed
       in
-      let given t (_, length, factors, sum) =
-        let first, second, summed = thread_elements length t in
-        row factors x first ^ row factors y second ^ row sum z summed
+      let of_threads f = List.concat (List.init warp f) in
+      let from = of_threads (fun t -> List.map (given t) products) in
+      let count = List.length products in
+      let out = buffer d (String.make (16 * warp * count) '\xff') in
+      let sums =
+        List.hd
+          (launch (Lazy.force kernel) ~blocks:1 ~threads:warp ~params:""
+             ~outs:[ out ]
+             [ buffer d (String.concat "" from) ])
       in
-      let wanted t (_, length, _, sum) =
-        let product at =
-          let line = at / side and column = at mod side in
-          let term acc n =
-            acc + (x.((line * side) + n) * y.((column * side) + n))
+      let check t n (name, length, factor, sum) =
+        let entry i at =
+          let line = at / width and column = at mod width in
+          let start = of_bits sum (to_bits sum z.(at)) in
+          let add (total, sizes) k =
+            let a = factor_of factor x.((line * width) + k)
+            and b = factor_of factor y.((column * width) + k) in
+            (total +. (a *. b), sizes +. Float.abs (a *. b))
           in
-          z.(at) + List.fold_left term 0 (List.init length Fun.id)
+          let want, sizes =
+            let sizes = Float.max (Float.abs start) (least_normal sum) in
+            List.fold_left add (start, sizes) (List.init length Fun.id)
+          in
+          let got =
+            let at = (16 * ((count * t) + n)) + (Dtype.itemsize sum * i) in
+            if sum = Float32 then
+              Int32.float_of_bits (String.get_int32_le sums at)
+            else of_bits sum (String.get_uint16_le sums at)
+          in
+          let bound = lost length factor sum *. sizes in
+          let is_near =
+            if Float.is_finite want then Float.abs (got -. want) <= bound
+            else Float.equal got want
+          in
+          if not is_near then
+            failf "%s: %h is not within %h of %h at %d, %d" name got bound want
+              line column
         in
-        let _, _, summed = thread_elements length t in
-        row sum (Array.init (side * side) product) summed
+        let _, _, summed = thread_elements factor length t in
+        List.iteri entry summed
       in
-      let out =
-        buffer d (String.make (16 * warp * List.length products) '\xff')
-      in
-      let from = buffer d (each_product given) in
-      equal (list string)
-        [ each_product wanted ]
-        (launch (Lazy.force kernel) ~blocks:1 ~threads:warp ~params:""
-           ~outs:[ out ] [ from ]))
+      for t = 0 to warp - 1 do
+        List.iteri (check t) products
+      done)
 
 (* Waits
 

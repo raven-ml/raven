@@ -2962,7 +2962,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     way, so rune's jit keys on its `Output` settings too, and beyond them
     only on what is not a setting of tolk.
   - `ALLOW_TF32`, default `false` as in tinygrad, is an explicit choice of
-    precision: a TF32 core rounds each `float32` operand to 10 mantissa
+    precision: a TF32 core cuts each `float32` operand to 10 mantissa
     bits, so a contraction compiled under it may err past `Nx.contract`'s
     bound.
   - A variable set to the empty string reads as unset, on every system
