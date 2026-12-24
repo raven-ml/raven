@@ -87,14 +87,17 @@
    flag is off branches past its loads. Beside them, the product of a [4; 64]
    and a [64; 128] matrix of float32, plus a bias: the threads of a workgroup
    sum in parallel, and one of them adds up their sums and stores the result,
-   which the others branch past. A workgroup finds the greatest magnitude of
-   16384 float64 likewise, each thread loading many of its 512 values at once.
-   Another sums 16384 quotients of float32, whose loads need not wait for the
-   divisions before them. The sums of the 32768 columns of 384 rows of uint32, 4
-   columns a thread, load many rows at once. The products of 22 of the 23 rows
-   of each of 16 matrices of 768 columns and the transpose of a [768; 768]
-   matrix of float32 fill two thirds of the rows their threads hold. Without
-   such a GPU the group is empty.
+   which the others branch past. The products of 16 matrices of 383 rows of 768
+   by the transpose of a [768; 768] matrix, as in the aion app, read tiles that
+   a workgroup copies into its shared memory: each thread loads the values of
+   its sums at once. A workgroup finds the greatest magnitude of 16384 float64
+   likewise, each thread loading many of its 512 values at once. Another sums
+   16384 quotients of float32, whose loads need not wait for the divisions
+   before them. The sums of the 32768 columns of 384 rows of uint32, 4 columns a
+   thread, load many rows at once. The products of 22 of the 23 rows of each of
+   16 matrices of 768 columns and the transpose of a [768; 768] matrix of
+   float32 fill two thirds of the rows their threads hold. Without such a GPU
+   the group is empty.
 
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
@@ -738,6 +741,22 @@ let biased_product m n k =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store place (sum + bias)) [ row; column ] ]
 
+(* The products of [batch] [m; n] matrices of float32 by the transpose of one of
+   [k; n]. *)
+let batched_product batch m n k =
+  let open Ops.O in
+  let param slot size = Shape.param ~shape:[ Int size ] slot Float32 in
+  let over axis size = Ops.range ~axis_type:Weak (Int size) [ axis ] in
+  let j = over 0 n and b = over 1 batch in
+  let i = over 2 m and column = over 3 k in
+  let at width k = (i * int width) + k + (b * int Stdlib.(m * width)) in
+  let x = Ops.index (param 1 Stdlib.(batch * m * n)) [ at n j ] in
+  let y = Ops.index (param 2 Stdlib.(n * k)) [ (column * int n) + j ] in
+  let sum = Ops.reduce (x * y) Op.Add [ j ] in
+  let out = param 0 Stdlib.(batch * m * k) in
+  let store = Ops.store (Ops.index out [ at k column ]) sum in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ b; i; column ] ]
+
 (* The greatest magnitude of [n] float64. *)
 let greatest_magnitude n =
   let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
@@ -802,6 +821,7 @@ let gated_nv open_device =
     [
       ("eight-loads-every-other-block-off", gated_sum (1 lsl 21));
       ("matmul-bias-4x64x128", biased_product 4 64 128);
+      ("matmul-16x383x768x768", batched_product 16 383 768 768);
       ("greatest-magnitude-f64-16384", greatest_magnitude 16384);
       ("greatest-magnitude-f64-10000", greatest_magnitude 10000);
       ("sum-of-quotients-16384", sum_of_quotients 16384);

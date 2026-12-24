@@ -86,9 +86,8 @@ val by_wait : threads:int -> Isa.t -> Ops.t list -> Ops.t list
 (** [by_wait ~threads isa lines] is [lines], instructions of [isa] each after
     its sources, in an order that waits less, or [lines] unless [isa] states
     that a thread {{!Isa.type-pace}waits}. Where the next line would wait for
-    what it reads, the first that would not, of the [n] lines from it on in
-    [lines], comes up in its place, with [n] the longest latency of [lines]: a
-    wait ends within so many lines.
+    what it reads, the first that would not, and whose registers fit as below,
+    comes up in its place.
 
     A line that comes up leaves no {{!Isa.type-file}file} with more registers
     held than before and more than a thread has of it in a workgroup of

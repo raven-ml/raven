@@ -12269,23 +12269,42 @@ folded to another value.
 - **tinygrad:** `codegen/late/linearizer.py`, whose order is every renderer's.
 - **tolk:** `Linearizer.by_wait`, `Isa.Waits`.
 - **Differs:** a target may state that a thread waits, and how long after an
-  instruction another can read what it returns. Its lines are then ordered once more, after `by_need`
-  (D568): where the next would wait, the first that would not comes up, of as
-  many lines as the longest latency has cycles, if the registers it writes leave
-  no file with more than a thread has. A branch that gives a value is one line
-  of these, as in `by_need`, and its own lines are ordered likewise. NVIDIA's
-  threads wait. A processor that holds instructions (D568) runs others while one
-  waits, and its lines are left as they are.
+  instruction another can read what it returns. Its lines are then ordered once
+  more, after `by_need` (D568): where the next would wait, the first that would
+  not comes up, if the registers it writes leave no file with more than a thread
+  has. A branch that gives a value is one line of these, as in `by_need`, and
+  its own lines are ordered likewise. NVIDIA's threads wait. A processor that
+  holds instructions (D568) runs others while one waits, and its lines are left
+  as they are.
 - **Reason:** (d): `by_need` lists a load where it is read, so a thread waits
   for each load alone. On an RTX 5000 Ada, 200 recorded kernels took 1.52 times
   as long as NVRTC's code (geometric mean) before the pass and 1.17 with it, and
   61 more than 1.25 times as long, where 114 did. Four of under 5 us took up to
   0.6 us longer. With the unroll of D735 and the branches of D191 as well, they
-  take 1.08 times as long, and 45 more than 1.25.
+  take 1.08 times as long, and 45 more than 1.25. No line is too far to come up:
+  those near the one that waits may wait for the same loads.
+- **Registers:** what they cost is warps. Each quarter of a processor runs up to
+  12 warps and has 512 registers for each of 32 threads, so that 512 / r warps
+  fit, with r the registers the code names and 2 more, rounded up to 8. On an
+  RTX 5000 Ada, two kernels made to state more registers, their code the same,
+  take these times what they do as they are, medians of three rounds:
+
+  | r | 80 | 88 | 96 | 104 | 128 | 136 | 168 | 176 | 256 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | warps | 6 | 5 | 5 | 4 | 4 | 3 | 3 | 2 | 2 |
+  | one that names 32 | 1.01 | 1.06 | 1.06 | 1.15 | 1.15 | 1.37 | 1.37 | 1.92 | 1.92 |
+  | one that names 71 | 1.00 | 1.10 | 1.11 | 1.15 | 1.21 | 1.42 | 1.42 | 1.90 | 1.79 |
+
+  Within the table's scatter, about 6%, they cost nothing until one warp fewer
+  fits. The second kernel takes 19 us, and the card's clock ticks every 1 us. A
+  lost warp may cost nothing: four of eight such kernels take no longer with 2
+  warps than with 3 or 6. Nor is a warp worth any wait: where a line comes up
+  only if as many warps fit as in the order of `by_need`, four products of the
+  aion app take 1.96 times NVRTC's time, where they take 1.4.
 - **Pinned by:** the group `by_wait` of the linearizer suite; `scattered` of
-  NVIDIA's selection suite; `gated-nv/sum-of-quotients-16384` in
-  `bench/bench_tolk.ml`, and `chains/lower-apart` there for the time the pass
-  takes.
+  NVIDIA's selection suite; `gated-nv/sum-of-quotients-16384` and
+  `gated-nv/matmul-16x383x768x768` in `bench/bench_tolk.ml`, and
+  `chains/lower-apart` there for the time the pass takes.
 
 ## D731. The barrier that ends a trip waits for the condition's loads
 
@@ -12429,8 +12448,7 @@ folded to another value.
   lanes of as few trips as 32`; the Codegen suite's `on CUDA, each adds a trip's
   lanes, then the trips`, `a share that ends inside a trip loads its terms
   alone` and `on CUDA, a share that ends inside a trip reduces its terms alone`;
-  tolk's bench rows `gated-nv/greatest-magnitude-f64-16384` and `-10000`
-  (baselines to record).
+  tolk's bench rows `gated-nv/greatest-magnitude-f64-16384` and `-10000`.
 
 ## D736. A host's unrolled lanes have running values of their own
 

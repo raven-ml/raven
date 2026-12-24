@@ -1196,17 +1196,12 @@ let held (isa : Isa.t) before after =
   List.map sum (isa.files 1)
 
 (* The order that [by_wait]'s documentation states, a row at a time. *)
-let rec by_rule ?ahead (isa : Isa.t) lines =
+let rec by_rule (isa : Isa.t) lines =
   let latency =
     match isa.pace with
     | Some (Waits latency) -> latency
     | _ -> invalid_arg "no thread waits"
   in
-  let longest n u =
-    if Ops.is Op.Call u && Ops.dtype u <> Dtype.Void then Int.max n (latency u)
-    else n
-  in
-  let ahead = Option.value ahead ~default:(List.fold_left longest 1 lines) in
   let sizes =
     List.map (fun (f : Isa.file) -> List.length f.registers) (isa.files 1)
   in
@@ -1236,8 +1231,6 @@ let rec by_rule ?ahead (isa : Isa.t) lines =
     | u :: rest when starts_block u -> go (u :: placed) [] 0 rest
     | left -> (
         let block = List.take_while (Fun.negate starts_block) left in
-        let place u = Option.get (List.find_index (( == ) u) all) in
-        let last = place (List.hd left) + ahead in
         let fits u =
           let now = held isa placed left in
           let then_ = held isa (u :: placed) (List.filter (( != ) u) left) in
@@ -1245,8 +1238,7 @@ let rec by_rule ?ahead (isa : Isa.t) lines =
         in
         let may i u =
           let is_read (v, cycle) = (not (comes_after u v)) || cycle <= clock in
-          place u < last
-          && (not (List.exists (comes_after u) (List.take i block)))
+          (not (List.exists (comes_after u) (List.take i block)))
           && (instructions u = 0 || List.for_all is_read ends)
           && (i = 0 || fits u)
         in
@@ -1288,6 +1280,22 @@ let by_wait =
           let before = list_of machine [ Made (3, []); Made (0, [ 0 ]) ] in
           equal lines before
             (Linearizer.by_wait ~threads:1 (Toy.isa machine) before));
+      (* Three registers: [first] takes the last of them, and [second] then
+         frees [x]'s as it takes its own. *)
+      test "a line comes up once it is the last to read a register" (fun () ->
+          let any = Isa.one_of (Toy.general machine) in
+          let made n name xs =
+            Ops.ins ~regs:[ any ] (Ops.int ~dtype:Int32 n) name xs
+          in
+          let x = made 0 "m0" [] and slow = made 1 "m1" [] in
+          let waits = made 2 "m0" [ slow ] in
+          let first = made 3 "m0" [ x ] and second = made 4 "m0" [ x ] in
+          let last = made 5 "m0" [ waits; first; second ] in
+          equal lines
+            [ x; slow; first; second; waits; last ]
+            (Linearizer.by_wait ~threads:1
+               (isa_of { entries = []; cycles = [ 1; 9; 1; 1 ] })
+               [ x; slow; waits; first; second; last ]));
       prop "lines come up by the rule it states" ~count:100 waits (fun w ->
           let isa = isa_of w in
           let before = list_of machine w.entries in
@@ -1318,8 +1326,6 @@ let by_wait =
           in
           cover "a line that a file has no room for"
             (not (List.equal ( == ) after (by_rule roomy before)));
-          cover "a line too far ahead"
-            (not (List.equal ( == ) after (by_rule ~ahead:1000 isa before)));
           equal lines (by_rule isa before) after);
     ]
 

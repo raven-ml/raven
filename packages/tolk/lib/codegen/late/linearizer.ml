@@ -424,18 +424,21 @@ module Times = Set.Make (struct
     match Int.compare t0 t1 with 0 -> Int.compare i0 i1 | c -> c
 end)
 
-(* A register, held while a placed line writes it and [to_read] lines that are
-   not placed read it. *)
+(* A register, held while a placed line writes it and [to_read] of [readers],
+   the lines that read it, are not placed. *)
 type register = {
   file : int;
   units : int;
+  mutable readers : Ops.t list;
   mutable to_read : int;
   mutable is_held : bool;
 }
 
 (* What [files] hold as [lines] of [isa] are placed one after another. [file_of]
-   is [Isa.file_of files]. [fits u] is whether no file holds more once [u] is
-   placed, or no more than it has, and [hold u] places [u]. *)
+   is [Isa.file_of files]. [freed u] is the units of each file that placing [u]
+   frees, and [fits freed] whether no file then holds more, or no more than it
+   has. [hold u] places [u], and is the lines that free more for it: each is now
+   the last to read a register. *)
 let holding ~files ~file_of (isa : Isa.t) ~own ~sources lines =
   let count (file : Isa.file) = List.length file.registers in
   let room = Array.of_list (List.map count files) in
@@ -445,7 +448,7 @@ let holding ~files ~file_of (isa : Isa.t) ~own ~sources lines =
   let define { Isa.name; choices } =
     let of_file file =
       let units = Isa.units (List.hd choices) in
-      { file; units; to_read = 0; is_held = false }
+      { file; units; readers = []; to_read = 0; is_held = false }
     in
     if not (Tbl.mem registers (whole name)) then
       Tbl.replace registers (whole name) (Option.map of_file (file_of choices))
@@ -465,12 +468,15 @@ let holding ~files ~file_of (isa : Isa.t) ~own ~sources lines =
     let operands = sources u @ List.concat_map src_without_body again in
     let reads = distinct (List.filter_map read operands) in
     let writes = List.filter_map (fun d -> register d.Isa.name) (defined u) in
-    List.iter (fun r -> r.to_read <- r.to_read + 1) reads;
+    let add_reader r =
+      r.readers <- u :: r.readers;
+      r.to_read <- r.to_read + 1
+    in
+    List.iter add_reader reads;
     let with_reads r = (r, Bool.to_int (List.memq r reads)) in
     Tbl.replace named u (List.map with_reads (distinct (reads @ writes)))
   in
   List.iter name lines;
-  (* The units of each file that placing [u] frees. *)
   let freed u =
     let by_file = Array.map (Fun.const 0) room in
     let free (r, reads) =
@@ -481,25 +487,27 @@ let holding ~files ~file_of (isa : Isa.t) ~own ~sources lines =
     List.iter free (Tbl.find named u);
     by_file
   in
-  let fits u =
-    Array.for_all2 (fun room n -> n >= 0 || room + n >= 0) room (freed u)
-  in
+  let fits = Array.for_all2 (fun room n -> n >= 0 || room + n >= 0) room in
   let hold u =
     Array.iteri (fun k n -> room.(k) <- room.(k) + n) (freed u);
+    let names = Tbl.find named u in
+    Tbl.remove named u;
     let read (r, reads) =
       r.to_read <- r.to_read - reads;
-      r.is_held <- r.to_read > 0
+      r.is_held <- r.to_read > 0;
+      if r.to_read = 1 then List.find_opt (Tbl.mem named) r.readers else None
     in
-    List.iter read (Tbl.find named u)
+    List.filter_map read names
   in
-  (fits, hold)
+  (freed, fits, hold)
 
 (* [lines], none a bound, a line named by its place among them. An instruction
    moves the clock by a cycle. A line goes from [left], the lines it has to
    follow, to [coming], by the cycle at which it can read them, and once the
-   clock is there to [ready]. The [first] line not yet placed is always in one
-   of the two and always fits, so that waiting for what is coming ends. *)
-let spread ~ahead ~own ~sources ~fits ~hold latency lines =
+   clock is there to [ready], where lines that free the same are asked as one
+   whether they fit. The [first] line not yet placed is always in one of the two
+   and always fits, so that waiting for what is coming ends. *)
+let spread ~own ~sources ~freed ~fits ~hold latency lines =
   let lines = Array.of_list lines in
   let count = Array.length lines in
   let left = Array.make count 0 and cycle = Array.make count 0 in
@@ -544,7 +552,26 @@ let spread ~ahead ~own ~sources ~fits ~hold latency lines =
   Array.iteri link lines;
   let clock = ref 0 and order = ref [] in
   let first = ref 0 and placed = Array.make count false in
-  let coming = ref Times.empty and ready = ref Places.empty in
+  let coming = ref Times.empty in
+  (* The ready lines, by what placing one frees, and the group each is in. A
+     line that is not ready is in none. *)
+  let ready = Hashtbl.create 16 in
+  let group = Array.make count (ref Places.empty) in
+  let leave i = group.(i) := Places.remove i !(group.(i)) in
+  let enter i =
+    let freed = freed lines.(i) in
+    leave i;
+    if not (Hashtbl.mem ready freed) then
+      Hashtbl.add ready freed (ref Places.empty);
+    group.(i) <- Hashtbl.find ready freed;
+    group.(i) := Places.add i !(group.(i))
+  in
+  (* The last reader of a register may be past the bound that ends [lines]. *)
+  let enter_again u =
+    match Tbl.find_opt place_of u with
+    | Some i when Places.mem i !(group.(i)) -> enter i
+    | _ -> ()
+  in
   let come i =
     let at = if cycles.(i) > 0 then cycle.(i) else 0 in
     coming := Times.add (at, i) !coming
@@ -552,7 +579,8 @@ let spread ~ahead ~own ~sources ~fits ~hold latency lines =
   let place i =
     let u = lines.(i) in
     order := List.rev_append (own u) !order;
-    hold u;
+    leave i;
+    List.iter enter_again (hold u);
     placed.(i) <- true;
     while !first < count && placed.(!first) do
       incr first
@@ -574,26 +602,28 @@ let spread ~ahead ~own ~sources ~fits ~hold latency lines =
     List.iter pass followers.(i)
   in
   let next () =
-    let may i = i = !first || fits lines.(i) in
-    let within = Seq.take_while (fun i -> i - !first < ahead) in
-    Seq.find may (within (Places.to_seq !ready))
+    let earlier freed places found =
+      match Places.min_elt_opt !places with
+      | Some i when i < found && (i = !first || fits freed) -> i
+      | _ -> found
+    in
+    Hashtbl.fold earlier ready count
   in
   let rec go () =
     match Times.min_elt_opt !coming with
     | Some ((at, i) as soonest) when at <= !clock ->
         coming := Times.remove soonest !coming;
-        ready := Places.add i !ready;
+        enter i;
         go ()
     | soonest -> (
         match (next (), soonest) with
-        | Some i, _ ->
-            ready := Places.remove i !ready;
+        | i, _ when i < count ->
             place i;
             go ()
-        | None, Some (at, _) ->
+        | _, Some (at, _) ->
             clock := at;
             go ()
-        | None, None -> ())
+        | _, None -> ())
   in
   Array.iteri (fun i n -> if n = 0 then come i) left;
   go ();
@@ -605,26 +635,18 @@ let by_wait ~threads (isa : Isa.t) lines =
     let files = isa.files threads in
     let file_of = Isa.file_of files in
     let rec order lines =
-      (* A line starts a cycle, so that no wait is longer than this many
-         lines. *)
-      let longest n u =
-        if is Op.Call u && dtype u <> Dtype.Void then Int.max n (latency u)
-        else n
-      in
-      let ahead = List.fold_left longest 1 lines in
       let lines, own, sources = folded ~list:order lines in
-      let fits, hold = holding ~files ~file_of isa ~own ~sources lines in
+      let freed, fits, hold = holding ~files ~file_of isa ~own ~sources lines in
       let close (order, block) =
         let block = List.rev block in
-        List.rev_append
-          (spread ~ahead ~own ~sources ~fits ~hold latency block)
-          order
+        let block = spread ~own ~sources ~freed ~fits ~hold latency block in
+        List.rev_append block order
       in
       let add (order, block) u =
         if not (is_bound u) then (order, u :: block)
         else begin
           let order = close (order, block) in
-          hold u;
+          ignore (hold u : Ops.t list);
           (u :: order, [])
         end
       in

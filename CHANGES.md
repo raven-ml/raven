@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, a kernel starts its loads as early as its
+  registers allow. One that loads only from shared memory looked 30 instructions
+  ahead. On an RTX 5000 Ada ten large matrix products of the aion app take 0.89
+  to 0.97 times what they did.
 - A compiled `Nx.scatter` of integers with `~combine:Max` or `Min` loads the
   element a position names only where the position is in bounds. In the code
   `MACHINE_CODE=1` writes, 22 recorded ones take 0.73 times what they did on one
