@@ -632,6 +632,56 @@ let sum_of_group x =
   let step, total = sum (scratch 1) ~around:[] j (read shared j) in
   total (over j [ step ])
 
+(* A foreseen gate on one store or more, by what a branch around them spares:
+   one in a kernel of one thread a workgroup, on the count of a loop, and one
+   that threads part at, on their number. What the other gate loads is read
+   outside too, so that no branch spares it. *)
+let spared =
+  let st ?gate b u = Ops.store ?gate (at b u) in
+  let one = i32 1 in
+  let kernels =
+    [
+      ("a store", (fun u g _ -> [ st ~gate:g out u one ]), 1);
+      ("a store of a load", (fun u g _ -> [ st ~gate:g out u (read b u) ]), 2);
+      ( "two stores",
+        (fun u g _ -> [ st ~gate:g out u one; st ~gate:g other u one ]),
+        2 );
+      ( "a store of a load that keeps a gate",
+        (fun u _ g' -> [ st ~gate:g' out u (read b u) ]),
+        1 );
+      ( "a store where what it may write says",
+        (fun u _ _ ->
+          let place = read out u in
+          [ st ~gate:O.(place < i32 rows) out place one ]),
+        1 );
+      ( "a store to shared memory",
+        (fun u g _ -> [ st ~gate:g (scratch ~addrspace:Local rows) u one ]),
+        0 );
+      ( "a store of a load from shared memory",
+        (fun u g _ ->
+          [ st ~gate:g out u (read (scratch ~addrspace:Local rows) u) ]),
+        1 );
+      ("a store that keeps a gate", (fun u _ g' -> [ st ~gate:g' out u one ]), 0);
+    ]
+  in
+  let made u stores =
+    let gate = O.(one < u) in
+    let both = Ops.(O.( land ) gate O.(read a u < one)) in
+    let always = st (buffer 5 rows) u (read a u) in
+    Branches.split (kernel [ over u (always :: stores u gate both) ])
+    |> Ops.toposort ~calls:Skip |> branches |> List.length
+  in
+  let check (name, stores, n) =
+    test (Printf.sprintf "%s spares %d" name n) (fun () ->
+        equal int ~msg:"branches of one thread"
+          (Bool.to_int (n > 0))
+          (made i stores);
+        equal int ~msg:"branches that threads part at"
+          (Bool.to_int (n > 1))
+          (made thread stores))
+  in
+  List.map check kernels
+
 let around =
   [
     test "a gate that threads share is around none of their ranges"
@@ -1008,6 +1058,7 @@ let () =
          table "other gates and bounds" placed;
          table "a store of" selections;
          group "a branch" around;
+         group "a foreseen gate on" spared;
          group "a kernel to split has" to_split;
          group "a group's threads"
            [ products_stay; staged_product; padded_product; threads_write ];

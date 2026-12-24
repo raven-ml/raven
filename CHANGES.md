@@ -242,6 +242,11 @@ covers files.
 
 ### Tolk (new)
 
+- In the machine code `tolk` writes for GPUs, a store by itself keeps a gate,
+  with no branch around it, where the threads of a workgroup may part, and so
+  does one to memory they share. On an RTX 5000 Ada, with
+  `GPU_RENDERERS=NVIDIA`, the two largest attention kernels take 0.93 and 0.95
+  times what they did in the aion app's run.
 - In a graph written with `Ops`, a store through a mask or a padding of a
   broadcast (`Ops.where`, `Shape.pad`) is refused, as one through the broadcast
   is. It wrote several values to one element, in no order.

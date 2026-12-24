@@ -174,6 +174,29 @@ let verdict =
         (match v with Uniform -> "uniform" | Varying -> "varying"))
     ~equal:( = )
 
+(* A kernel that stores [value], whose workgroups are one thread but for what
+   [value] names. *)
+let of_a_workgroup value = kernel "a workgroup's" [ st y g value ]
+
+let one_thread =
+  let verdict name expected value =
+    test name (fun () ->
+        equal bool expected (Uniform.one_thread (of_a_workgroup value)))
+  in
+  group "a workgroup is one thread"
+    [
+      verdict "where the kernel names its workgroup alone" true O.(ld y g + g);
+      verdict "but with a thread index" false (ld x l);
+      verdict "but with a thread index named lidx" false
+        (Ops.special (Int ls) "lidx0");
+      verdict "but with a warp's lane" false (range Warp (Int 32) 5);
+      verdict "but with a tensor core's product" false
+        (Ops.cast (Ops.index product [ i32 0 ]) Int32);
+      test "but in a body that a kernel calls" (fun () ->
+          let sink = Ops.sink [ st y g (i32 0) ] in
+          equal bool false (Uniform.one_thread sink));
+    ]
+
 let verdict_of k u = if Uniform.varying k u then Varying else Uniform
 
 (* A loop repeated while [cond] holds, around a store of [cond]'s loop index: it
@@ -401,4 +424,4 @@ let checks =
           refuses ~sub:"a called body: a barrier" body);
     ]
 
-let () = exit (run "Tolk.Uniform" [ values; checks ])
+let () = exit (run "Tolk.Uniform" [ values; one_thread; checks ])

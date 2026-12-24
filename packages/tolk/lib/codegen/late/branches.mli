@@ -77,11 +77,17 @@ val split : Ops.t -> Ops.t
       bounds, as a scatter's does. It is taken to be predicted: a scatter of
       positions half of which are out of bounds at random loses by its branch.
 
-    The other clauses stay as a gate in the branch. If every store in it keeps
-    such a gate, the branch must leave out a load of memory, else it only adds a
-    jump and is not made. So where a store keeps the greatest value, whether its
-    place is in bounds is a branch around the load of what the place holds, and
-    whether that is less is the store's gate.
+    The other clauses stay as a gate in the branch. A branch by the second kind
+    of clause is made where it spares more accesses of global memory than its
+    jump costs. It spares the loads that it leaves out, and the stores that it
+    leaves without a gate; those of any other memory, as a workgroup's shared
+    memory, count for nothing. The jump costs one where its clauses may differ
+    between a workgroup's threads ({!Uniform.varying}), as those that part there
+    wait for each other after it, and none where they do not or where a
+    workgroup is one thread ({!Uniform.one_thread}). So a store by itself keeps
+    a gate at which threads may part. Where none may and a store keeps the
+    greatest value, whether its place is in bounds is a branch around the load
+    of what the place holds, and whether that is less is the store's gate.
 
     A store that no such clause gates keeps its gate, and so does a store to a
     register, which keeps what the register holds where the gate fails, and a

@@ -60,6 +60,15 @@ val varying : Ops.t -> Ops.t -> bool
     Register buffers are marked varying until none is left to mark, from none
     marked: a buffer whose stores carry only uniform values stays uniform. *)
 
+val one_thread : Ops.t -> bool
+(** [one_thread sink] is [true] only if each workgroup of the launched kernel
+    [sink] is one thread, as on a host: [sink] and what it calls name no thread
+    index and no vector lane, and hold no matrix multiply-accumulate. No jump
+    parts such a thread from another, whatever its condition. {!varying} does
+    not ask it, and calls a load from memory that [sink] writes varying here
+    too: a target may load uniform values by a way that misses the kernel's own
+    writes, as AMD's scalar loads do. *)
+
 val is_collective : Ops.t -> bool
 (** [is_collective u] is whether every thread of a workgroup must run [u] with
     the others: a barrier, a matrix multiply-accumulate, whose threads each read

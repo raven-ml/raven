@@ -245,12 +245,16 @@ let rec offsets at =
    prediction on each trip costs less than the work that the branch skips, and
    else those for which none is expected. Such a clause is the same on each trip
    of the innermost loop, follows from its count, or tells whether the place
-   stored to is in bounds, which it is as a rule. Of what a branch of fewer
-   operations skips, only a load of memory is worth a jump, so these clauses pay
-   where the branch skips one, or is by a store's whole gate and replaces the
-   selection of its address. A branch made before is no loop, else the clauses
-   left to a gate would make a branch around it. *)
-let paying nodes { members; clauses; skipped; _ } =
+   stored to is in bounds, which it is as a rule. These pay where the branch
+   spares more accesses of global memory than its jump costs: the loads that it
+   skips, and the stores that it leaves without a gate. One of any other memory,
+   as a workgroup's shared memory, stays on the processor: it is an operation
+   among those weighed against a wrong prediction, and pays for no jump by
+   itself. Threads that part at the jump wait for each other after it, which
+   takes about as long as a store to global memory with its gate. A branch made
+   before is no loop, else the clauses left to a gate would make a branch around
+   it. *)
+let paying ~may_part nodes { members; clauses; skipped; _ } =
   let apart = told_apart_by members in
   let places =
     List.filter (fun u -> is_store u && skipped u) nodes
@@ -268,9 +272,13 @@ let paying nodes { members; clauses; skipped; _ } =
     is_gated st
     && List.for_all (Fun.flip List.memq clauses) (split_uop (nth st 2) Op.And)
   in
+  let is_global u = addrspace (nth u 0) = Some Dtype.Global in
   let is_spared u =
-    skipped u
-    && ((is_load u && register_at u = None) || (is_store u && is_ungated u))
+    skipped u && (is_load u || (is_store u && is_ungated u)) && is_global u
+  in
+  let spares_the_jump () =
+    let jump = if List.exists (Lazy.force may_part) clauses then 1 else 0 in
+    List.length (List.filter is_spared nodes) > jump
   in
   let ends_branch u = List.exists is_branch (ended_ranges u) in
   let leaves_out u = ends_loop u && (not (ends_branch u)) && skipped u in
@@ -280,7 +288,7 @@ let paying nodes { members; clauses; skipped; _ } =
   then clauses
   else
     match List.partition is_foreseen clauses with
-    | _, [] when not (List.exists is_spared nodes) -> []
+    | _, [] when not (spares_the_jump ()) -> []
     | foreseen, _ -> foreseen
 
 (* The branches of [sink] to choose from, each by the clauses that pay for it.
@@ -290,6 +298,10 @@ let paying nodes { members; clauses; skipped; _ } =
 let candidates sink nodes =
   let held = held nodes and readers = Linearizer.readers nodes in
   let registers = registers nodes in
+  let may_part =
+    lazy
+      (if Uniform.one_thread sink then Fun.const false else Uniform.varying sink)
+  in
   let as_often d0 d1 =
     runs_in_all (ranges d0) d1 && runs_in_all (ranges d1) d0
   in
@@ -304,7 +316,7 @@ let candidates sink nodes =
   in
   let rec by clauses members =
     let paid b =
-      let kept = paying nodes b in
+      let kept = paying ~may_part nodes b in
       if List.compare_lengths kept clauses = 0 then Some b else by kept members
     in
     if clauses = [] then None

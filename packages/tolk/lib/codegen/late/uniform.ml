@@ -152,8 +152,23 @@ let leaves_varying cause w =
   || (not (is_uniform (cause w)))
   || Nodes.fold (fun r v -> v || trips_vary cause r) (ranges w) false
 
+let launched sink = match arg sink with Kernel k -> k.kernel | _ -> false
+
+let one_thread sink =
+  let is_apart u =
+    match (op u, arg u) with
+    | Op.Special, String name -> not (String.starts_with ~prefix:"gidx" name)
+    | Op.Range, _ -> (
+        match axis_type u with
+        | Local | Warp | Upcast | Placeholder -> true
+        | Global | Weak | Loop -> false)
+    | Op.Wmma, _ -> true
+    | _ -> false
+  in
+  launched sink && not (List.exists is_apart (toposort ~calls:Enter sink))
+
 let varying sink =
-  let launched = match arg sink with Kernel k -> k.kernel | _ -> false in
+  let launched = launched sink in
   let nodes = toposort ~calls:Skip sink in
   let writes = writers nodes and trips = trips nodes in
   let registers =

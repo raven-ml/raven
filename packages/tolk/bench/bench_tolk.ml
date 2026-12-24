@@ -100,7 +100,9 @@
    the transpose of a [768; 768] matrix of float32 fill two thirds of the rows
    their threads hold. Each of 4 million float32 elements is divided by 8, 32
    times. Each of 4 million float64 elements is the exponent of a power of two.
-   Without such a GPU the group is empty.
+   Each of a million threads runs 256 steps and stores the values of 4 of them,
+   the last ones, or ones that differ from one thread to the next. Without such
+   a GPU the group is empty.
 
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
@@ -799,6 +801,31 @@ let powers n =
   let y = Ops.exp2 (Ops.load (at 1) []) in
   Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ (Ops.store (at 0) y) [ i ] ]
 
+(* [steps] steps, a power of two, of a recurrence from each of [n] elements,
+   [kept] of whose values are stored, each under a gate of its own on the count
+   of the steps: the last ones, or with [apart] those of steps that differ from
+   one element to the next, at which the threads of a workgroup part. *)
+let kept_steps ~apart kept steps n =
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let r = Ops.range ~axis_type:Loop (Int steps) [ 1 ] in
+  let param slot size = Shape.param ~shape:[ Int size ] slot Dtype.Float32 in
+  let state = Shape.placeholder ~slot:0 ~addrspace:Reg [ 1 ] Dtype.Float32 in
+  let at u = Ops.index u [ Ops.int 0 ] in
+  let x = Ops.load (Ops.index (param 1 n) [ i ]) [] in
+  let state = Ops.after state [ Ops.store (at state) x ] in
+  let y = Ops.load (at (Ops.after state [ r ])) [] in
+  let y = Ops.add (Ops.mul y y) x in
+  let last = Ops.int (steps - 1) in
+  let step = if apart then Ops.O.((r + i) land last) else r in
+  let store k =
+    let place = Ops.O.((i * Ops.int kept) + Ops.int k) in
+    let gate = Ops.eq step (Ops.int (steps - kept + k)) in
+    Ops.store (Ops.index (param 0 (kept * n)) [ Shape.valid place gate ]) y
+  in
+  let effects = Ops.store (at state) y :: List.init kept store in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.group effects) [ r; i ] ]
+
 (* The sums of the columns of an [m; n] matrix of uint32. *)
 let sums_of_columns m n =
   let param slot size = Shape.param ~shape:[ Int size ] slot Dtype.Uint32 in
@@ -877,6 +904,8 @@ let gated_nv open_device =
       ("matmul-transposed-16x22x768x768", transposed_product 16 ~rows:23 22 768);
       ("eighths-32x4194304", eighths 32 (1 lsl 22));
       ("powers-f64-4194304", powers (1 lsl 22));
+      ("last-steps-4x256x1048576", kept_steps ~apart:false 4 256 (1 lsl 20));
+      ("steps-apart-4x256x1048576", kept_steps ~apart:true 4 256 (1 lsl 20));
     ]
 
 (* Searches *)

@@ -11491,17 +11491,20 @@ folded to another value.
   holds and none elsewhere, with what computes for it alone, if that is a loop
   or 64 operations. Else the branch is of those clauses of the gate that read
   from memory in the innermost loop only what the store's address does, and the
-  others gate the store in it, if the branch leaves out a load of memory or
-  takes a store's whole gate: a store of the greatest value has a branch on its
-  place being in bounds, around the load of what the place holds. In no loop,
-  that is asked of a workgroup's threads: whether a clause is the same for each.
-  A loop that every thread of a workgroup runs alike is in the branch of the one
-  thread that stores its result. Other stores are gated as tinygrad's. The
-  stores of a loop share the branch of what their gates have in common, which
-  goes around the loop where it does not change there. The branch is listed and
-  given registers as any other loop, as an `If` and an `Endif` without a
-  counter: an `if` in C, a jump in instructions, which place in it what it alone
-  reads, constants included.
+  others gate the store in it, if the branch spares more accesses of global
+  memory, by the loads it leaves out and the stores it leaves without a gate,
+  than its jump costs: one where a workgroup's threads may part at it, and none
+  where they do not or where a workgroup is one thread, as on a host. Where none
+  may part, a store of the greatest value has a branch on its place being in
+  bounds, around the load of what the place holds. In no loop, that is asked of
+  a workgroup's threads: whether a clause is the same for each. A loop that
+  every thread of a workgroup runs alike is in the branch of the one thread that
+  stores its result. Other stores are gated as tinygrad's. The stores of a loop
+  share the branch of what their gates have in common, which goes around the
+  loop where it does not change there. The branch is listed and given registers
+  as any other loop, as an `If` and an `Endif` without a counter: an `if` in C,
+  a jump in instructions, which place in it what it alone reads, constants
+  included.
 - **Reason:** (d): a trip whose gate fails did all the work of one whose gate
   holds, for a store that writes nothing. A branch a processor predicts costs no
   more than the selection, and one it does not up to ten times a lone store.
@@ -11516,6 +11519,14 @@ folded to another value.
   alone: HIP's and Metal's sources change as well, and a store that a thread's
   flag selects between is two branches in HIP too (D565), untimed.
   `matmul-float32-8x64x32` in rune's `bench/bench_rune.ml` measures it.
+  Threads that part at a jump wait for each other after it. On the same GPU
+  `gated-nv/steps-apart-4x256x1048576` takes 258 us with its lone stores gated
+  and 323 with each in a branch. Of `last-steps`, whose threads take each jump
+  alike, the branches save a fifth. Accesses of any other memory count for
+  nothing: a recorded attention kernel had 30 jumps around stores to shared
+  memory, which a group's threads take alike. With both kinds of jump gone, the
+  largest attention kernels of two of the aion app's programs take 0.93 and 0.95
+  times what they did, in tolk's instructions.
 - **Pinned by:** the Branches suite (`test/codegen/late/branches`); the
   Linearizer suite, `what only a branch reads is in it`; the Selection
   suite, the kernels named `rows of … gated`.

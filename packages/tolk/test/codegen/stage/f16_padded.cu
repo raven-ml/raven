@@ -19,37 +19,37 @@ extern "C" __global__ void __launch_bounds__(128) r_2_4_2_2_32_2_2_2_2_2(float* 
   float buf0[4];
   __shared__ __align__(16) half buf1[2048];
   __shared__ __align__(16) half buf2[1024];
-  int gidx0 = blockIdx.x; /* 4 */
+  int gidx1 = blockIdx.y; /* 2 */
   int lidx0 = threadIdx.x; /* 32 */
   int lidx1 = threadIdx.y; /* 2 */
   int lidx2 = threadIdx.z; /* 2 */
-  bool alu0 = (lidx2<1);
-  int alu1 = (lidx1<<8);
-  int alu2 = (lidx0>>1);
-  int alu3 = (lidx0>>3);
-  int alu4 = (lidx0&1);
-  int alu5 = ((alu2<<4)+alu1+(((alu3&1)^alu4)<<3));
-  int alu6 = (lidx1<<10);
-  int alu7 = (gidx0<<4);
-  int alu8 = ((alu2<<6)+alu6+((alu4<<3)+alu7));
-  if (alu0) {
-    half8 val0 = (*((half8*)((data2_3584+alu8))));
-    tg_cp_async(((half8*)((buf2+alu5))), ((half8*)((data2_3584+alu8))), 0);
-  }
-  int gidx1 = blockIdx.y; /* 2 */
   half8 cast0 = make_half8(((half)(0.0f)),((half)(0.0f)),((half)(0.0f)),((half)(0.0f)),((half)(0.0f)),((half)(0.0f)),((half)(0.0f)),((half)(0.0f)));
-  int alu12 = (lidx0>>2);
-  int alu13 = (lidx0&3);
-  int alu14 = ((lidx1*448)+(lidx2*896)+(alu12*56)+((alu13<<3)+(gidx1*1792)));
-  int alu15 = ((gidx1<<5)+alu12);
-  bool alu16 = ((alu15+(lidx2<<4)+(lidx1<<3))<62);
-  half8 val1 = (alu16?*((half8*)((data1_3472+alu14))):cast0);
-  int alu17 = (alu12<<5);
-  int alu18 = (alu1+(lidx2<<9)+alu17+((alu3^alu13)<<3));
-  tg_cp_async(((half8*)((buf1+alu18))), ((half8*)((data1_3472+alu14))), !(alu16));
+  int alu0 = (lidx0>>2);
+  int alu1 = (lidx0&3);
+  int alu2 = ((lidx1*448)+(lidx2*896)+(alu0*56)+((alu1<<3)+(gidx1*1792)));
+  int alu3 = ((gidx1<<5)+alu0);
+  bool alu4 = ((alu3+(lidx2<<4)+(lidx1<<3))<62);
+  half8 val0 = (alu4?*((half8*)((data1_3472+alu2))):cast0);
+  int gidx0 = blockIdx.x; /* 4 */
+  int alu5 = (lidx1<<10);
+  int alu6 = (lidx0>>1);
+  int alu7 = (gidx0<<4);
+  int alu8 = (lidx0&1);
+  int alu9 = ((alu6<<6)+alu5+((alu8<<3)+alu7));
+  bool alu10 = (lidx2<1);
+  half8 val1 = (alu10?*((half8*)((data2_3584+alu9))):cast0);
+  int alu11 = (lidx1<<8);
+  int alu12 = (alu0<<5);
+  int alu13 = (lidx0>>3);
+  int alu14 = (alu11+(lidx2<<9)+alu12+((alu13^alu1)<<3));
+  int alu15 = ((alu6<<4)+alu11+(((alu13&1)^alu8)<<3));
+  tg_cp_async(((half8*)((buf1+alu14))), ((half8*)((data1_3472+alu2))), !(alu4));
+  if (alu10) {
+    tg_cp_async(((half8*)((buf2+alu15))), ((half8*)((data2_3584+alu9))), !(alu10));
+  }
   asm volatile("cp.async.wait_all;" ::: "memory"); __syncthreads();
-  int alu21 = (alu17+(lidx1<<9));
-  int alu22 = (alu13<<1);
+  int alu21 = (alu12+(lidx1<<9));
+  int alu22 = (alu1<<1);
   int alu23 = (lidx1<<4);
   *(buf0+0) = 0.0f;
   *(buf0+1) = 0.0f;
@@ -57,29 +57,29 @@ extern "C" __global__ void __launch_bounds__(128) r_2_4_2_2_32_2_2_2_2_2(float* 
   *(buf0+3) = 0.0f;
   for (int Lidx3 = 0; Lidx3 < 2; Lidx3++) {
     bool alu28 = (Lidx3<1);
-    if (alu0) {
-      half8 val2 = ((alu28&((alu23+alu2)<24))?*((half8*)((data2_3584+(alu8+2048)))):cast0);
-      tg_cp_async(((half8*)((buf2+(alu5+(Lidx3*-512)+512)))), ((half8*)((data2_3584+(alu8+2048)))), !((alu28&((alu23+alu2)<24))));
+    half8 val2 = ((alu28&(alu1<3)&alu4)?*((half8*)((data1_3472+(alu2+32)))):cast0);
+    half8 val3 = ((alu28&((alu23+alu6)<24)&alu10)?*((half8*)((data2_3584+(alu9+2048)))):cast0);
+    int alu29 = ((((alu6&1)^lidx2)<<3)+(alu1<<5)+alu0+(Lidx3<<9));
+    tg_cp_async(((half8*)((buf1+(alu14+(Lidx3*-1024)+1024)))), ((half8*)((data1_3472+(alu2+32)))), !((alu28&(alu1<3)&alu4)));
+    if (alu10) {
+      tg_cp_async(((half8*)((buf2+(alu15+(Lidx3*-512)+512)))), ((half8*)((data2_3584+(alu9+2048)))), !((alu28&((alu23+alu6)<24)&alu10)));
     }
-    half8 val3 = ((alu28&(alu13<3)&alu16)?*((half8*)((data1_3472+(alu14+32)))):cast0);
-    int alu32 = ((((alu2&1)^lidx2)<<3)+(alu13<<5)+alu12+(Lidx3<<9));
-    tg_cp_async(((half8*)((buf1+(alu18+(Lidx3*-1024)+1024)))), ((half8*)((data1_3472+(alu14+32)))), !((alu28&(alu13<3)&alu16)));
-    half val4 = (*(buf2+(alu32+128)));
-    half val5 = (*(buf2+(alu32+144)));
-    half val6 = (*(buf2+(alu32+16)));
-    half val7 = (*(buf2+(alu32+256)));
-    half val8 = (*(buf2+(alu32+272)));
-    half val9 = (*(buf2+(alu32+384)));
-    half val10 = (*(buf2+(alu32+400)));
-    half val11 = (*(buf2+alu32));
+    half val4 = (*(buf2+(alu29+128)));
+    half val5 = (*(buf2+(alu29+144)));
+    half val6 = (*(buf2+(alu29+16)));
+    half val7 = (*(buf2+(alu29+256)));
+    half val8 = (*(buf2+(alu29+272)));
+    half val9 = (*(buf2+(alu29+384)));
+    half val10 = (*(buf2+(alu29+400)));
+    half val11 = (*(buf2+alu29));
     int alu34 = (Lidx3<<10);
-    int alu35 = (alu21+(alu3<<3)+alu22+alu34);
+    int alu35 = (alu21+(alu13<<3)+alu22+alu34);
     half2 val12 = (*((half2*)((buf1+(alu35+256)))));
-    int alu36 = (alu21+((alu3^1)<<3)+alu22+alu34);
+    int alu36 = (alu21+((alu13^1)<<3)+alu22+alu34);
     half2 val13 = (*((half2*)((buf1+(alu36+256)))));
-    int alu37 = (alu21+((alu3^2)<<3)+alu22+alu34);
+    int alu37 = (alu21+((alu13^2)<<3)+alu22+alu34);
     half2 val14 = (*((half2*)((buf1+(alu37+256)))));
-    int alu38 = (alu21+((alu3^3)<<3)+alu22+alu34);
+    int alu38 = (alu21+((alu13^3)<<3)+alu22+alu34);
     half2 val15 = (*((half2*)((buf1+(alu38+256)))));
     half2 val16 = (*((half2*)((buf1+alu35))));
     half2 val17 = (*((half2*)((buf1+alu36))));
@@ -93,8 +93,8 @@ extern "C" __global__ void __launch_bounds__(128) r_2_4_2_2_32_2_2_2_2_2(float* 
     *(buf0+3) = wmma1.w;
     asm volatile("cp.async.wait_all;" ::: "memory"); __syncthreads();
   }
-  int alu45 = ((alu12<<6)+(gidx1<<11)+alu6+(alu22+alu7+(lidx2<<3)));
-  if (((alu15+alu23)<54)) {
+  int alu45 = ((alu0<<6)+(gidx1<<11)+alu5+(alu22+alu7+(lidx2<<3)));
+  if (((alu3+alu23)<54)) {
     *((float2*)((data0_3968+(alu45+512)))) = make_float2((*(buf0+2)),(*(buf0+3)));
   }
   *((float2*)((data0_3968+alu45))) = make_float2((*(buf0+0)),(*(buf0+1)));
