@@ -57,14 +57,13 @@ wide/sum-1e6	wall_time	batch=1	n=3	7.285e-01	7.277e-01 7.285e-01 7.349e-01
 # machine: d5a7e0f0caad05ce
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
-# pending: wall_time of the cuda rows, now timed on a GPU held open, to record on a quiet machine
 # pending: wall_time of devices/partials-16 and special/betaincinv-grad-f32, timed on E-cores too, to record on P-cores on a quiet machine
 # pending: parallel/pieces-256, to record on a quiet machine
 
 complex/pow-c128	wall_time	batch=1	n=3	1.607e-01	1.578e-01 1.607e-01 1.615e-01
-cuda/binomial-f32	wall_time	batch=1	n=3	4.188e+00	4.171e+00 4.188e+00 4.195e+00
-cuda/dirichlet-f32-4Kx8	wall_time	batch=1	n=3	8.515e-01	8.086e-01 8.515e-01 8.596e-01
-cuda/sin-nested-8	wall_time	batch=1	n=3	3.852e-01	3.836e-01 3.852e-01 3.864e-01
+cuda/binomial-f32	wall_time	batch=1	n=3	4.400e+00	4.384e+00 4.400e+00 4.440e+00
+cuda/dirichlet-f32-4Kx8	wall_time	batch=1	n=3	6.283e-01	6.268e-01 6.283e-01 6.291e-01
+cuda/sin-nested-8	wall_time	batch=1	n=3	3.334e-01	3.327e-01 3.334e-01 3.336e-01
 devices/dirichlet-f16-2	wall_time	batch=1	n=3	1.276e+00	1.275e+00 1.276e+00 1.276e+00
 devices/dp-step-16	wall_time	batch=1	n=3	7.111e-01	7.100e-01 7.111e-01 7.179e-01
 devices/partials-16	wall_time	batch=1	n=3	2.473e+00	2.466e+00 2.473e+00 2.479e+00
@@ -89,7 +88,7 @@ special/betaincinv-grad-f64	wall_time	batch=1	n=3	3.285e+00	3.282e+00 3.285e+00 
 trig/sin	wall_time	batch=1	n=3	1.098e-01	1.077e-01 1.098e-01 1.137e-01
 trig/sin-nested-8	wall_time	batch=1	n=3	3.346e-01	3.340e-01 3.346e-01 3.375e-01
 warm/capture/grad-16-layers	wall_time	batch=1	n=3	4.989e-02	4.759e-02 4.989e-02 5.130e-02
-warm/cuda/sin-nested-8	wall_time	batch=1	n=3	1.636e-01	1.563e-01 1.636e-01 1.658e-01
+warm/cuda/sin-nested-8	wall_time	batch=1	n=3	1.211e-01	1.180e-01 1.211e-01 1.251e-01
 warm/linalg/eigh-8x8	wall_time	batch=1	n=3	4.324e-02	4.158e-02 4.324e-02 4.514e-02
 warm/model/schools-start	wall_time	batch=1	n=3	4.533e-02	4.390e-02 4.533e-02 4.595e-02
 warm/scan/checks-48	wall_time	batch=1	n=3	4.950e-02	4.906e-02 4.950e-02 5.032e-02
