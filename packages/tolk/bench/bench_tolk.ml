@@ -56,11 +56,13 @@
    empty.
 
    [contract] runs, on the first CUDA GPU, dense contractions as rune compiles
-   them, with the hand-coded optimisations, each summed in float32: products
-   of bfloat16 on tensor cores, of float32 in registers, alone or plus a bias
-   that their batches or heads do not read, and of 16 bfloat16 rows by a
-   matrix of 2880 rows of 64 columns, streamed along its columns.
-   Without a CUDA GPU the group is empty.
+   them, with the hand-coded optimisations, each summed in float32: products of
+   bfloat16 on tensor cores, of float32 in registers, alone or plus a bias that
+   their batches or heads do not read, and of 16 bfloat16 rows by a matrix of
+   2880 rows of 64 columns, streamed along its columns. Two more are products of
+   [2048; 2048] matrices on the tensor cores that no kernel above takes: of
+   8-bit floats, and of float32 rounded to TF32. Without a CUDA GPU the group is
+   empty.
 
    [stream-nv] runs two stream rows on the first GPU NVIDIA's kernel driver
    holds, through rig's own driver, NV, which sets for its kernels what CUDA
@@ -114,19 +116,19 @@
    reduce. On the host it also runs a product of a [128; 8192] matrix before
    1600 pieces of 64 elements, whose rows fall to one thread where a launch
    counts iterations alike. [launch/instructions] runs these on the host as
-   tolk's own machine code, and [launch/cuda/instructions] the first two on the
-   GPU in NVIDIA's instructions. [launch/cuda/compile-256] runs NVRTC, past its
-   cache, on the source of the program that 256 alike such pieces run as, alike
-   launches of CUDA's most members. [launch/lower-256] lowers, for the host, the
-   launch of 256 alike pieces up to its C, and [launch/instructions/lower-800]
-   that of 800 up to its instructions, which takes 3 times as long where each
-   call is looked for in the whole launch: the compile work that grows with the
-   pieces. [launch/instructions/render-400] writes the text of the instructions
-   of the product and 400 such pieces, each a program of its own, which takes 9
-   times as long where each program's lines are appended to all before them.
-   [launch/split-1600] fits a launch of 1600 to what the host's programs hold,
-   which takes 25 times as long where each piece counts all the arguments
-   again. *)
+   tolk's own machine code. [launch/cuda] runs the first two on the GPU as NVRTC
+   compiles them and [launch/cuda/instructions] as tolk's NVIDIA instructions,
+   and [compile-256] in each compiles, past every cache, the kernel of a launch
+   of the most members that 256 alike such pieces run as. [launch/lower-256]
+   lowers, for the host, the launch of 256 alike pieces up to its C, and
+   [launch/instructions/lower-800] that of 800 up to its instructions, which
+   takes 3 times as long where each call is looked for in the whole launch: the
+   compile work that grows with the pieces. [launch/instructions/render-400]
+   writes the text of the instructions of the product and 400 such pieces, each
+   a program of its own, which takes 9 times as long where each program's lines
+   are appended to all before them. [launch/split-1600] fits a launch of 1600 to
+   what the host's programs hold, which takes 25 times as long where each piece
+   counts all the arguments again. *)
 
 open Tolk
 
@@ -751,21 +753,33 @@ let biased_product m n k =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store place (sum + bias)) [ row; column ] ]
 
-(* The products of [batch] [m; n] matrices of float32 by the transpose of one of
-   [k; n]. *)
-let batched_product batch m n k =
+(* The products of [batch] [m; n] matrices of [dt] by the transpose of one of
+   [k; n], summed in float32. *)
+let batched_product ?(dt = Dtype.Float32) batch m n k =
   let open Ops.O in
-  let param slot size = Shape.param ~shape:[ Int size ] slot Float32 in
+  let param slot size dt = Shape.param ~shape:[ Int size ] slot dt in
   let over axis size = Ops.range ~axis_type:Weak (Int size) [ axis ] in
   let j = over 0 n and b = over 1 batch in
   let i = over 2 m and column = over 3 k in
   let at width k = (i * int width) + k + (b * int Stdlib.(m * width)) in
-  let x = Ops.index (param 1 Stdlib.(batch * m * n)) [ at n j ] in
-  let y = Ops.index (param 2 Stdlib.(n * k)) [ (column * int n) + j ] in
-  let sum = Ops.reduce (x * y) Op.Add [ j ] in
-  let out = param 0 Stdlib.(batch * m * k) in
+  let x = Ops.index (param 1 Stdlib.(batch * m * n) dt) [ at n j ] in
+  let y = Ops.index (param 2 Stdlib.(n * k) dt) [ (column * int n) + j ] in
+  let sum = Ops.reduce (Ops.cast x Float32 * Ops.cast y Float32) Add [ j ] in
+  let out = param 0 Stdlib.(batch * m * k) Float32 in
   let store = Ops.store (Ops.index out [ at k column ]) sum in
   Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ b; i; column ] ]
+
+(* Products on the tensor cores of 8-bit floats and of TF32. *)
+let core_products open_device =
+  let row name ~tf32 dt =
+    Thumper.bench_with_setup name
+      ~setup:(fun () ->
+        Setting.context [ B (Setting.allow_tf32, tf32) ] @@ fun () ->
+        compiled ~scratch:filled (open_device ())
+          (batched_product ~dt 1 2048 2048 2048))
+      (fun run -> run ())
+  in
+  [ row "f8-2048" ~tf32:false Fp8e4m3; row "tf32-2048" ~tf32:true Float32 ]
 
 (* The greatest magnitude of [n] float64. *)
 let greatest_magnitude n =
@@ -1162,42 +1176,18 @@ let launch_instructions () =
           "render-400"
           (fun (uops, renderer) -> renderer.render uops)
 
-(* The source text of [prg], a program. *)
-let source prg =
-  List.find_map
-    (fun u ->
-      match (Ops.op u, Ops.arg u) with
-      | Source, String t -> Some t
-      | _ -> None)
-    (Ops.src prg)
-
-(* The longest program of the schedule of 256 alike pieces compiled for [d],
-   compiled again by [d]'s compiler past its cache: NVRTC's time grows with
-   the call sites of a launch, which [Renderer.t.launch_members] bounds, and
-   the pieces run as alike launches, one program. A process makes a program
-   once, so each call compiles the source text alone. *)
-let cold_launches d =
-  Thumper.bench_with_setup
+(* The first of the launches that 256 alike pieces run as, compiled for [target]
+   of a device from its kernel to machine code, past every cache. NVRTC's time
+   grows with the call sites of a launch, which [Renderer.t.launch_members]
+   bounds. *)
+let compile_launch target open_device =
+  Thumper.bench_with_setup "compile-256"
     ~setup:(fun () ->
-      let d = d () in
-      let linear, _ =
-        Realized.create_linear_with_vars ~cores:Cores.host
-          (assembly "LAUNCH" ~n:256 ~width:64 ~k:1)
-      in
-      let compiled =
-        Compile.compile_linear ~targets:(fun _ -> Tolk_engine.target d) linear
-      in
-      let texts =
-        List.filter_map
-          (fun c -> if Ops.op c = Call then source (Ops.nth c 0) else None)
-          (Ops.src compiled)
-      in
-      let longest a b = if String.length b > String.length a then b else a in
-      match (Tolk_engine.renderer d).output with
-      | Source compiler -> (compiler, List.fold_left longest "" texts)
-      | Instructions _ -> invalid_arg "compile-256 times a compiler")
-    "compile-256"
-    (fun (compiler, text) -> Renderer.Compiler.compile compiler text)
+      let renderer = Device.renderer (target (open_device ())) in
+      let launches = Compile.split_launch renderer (launch_call (alike 256)) in
+      (Ops.body (List.hd launches), renderer))
+    (fun (kernel, renderer) ->
+      Codegen.compile (Codegen.linearize kernel renderer) renderer)
 
 let launch device =
   Thumper.group "launch"
@@ -1206,11 +1196,14 @@ let launch device =
          (launch_rows (fun () -> Rig.host) @ [ product_before Fun.id ]);
        Thumper.group "instructions" (launch_instructions ());
        gpu_group device "cuda" (fun open_device ->
-           let target d = { (Tolk_engine.target d) with renderer = "NVIDIA" } in
-           launch_rows open_device
+           let by renderer d = { (Tolk_engine.target d) with renderer } in
+           let nvrtc = by "CUDA" and instructions = by "NVIDIA" in
+           launch_rows ~target:nvrtc open_device
            @ [
-               cold_launches open_device;
-               Thumper.group "instructions" (launch_rows ~target open_device);
+               compile_launch nvrtc open_device;
+               Thumper.group "instructions"
+                 (launch_rows ~target:instructions open_device
+                 @ [ compile_launch instructions open_device ]);
              ]);
      ]
     @ staged
@@ -1493,7 +1486,8 @@ let kernel_groups () =
     gpu_group cuda "gpt_oss" gpt_oss;
     gpu_group cuda "stream" (gpu_rows Stream_kernels.all);
     gpu_group (gpu "NV") "stream-nv" (gpu_rows stream_nv);
-    gpu_group cuda "contract" (gpu_rows Contract_kernels.all);
+    gpu_group cuda "contract" (fun open_device ->
+        gpu_rows Contract_kernels.all open_device @ core_products open_device);
     gpu_group cuda "gated" gated;
     gpu_group cuda "divided" divided;
     gpu_group (gpu "NV") "gated-nv" gated_nv;
