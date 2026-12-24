@@ -114,6 +114,19 @@ let rounds_to_bfloat16 () =
   equal (list string) []
     (List.of_seq (Seq.take 8 (Seq.filter_map Fun.id (Seq.mapi wrong out))))
 
+let sets =
+  let set device renderer arch =
+    let target = { Helpers.Target.empty with device; renderer; arch } in
+    Selection_suite.selected renderer (fun () -> Device.renderer target)
+  in
+  [
+    set "CUDA" "NVIDIA" "sm_89";
+    set "AMD" "AMD" "gfx1201";
+    set "CPU" "X86" "x86_64,x86-64-v3";
+    set "CPU" "ARM64" "arm64,generic";
+    set "CPU" "RISCV64" "riscv64,rv64gcv";
+  ]
+
 let few () = Checked.holding_few (Run.instructions ())
 
 let () =
@@ -133,6 +146,7 @@ let () =
             ~id:(Format.asprintf "%a" Dtype.pp_addr_space)
             Dtype.[ Global; Local; Private ]
             adds_to_storage
+       :: group "every set" sets
        :: group "listed for a processor that holds few"
             (Selection_suite.kernels (host few))
        :: Selection_suite.tests (host Run.instructions)))

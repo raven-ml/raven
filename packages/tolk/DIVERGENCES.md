@@ -6845,7 +6845,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   constant) and `uop/ops.py` `UOp._ranges`, `UOp.ranges` (a node depends on
   the ranges its sources depend on).
 - **tolk:** `Simplify.pin_effects`, `Simplify.pm_unpin_effects` and
-  `Simplify.pinned`, called by `Codegen.full_rewrite_to_sink`.
+  `Simplify.pinned`, called by `Codegen.full_rewrite_to_sink` and `Isa.select`.
 - **Differs:** effects are pinned while values fold, and bare while structure is
   read. While a pass folds, stores and calls read their storage through an
   `After` of the ranges they depend on, and after it each of these ranges goes
@@ -6854,26 +6854,35 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   (`x[0] = r // 8`) or a guard that folds once its range shrinks to it. tinygrad
   folds the index to `0`, and the effect, which no longer depends on `r`, runs
   once: it counts 1 where 0, 5 or 8 is wanted, and stores in a loop that runs no
-  trip. Three stretches fold: indices and ranges before the expander, values and
-  accesses after it, and an instruction set's branches with the fold that
-  follows them. `Branches.split` folds as it chooses, so it weighs a place by
-  the loads of its offsets, which a pin is none of. Between the stretches the
-  expander gives lanes by what an effect depends on, `Store_lanes` takes a store
-  whose storage does not vary with the loop, and `Gpudims` tells a store that
-  misses a launch index, which it masks, from one that a loop repeats. An
-  `After` that stays is one of ranges alone, which places no barrier, even where
-  a loop's bound was loaded after a shared store; a builder's own `After` of
-  ranges alone places none either. One that a builder wrote loses the ranges the
-  effect depends on without it, which places nothing differently. The expander
-  drops an `After`'s upcast ranges, so lanes of a range an effect reads only
-  through the `After` would run it once: such a range, if weak, breaks its
-  promise, which a store whose cells show it is refused for before any
-  optimisation (D333), and a serial one takes no lanes.
+  trip. Four stretches fold: indices and ranges before the expander, values and
+  accesses after it, branches with the fold that follows them, and the selection
+  of instructions, to which `x | -1` is a constant whatever branch `x` was
+  loaded in. Nothing folds outside them: `Isa.select` is the last, and what
+  follows it works on the list. `Branches.split` folds as it chooses, so it
+  weighs a place by the loads of its offsets, which a pin is none of. Between
+  the stretches the expander gives lanes by what an effect depends on,
+  `Store_lanes` takes a store whose storage does not vary with the loop, and
+  `Gpudims` tells a store that misses a launch index, which it masks, from one
+  that a loop repeats. An `After` that stays is one of ranges alone, which
+  places no barrier, even where a loop's bound was loaded after a shared store;
+  a builder's own `After` of ranges alone places none either. One that a builder
+  wrote loses the ranges the effect depends on without it, which places nothing
+  differently. One on a register that an offset or a value reads, as the count
+  of a loop at which a store of the loop stores, stays: that read runs by
+  itself, and not where the effect does. The expander drops an `After`'s upcast
+  ranges, so lanes of a range an effect reads only through the `After` would run
+  it once: such a range, if weak, breaks its promise, which a store whose cells
+  show it is refused for before any optimisation (D333), and a serial one takes
+  no lanes.
 - **Reason:** (e): an effect that runs once per step of its loops as built
   runs once, or runs in a loop of no trip.
 - **Pinned by:** the Codegen suite's `effects at an index that folds run as
   often as written`; the shared instruction suite's `a loop of as many trips as
-  it is told` and `a loop of no trip stores nothing, by`;
+  it is told`, `a loop of no trip stores nothing, by`, `a row stores the side
+  that its condition chooses` and `a loop loads what its trip stored`; the
+  Selection suite's `a row's store is selected behind its test`, for every
+  instruction set; the Simplify suite's `a store in a loop keeps a register's
+  order on the loop where it reads the register as its`;
   `reg_placeholder_then_reduce`'s goldens, and the kernels the Heuristic,
   Postrange, Search and Simplify suites record where their passes receive them,
   which carry the `After`s.

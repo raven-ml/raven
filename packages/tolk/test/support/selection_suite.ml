@@ -646,6 +646,190 @@ let stores_on_each_trip m trips (_, k, stored) =
   in
   List.iter stores trips
 
+(* Rows of which each stores one of two values, in as many trips as it is told,
+   by a condition of its own. *)
+type sides = {
+  of_ : Dtype.t;
+  first : string;
+  second : string;
+  gate : string option;
+  moved : bool;
+  chosen : bool array;
+  trips : int array;
+  seed : int;
+}
+
+let pp_sides ppf s =
+  Format.fprintf ppf
+    "%a, %s or %s, stored %s%s, the first where %a, trips %a, seed %d" Dtype.pp
+    s.of_ s.first s.second
+    (Option.fold s.gate ~none:"always" ~some:(( ^ ) "where not 0: "))
+    (if s.moved then ", 0 further" else "")
+    (Testable.pp (array bool))
+    s.chosen
+    (Testable.pp (array int))
+    s.trips s.seed
+
+let columns = 5
+
+let sides =
+  let open Gen in
+  let* rows = int_range 1 6 in
+  let of_rows x = array ~size:(constant rows) x in
+  let+ of_ = of_list ~pp:Dtype.pp Dtype.ints
+  and+ first = of_list (List.map fst folds)
+  and+ second = of_list (List.map fst folds)
+  and+ gate = option (of_list (List.map fst folds))
+  and+ moved = bool
+  and+ chosen = of_rows bool
+  and+ trips = of_rows (int_range 0 columns)
+  and+ seed = int_range 0 1000 in
+  { of_; first; second; gate; moved; chosen; trips; seed }
+
+let folds_late name = List.mem name [ "or -1"; "and 0" ]
+
+let covers_late s =
+  let is_wide = Dtype.bitsize s.of_ = 64 in
+  cover "a side that folds late in 64 bits"
+    (is_wide && (folds_late s.first || folds_late s.second));
+  cover "a gate that folds late in 64 bits"
+    (is_wide && Option.fold s.gate ~none:false ~some:folds_late);
+  cover "a place that folds late in 64 bits" (is_wide && s.moved)
+
+let kernel_of_sides ~by s =
+  let fold name = List.assoc name folds in
+  let rows = Array.length s.trips in
+  let gate = Option.map fold s.gate in
+  sided s.of_ ~rows ~columns ~by ~gate ~moved:s.moved (fold s.first)
+    (fold s.second)
+
+(* A row a thread, which computes in its own registers what it reads, and all
+   the rows in one, whose values a GPU may compute once for a group. *)
+let rows_run ~by_threads =
+  Ops.Axis_type.(if by_threads then [ Weak; Local ] else [ Weak ])
+
+(* The effects of [body] itself, the ends of the loops in it among them. *)
+let rec effects body =
+  match Ops.op body with
+  | Op.Store | Op.Call | Op.End | Op.Backedge -> [ body ]
+  | _ when Ops.dtype body = Dtype.Void -> List.concat_map effects (Ops.src body)
+  | _ -> []
+
+(* Nothing but what an effect reads orders it after the test of its branch. *)
+let selects_behind_its_test (ren : Renderer.t) s =
+  covers_late s;
+  rows_run ~by_threads:ren.has_local
+  |> List.iter @@ fun by ->
+     let sink = Codegen.full_rewrite_to_sink (kernel_of_sides ~by s) ren in
+     let sink =
+       if ren.packed_args then
+         let info = Shape.program_info_of_sink ~target:ren.target sink in
+         Codegen.pack_args sink info.params
+       else sink
+     in
+     let selected =
+       match ren.output with
+       | Instructions isa -> Isa.select isa sink
+       | Source _ -> fail "a renderer of sources selects no instructions"
+     in
+     let loose e =
+       match Ops.src e with
+       | body :: ranges when Ops.is Op.End e ->
+           let branches = List.filter Isa.is_branch ranges in
+           let is_loose u =
+             let held = Ops.ranges u in
+             not (List.for_all (fun b -> Ops.Nodes.mem b held) branches)
+           in
+           List.filter is_loose (effects body)
+       | _ -> []
+     in
+     let nodes = Ops.toposort ~calls:Skip selected in
+     cover "a branch" (List.exists Isa.is_branch nodes);
+     equal (list string) [] (List.map Uir.render (List.concat_map loose nodes))
+
+let selected name ren =
+  prop (Printf.sprintf "a row's store is selected behind its test, for %s" name)
+    ~count:150 (Gen.with_pp pp_sides sides) (fun s ->
+      selects_behind_its_test (ren ()) s)
+
+let stores_its_side m s =
+  let rows = Array.length s.trips in
+  let st = Random.State.make [| s.seed |] in
+  let held _ = of_int s.of_ (Random.State.int st 200 - 100) in
+  let of_columns () = Array.init (rows * columns) held in
+  let flag is_first = of_int Uint8 (if is_first then 3 else 1) in
+  let before = of_columns () in
+  let buffers =
+    [
+      (0, Array.copy before);
+      (1, of_columns ());
+      (2, of_columns ());
+      (3, Array.map flag s.chosen);
+      (4, Array.map (of_int Int32) s.trips);
+    ]
+  in
+  covers_late s;
+  cover "a side in a loop of no trip" (Array.mem 0 s.trips);
+  cover "both sides"
+    (Array.exists Fun.id s.chosen && not (Array.for_all Fun.id s.chosen));
+  rows_run ~by_threads:(List.exists (( < ) 1) m.threads)
+  |> List.iter @@ fun by ->
+     let k = kernel_of_sides ~by s in
+     let want = Array.copy before in
+     let write (_, i, v) = want.(i) <- Run.stored v in
+     List.iter write (Interpreter.writes ~buffers k);
+     (* A kernel whose every store folds away takes no buffer. *)
+     List.assoc_opt 0 (m.run (compile m k) buffers)
+     |> Option.value ~default:before
+     |> equal_stored want
+
+(* Rows of 8, whose places a loop of 4 trips reaches with an offset of 2. *)
+let width = 8
+
+let pp_renewed ppf (r : renewed) =
+  Format.fprintf ppf
+    "%d trips by %s, a row in %s changed by %a, then its element %d t + %d \
+     into %d t + %d"
+    r.trips
+    (if r.counted then "a count" else "a range")
+    (if r.held then "registers" else "memory")
+    Ops.Axis_type.pp r.each r.step r.from r.step r.into
+
+let renewals =
+  let open Gen in
+  let+ trips = int_range 1 4
+  and+ held = bool
+  and+ counted = bool
+  and+ each = of_list Ops.Axis_type.[ Loop; Weak; Upcast ]
+  and+ step = int_range 0 1
+  and+ into = int_range 0 2
+  and+ from = int_range 0 2 in
+  { trips; held; counted; each; step; into; from }
+
+let loads_what_its_trip_stored m (r : renewed) =
+  cover "a count in a register that places a store"
+    (r.counted && r.step = 1 && r.trips > 1);
+  cover "lanes" (r.each = Upcast);
+  let rows = 3 in
+  let first = Array.init (rows * width) (fun n -> n mod 7) in
+  let last = Array.copy first in
+  for i = 0 to rows - 1 do
+    let own = i * width in
+    for t = 0 to r.trips - 1 do
+      for j = own to own + width - 1 do
+        last.(j) <- (last.(j) * 3) + 1
+      done;
+      let place n = own + (t * r.step) + n in
+      last.(place r.into) <- last.(place r.from)
+    done
+  done;
+  let ints = Array.map (of_int Int32) in
+  m.run
+    (compile m (renewed ~rows ~width r))
+    [ (0, ints first); (1, ints first) ]
+  |> List.assoc 0
+  |> equal_stored (ints last)
+
 let reads_back_its_frame m () =
   let n = 375 in
   let numbers f = Array.init n (fun i -> of_int Dtype.Float64 (f i)) in
@@ -845,6 +1029,13 @@ let kernels m =
       ~id:(fun (name, _, _) -> name)
       tripless
       (stores_on_each_trip m [ no_trips ]);
+    prop "a row stores the side that its condition chooses" ~count:150
+      (Gen.with_pp pp_sides sides)
+      (stores_its_side m);
+    writes m summed_or_none;
+    prop "a loop loads what its trip stored" ~count:150
+      (Gen.with_pp pp_renewed renewals)
+      (loads_what_its_trip_stored m);
     cases "a loop runs again while"
       ~id:(fun (name, _, _, _) -> name)
       countings (counts_while m);

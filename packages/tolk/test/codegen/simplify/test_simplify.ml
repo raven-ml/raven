@@ -692,6 +692,45 @@ let effects =
           cover "pin_effects reads storage after ranges"
             (not (Ops.equal u pinned));
           equal uop u (unpin pinned));
+      cases
+        "a store in a loop keeps a register's order on the loop where it reads \
+         the register as its"
+        ~id:fst
+        [
+          ("offset", fun into count -> Ops.store (Ops.index into [ count ]) one);
+          ( "value",
+            fun into count ->
+              Ops.store (Ops.index into [ Ops.int 0 ]) (Ops.cast count Float32)
+          );
+        ]
+        (fun (_, stored) ->
+          let r = range 8 0 and zero = Ops.int 0 in
+          let cell =
+            Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] Dtype.Weak_int
+          in
+          let count = Ops.index (Ops.after cell [ r ]) [ zero ] in
+          (* The store runs in the loop by the storage it stores to as well. *)
+          let first = Ops.store (Ops.index out [ r ]) one in
+          let u =
+            kernel [ Ops.end_ (stored (Ops.after out [ first ]) count) [ r ] ]
+          in
+          equal uop u (unpin (Simplify.pin_effects u)));
+      cases
+        "an instruction reads a register after a loop only where nothing else \
+         has it run in the loop"
+        ~id:(fun in_loop -> if in_loop then "in it anyway" else "by that alone")
+        [ true; false ]
+        (fun in_loop ->
+          let r = range 8 0 in
+          let cell =
+            Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] Dtype.Int32
+          in
+          let other =
+            if in_loop then Ops.cast r Int32 else Ops.int ~dtype:Int32 1
+          in
+          let reading cell = Ops.ins ~dtype:Int32 cell "add" [ cell; other ] in
+          let held = reading (Ops.after cell [ r ]) in
+          equal uop (if in_loop then reading cell else held) (unpin held));
     ]
 
 (* Reductions *)

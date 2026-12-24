@@ -417,9 +417,31 @@ let unpin u at =
     let at' = at_storage keep_lost at in
     if at' == at then None else Some (with_held u at at')
 
+(* An instruction reads its operands where it runs, and an order after some as
+   well. What another node computes reads by itself, in the ranges it names: it
+   has no order here to loosen. *)
+let unpin_operands u =
+  let loosen u at =
+    if is Op.After at then Option.value ~default:u (unpin u at) else u
+  in
+  let operands =
+    match op u with
+    | Op.After -> List.tl (src u)
+    | Op.Call -> (
+        match arg (body u) with
+        | Native { code = Symbol _; _ } -> src_without_body u
+        | _ -> [])
+    | _ -> []
+  in
+  let u' = List.fold_left loosen u operands in
+  if u' == u then None else Some u'
+
 let pm_unpin_effects =
   Pattern_matcher.v (fun () ->
       [
+        rule
+          (Upat.v ~op:(Op.Set.of_list [ Op.Call; Op.After ]) ~name:"u" ())
+          (fun m -> unpin_operands (m "u"));
         rule (Upat.v ~op:places ~name:"x" ()) (fun m -> unpin (m "x") (m "x"));
         rule (Upat.v ~op:effects ~name:"u" ()) (fun m ->
             let u = m "u" in

@@ -78,8 +78,10 @@ val pm_split_row_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
 (** An effect, a store or a call, runs once per step of the ranges
     ({!Ops.val-ranges}) it depends on, and a rewrite that keeps every value may
     drop a range from what it reads: [r / 8] over a range [r] of size [8] is [0]
-    at every step. So effects are pinned to their ranges while values fold, and
-    bare where a pass reads what their places depend on. *)
+    at every step. So effects are pinned to their ranges while values fold, the
+    selection of instructions included, and bare where a pass reads what their
+    places depend on. A rewrite that runs while they are bare must not drop a
+    range that an effect depends on by its value alone. *)
 
 val pin_effects : Ops.t -> Ops.t
 (** [pin_effects sink] is the kernel [sink] with each effect pinned to the
@@ -95,7 +97,15 @@ val pm_unpin_effects : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_unpin_effects] undoes {!pin_effects} where it is redundant: what reads
     storage through an {!Op.After} of ranges alone reads it directly where it
     runs inside those ranges without it. The {!Op.After} stays only where a
-    rewrite removed a range. *)
+    rewrite removed a range.
+
+    A place loosens its own storage, and a store and a call what {!pin_effects}
+    pins them by: a call reaches storage it takes, a register's element too,
+    where it runs, as a store does its own. An instruction ({!Ops.ins}) loosens
+    its operands, which it reads where it runs, and an {!Op.After} the
+    instructions it orders after. The offset of a place and the value of a store
+    keep theirs: a register they read is read by itself, inside the ranges its
+    {!Op.After} names, while the store may run inside more. *)
 
 val unpinned : Ops.t -> Ops.t
 (** [unpinned s] is the storage [s] without its outer {!Op.After}s of ranges

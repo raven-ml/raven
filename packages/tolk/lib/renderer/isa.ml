@@ -700,6 +700,14 @@ let select_ranges ~jump ~parting sink =
         Some (Option.fold l.branch ~none:e ~some:(fun b -> end_ e [ b ]))
     | _ -> None
   in
+  (* An order reads no count. *)
+  let order u =
+    let start r = if counts r then (lowered r).start else r in
+    let deps = List.tl (src u) in
+    let deps' = List.map start deps in
+    if List.for_all2 ( == ) deps deps' then None
+    else Some (replace u ~src:(nth u 0 :: deps'))
+  in
   (* The node stays, by which a list keeps its loops apart. *)
   let repeat e =
     match src e with
@@ -712,21 +720,32 @@ let select_ranges ~jump ~parting sink =
         f (m "u"))
   in
   Pattern_matcher.v (fun () ->
-      [ on Op.Range select; on Op.End close; on Op.Backedge repeat ])
+      [
+        on Op.After order;
+        on Op.Range select;
+        on Op.End close;
+        on Op.Backedge repeat;
+      ])
 
+(* What an instruction set folds, as [x | -1], reads nothing of the loop or the
+   branch that [x] did. The gates of stores are rewritten within the pins: past
+   them, a gate's buffer would be taken for the one written. *)
 let select isa sink =
-  let sink = ready isa sink in
-  let { isel_matcher; jump } = isa.selection sink in
-  let parting =
-    match isa.meeting with
-    | None -> Tbl.create 1
-    | Some { waits; _ } -> parting ~waits sink
+  let selected sink =
+    let sink = ready isa sink in
+    let { isel_matcher; jump } = isa.selection sink in
+    let parting =
+      match isa.meeting with
+      | None -> Tbl.create 1
+      | Some { waits; _ } -> parting ~waits sink
+    in
+    let rules =
+      Pattern_matcher.append (select_ranges ~jump ~parting sink) isel_matcher
+    in
+    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
+      (Before_sources rules)
   in
-  let rules =
-    Pattern_matcher.append (select_ranges ~jump ~parting sink) isel_matcher
-  in
-  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
-    (Before_sources rules)
+  Simplify.pinned selected sink
 
 let listed_again u =
   let jumped jump =

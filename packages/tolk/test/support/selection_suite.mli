@@ -27,6 +27,11 @@ type machine = {
 }
 (** The type for machines that run a renderer's kernels. *)
 
+val selected : string -> (unit -> Tolk.Renderer.t) -> Windtrap.test
+(** [selected name ren] is the law that each store and call of a drawn kernel's
+    branches depends on its branch once selected for [ren], a renderer of
+    instructions called [name]. It runs nothing, so it needs no machine. *)
+
 val kernels : machine -> Windtrap.test list
 (** [kernels m] is {!tests}[ m] but for the kernels of one operation. *)
 

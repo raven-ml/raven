@@ -305,7 +305,54 @@ val loopeds : (string * Ops.t * (int * (int -> int -> int)) list) list
 val tripless : (string * Ops.t * (int * (int -> int -> int)) list) list
 (** [tripless] are kernels as {!loopeds}' for a loop of no trip. Each stores, on
     a trip, an operation of a loaded value by a constant that may decide it,
-    [0], [1] or [-1], or a selection of equal arms. *)
+    [0], [1] or [-1], or a selection of equal arms, or stores at a place that is
+    the same for every loaded value, in 32 bits and in 64. *)
+
+val folds : (string * (Ops.t -> Ops.t)) list
+(** [folds] are functions of an integer, each named: itself, and some that
+    compute from it what is the same for every integer. *)
+
+val sided :
+  Dtype.t ->
+  rows:int ->
+  columns:int ->
+  by:Ops.Axis_type.t ->
+  gate:(Ops.t -> Ops.t) option ->
+  moved:bool ->
+  (Ops.t -> Ops.t) ->
+  (Ops.t -> Ops.t) ->
+  Ops.t
+(** [sided dt ~rows ~columns ~by ~gate ~moved first second] is a kernel that
+    stores in the buffer 0, of [rows] rows of [columns] elements of [dt], the
+    first elements of each, as many as the buffer 4 holds for the row. They are
+    [first] of what it computes from those of the buffer 1 where the buffer 3
+    holds 3 for the row, and [second] of the same from the buffer 2 elsewhere.
+    The rows run by [by]. With [gate] an element is stored only where [gate] of
+    the buffer 2's is not 0, and with [moved] its place has an offset that is 0
+    whatever the buffer 1 holds. *)
+
+type renewed = {
+  trips : int;  (** The trips of a row's loop. *)
+  held : bool;  (** The row is in registers over the loop, else in memory. *)
+  counted : bool;
+      (** The trip is a count that a register holds, else the loop's range. *)
+  each : Ops.Axis_type.t;  (** The axis that changes the row's elements. *)
+  step : int;  (** The places a trip moves on. *)
+  into : int;  (** The first trip's place to store to. *)
+  from : int;  (** The first trip's place to load from. *)
+}
+(** The type for loops that load what the trip stored. *)
+
+val renewed : rows:int -> width:int -> renewed -> Ops.t
+(** [renewed ~rows ~width r] is a kernel over [rows] rows of [width] elements,
+    in the buffer 1 where [r] is held, and in the buffer 0 where it is not. Each
+    trip [t] of a row's loop multiplies every element by 3 and adds 1, and then
+    stores its element [t * step + from] in the place [t * step + into]. The
+    rows end in the buffer 0. *)
+
+val summed_or_none : kernel
+(** [summed_or_none] stores the sum of each row of the buffer 1, or [-1], which
+    it computes from the buffer 2, where the buffer 3 holds 3. *)
 
 val holding : threads:int -> held:int -> Ops.t
 (** [holding ~threads ~held] is a kernel of one group of [threads] threads. Each

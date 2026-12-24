@@ -3070,15 +3070,17 @@ let loopeds =
   ]
 
 let tripless =
-  let kernel (name, f, ks) =
+  let kernel dt (name, f, ks) =
+    let name = Format.asprintf "%s of %a" name Dtype.pp dt in
     let last i c =
       let sum = List.fold_left Ops.add (c 0) [ c 1; c 2 ] in
       [ Ops.store (at (buffer 0 (List.length own_trips) Int32) i) sum ]
     in
     let trip _ j c =
       let x = Ops.load (at (buffer 1 (List.length own_trips) Int32) j) [] in
+      let x = Ops.cast x dt in
       let stored n k =
-        Ops.store (c (Ops.int n)) (Ops.cast (f x (i32 k)) Int32)
+        Ops.store (c (Ops.int n)) (Ops.cast (f x (like x k)) Int32)
       in
       List.mapi stored ks
     in
@@ -3087,17 +3089,159 @@ let tripless =
       ~trip ~last
       [ (0, fun _ _ -> 555) ]
   in
+  (* Its one element is [(x | -1) + 1], whatever [x] is. *)
+  let placed dt =
+    let into slot = buffer slot (List.length own_trips) Int32 in
+    looped
+      (Format.asprintf "a place that folds of %a" Dtype.pp dt)
+      ~from:(fun _ -> [ i32 1 ])
+      ~trip:(fun _ j c ->
+        let x = Ops.cast (Ops.load (at (into 1) j) []) dt in
+        let first = Ops.add (Ops.alu x Or [ like x (-1) ]) (like x 1) in
+        let count = c (Ops.int 0) in
+        [
+          Ops.store (at (into 2) first) (i32 5);
+          Ops.store count (Ops.add count (i32 1));
+        ])
+      ~last:(fun i c -> [ Ops.store (at (into 0) i) (c 0) ])
+      [ (0, fun _ _ -> 1); (2, fun _ _ -> 9) ]
+  in
   let binary ks op =
     (Format.asprintf "%a" Op.pp op, (fun x k -> Ops.alu x op [ k ]), ks)
   in
-  let same_arms x k = Ops.where (Ops.lt x (i32 3)) k k in
+  let same_arms x k = Ops.where (Ops.lt x (like x 3)) k k in
+  let each kernels = List.concat_map (fun dt -> List.map (kernel dt) kernels) in
   List.map
     (binary [ 0; 1; -1 ])
     [ Op.Add; Sub; Mul; And; Or; Xor; Max; Cmplt; Cmpeq; Cmpne ]
   @ List.map (binary [ 1; -1 ]) [ Op.Truncdiv; Truncmod ]
   @ List.map (binary [ 0; 1 ]) [ Op.Shl; Shr ]
   @ [ ("a selection of equal arms", same_arms, [ 0; 1; -1 ]) ]
-  |> List.map kernel
+  |> Fun.flip each Dtype.[ Int32; Int64 ]
+  |> List.append (List.map placed Dtype.[ Int32; Int64 ])
+
+(* Two sides *)
+
+let folds =
+  [
+    ("itself", Fun.id);
+    ("or -1", fun x -> Ops.alu x Or [ like x (-1) ]);
+    ("and 0", fun x -> Ops.alu x And [ like x 0 ]);
+    ("times 0", fun x -> Ops.mul x (like x 0));
+    ( "at least the greatest",
+      fun x ->
+        let most =
+          Shape.const_like x (Dtype.max (Ops.dtype x) :> Dtype.const)
+        in
+        Ops.alu x Max [ most ] );
+    ( "5 either way",
+      fun x -> Ops.where (Ops.lt x (like x 3)) (like x 5) (like x 5) );
+  ]
+
+let sided dt ~rows ~columns ~by ~gate ~moved first second =
+  let i = Ops.range ~axis_type:by (Int rows) [ 0 ] in
+  let trips = Ops.load (at (buffer 4 rows Int32) i) [] in
+  let j = Ops.range ~dtype:Int32 (Sym trips) [ 1 ] in
+  let column = Ops.cast j Weak_int in
+  let place = Ops.O.((i * int columns) + column) in
+  let held slot = Ops.load (at (buffer slot (rows * columns) dt) place) [] in
+  let side slot fold =
+    let x = held slot in
+    let step x k =
+      let x = Ops.add (Ops.mul x (like x 3)) (like x k) in
+      Ops.alu x Xor [ like x (k + 8) ]
+    in
+    fold (List.fold_left step x [ 1; 2; 3; 4 ])
+  in
+  let c = Ops.load (at (buffer 3 rows Uint8) i) [] in
+  let x = Ops.where (Ops.eq c (like c 3)) (side 1 first) (side 2 second) in
+  let none = Ops.add (Ops.alu (held 1) Or [ like x (-1) ]) (like x 1) in
+  let place = if moved then Ops.add place (Ops.cast none Weak_int) else place in
+  let stored f = Shape.valid place (Ops.alu (f (held 2)) Cmpne [ like x 0 ]) in
+  let place = Option.fold gate ~none:place ~some:stored in
+  let out = Ops.store (at (buffer 0 (rows * columns) dt) place) x in
+  sink "sided" [ Ops.end_ (Ops.end_ out [ j ]) [ i ] ]
+
+let summed_or_none =
+  let rows = 3 and columns = 34 in
+  let i = range rows and j = range ~axis:1 columns in
+  let place = Ops.O.((i * int columns) + j) in
+  let sum = Ops.reduce (at (buffer 1 (rows * columns) Int64) place) Add [ j ] in
+  let c = at (buffer 3 rows Uint8) i and x = at (buffer 2 rows Int64) i in
+  let none = Ops.alu x Or [ like x (-1) ] in
+  let x = Ops.where (Ops.alu c Cmpne [ like c 3 ]) sum none in
+  let out = Ops.store (at (buffer 4 rows Int64) i) x in
+  {
+    name = "a sum, or -1 where a row has none";
+    sink =
+      Ops.sink
+        ~kernel:(Ops.kernel_info ~name:"summed_or_none" ())
+        [ Ops.end_ out [ i ] ];
+    sizes = [ (1, Int64, rows * columns); (2, Int64, rows); (3, Uint8, rows) ];
+  }
+
+type renewed = {
+  trips : int;
+  held : bool;
+  counted : bool;
+  each : Ops.Axis_type.t;
+  step : int;
+  into : int;
+  from : int;
+}
+
+let renewed ~rows ~width { trips; held; counted; each; step; into; from } =
+  let i = range rows and zero = Ops.int 0 in
+  let own j = Ops.O.((i * int width) + j) in
+  let register slot n = Shape.placeholder ~slot ~addrspace:Reg [ n ] Int32 in
+  let filling axis_type axis store =
+    let j = Ops.range ~axis_type (Int width) [ axis ] in
+    if axis_type = Upcast then store j else Ops.end_ (store j) [ j ]
+  in
+  let memory slot = buffer slot (rows * width) Int32 in
+  let row, place =
+    if held then
+      let row = register 3 width in
+      let fill j =
+        Ops.store (at (Ops.after row [ i ]) j) (at (memory 1) (own j))
+      in
+      (Ops.after row [ filling Weak 2 fill ], Fun.id)
+    else (memory 0, own)
+  in
+  let count = register 2 1 in
+  let count =
+    Ops.after count [ Ops.store (at (Ops.after count [ i ]) zero) (i32 0) ]
+  in
+  let loop =
+    if counted then Ops.loop 1 else Ops.range ~dtype:Int32 (Int trips) [ 1 ]
+  in
+  let trip = if counted then at (Ops.after count [ loop ]) zero else loop in
+  let row_in effects = at (Ops.after row (loop :: effects)) in
+  let changed =
+    filling each 3 (fun j ->
+        let x = row_in [] (place j) in
+        Ops.store x (Ops.add (Ops.mul x (i32 3)) (i32 1)))
+  in
+  let number = Ops.cast trip Weak_int in
+  let element n = place Ops.O.((number * int step) + int n) in
+  let moved =
+    Ops.store
+      (row_in [ changed ] (element into))
+      (row_in [ changed ] (element from))
+  in
+  let ran =
+    if counted then
+      let next = Ops.add trip (i32 1) in
+      let stepped = at (Ops.after count [ loop; moved ]) zero in
+      Ops.backedge (Ops.store stepped next) ~loop
+        ~cond:(Ops.lt next (i32 trips))
+    else Ops.end_ moved [ loop ]
+  in
+  let back j =
+    Ops.store (at (memory 0) (own j)) (at (Ops.after row [ ran ]) j)
+  in
+  let ran = if held then filling Weak 4 back else ran in
+  sink "renewed" [ Ops.end_ ran [ i ] ]
 
 let holding ~threads ~held =
   let thread = Ops.range ~axis_type:Local (Int threads) [ 0 ] in

@@ -462,7 +462,9 @@ covers files.
   after the barrier: a barrier now runs after such a load (`Order.loads_first`).
 - A kernel's store or call runs once per trip of its loop where the value or
   place it takes turns out the same on every trip. It could run once, even in a
-  loop of no trip, and leave a wrong value.
+  loop of no trip, and leave a wrong value. With `GPU_RENDERERS=NVIDIA`,
+  an int64 computed as `x lor -1` and stored where a condition holds no longer
+  replaces the one stored where it does not.
 - With `MACHINE_CODE=1`, a kernel compiles on x86-64 where a loop with a condition
   runs at each of as many steps as lanes don't divide, such as 3 or 7. It was
   refused.
