@@ -11805,8 +11805,9 @@ folded to another value.
 - **Differs:** the store becomes a `NOOP` after the effects before it alone, and
   its loads, its address and its loops go. In a schedule, what follows waits for
   the states the store read, as in tinygrad, and the storage it names keeps its
-  state. The end of a `NOOP`, or of a group of none, is a `NOOP`, under
-  `symbolic_simple` too.
+  state. The end of a `NOOP`, or of a group of none, is a `NOOP` after the
+  effects that its ranges' sizes wait for, ended over those of the ranges that
+  these run in, under `symbolic_simple` too. tinygrad drops those effects.
 - **Reason:** (e): a sink that took over a load or an address of a loop's trip
   left the loop open, and the kernel was refused. A group of effects takes them
   over in any pass that simplifies, so the store never holds them.
@@ -11815,8 +11816,9 @@ folded to another value.
   nothing waits for it`; the Schedule suite, `names no writer of its storage,
   whose state after it is`; the Selection suite, the kernels named `… stored
   outside` and `… kept`; the Codegen suite, `nothing is left of a store that no
-  trip reaches` and `nothing is left of what a store that no trip reaches read`,
-  and its `conv_clang` and `conv_big_clang`, whose padding's loads go.
+  trip reaches`, `nothing is left of what a store that no trip reaches read` and
+  `the effects that the length of a loop of no effect waits for stay`, and its
+  `conv_clang` and `conv_big_clang`, whose padding's loads go.
 
 ## D578. An access at no place is dropped through a shrink too
 

@@ -2129,12 +2129,10 @@ let nowhere =
     ~src:[ Upat.wild; invalid_pat ] ~allow_any_len:true ()
   |> Upat.or_casted
 
-(* A store that writes nothing keeps what follows it after the effects before
-   it. Those that made a state it read are kept as that state: listed apart,
-   they would be read as writers of the storage that what follows names. An
-   order after its loads too would leave them in the kernel, past the end of the
-   loops they read. *)
-let idle srcs =
+(* The effects that [srcs] wait for, the last of each chain. Those that made a
+   state of storage that [srcs] read are there as that state: listed apart, they
+   would be read as writers of the storage that what follows names. *)
+let awaited srcs =
   let silent = ops [ Op.Range; Op.Noop; Op.Stack; Op.After ] in
   let is_void u = dtype u = Dtype.Void && op u <> Op.Range in
   let is_effect u = is_void u && not (Op.Set.mem (op u) silent) in
@@ -2152,13 +2150,20 @@ let idle srcs =
     end
   in
   List.iter visit srcs;
-  after (v Op.Noop) (List.rev !found)
+  List.rev !found
 
-(* The end [e] of a no-op after [deps], over the ranges alone that [deps] run
-   in: nothing is ordered relative to another, whose loop does nothing. *)
+(* A store that writes nothing keeps what follows it after the effects before
+   it. An order after its loads too would leave them in the kernel, past the end
+   of the loops they read. *)
+let idle srcs = after (v Op.Noop) (awaited srcs)
+
+(* The end [e] of a no-op after [deps], over the ranges alone that [deps] and
+   what the ranges' lengths wait for run in: nothing is ordered relative to
+   another, whose loop does nothing. *)
 let dead_end e deps =
-  let left = after (v Op.Noop) (List.filter (fun s -> op s <> Op.Range) deps) in
   let closed = closed_ranges e in
+  let kept = List.filter (fun s -> op s <> Op.Range) deps in
+  let left = after (v Op.Noop) (kept @ awaited (List.tl (src e))) in
   match List.filter (fun r -> Nodes.mem r (ranges left)) closed with
   | [] -> Some left
   | used when List.compare_lengths used closed = 0 -> None
@@ -2262,9 +2267,10 @@ let pm_data_invalid =
         rule
           (Upat.op Op.Store ~name:"x" ~src:[ nowhere; Upat.wild ])
           (fun m -> Some (idle (src (m "x"))));
-        (* The end of nothing is nothing, and nothing waits for it. *)
+        (* The end of nothing is what its length waits for, and nothing waits
+           for nothing. *)
         rule (Upat.op Op.End ~name:"x") (fun m ->
-            if is_nothing (nth (m "x") 0) then Some (v Op.Noop) else None);
+            if is_nothing (nth (m "x") 0) then dead_end (m "x") [] else None);
         rule (Upat.op Op.After ~name:"x") (fun m ->
             let x = m "x" in
             let deps = List.tl (src x) in

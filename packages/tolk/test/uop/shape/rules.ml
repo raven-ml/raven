@@ -326,6 +326,9 @@ let invalid_values =
            ("the end of a store", ended [ read ], raw Noop []);
            ("of a cast counter", raw End [ read; j; r0 ], raw Noop []);
            ("of a group", ended [ Ops.group [ read; read ] ], raw Noop []);
+           ( "of a loop whose length waits for an effect",
+             raw End [ read; Ops.range (Sym (Ops.after a [ st ])) [ 2 ] ],
+             Ops.after (raw Noop []) [ st ] );
            ("a value after it", Ops.after f [ ended [ read ] ], f);
            ( "a group with an effect",
              Ops.after f [ Ops.group [ read; st ]; read ],

@@ -761,8 +761,9 @@ val pm_data_invalid : (unit, Ops.t) Ops.Pattern_matcher.t
     {!Ops.invalid} is invalid, a load through an index or a shrink at an invalid
     place reads its alternative, or 0, and a store through one, or of
     {!Ops.invalid}, is {!idle}. The {!Op.End} of a no-op or of an empty group is
-    a no-op, and an {!Op.After} waits for neither. {!symbolic_simple} runs it
-    before its other rules. *)
+    {!idle} too, ended over those of its ranges that what it waits for runs in,
+    and an {!Op.After} waits for neither. {!symbolic_simple} runs it before its
+    other rules. *)
 
 val fits : Ops.t -> Dtype.value -> bool
 (** [fits x v] is [true] unless [x] is of a signed integer type that does not

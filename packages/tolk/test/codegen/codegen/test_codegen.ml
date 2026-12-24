@@ -3343,6 +3343,191 @@ let read_for_no_store =
         ([ 1 ], 2)
         (List.map slot (all Load), List.length (all Range)))
 
+(* A loop that does nothing, over as many trips as an effect before it stores:
+   the effect stays, in the loop it runs in. *)
+let length_of_no_store =
+  let int32 = Ops.int ~dtype:Int32 in
+  let count = Shape.param ~shape:[ Int 4 ] 0 Dtype.Int32 in
+  let out = Shape.param ~shape:[ Int 16 ] 1 Dtype.Int32 in
+  let other = Shape.param ~shape:[ Int 1 ] 2 Dtype.Int32 in
+  let i = Ops.range ~axis_type:Loop (Int 4) [ 0 ] in
+  (* A loop of as many trips as [count] holds at [at], once stored there. *)
+  let counted at =
+    let place = Ops.index count [ at ] in
+    let st = Ops.store place Ops.O.(Ops.load place [] + int32 1) in
+    let trips = Ops.load (Ops.index (Ops.after count [ st ]) [ at ]) [] in
+    Ops.range ~dtype:Int32 ~axis_type:Loop (Sym trips) [ 1 ]
+  in
+  let nowhere b = Ops.store (Ops.index b [ Ops.invalid ]) (int32 1) in
+  let once = counted (Ops.int 0) and each = counted i in
+  let second = Ops.store (Ops.index other [ Ops.int 0 ]) (int32 7) in
+  cases "the effects that the length of a loop of no effect waits for stay"
+    ~id:(fun (name, _, _, _) -> name)
+    [
+      ( "the store reads the trip",
+        Ops.end_ (Ops.store (Ops.index out [ once ]) Ops.invalid) [ once ],
+        [ 0 ],
+        0 );
+      ("it reads none", Ops.end_ (nowhere out) [ once ], [ 0 ], 0);
+      ( "it waits for another",
+        Ops.end_ (nowhere (Ops.after out [ second ])) [ once ],
+        [ 0; 2 ],
+        0 );
+      ( "in an outer loop's trips",
+        Ops.end_ (Ops.end_ (nowhere out) [ each ]) [ i ],
+        [ 0 ],
+        1 );
+      ( "in those of a loop ended with it",
+        Ops.end_ (nowhere out) [ each; i ],
+        [ 0 ],
+        1 );
+      ( "in those of a loop ended with it, after another",
+        Ops.end_ (nowhere (Ops.after out [ second ])) [ each; i ],
+        [ 0; 2 ],
+        1 );
+    ]
+    (fun (_, ended, stored, loops) ->
+      let kernel = Ops.kernel_info ~name:"length" ~opts_to_apply:[] () in
+      let sink = Ops.sink ~kernel [ ended ] in
+      let r = Cstyle.clang (target "CPU" "CLANG" "x86_64,x86-64-v3") in
+      let lowered = Codegen.full_rewrite_to_sink sink r in
+      equal int ~msg:"open loops" 0 (Ops.Nodes.cardinal (Ops.ranges lowered));
+      let left = Ops.toposort ~calls:Skip lowered in
+      let all o = List.filter (fun u -> Ops.op u = o) left in
+      let slot u = (Ops.param_arg_of (Ops.buf_uop (Ops.nth u 0))).slot in
+      equal
+        (pair (list int) int)
+        (stored, loops)
+        ( List.sort Int.compare (List.map slot (all Store)),
+          List.length (all Range) ))
+
+(* Small nests: rows [i] of cells [j], some of which store nothing. *)
+type nest = {
+  counter : Dtype.t;
+  given : int array;  (** What each row stores as its count. *)
+  is_counted : bool;  (** Over that many cells, and otherwise over 3. *)
+  before : [ `Nothing | `A_row | `A_cell ];  (** An effect, and where. *)
+  store : [ `Live | `Nowhere | `No_value | `Never ];
+  at_once : bool;  (** One end closes both loops. *)
+}
+
+let nest_columns = 4
+
+let pp_nest ppf n =
+  Format.fprintf ppf "%a, rows of %a%s, %s before a store %s, ended %s" Dtype.pp
+    n.counter
+    (Testable.pp (array int))
+    n.given
+    (if n.is_counted then "" else " but 3 cells each")
+    (match n.before with
+    | `Nothing -> "nothing"
+    | `A_row -> "an effect of the row"
+    | `A_cell -> "an effect of the cell")
+    (match n.store with
+    | `Live -> "of each cell"
+    | `Nowhere -> "to nowhere"
+    | `No_value -> "of no value"
+    | `Never -> "at no trip")
+    (if n.at_once then "at once" else "one by one")
+
+let nests =
+  let open Gen in
+  with_pp pp_nest
+    (let+ counter = of_list ~pp:Dtype.pp Dtype.[ Weak_int; Int32 ]
+     and+ given = array ~size:(int_range 1 3) (int_range 0 (nest_columns - 1))
+     and+ is_counted = bool
+     and+ before = of_list [ `Nothing; `A_row; `A_cell ]
+     and+ store = of_list [ `Live; `Nowhere; `No_value; `Never ]
+     and+ at_once = bool in
+     { counter; given; is_counted; before; store; at_once })
+
+let nest_kernel n =
+  let rows = Array.length n.given in
+  let int32 = Ops.int ~dtype:Int32 and as_int u = Ops.cast u Int32 in
+  let buffer slot n = Shape.param ~shape:[ Int n ] slot Dtype.Int32 in
+  let cells slot = buffer slot (rows * nest_columns) in
+  let loop size id = Ops.range ~dtype:n.counter ~axis_type:Loop size [ id ] in
+  let i = loop (Int rows) 0 in
+  let trips =
+    if not n.is_counted then Ops.Int 3
+    else
+      let count = buffer 0 rows in
+      let given = Ops.load (Ops.index (buffer 3 rows) [ i ]) [] in
+      let st = Ops.store (Ops.index count [ i ]) given in
+      let held = Ops.load (Ops.index (Ops.after count [ st ]) [ i ]) [] in
+      Ops.Sym (Ops.cast held n.counter)
+  in
+  let j = loop trips 1 in
+  let row = Ops.O.(i * Ops.int nest_columns) in
+  let cell = Ops.O.(row + j) in
+  let effect_at place v = [ Ops.store (Ops.index (cells 2) [ place ]) v ] in
+  let before =
+    match n.before with
+    | `Nothing -> []
+    | `A_row -> effect_at row (int32 7)
+    | `A_cell -> effect_at cell Ops.O.(as_int j + int32 9)
+  in
+  let out = Ops.after (cells 1) before in
+  let at place = Ops.index out [ place ] and v = Ops.O.(as_int j + int32 1) in
+  let st =
+    match n.store with
+    | `Live -> Ops.store (at cell) v
+    | `Nowhere -> Ops.store (at Ops.invalid) v
+    | `No_value -> Ops.store (at cell) Ops.invalid
+    | `Never -> Ops.store (at (Shape.valid cell Ops.O.(j < Ops.int 0))) v
+  in
+  let ended =
+    if n.at_once then Ops.end_ st [ j; i ]
+    else Ops.end_ (Ops.end_ st [ j ]) [ i ]
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ~name:"nest" ()) [ ended ]
+
+(* What the loops of [n] leave in its buffers, each full of -1 before. *)
+let nest_leaves n =
+  let rows = Array.length n.given in
+  let count = Array.make rows (-1) in
+  let out = Array.make (rows * nest_columns) (-1) in
+  let effects = Array.copy out in
+  let row i trips =
+    if n.is_counted then count.(i) <- trips;
+    if n.before = `A_row then effects.(i * nest_columns) <- 7;
+    for j = 0 to (if n.is_counted then trips else 3) - 1 do
+      let cell = (i * nest_columns) + j in
+      if n.before = `A_cell then effects.(cell) <- j + 9;
+      if n.store = `Live then out.(cell) <- j + 1
+    done
+  in
+  Array.iteri row n.given;
+  [ count; out; effects ]
+
+let nests_store name renderer =
+  prop ~count:150 ("a nest of loops stores what its trips do, by " ^ name) nests
+    (fun n ->
+      let is_dead = n.store <> `Live in
+      cover "an effect in both loops of a store that writes nothing"
+        (is_dead && n.at_once && n.before = `A_cell);
+      cover "a count that only a loop of no effect waits for"
+        (is_dead && n.is_counted && n.before = `Nothing);
+      cover "a row of no trip" (n.is_counted && Array.mem 0 n.given);
+      let value v = `Int (Bigint.of_int v) in
+      let full = Array.map (fun a -> Array.map (fun _ -> value (-1)) a) in
+      let before = full (Array.of_list (nest_leaves n)) in
+      let inputs = (3, Array.map value n.given) in
+      let buffers =
+        inputs :: List.mapi (fun s a -> (s, a)) (Array.to_list before)
+      in
+      let left =
+        Run.on_host (Codegen.to_program (nest_kernel n) (renderer ())) buffers
+      in
+      (* A buffer that no store writes is no parameter. *)
+      let held slot =
+        Option.value (List.assoc_opt slot left) ~default:before.(slot)
+      in
+      equal
+        (list (array Dtypes.value))
+        (List.map (Array.map value) (nest_leaves n))
+        (List.init 3 held))
+
 (* The specification of the lowered graph *)
 
 (* A renderer whose last rewrite makes a node no program holds. *)
@@ -15592,6 +15777,9 @@ let () =
            range_shrinking;
            stored_nowhere;
            read_for_no_store;
+           length_of_no_store;
+           nests_store "instructions" Run.instructions;
+           nests_store "Clang" Run.clang;
            specification;
            multiply_adds;
            narrow_multiply_adds;

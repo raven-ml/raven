@@ -246,6 +246,9 @@ covers files.
   in short kernels as in long ones, where the registers allow. A routing step of
   gpt-oss takes 0.86 times what it did and a `Nx.matmul` of 1024 by 1024 float32
   0.91. In the mean of 1,184 programs it is 0.98; 21 take 1.05 to 1.19.
+- An effect that only the length of a loop waits for runs where the loop does
+  nothing, as where its one store never writes. It was dropped with the loop, so
+  its buffer was left unwritten.
 - A kernel whose loop may run no trip compiles where a store in it never writes
   and shares an inner loop that is cut in two. What that store read was kept past
   the end of the loop, so Clang and `tolk`'s own machine code refused the kernel.
