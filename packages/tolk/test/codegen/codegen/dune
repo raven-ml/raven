@@ -51,8 +51,9 @@
     ./clang_no_elementwise
     (run %{exe:test_codegen.exe} --tag no-elementwise)))))
 
-; The host's kernels again, in the instructions tolk writes. The recorded
-; kernels name their targets, so nothing they compile reads the setting.
+; The host's kernels again, by the renderer that is not its default. The
+; recorded kernels name their targets, so nothing they compile reads the
+; setting.
 
 (rule
  (alias runtest)
@@ -69,7 +70,7 @@
  (action
   (setenv
    MACHINE_CODE
-   1
+   %{read:../../support/other_code}
    (run
     %{exe:test_codegen.exe}
     --exclude-tag

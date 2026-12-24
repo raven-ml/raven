@@ -6,6 +6,7 @@
 # ocaml: 5.5.2 · 64-bit · release
 # pending: wall_time of every row, recorded on cores 2 and 3 under load, to record on a quiet machine
 # forced: blessed under load 6.8 on 2 cores
+# pending: every row of a kernel compiled for the host, recorded in Clang's code, to record on a quiet machine
 
 first-token-cold/12	wall_time	batch=1	n=3	3.515e+00	3.504e+00 3.515e+00 3.544e+00
 first-token/12	wall_time	batch=1	n=3	1.992e+00	1.987e+00 1.992e+00 2.004e+00

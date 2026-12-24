@@ -4,6 +4,7 @@
 # machine: 83e4f30ba5340e6b
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# pending: every row of a kernel compiled for the host, recorded in Clang's code, to record on a quiet machine
 
 Cpu/arm-formula-1024	alloc_words	exact	612
 Cpu/arm-formula-1024	wall_time	batch=128	n=20	4.172e-05	4.147e-05 4.148e-05 4.149e-05 4.158e-05 4.158e-05 4.158e-05 4.159e-05 4.166e-05 4.169e-05 4.170e-05 4.175e-05 4.176e-05 4.180e-05 4.180e-05 4.188e-05 4.192e-05 4.396e-05 4.797e-05 4.875e-05 4.922e-05

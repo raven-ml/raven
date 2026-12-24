@@ -16,17 +16,17 @@
 # forced: blessed launch/cuda/alike-64 launch/cuda/products-16 launch/cuda/compile-256 under load 1.5 on 2 cores
 # pending: wall_time of launch/cuda/alike-64, launch/cuda/products-16 and launch/cuda/compile-256, to record on a quiet machine
 # pending: wall_time of lanes/heun-64, to record on a quiet machine
-# pending: wall_time of every x86/ row, to record on a quiet machine
-# pending: wall_time of host/scatter_add, host/scatter_most, host/scatter_rows, host/store_mask, host/binary_search, host/remainder_200, host/remainder_16, host/remainder_100_i8 and host/gpt_oss_prefill_router, to record on a quiet machine
 # pending: chains/lower-divisions, to record on a quiet machine
 # pending: chains/lower-gated-divisions and chains/lower-gated-divisions-fresh, to record on a quiet machine
 # pending: chains/lower-gated-divisions-amd and chains/lower-gated-divisions-amd-fresh, to record on a quiet machine
 # pending: chains/lower-copies and chains/lower-copies-fresh, to record on a quiet machine
 # pending: alloc_words and wall_time of the schedule rows, to record on a quiet machine
-# pending: launch/instructions/render-400 and launch/instructions/render-400-fresh, to record on a quiet machine
 # pending: launch/cuda/compile-256, which now times the lowering before the compiler too, to record on a quiet machine
 # pending: contract/f8-2048, contract/tf32-2048 and launch/cuda/instructions/compile-256, to record on a quiet machine
 # pending: chains/lower-selections and chains/lower-selections-fresh, to record on a quiet machine
+# pending: wall_time of every host/ row, to record on a quiet machine
+# pending: every lorenz/ row, recorded in Clang's code, to record on a quiet machine
+# pending: launch/render-400 and launch/render-400-fresh, to record on a quiet machine
 
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=20	1.206e+07	1.199e+07 1.200e+07 1.201e+07 1.201e+07 1.202e+07 1.202e+07 1.203e+07 1.204e+07 1.204e+07 1.205e+07 1.206e+07 1.206e+07 1.207e+07 1.209e+07 1.210e+07 1.210e+07 1.210e+07 1.211e+07 1.212e+07 1.213e+07
 adam_mlp/kernel_graph-fresh	alloc_words	batch=1	n=20	4.370e+05	4.344e+05 4.345e+05 4.353e+05 4.355e+05 4.355e+05 4.360e+05 4.362e+05 4.364e+05 4.366e+05 4.367e+05 4.373e+05 4.378e+05 4.383e+05 4.384e+05 4.385e+05 4.385e+05 4.386e+05 4.390e+05 4.395e+05 4.396e+05
@@ -230,15 +230,13 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # ocaml: 5.5.2 · 64-bit · release
 # forced: blessed alloc_words of every row that had them but chains/lower-divisions-fresh under load 35.7 to 43.4 on 12 cores
 # forced: blessed chains/lower-divisions-fresh under load 29.2 on 5 cores
-# pending: x86/decode_2_bits, whose time moves by a fifth from one process to the next
+# pending: host/decode_2_bits, whose time moves by a fifth from one process to the next
 # forced: blessed attention/codegen-fresh conv/codegen-fresh under load 25.4 on 5 cores
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-copies-fresh chains/lower-apart-fresh under load 8.9 on 6 cores
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-copies-fresh chains/lower-apart-fresh under load 7.5 on 6 cores
 # forced: blessed gated-nv/greatest-magnitude-f64-16384 gated-nv/greatest-magnitude-f64-10000 gated-nv/sum-of-quotients-16384 under load 3.6 on 6 cores
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-apart-fresh under load 7.4 on 14 cores
-# pending: wall_time of launch/instructions/lower-800, timed on E-cores too, to record on P-cores on a quiet machine
-# pending: launch/instructions/render-400 and launch/instructions/render-400-fresh, to record on a quiet machine
-# pending: wall_time of x86/gpt_oss_prefill_router, x86/gather_or_nan, x86/matmul_f64, x86/tanh_4096, x86/polar_angles, x86/binary_search and x86/rank_search, to record on a quiet machine
+# pending: wall_time of host/decode_8_bits/heuristic and host/rows_flagged/heuristic, recorded before later changes to tolk's code of them, to record on a quiet machine
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-copies-fresh chains/lower-apart-fresh under load 28.0 on 6 cores
 # forced: blessed gated-nv/matmul-bias-4x64x128 under load 31.4 on 6 cores
 
@@ -399,127 +397,129 @@ gpt_oss_prefill/schedule	wall_time	batch=256	n=20	3.468e-05	3.387e-05 3.395e-05 
 gpt_oss_prefill/warm	alloc_words	exact	1447688
 gpt_oss_prefill/warm	wall_time	batch=1	n=20	8.106e-03	6.746e-03 6.791e-03 6.795e-03 6.835e-03 6.855e-03 7.000e-03 7.063e-03 7.174e-03 7.354e-03 7.857e-03 8.355e-03 8.464e-03 8.572e-03 8.584e-03 8.626e-03 8.688e-03 8.707e-03 8.716e-03 8.775e-03 8.812e-03
 host/any_10000/heuristic	alloc_words	exact	52
-host/any_10000/heuristic	wall_time	batch=2048	n=20	2.646e-06	2.632e-06 2.633e-06 2.633e-06 2.636e-06 2.636e-06 2.638e-06 2.641e-06 2.642e-06 2.643e-06 2.646e-06 2.646e-06 2.647e-06 2.647e-06 2.650e-06 2.651e-06 2.653e-06 2.676e-06 2.677e-06 2.697e-06 2.709e-06
+host/any_10000/heuristic	wall_time	batch=16384	n=20	5.654e-07	5.638e-07 5.639e-07 5.643e-07 5.648e-07 5.648e-07 5.649e-07 5.650e-07 5.650e-07 5.653e-07 5.653e-07 5.654e-07 5.660e-07 5.671e-07 5.672e-07 5.684e-07 5.693e-07 5.717e-07 5.742e-07 5.852e-07 5.859e-07
 host/binary_search/heuristic	alloc_words	exact	52
-host/binary_search/heuristic	wall_time	batch=2048	n=20	3.891e-06	3.833e-06 3.846e-06 3.858e-06 3.862e-06 3.868e-06 3.870e-06 3.872e-06 3.882e-06 3.882e-06 3.891e-06 3.892e-06 3.898e-06 3.901e-06 3.908e-06 3.914e-06 3.916e-06 3.922e-06 3.927e-06 3.943e-06 3.954e-06
+host/binary_search/heuristic	wall_time	batch=1024	n=20	7.175e-06	7.166e-06 7.166e-06 7.168e-06 7.168e-06 7.171e-06 7.171e-06 7.172e-06 7.173e-06 7.174e-06 7.175e-06 7.175e-06 7.175e-06 7.176e-06 7.176e-06 7.177e-06 7.178e-06 7.178e-06 7.183e-06 7.184e-06 7.218e-06
 host/choose_by_flag/heuristic	alloc_words	exact	52
-host/choose_by_flag/heuristic	wall_time	batch=4096	n=20	1.896e-06	1.892e-06 1.893e-06 1.893e-06 1.894e-06 1.894e-06 1.894e-06 1.895e-06 1.895e-06 1.896e-06 1.896e-06 1.896e-06 1.896e-06 1.897e-06 1.897e-06 1.897e-06 1.898e-06 1.899e-06 1.899e-06 1.913e-06 1.931e-06
+host/choose_by_flag/heuristic	wall_time	batch=4096	n=20	1.777e-06	1.770e-06 1.772e-06 1.772e-06 1.773e-06 1.774e-06 1.775e-06 1.775e-06 1.777e-06 1.777e-06 1.777e-06 1.778e-06 1.778e-06 1.778e-06 1.780e-06 1.780e-06 1.781e-06 1.781e-06 1.781e-06 1.782e-06 1.818e-06
 host/complex_rows/heuristic	alloc_words	exact	52
-host/complex_rows/heuristic	wall_time	batch=16384	n=20	5.586e-07	5.552e-07 5.553e-07 5.557e-07 5.561e-07 5.565e-07 5.573e-07 5.575e-07 5.580e-07 5.583e-07 5.584e-07 5.588e-07 5.590e-07 5.592e-07 5.593e-07 5.618e-07 5.619e-07 5.629e-07 5.630e-07 5.632e-07 5.645e-07
+host/complex_rows/heuristic	wall_time	batch=16384	n=20	5.294e-07	5.259e-07 5.261e-07 5.273e-07 5.278e-07 5.279e-07 5.280e-07 5.282e-07 5.284e-07 5.292e-07 5.293e-07 5.296e-07 5.298e-07 5.299e-07 5.301e-07 5.301e-07 5.304e-07 5.310e-07 5.317e-07 5.320e-07 5.352e-07
 host/conv/heuristic	alloc_words	exact	52
-host/conv/heuristic	wall_time	batch=512	n=20	1.526e-05	1.523e-05 1.524e-05 1.524e-05 1.524e-05 1.524e-05 1.525e-05 1.525e-05 1.525e-05 1.526e-05 1.526e-05 1.526e-05 1.526e-05 1.527e-05 1.532e-05 1.533e-05 1.539e-05 1.556e-05 1.561e-05 1.630e-05 1.692e-05
+host/conv/heuristic	wall_time	batch=512	n=20	1.480e-05	1.477e-05 1.478e-05 1.478e-05 1.478e-05 1.478e-05 1.479e-05 1.479e-05 1.479e-05 1.479e-05 1.480e-05 1.480e-05 1.481e-05 1.482e-05 1.484e-05 1.492e-05 1.492e-05 1.495e-05 1.508e-05 1.562e-05 1.581e-05
 host/conv_half/heuristic	alloc_words	exact	52
-host/conv_half/heuristic	wall_time	batch=128	n=20	7.080e-05	7.076e-05 7.076e-05 7.078e-05 7.078e-05 7.078e-05 7.078e-05 7.079e-05 7.079e-05 7.079e-05 7.079e-05 7.080e-05 7.082e-05 7.083e-05 7.083e-05 7.090e-05 7.091e-05 7.149e-05 7.208e-05 7.452e-05 7.540e-05
+host/conv_half/heuristic	wall_time	batch=128	n=20	4.323e-05	4.314e-05 4.316e-05 4.317e-05 4.317e-05 4.318e-05 4.318e-05 4.319e-05 4.320e-05 4.321e-05 4.322e-05 4.323e-05 4.324e-05 4.326e-05 4.326e-05 4.327e-05 4.332e-05 4.333e-05 4.376e-05 4.563e-05 4.659e-05
 host/decode_8_bits/heuristic	alloc_words	exact	52
-host/decode_8_bits/heuristic	wall_time	batch=512	n=20	1.340e-05	1.336e-05 1.338e-05 1.338e-05 1.339e-05 1.339e-05 1.339e-05 1.339e-05 1.339e-05 1.339e-05 1.340e-05 1.340e-05 1.340e-05 1.340e-05 1.341e-05 1.343e-05 1.351e-05 1.374e-05 1.375e-05 1.441e-05 1.462e-05
+host/decode_8_bits/heuristic	wall_time	batch=512	n=20	9.972e-06	9.955e-06 9.957e-06 9.963e-06 9.963e-06 9.964e-06 9.965e-06 9.966e-06 9.967e-06 9.969e-06 9.969e-06 9.974e-06 9.979e-06 9.979e-06 1.001e-05 1.002e-05 1.003e-05 1.013e-05 1.038e-05 1.050e-05 1.050e-05
 host/eighths/heuristic	alloc_words	exact	52
-host/eighths/heuristic	wall_time	batch=8192	n=20	7.099e-07	7.065e-07 7.071e-07 7.082e-07 7.085e-07 7.090e-07 7.092e-07 7.092e-07 7.094e-07 7.094e-07 7.099e-07 7.099e-07 7.101e-07 7.103e-07 7.106e-07 7.110e-07 7.123e-07 7.141e-07 7.144e-07 7.150e-07 7.170e-07
+host/eighths/heuristic	wall_time	batch=8192	n=20	7.131e-07	7.119e-07 7.119e-07 7.119e-07 7.120e-07 7.121e-07 7.122e-07 7.123e-07 7.126e-07 7.128e-07 7.130e-07 7.132e-07 7.134e-07 7.134e-07 7.136e-07 7.137e-07 7.150e-07 7.152e-07 7.159e-07 7.161e-07 7.201e-07
 host/first_not_positive/heuristic	alloc_words	exact	52
-host/first_not_positive/heuristic	wall_time	batch=1024	n=20	4.483e-06	4.466e-06 4.469e-06 4.470e-06 4.471e-06 4.477e-06 4.479e-06 4.479e-06 4.480e-06 4.481e-06 4.482e-06 4.484e-06 4.484e-06 4.485e-06 4.485e-06 4.486e-06 4.487e-06 4.487e-06 4.490e-06 4.497e-06 4.574e-06
+host/first_not_positive/heuristic	wall_time	batch=2048	n=20	2.951e-06	2.941e-06 2.943e-06 2.944e-06 2.945e-06 2.945e-06 2.947e-06 2.947e-06 2.948e-06 2.949e-06 2.951e-06 2.951e-06 2.953e-06 2.958e-06 2.960e-06 2.960e-06 2.962e-06 2.963e-06 2.963e-06 2.978e-06 3.724e-06
 host/first_of_2000/heuristic	alloc_words	exact	52
-host/first_of_2000/heuristic	wall_time	batch=32768	n=20	2.962e-07	2.952e-07 2.953e-07 2.953e-07 2.953e-07 2.954e-07 2.958e-07 2.959e-07 2.959e-07 2.959e-07 2.960e-07 2.963e-07 2.964e-07 2.964e-07 2.966e-07 2.967e-07 2.973e-07 2.982e-07 2.983e-07 2.987e-07 2.988e-07
+host/first_of_2000/heuristic	wall_time	batch=16384	n=20	2.924e-07	2.915e-07 2.916e-07 2.920e-07 2.920e-07 2.920e-07 2.920e-07 2.920e-07 2.923e-07 2.924e-07 2.924e-07 2.924e-07 2.924e-07 2.925e-07 2.925e-07 2.925e-07 2.929e-07 2.931e-07 2.934e-07 2.936e-07 2.953e-07
 host/first_places/heuristic	alloc_words	exact	52
-host/first_places/heuristic	wall_time	batch=4096	n=20	1.332e-06	1.331e-06 1.331e-06 1.332e-06 1.332e-06 1.332e-06 1.332e-06 1.332e-06 1.332e-06 1.332e-06 1.332e-06 1.332e-06 1.332e-06 1.332e-06 1.333e-06 1.333e-06 1.334e-06 1.334e-06 1.334e-06 1.335e-06 1.340e-06
+host/first_places/heuristic	wall_time	batch=8192	n=20	1.079e-06	1.078e-06 1.078e-06 1.078e-06 1.078e-06 1.078e-06 1.078e-06 1.079e-06 1.079e-06 1.079e-06 1.079e-06 1.079e-06 1.079e-06 1.079e-06 1.080e-06 1.080e-06 1.080e-06 1.080e-06 1.081e-06 1.082e-06 1.085e-06
 host/first_row/heuristic	alloc_words	exact	52
-host/first_row/heuristic	wall_time	batch=8192	n=20	1.145e-06	1.137e-06 1.139e-06 1.140e-06 1.140e-06 1.142e-06 1.143e-06 1.143e-06 1.143e-06 1.143e-06 1.144e-06 1.145e-06 1.146e-06 1.146e-06 1.146e-06 1.147e-06 1.148e-06 1.153e-06 1.154e-06 1.156e-06 1.159e-06
+host/first_row/heuristic	wall_time	batch=8192	n=20	9.292e-07	9.269e-07 9.273e-07 9.280e-07 9.281e-07 9.281e-07 9.287e-07 9.288e-07 9.289e-07 9.291e-07 9.291e-07 9.292e-07 9.305e-07 9.309e-07 9.316e-07 9.321e-07 9.321e-07 9.340e-07 9.347e-07 9.354e-07 9.405e-07
 host/gather_or_nan/heuristic	alloc_words	exact	52
-host/gather_or_nan/heuristic	wall_time	batch=4096	n=20	1.799e-06	1.790e-06 1.790e-06 1.790e-06 1.791e-06 1.791e-06 1.793e-06 1.794e-06 1.796e-06 1.798e-06 1.798e-06 1.799e-06 1.800e-06 1.801e-06 1.801e-06 1.803e-06 1.803e-06 1.808e-06 1.809e-06 1.810e-06 1.813e-06
+host/gather_or_nan/heuristic	wall_time	batch=4096	n=20	1.703e-06	1.698e-06 1.699e-06 1.701e-06 1.701e-06 1.701e-06 1.702e-06 1.702e-06 1.702e-06 1.702e-06 1.703e-06 1.703e-06 1.703e-06 1.704e-06 1.704e-06 1.705e-06 1.705e-06 1.707e-06 1.708e-06 1.711e-06 1.718e-06
 host/gpt_oss_kv/heuristic	alloc_words	exact	52
-host/gpt_oss_kv/heuristic	wall_time	batch=512	n=20	1.122e-05	1.111e-05 1.111e-05 1.115e-05 1.116e-05 1.117e-05 1.118e-05 1.119e-05 1.120e-05 1.121e-05 1.121e-05 1.122e-05 1.123e-05 1.125e-05 1.125e-05 1.130e-05 1.161e-05 1.244e-05 1.256e-05 1.395e-05 1.450e-05
+host/gpt_oss_kv/heuristic	wall_time	batch=1024	n=20	8.509e-06	8.472e-06 8.474e-06 8.477e-06 8.478e-06 8.478e-06 8.481e-06 8.494e-06 8.499e-06 8.499e-06 8.499e-06 8.519e-06 8.524e-06 8.530e-06 8.534e-06 8.654e-06 8.715e-06 8.782e-06 8.789e-06 8.924e-06 9.057e-06
+host/gpt_oss_prefill_router/heuristic	alloc_words	exact	52
+host/gpt_oss_prefill_router/heuristic	wall_time	batch=1	n=20	2.352e-04	2.349e-04 2.349e-04 2.350e-04 2.350e-04 2.351e-04 2.351e-04 2.352e-04 2.352e-04 2.352e-04 2.352e-04 2.353e-04 2.353e-04 2.353e-04 2.353e-04 2.355e-04 2.358e-04 2.389e-04 2.460e-04 2.985e-04 4.660e-04
 host/grid_cells/heuristic	alloc_words	exact	52
-host/grid_cells/heuristic	wall_time	batch=1024	n=20	5.142e-06	5.111e-06 5.112e-06 5.115e-06 5.117e-06 5.118e-06 5.121e-06 5.124e-06 5.126e-06 5.129e-06 5.140e-06 5.144e-06 5.150e-06 5.152e-06 5.153e-06 5.156e-06 5.168e-06 5.182e-06 5.186e-06 5.205e-06 5.240e-06
+host/grid_cells/heuristic	wall_time	batch=2048	n=20	4.628e-06	4.613e-06 4.616e-06 4.618e-06 4.620e-06 4.621e-06 4.621e-06 4.622e-06 4.623e-06 4.623e-06 4.628e-06 4.628e-06 4.629e-06 4.629e-06 4.631e-06 4.633e-06 4.635e-06 4.638e-06 4.643e-06 4.653e-06 4.670e-06
 host/identity_16/heuristic	alloc_words	exact	52
-host/identity_16/heuristic	wall_time	batch=16384	n=20	3.047e-07	3.027e-07 3.029e-07 3.031e-07 3.031e-07 3.032e-07 3.032e-07 3.038e-07 3.039e-07 3.040e-07 3.046e-07 3.048e-07 3.048e-07 3.050e-07 3.053e-07 3.054e-07 3.059e-07 3.062e-07 3.076e-07 3.095e-07 3.115e-07
+host/identity_16/heuristic	wall_time	batch=32768	n=20	2.479e-07	2.473e-07 2.473e-07 2.474e-07 2.475e-07 2.477e-07 2.477e-07 2.478e-07 2.478e-07 2.478e-07 2.478e-07 2.480e-07 2.480e-07 2.481e-07 2.482e-07 2.483e-07 2.485e-07 2.486e-07 2.489e-07 2.507e-07 2.520e-07
 host/invert_permutation/heuristic	alloc_words	exact	52
-host/invert_permutation/heuristic	wall_time	batch=4096	n=20	1.351e-06	1.345e-06 1.345e-06 1.346e-06 1.347e-06 1.348e-06 1.348e-06 1.349e-06 1.350e-06 1.350e-06 1.350e-06 1.352e-06 1.355e-06 1.357e-06 1.358e-06 1.360e-06 1.360e-06 1.362e-06 1.364e-06 1.364e-06 1.373e-06
+host/invert_permutation/heuristic	wall_time	batch=16384	n=20	3.838e-07	3.818e-07 3.818e-07 3.820e-07 3.822e-07 3.826e-07 3.826e-07 3.827e-07 3.828e-07 3.832e-07 3.835e-07 3.841e-07 3.842e-07 3.842e-07 3.848e-07 3.849e-07 3.851e-07 3.852e-07 3.852e-07 3.867e-07 3.894e-07
 host/log_prob_or_inf/heuristic	alloc_words	exact	52
-host/log_prob_or_inf/heuristic	wall_time	batch=16384	n=20	6.083e-07	6.061e-07 6.063e-07 6.064e-07 6.066e-07 6.070e-07 6.070e-07 6.074e-07 6.075e-07 6.077e-07 6.081e-07 6.084e-07 6.089e-07 6.089e-07 6.091e-07 6.091e-07 6.098e-07 6.114e-07 6.117e-07 6.117e-07 6.123e-07
+host/log_prob_or_inf/heuristic	wall_time	batch=16384	n=20	6.059e-07	6.033e-07 6.036e-07 6.037e-07 6.037e-07 6.043e-07 6.043e-07 6.047e-07 6.049e-07 6.052e-07 6.059e-07 6.059e-07 6.060e-07 6.061e-07 6.067e-07 6.068e-07 6.071e-07 6.082e-07 6.085e-07 6.110e-07 6.123e-07
 host/loop_of_rows/heuristic	alloc_words	exact	52
-host/loop_of_rows/heuristic	wall_time	batch=16384	n=20	3.704e-07	3.685e-07 3.688e-07 3.693e-07 3.695e-07 3.697e-07 3.698e-07 3.700e-07 3.701e-07 3.701e-07 3.704e-07 3.704e-07 3.709e-07 3.713e-07 3.715e-07 3.716e-07 3.725e-07 3.741e-07 3.765e-07 3.777e-07 3.777e-07
+host/loop_of_rows/heuristic	wall_time	batch=16384	n=20	4.272e-07	4.261e-07 4.262e-07 4.263e-07 4.266e-07 4.266e-07 4.267e-07 4.269e-07 4.270e-07 4.270e-07 4.272e-07 4.272e-07 4.275e-07 4.275e-07 4.276e-07 4.276e-07 4.277e-07 4.278e-07 4.280e-07 4.292e-07 4.310e-07
 host/masked_take/heuristic	alloc_words	exact	52
-host/masked_take/heuristic	wall_time	batch=4096	n=20	1.465e-06	1.462e-06 1.463e-06 1.463e-06 1.463e-06 1.464e-06 1.464e-06 1.464e-06 1.465e-06 1.465e-06 1.465e-06 1.465e-06 1.466e-06 1.466e-06 1.466e-06 1.466e-06 1.467e-06 1.468e-06 1.468e-06 1.469e-06 1.476e-06
+host/masked_take/heuristic	wall_time	batch=4096	n=20	1.269e-06	1.254e-06 1.255e-06 1.259e-06 1.262e-06 1.263e-06 1.266e-06 1.267e-06 1.267e-06 1.267e-06 1.268e-06 1.269e-06 1.269e-06 1.269e-06 1.272e-06 1.273e-06 1.274e-06 1.275e-06 1.278e-06 1.281e-06 1.284e-06
 host/matmul/heuristic	alloc_words	exact	52
-host/matmul/heuristic	wall_time	batch=1024	n=20	4.984e-06	4.950e-06 4.958e-06 4.961e-06 4.961e-06 4.961e-06 4.974e-06 4.977e-06 4.982e-06 4.983e-06 4.984e-06 4.985e-06 4.986e-06 4.990e-06 4.997e-06 5.004e-06 5.005e-06 5.005e-06 5.078e-06 5.539e-06 6.124e-06
+host/matmul/heuristic	wall_time	batch=1024	n=20	5.185e-06	5.081e-06 5.083e-06 5.088e-06 5.097e-06 5.099e-06 5.099e-06 5.099e-06 5.103e-06 5.170e-06 5.176e-06 5.195e-06 5.198e-06 5.210e-06 5.218e-06 5.237e-06 5.266e-06 5.267e-06 5.275e-06 5.331e-06 5.429e-06
 host/matmul_f64/heuristic	alloc_words	exact	52
-host/matmul_f64/heuristic	wall_time	batch=512	n=20	1.048e-05	1.040e-05 1.043e-05 1.045e-05 1.045e-05 1.046e-05 1.046e-05 1.046e-05 1.047e-05 1.047e-05 1.047e-05 1.048e-05 1.048e-05 1.050e-05 1.052e-05 1.061e-05 1.065e-05 1.077e-05 1.098e-05 1.125e-05 1.183e-05
+host/matmul_f64/heuristic	wall_time	batch=1024	n=20	8.684e-06	8.630e-06 8.631e-06 8.633e-06 8.634e-06 8.640e-06 8.642e-06 8.642e-06 8.660e-06 8.668e-06 8.673e-06 8.695e-06 8.708e-06 8.709e-06 8.711e-06 8.736e-06 8.803e-06 8.916e-06 9.100e-06 9.293e-06 9.523e-06
 host/matvec_f64/heuristic	alloc_words	exact	52
-host/matvec_f64/heuristic	wall_time	batch=4096	n=20	1.275e-06	1.274e-06 1.274e-06 1.274e-06 1.274e-06 1.275e-06 1.275e-06 1.275e-06 1.275e-06 1.275e-06 1.275e-06 1.275e-06 1.275e-06 1.275e-06 1.275e-06 1.276e-06 1.276e-06 1.277e-06 1.278e-06 1.289e-06 1.301e-06
+host/matvec_f64/heuristic	wall_time	batch=4096	n=20	1.442e-06	1.440e-06 1.440e-06 1.441e-06 1.441e-06 1.441e-06 1.441e-06 1.441e-06 1.441e-06 1.441e-06 1.442e-06 1.442e-06 1.442e-06 1.443e-06 1.444e-06 1.444e-06 1.444e-06 1.444e-06 1.447e-06 1.456e-06 1.458e-06
 host/matvec_tall/heuristic	alloc_words	exact	52
-host/matvec_tall/heuristic	wall_time	batch=8	n=20	9.958e-04	9.931e-04 9.935e-04 9.937e-04 9.938e-04 9.945e-04 9.946e-04 9.947e-04 9.950e-04 9.952e-04 9.957e-04 9.959e-04 9.960e-04 9.965e-04 9.969e-04 9.970e-04 9.972e-04 9.974e-04 9.989e-04 1.004e-03 1.019e-03
+host/matvec_tall/heuristic	wall_time	batch=1	n=20	9.826e-04	9.781e-04 9.795e-04 9.801e-04 9.807e-04 9.812e-04 9.821e-04 9.821e-04 9.822e-04 9.824e-04 9.826e-04 9.827e-04 9.849e-04 9.872e-04 9.877e-04 9.901e-04 9.935e-04 1.030e-03 1.055e-03 1.132e-03 1.137e-03
 host/max_rows/heuristic	alloc_words	exact	52
-host/max_rows/heuristic	wall_time	batch=4096	n=20	2.051e-06	2.050e-06 2.050e-06 2.050e-06 2.050e-06 2.050e-06 2.050e-06 2.050e-06 2.051e-06 2.051e-06 2.051e-06 2.051e-06 2.051e-06 2.051e-06 2.051e-06 2.052e-06 2.053e-06 2.054e-06 2.055e-06 2.056e-06 2.077e-06
+host/max_rows/heuristic	wall_time	batch=2048	n=20	2.382e-06	2.380e-06 2.380e-06 2.380e-06 2.380e-06 2.381e-06 2.381e-06 2.381e-06 2.382e-06 2.382e-06 2.382e-06 2.382e-06 2.383e-06 2.383e-06 2.383e-06 2.383e-06 2.384e-06 2.384e-06 2.385e-06 2.386e-06 2.390e-06
 host/median_5/heuristic	alloc_words	exact	52
-host/median_5/heuristic	wall_time	batch=8192	n=20	6.669e-07	6.646e-07 6.651e-07 6.654e-07 6.655e-07 6.655e-07 6.662e-07 6.665e-07 6.667e-07 6.668e-07 6.668e-07 6.669e-07 6.672e-07 6.673e-07 6.673e-07 6.676e-07 6.687e-07 6.687e-07 6.704e-07 6.707e-07 6.713e-07
+host/median_5/heuristic	wall_time	batch=8192	n=20	6.606e-07	6.585e-07 6.586e-07 6.587e-07 6.588e-07 6.593e-07 6.593e-07 6.598e-07 6.598e-07 6.599e-07 6.604e-07 6.608e-07 6.609e-07 6.616e-07 6.618e-07 6.621e-07 6.628e-07 6.656e-07 6.659e-07 6.710e-07 6.731e-07
 host/most_201/heuristic	alloc_words	exact	52
-host/most_201/heuristic	wall_time	batch=32768	n=20	2.953e-07	2.944e-07 2.946e-07 2.947e-07 2.947e-07 2.949e-07 2.949e-07 2.949e-07 2.950e-07 2.952e-07 2.953e-07 2.953e-07 2.954e-07 2.955e-07 2.956e-07 2.957e-07 2.958e-07 2.959e-07 2.964e-07 2.970e-07 2.983e-07
+host/most_201/heuristic	wall_time	batch=32768	n=20	2.994e-07	2.984e-07 2.989e-07 2.989e-07 2.990e-07 2.990e-07 2.991e-07 2.991e-07 2.992e-07 2.994e-07 2.994e-07 2.994e-07 2.994e-07 2.994e-07 2.994e-07 2.997e-07 2.999e-07 3.001e-07 3.003e-07 3.004e-07 3.022e-07
 host/multiply_add_1027/heuristic	alloc_words	exact	52
-host/multiply_add_1027/heuristic	wall_time	batch=16384	n=20	4.016e-07	4.001e-07 4.003e-07 4.005e-07 4.005e-07 4.006e-07 4.007e-07 4.008e-07 4.009e-07 4.009e-07 4.014e-07 4.019e-07 4.031e-07 4.032e-07 4.035e-07 4.035e-07 4.039e-07 4.040e-07 4.044e-07 4.046e-07 4.080e-07
+host/multiply_add_1027/heuristic	wall_time	batch=16384	n=20	4.113e-07	4.072e-07 4.092e-07 4.097e-07 4.097e-07 4.098e-07 4.098e-07 4.102e-07 4.108e-07 4.109e-07 4.112e-07 4.114e-07 4.115e-07 4.120e-07 4.123e-07 4.126e-07 4.127e-07 4.130e-07 4.136e-07 4.143e-07 4.149e-07
 host/normal_f64/heuristic	alloc_words	exact	52
-host/normal_f64/heuristic	wall_time	batch=2048	n=20	2.439e-06	2.432e-06 2.434e-06 2.435e-06 2.435e-06 2.436e-06 2.436e-06 2.437e-06 2.437e-06 2.437e-06 2.438e-06 2.439e-06 2.440e-06 2.440e-06 2.450e-06 2.451e-06 2.451e-06 2.455e-06 2.463e-06 2.561e-06 2.603e-06
+host/normal_f64/heuristic	wall_time	batch=2048	n=20	3.159e-06	3.150e-06 3.152e-06 3.153e-06 3.153e-06 3.154e-06 3.154e-06 3.155e-06 3.156e-06 3.156e-06 3.158e-06 3.159e-06 3.159e-06 3.162e-06 3.164e-06 3.168e-06 3.172e-06 3.174e-06 3.185e-06 3.201e-06 3.254e-06
 host/norms_of_3/heuristic	alloc_words	exact	52
-host/norms_of_3/heuristic	wall_time	batch=16384	n=20	3.829e-07	3.822e-07 3.824e-07 3.825e-07 3.825e-07 3.826e-07 3.826e-07 3.827e-07 3.827e-07 3.827e-07 3.829e-07 3.829e-07 3.830e-07 3.831e-07 3.831e-07 3.833e-07 3.835e-07 3.837e-07 3.839e-07 3.860e-07 3.861e-07
+host/norms_of_3/heuristic	wall_time	batch=16384	n=20	3.828e-07	3.820e-07 3.821e-07 3.821e-07 3.822e-07 3.823e-07 3.826e-07 3.826e-07 3.826e-07 3.827e-07 3.828e-07 3.828e-07 3.828e-07 3.830e-07 3.831e-07 3.834e-07 3.846e-07 3.851e-07 3.862e-07 3.863e-07 3.921e-07
 host/paired_products/heuristic	alloc_words	exact	52
-host/paired_products/heuristic	wall_time	batch=512	n=20	1.523e-05	1.522e-05 1.522e-05 1.522e-05 1.522e-05 1.522e-05 1.522e-05 1.522e-05 1.522e-05 1.523e-05 1.523e-05 1.523e-05 1.523e-05 1.523e-05 1.523e-05 1.524e-05 1.525e-05 1.530e-05 1.531e-05 1.532e-05 1.561e-05
+host/paired_products/heuristic	wall_time	batch=1024	n=20	8.049e-06	8.027e-06 8.035e-06 8.037e-06 8.038e-06 8.039e-06 8.041e-06 8.043e-06 8.044e-06 8.046e-06 8.048e-06 8.051e-06 8.051e-06 8.055e-06 8.057e-06 8.057e-06 8.061e-06 8.071e-06 8.130e-06 8.225e-06 8.226e-06
 host/polar_angles/heuristic	alloc_words	exact	52
-host/polar_angles/heuristic	wall_time	batch=1024	n=20	6.112e-06	6.087e-06 6.093e-06 6.099e-06 6.101e-06 6.104e-06 6.105e-06 6.107e-06 6.107e-06 6.110e-06 6.112e-06 6.113e-06 6.117e-06 6.119e-06 6.119e-06 6.122e-06 6.131e-06 6.138e-06 6.151e-06 6.156e-06 6.284e-06
+host/polar_angles/heuristic	wall_time	batch=1024	n=20	5.826e-06	5.815e-06 5.815e-06 5.815e-06 5.816e-06 5.817e-06 5.820e-06 5.821e-06 5.822e-06 5.823e-06 5.825e-06 5.827e-06 5.834e-06 5.835e-06 5.840e-06 5.840e-06 5.844e-06 5.856e-06 5.953e-06 5.990e-06 6.161e-06
 host/prime_loops/doubles-1000003	alloc_words	exact	52
-host/prime_loops/doubles-1000003	wall_time	batch=1	n=20	1.264e-05	1.213e-05 1.216e-05 1.219e-05 1.228e-05 1.246e-05 1.249e-05 1.250e-05 1.253e-05 1.257e-05 1.259e-05 1.268e-05 1.275e-05 1.289e-05 1.292e-05 1.299e-05 1.303e-05 1.358e-05 1.376e-05 5.191e-05 1.737e-04
+host/prime_loops/doubles-1000003	wall_time	batch=512	n=20	1.408e-05	1.404e-05 1.404e-05 1.405e-05 1.405e-05 1.406e-05 1.407e-05 1.407e-05 1.407e-05 1.408e-05 1.408e-05 1.408e-05 1.408e-05 1.408e-05 1.409e-05 1.409e-05 1.409e-05 1.410e-05 1.414e-05 1.425e-05 1.445e-05
 host/prime_loops/sums-43	alloc_words	exact	52
-host/prime_loops/sums-43	wall_time	batch=2048	n=20	2.437e-06	2.416e-06 2.417e-06 2.419e-06 2.422e-06 2.422e-06 2.423e-06 2.424e-06 2.433e-06 2.434e-06 2.435e-06 2.438e-06 2.487e-06 2.544e-06 2.547e-06 2.549e-06 2.551e-06 2.555e-06 2.632e-06 2.671e-06 3.279e-06
+host/prime_loops/sums-43	wall_time	batch=4096	n=20	1.943e-06	1.939e-06 1.940e-06 1.942e-06 1.942e-06 1.942e-06 1.942e-06 1.943e-06 1.943e-06 1.943e-06 1.943e-06 1.943e-06 1.943e-06 1.946e-06 1.946e-06 1.947e-06 1.947e-06 1.947e-06 1.950e-06 1.952e-06 1.984e-06
 host/rank_search/heuristic	alloc_words	exact	52
-host/rank_search/heuristic	wall_time	batch=2048	n=20	3.113e-06	3.100e-06 3.103e-06 3.103e-06 3.111e-06 3.111e-06 3.112e-06 3.112e-06 3.113e-06 3.113e-06 3.113e-06 3.114e-06 3.116e-06 3.117e-06 3.118e-06 3.119e-06 3.120e-06 3.121e-06 3.121e-06 3.121e-06 3.129e-06
+host/rank_search/heuristic	wall_time	batch=2048	n=20	3.826e-06	3.800e-06 3.812e-06 3.813e-06 3.815e-06 3.817e-06 3.817e-06 3.820e-06 3.823e-06 3.824e-06 3.826e-06 3.827e-06 3.828e-06 3.829e-06 3.833e-06 3.834e-06 3.834e-06 3.835e-06 3.839e-06 3.840e-06 3.898e-06
 host/remainder_100_i8/heuristic	alloc_words	exact	52
-host/remainder_100_i8/heuristic	wall_time	batch=16384	n=20	4.354e-07	4.341e-07 4.343e-07 4.345e-07 4.345e-07 4.345e-07 4.350e-07 4.351e-07 4.351e-07 4.351e-07 4.354e-07 4.355e-07 4.357e-07 4.357e-07 4.358e-07 4.358e-07 4.363e-07 4.372e-07 4.372e-07 4.378e-07 4.407e-07
+host/remainder_100_i8/heuristic	wall_time	batch=8192	n=20	7.141e-07	7.134e-07 7.135e-07 7.137e-07 7.138e-07 7.138e-07 7.139e-07 7.140e-07 7.140e-07 7.141e-07 7.141e-07 7.141e-07 7.144e-07 7.145e-07 7.146e-07 7.150e-07 7.151e-07 7.152e-07 7.159e-07 7.176e-07 7.279e-07
 host/remainder_16/heuristic	alloc_words	exact	52
-host/remainder_16/heuristic	wall_time	batch=16384	n=20	4.518e-07	4.512e-07 4.513e-07 4.513e-07 4.514e-07 4.514e-07 4.515e-07 4.517e-07 4.517e-07 4.518e-07 4.518e-07 4.518e-07 4.519e-07 4.520e-07 4.520e-07 4.520e-07 4.520e-07 4.522e-07 4.523e-07 4.528e-07 4.570e-07
+host/remainder_16/heuristic	wall_time	batch=16384	n=20	4.518e-07	4.509e-07 4.511e-07 4.512e-07 4.512e-07 4.513e-07 4.513e-07 4.515e-07 4.516e-07 4.516e-07 4.517e-07 4.519e-07 4.519e-07 4.520e-07 4.521e-07 4.521e-07 4.527e-07 4.528e-07 4.528e-07 4.546e-07 4.593e-07
 host/remainder_200/heuristic	alloc_words	exact	52
-host/remainder_200/heuristic	wall_time	batch=8192	n=20	6.433e-07	6.426e-07 6.426e-07 6.429e-07 6.430e-07 6.430e-07 6.431e-07 6.431e-07 6.432e-07 6.432e-07 6.433e-07 6.434e-07 6.434e-07 6.436e-07 6.439e-07 6.439e-07 6.439e-07 6.442e-07 6.443e-07 6.486e-07 6.492e-07
+host/remainder_200/heuristic	wall_time	batch=8192	n=20	6.932e-07	6.916e-07 6.921e-07 6.922e-07 6.925e-07 6.926e-07 6.926e-07 6.927e-07 6.930e-07 6.931e-07 6.932e-07 6.932e-07 6.932e-07 6.935e-07 6.938e-07 6.941e-07 6.943e-07 6.945e-07 6.949e-07 6.955e-07 6.961e-07
 host/remainder_3/heuristic	alloc_words	exact	52
-host/remainder_3/heuristic	wall_time	batch=16384	n=20	4.529e-07	4.520e-07 4.524e-07 4.524e-07 4.525e-07 4.525e-07 4.528e-07 4.528e-07 4.528e-07 4.528e-07 4.529e-07 4.529e-07 4.530e-07 4.531e-07 4.531e-07 4.533e-07 4.534e-07 4.544e-07 4.545e-07 4.587e-07 4.628e-07
+host/remainder_3/heuristic	wall_time	batch=16384	n=20	3.319e-07	3.286e-07 3.295e-07 3.300e-07 3.300e-07 3.305e-07 3.307e-07 3.310e-07 3.314e-07 3.315e-07 3.318e-07 3.320e-07 3.320e-07 3.323e-07 3.323e-07 3.324e-07 3.326e-07 3.326e-07 3.327e-07 3.328e-07 3.332e-07
 host/rolled_rows/heuristic	alloc_words	exact	52
-host/rolled_rows/heuristic	wall_time	batch=16384	n=20	5.131e-07	5.111e-07 5.115e-07 5.116e-07 5.119e-07 5.120e-07 5.120e-07 5.124e-07 5.128e-07 5.129e-07 5.131e-07 5.131e-07 5.133e-07 5.134e-07 5.134e-07 5.135e-07 5.138e-07 5.139e-07 5.143e-07 5.154e-07 5.171e-07
+host/rolled_rows/heuristic	wall_time	batch=16384	n=20	5.067e-07	5.054e-07 5.055e-07 5.056e-07 5.061e-07 5.061e-07 5.062e-07 5.062e-07 5.063e-07 5.063e-07 5.065e-07 5.068e-07 5.069e-07 5.069e-07 5.072e-07 5.073e-07 5.073e-07 5.095e-07 5.101e-07 5.115e-07 5.154e-07
 host/row_norms/heuristic	alloc_words	exact	52
-host/row_norms/heuristic	wall_time	batch=2048	n=20	2.626e-06	2.621e-06 2.623e-06 2.625e-06 2.625e-06 2.625e-06 2.625e-06 2.626e-06 2.626e-06 2.626e-06 2.626e-06 2.626e-06 2.627e-06 2.628e-06 2.628e-06 2.628e-06 2.629e-06 2.629e-06 2.639e-06 2.658e-06 2.684e-06
+host/row_norms/heuristic	wall_time	batch=2048	n=20	1.707e-06	1.701e-06 1.704e-06 1.705e-06 1.705e-06 1.705e-06 1.705e-06 1.706e-06 1.706e-06 1.706e-06 1.707e-06 1.707e-06 1.707e-06 1.708e-06 1.710e-06 1.710e-06 1.710e-06 1.712e-06 1.715e-06 1.717e-06 1.783e-06
 host/row_sums/heuristic	alloc_words	exact	52
-host/row_sums/heuristic	wall_time	batch=4096	n=20	1.310e-06	1.298e-06 1.298e-06 1.299e-06 1.299e-06 1.299e-06 1.300e-06 1.301e-06 1.301e-06 1.303e-06 1.305e-06 1.315e-06 1.315e-06 1.316e-06 1.317e-06 1.319e-06 1.321e-06 1.325e-06 1.326e-06 1.330e-06 1.333e-06
+host/row_sums/heuristic	wall_time	batch=4096	n=20	1.289e-06	1.287e-06 1.288e-06 1.288e-06 1.288e-06 1.288e-06 1.288e-06 1.288e-06 1.288e-06 1.288e-06 1.289e-06 1.289e-06 1.289e-06 1.289e-06 1.289e-06 1.290e-06 1.290e-06 1.290e-06 1.290e-06 1.296e-06 1.298e-06
 host/rows_flagged/heuristic	alloc_words	exact	52
-host/rows_flagged/heuristic	wall_time	batch=512	n=20	1.362e-05	1.340e-05 1.340e-05 1.342e-05 1.349e-05 1.350e-05 1.350e-05 1.351e-05 1.353e-05 1.359e-05 1.361e-05 1.362e-05 1.363e-05 1.365e-05 1.367e-05 1.369e-05 1.371e-05 1.377e-05 1.384e-05 1.398e-05 1.410e-05
+host/rows_flagged/heuristic	wall_time	batch=2048	n=20	3.901e-06	3.797e-06 3.813e-06 3.822e-06 3.823e-06 3.825e-06 3.827e-06 3.863e-06 3.881e-06 3.896e-06 3.899e-06 3.902e-06 3.906e-06 3.936e-06 3.960e-06 3.963e-06 4.015e-06 4.091e-06 4.226e-06 4.396e-06 4.511e-06
 host/scaled_norms/heuristic	alloc_words	exact	52
-host/scaled_norms/heuristic	wall_time	batch=512	n=20	1.453e-05	1.438e-05 1.439e-05 1.440e-05 1.440e-05 1.441e-05 1.442e-05 1.443e-05 1.444e-05 1.448e-05 1.452e-05 1.453e-05 1.454e-05 1.454e-05 1.455e-05 1.470e-05 1.474e-05 1.475e-05 1.481e-05 1.557e-05 1.903e-05
+host/scaled_norms/heuristic	wall_time	batch=1	n=20	1.498e-05	1.430e-05 1.436e-05 1.440e-05 1.441e-05 1.444e-05 1.446e-05 1.451e-05 1.491e-05 1.496e-05 1.498e-05 1.498e-05 1.501e-05 1.502e-05 1.503e-05 1.527e-05 1.840e-05 2.405e-05 2.713e-05 2.777e-05 1.325e-04
 host/scatter_add/heuristic	alloc_words	exact	52
-host/scatter_add/heuristic	wall_time	batch=1	n=20	4.188e-05	3.969e-05 3.984e-05 4.007e-05 4.093e-05 4.117e-05 4.120e-05 4.146e-05 4.146e-05 4.179e-05 4.187e-05 4.190e-05 4.209e-05 4.239e-05 4.240e-05 4.245e-05 4.254e-05 4.294e-05 4.494e-05 5.229e-05 2.704e-04
+host/scatter_add/heuristic	wall_time	batch=1	n=20	4.144e-05	3.981e-05 3.985e-05 3.990e-05 3.995e-05 4.004e-05 4.009e-05 4.012e-05 4.013e-05 4.105e-05 4.143e-05 4.145e-05 4.166e-05 4.169e-05 4.173e-05 4.175e-05 4.189e-05 4.204e-05 4.682e-05 5.290e-05 2.201e-04
 host/scatter_most/heuristic	alloc_words	exact	52
-host/scatter_most/heuristic	wall_time	batch=512	n=20	1.630e-05	1.629e-05 1.630e-05 1.630e-05 1.630e-05 1.630e-05 1.630e-05 1.630e-05 1.630e-05 1.630e-05 1.630e-05 1.630e-05 1.630e-05 1.630e-05 1.630e-05 1.630e-05 1.631e-05 1.631e-05 1.632e-05 1.632e-05 1.659e-05
+host/scatter_most/heuristic	wall_time	batch=1	n=20	3.407e-05	3.384e-05 3.385e-05 3.388e-05 3.389e-05 3.389e-05 3.391e-05 3.391e-05 3.397e-05 3.402e-05 3.406e-05 3.408e-05 3.412e-05 3.413e-05 3.416e-05 3.423e-05 3.425e-05 3.469e-05 3.577e-05 5.166e-05 1.403e-04
 host/scatter_rows/heuristic	alloc_words	exact	52
-host/scatter_rows/heuristic	wall_time	batch=4096	n=20	2.155e-06	2.151e-06 2.151e-06 2.152e-06 2.153e-06 2.153e-06 2.154e-06 2.154e-06 2.154e-06 2.155e-06 2.155e-06 2.155e-06 2.155e-06 2.155e-06 2.155e-06 2.156e-06 2.156e-06 2.157e-06 2.158e-06 2.159e-06 2.161e-06
+host/scatter_rows/heuristic	wall_time	batch=2048	n=20	2.493e-06	2.482e-06 2.487e-06 2.489e-06 2.490e-06 2.490e-06 2.491e-06 2.492e-06 2.492e-06 2.493e-06 2.493e-06 2.493e-06 2.493e-06 2.494e-06 2.496e-06 2.496e-06 2.499e-06 2.499e-06 2.501e-06 2.508e-06 2.508e-06
 host/select_mask/heuristic	alloc_words	exact	52
-host/select_mask/heuristic	wall_time	batch=8192	n=20	6.380e-07	6.352e-07 6.355e-07 6.364e-07 6.365e-07 6.368e-07 6.369e-07 6.372e-07 6.372e-07 6.375e-07 6.378e-07 6.383e-07 6.387e-07 6.390e-07 6.391e-07 6.391e-07 6.397e-07 6.403e-07 6.409e-07 6.420e-07 6.538e-07
+host/select_mask/heuristic	wall_time	batch=8192	n=20	6.623e-07	6.598e-07 6.611e-07 6.613e-07 6.618e-07 6.618e-07 6.619e-07 6.619e-07 6.620e-07 6.622e-07 6.623e-07 6.624e-07 6.627e-07 6.629e-07 6.630e-07 6.633e-07 6.633e-07 6.641e-07 6.655e-07 6.665e-07 6.752e-07
 host/select_zero/heuristic	alloc_words	exact	52
-host/select_zero/heuristic	wall_time	batch=1	n=20	1.330e-04	8.373e-05 8.440e-05 8.688e-05 8.885e-05 8.903e-05 8.986e-05 9.240e-05 9.807e-05 1.144e-04 1.321e-04 1.338e-04 1.343e-04 1.343e-04 1.343e-04 1.371e-04 1.371e-04 1.383e-04 1.400e-04 2.189e-04 4.975e-04
+host/select_zero/heuristic	wall_time	batch=1	n=20	1.036e-04	9.717e-05 9.774e-05 9.842e-05 1.002e-04 1.003e-04 1.003e-04 1.008e-04 1.014e-04 1.021e-04 1.030e-04 1.043e-04 1.043e-04 1.050e-04 1.058e-04 1.070e-04 1.071e-04 1.109e-04 1.122e-04 1.659e-04 4.283e-04
 host/sin_nested_8/heuristic	alloc_words	exact	52
-host/sin_nested_8/heuristic	wall_time	batch=512	n=20	1.419e-05	1.393e-05 1.393e-05 1.394e-05 1.394e-05 1.395e-05 1.397e-05 1.416e-05 1.418e-05 1.419e-05 1.419e-05 1.419e-05 1.419e-05 1.428e-05 1.428e-05 1.434e-05 1.434e-05 1.462e-05 1.465e-05 1.490e-05 1.810e-05
+host/sin_nested_8/heuristic	wall_time	batch=512	n=20	1.479e-05	1.469e-05 1.471e-05 1.474e-05 1.475e-05 1.475e-05 1.475e-05 1.476e-05 1.476e-05 1.477e-05 1.479e-05 1.479e-05 1.482e-05 1.482e-05 1.483e-05 1.491e-05 1.501e-05 1.604e-05 1.609e-05 1.625e-05 1.674e-05
 host/sin_wide/heuristic	alloc_words	exact	52
-host/sin_wide/heuristic	wall_time	batch=2048	n=20	4.144e-06	4.130e-06 4.133e-06 4.133e-06 4.139e-06 4.142e-06 4.142e-06 4.142e-06 4.143e-06 4.143e-06 4.144e-06 4.145e-06 4.146e-06 4.147e-06 4.147e-06 4.151e-06 4.152e-06 4.158e-06 4.160e-06 4.163e-06 5.139e-06
+host/sin_wide/heuristic	wall_time	batch=2048	n=20	4.250e-06	4.203e-06 4.246e-06 4.248e-06 4.248e-06 4.249e-06 4.249e-06 4.249e-06 4.249e-06 4.250e-06 4.250e-06 4.251e-06 4.252e-06 4.252e-06 4.253e-06 4.254e-06 4.257e-06 4.258e-06 4.270e-06 4.318e-06 5.655e-06
 host/squared_norms/heuristic	alloc_words	exact	52
-host/squared_norms/heuristic	wall_time	batch=4096	n=20	1.959e-06	1.956e-06 1.956e-06 1.956e-06 1.956e-06 1.957e-06 1.958e-06 1.958e-06 1.958e-06 1.959e-06 1.959e-06 1.959e-06 1.959e-06 1.960e-06 1.960e-06 1.960e-06 1.961e-06 1.961e-06 1.961e-06 1.962e-06 1.997e-06
+host/squared_norms/heuristic	wall_time	batch=4096	n=20	1.969e-06	1.968e-06 1.968e-06 1.968e-06 1.968e-06 1.968e-06 1.968e-06 1.968e-06 1.969e-06 1.969e-06 1.969e-06 1.969e-06 1.969e-06 1.969e-06 1.970e-06 1.970e-06 1.971e-06 1.971e-06 1.972e-06 1.973e-06 1.975e-06
 host/store_mask/heuristic	alloc_words	exact	52
-host/store_mask/heuristic	wall_time	batch=1	n=20	1.461e-05	1.448e-05 1.456e-05 1.456e-05 1.456e-05 1.458e-05 1.458e-05 1.459e-05 1.459e-05 1.460e-05 1.461e-05 1.461e-05 1.462e-05 1.463e-05 1.466e-05 1.468e-05 1.472e-05 2.565e-05 2.792e-05 2.821e-05 3.280e-05
+host/store_mask/heuristic	wall_time	batch=512	n=20	7.796e-06	7.783e-06 7.785e-06 7.785e-06 7.788e-06 7.789e-06 7.790e-06 7.792e-06 7.793e-06 7.795e-06 7.795e-06 7.796e-06 7.797e-06 7.800e-06 7.803e-06 7.824e-06 7.826e-06 7.827e-06 7.848e-06 7.866e-06 8.028e-06
 host/sum_of_matmuls/heuristic	alloc_words	exact	52
-host/sum_of_matmuls/heuristic	wall_time	batch=2048	n=20	3.378e-06	3.367e-06 3.368e-06 3.368e-06 3.369e-06 3.371e-06 3.374e-06 3.374e-06 3.375e-06 3.378e-06 3.378e-06 3.379e-06 3.399e-06 3.404e-06 3.409e-06 3.415e-06 3.429e-06 3.472e-06 3.576e-06 3.608e-06 3.741e-06
+host/sum_of_matmuls/heuristic	wall_time	batch=2048	n=20	3.535e-06	3.528e-06 3.530e-06 3.530e-06 3.530e-06 3.530e-06 3.531e-06 3.532e-06 3.533e-06 3.535e-06 3.535e-06 3.535e-06 3.535e-06 3.535e-06 3.538e-06 3.539e-06 3.554e-06 3.631e-06 3.633e-06 3.739e-06 3.895e-06
 host/take_or_own/heuristic	alloc_words	exact	52
-host/take_or_own/heuristic	wall_time	batch=8192	n=20	9.515e-07	9.406e-07 9.416e-07 9.450e-07 9.451e-07 9.464e-07 9.494e-07 9.495e-07 9.496e-07 9.501e-07 9.514e-07 9.516e-07 9.543e-07 9.550e-07 9.564e-07 9.569e-07 9.579e-07 9.583e-07 9.602e-07 9.623e-07 9.682e-07
+host/take_or_own/heuristic	wall_time	batch=8192	n=20	9.370e-07	9.164e-07 9.192e-07 9.200e-07 9.269e-07 9.317e-07 9.320e-07 9.334e-07 9.341e-07 9.359e-07 9.362e-07 9.378e-07 9.402e-07 9.408e-07 9.422e-07 9.424e-07 9.429e-07 9.436e-07 9.443e-07 9.506e-07 9.663e-07
 host/tangent_products/heuristic	alloc_words	exact	52
-host/tangent_products/heuristic	wall_time	batch=1024	n=20	6.798e-06	6.720e-06 6.724e-06 6.724e-06 6.725e-06 6.725e-06 6.728e-06 6.730e-06 6.732e-06 6.734e-06 6.796e-06 6.800e-06 6.806e-06 6.807e-06 6.810e-06 6.811e-06 6.822e-06 6.887e-06 6.966e-06 7.071e-06 7.523e-06
+host/tangent_products/heuristic	wall_time	batch=1024	n=20	6.887e-06	6.837e-06 6.850e-06 6.850e-06 6.855e-06 6.857e-06 6.864e-06 6.865e-06 6.866e-06 6.870e-06 6.874e-06 6.900e-06 6.903e-06 6.905e-06 6.969e-06 7.070e-06 7.077e-06 7.146e-06 7.269e-06 7.364e-06 7.388e-06
 host/tanh_4096/heuristic	alloc_words	exact	52
-host/tanh_4096/heuristic	wall_time	batch=4096	n=20	1.393e-06	1.391e-06 1.391e-06 1.392e-06 1.392e-06 1.392e-06 1.392e-06 1.392e-06 1.392e-06 1.392e-06 1.393e-06 1.393e-06 1.393e-06 1.393e-06 1.393e-06 1.393e-06 1.393e-06 1.393e-06 1.394e-06 1.395e-06 1.422e-06
+host/tanh_4096/heuristic	wall_time	batch=4096	n=20	1.348e-06	1.346e-06 1.347e-06 1.347e-06 1.347e-06 1.348e-06 1.348e-06 1.348e-06 1.348e-06 1.348e-06 1.348e-06 1.348e-06 1.349e-06 1.349e-06 1.349e-06 1.349e-06 1.349e-06 1.350e-06 1.351e-06 1.353e-06 1.371e-06
 host/vecmat_1000/heuristic	alloc_words	exact	52
-host/vecmat_1000/heuristic	wall_time	batch=1	n=20	3.297e-05	2.834e-05 2.916e-05 2.976e-05 2.978e-05 3.080e-05 3.087e-05 3.174e-05 3.266e-05 3.271e-05 3.294e-05 3.299e-05 3.332e-05 3.340e-05 3.368e-05 3.561e-05 3.606e-05 3.710e-05 4.266e-05 4.921e-05 2.919e-04
+host/vecmat_1000/heuristic	wall_time	batch=128	n=20	6.246e-05	6.157e-05 6.158e-05 6.182e-05 6.190e-05 6.201e-05 6.212e-05 6.212e-05 6.213e-05 6.216e-05 6.224e-05 6.268e-05 6.271e-05 6.290e-05 6.524e-05 6.556e-05 6.656e-05 6.700e-05 6.856e-05 7.129e-05 7.421e-05
 host/wrapped_axpy/heuristic	alloc_words	exact	52
-host/wrapped_axpy/heuristic	wall_time	batch=16384	n=20	5.042e-07	5.013e-07 5.016e-07 5.025e-07 5.032e-07 5.032e-07 5.034e-07 5.035e-07 5.037e-07 5.040e-07 5.042e-07 5.042e-07 5.045e-07 5.048e-07 5.052e-07 5.055e-07 5.056e-07 5.056e-07 5.056e-07 5.076e-07 5.096e-07
+host/wrapped_axpy/heuristic	wall_time	batch=16384	n=20	5.280e-07	5.254e-07 5.261e-07 5.263e-07 5.265e-07 5.270e-07 5.274e-07 5.275e-07 5.275e-07 5.276e-07 5.278e-07 5.282e-07 5.282e-07 5.283e-07 5.284e-07 5.284e-07 5.290e-07 5.298e-07 5.301e-07 5.303e-07 5.307e-07
 host/zeros_10000/heuristic	alloc_words	exact	52
-host/zeros_10000/heuristic	wall_time	batch=32768	n=20	2.958e-07	2.952e-07 2.953e-07 2.954e-07 2.954e-07 2.955e-07 2.956e-07 2.957e-07 2.957e-07 2.957e-07 2.958e-07 2.959e-07 2.959e-07 2.961e-07 2.961e-07 2.964e-07 2.966e-07 2.967e-07 2.980e-07 2.980e-07 2.998e-07
+host/zeros_10000/heuristic	wall_time	batch=32768	n=20	2.780e-07	2.776e-07 2.777e-07 2.778e-07 2.778e-07 2.778e-07 2.779e-07 2.779e-07 2.780e-07 2.780e-07 2.780e-07 2.780e-07 2.781e-07 2.785e-07 2.786e-07 2.786e-07 2.786e-07 2.798e-07 2.804e-07 2.808e-07 2.817e-07
 lanes/heun-64	alloc_words	exact	54
-lanes/heun-64	wall_time	batch=128	n=20	5.300e-05	5.278e-05 5.278e-05 5.281e-05 5.281e-05 5.284e-05 5.286e-05 5.286e-05 5.291e-05 5.293e-05 5.299e-05 5.301e-05 5.301e-05 5.302e-05 5.308e-05 5.316e-05 5.328e-05 5.362e-05 5.388e-05 5.545e-05 5.699e-05
+lanes/heun-64	wall_time	batch=128	n=20	5.644e-05	5.612e-05 5.623e-05 5.629e-05 5.630e-05 5.631e-05 5.632e-05 5.634e-05 5.634e-05 5.643e-05 5.643e-05 5.646e-05 5.649e-05 5.650e-05 5.671e-05 5.694e-05 5.711e-05 5.725e-05 5.863e-05 6.009e-05 6.153e-05
 launch/cuda/alike-64	wall_time	batch=512	n=20	1.245e-05	1.243e-05 1.244e-05 1.244e-05 1.244e-05 1.244e-05 1.244e-05 1.244e-05 1.244e-05 1.244e-05 1.245e-05 1.245e-05 1.245e-05 1.245e-05 1.245e-05 1.246e-05 1.246e-05 1.246e-05 1.246e-05 1.247e-05 1.262e-05
 launch/cuda/compile-256	wall_time	batch=1	n=20	1.454e-01	1.432e-01 1.443e-01 1.446e-01 1.447e-01 1.451e-01 1.452e-01 1.452e-01 1.452e-01 1.453e-01 1.453e-01 1.455e-01 1.455e-01 1.459e-01 1.460e-01 1.461e-01 1.462e-01 1.463e-01 1.467e-01 1.474e-01 1.485e-01
 launch/cuda/instructions/alike-64	wall_time	batch=512	n=20	1.237e-05	1.236e-05 1.236e-05 1.236e-05 1.236e-05 1.236e-05 1.236e-05 1.237e-05 1.237e-05 1.237e-05 1.237e-05 1.237e-05 1.238e-05 1.238e-05 1.238e-05 1.238e-05 1.238e-05 1.238e-05 1.238e-05 1.241e-05 1.254e-05
@@ -527,31 +527,27 @@ launch/cuda/instructions/compile-256	wall_time	batch=8	n=20	6.263e-04	5.574e-04 
 launch/cuda/instructions/products-16	wall_time	batch=1024	n=20	8.841e-06	8.833e-06 8.835e-06 8.836e-06 8.837e-06 8.838e-06 8.838e-06 8.838e-06 8.839e-06 8.839e-06 8.840e-06 8.841e-06 8.841e-06 8.843e-06 8.844e-06 8.844e-06 8.846e-06 8.846e-06 8.846e-06 8.848e-06 8.864e-06
 launch/cuda/products-16	wall_time	batch=1024	n=20	8.646e-06	8.628e-06 8.628e-06 8.630e-06 8.632e-06 8.633e-06 8.635e-06 8.635e-06 8.639e-06 8.640e-06 8.645e-06 8.646e-06 8.649e-06 8.649e-06 8.650e-06 8.651e-06 8.654e-06 8.654e-06 8.655e-06 8.659e-06 8.663e-06
 launch/host/alike-64	alloc_words	exact	54
-launch/host/alike-64	wall_time	batch=256	n=20	1.901e-05	1.897e-05 1.899e-05 1.899e-05 1.900e-05 1.900e-05 1.900e-05 1.900e-05 1.900e-05 1.900e-05 1.901e-05 1.901e-05 1.901e-05 1.902e-05 1.902e-05 1.902e-05 1.910e-05 1.923e-05 1.928e-05 1.939e-05 1.987e-05
-launch/host/product-before-1600	alloc_words	batch=1	n=20	2.858e+07	2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.858e+07 2.887e+07 2.949e+07 3.022e+07
-launch/host/product-before-1600	wall_time	batch=1	n=20	1.608e-01	1.494e-01 1.508e-01 1.514e-01 1.522e-01 1.537e-01 1.553e-01 1.561e-01 1.586e-01 1.606e-01 1.608e-01 1.609e-01 1.611e-01 1.620e-01 1.622e-01 1.624e-01 1.633e-01 1.634e-01 1.635e-01 1.648e-01 1.837e-01
+launch/host/alike-64	wall_time	batch=256	n=20	2.046e-05	2.037e-05 2.039e-05 2.041e-05 2.041e-05 2.041e-05 2.043e-05 2.043e-05 2.044e-05 2.045e-05 2.046e-05 2.046e-05 2.048e-05 2.048e-05 2.052e-05 2.062e-05 2.072e-05 2.079e-05 2.092e-05 2.126e-05 2.154e-05
+launch/host/product-before-1600	alloc_words	exact	54
+launch/host/product-before-1600	wall_time	batch=256	n=20	3.479e-05	3.469e-05 3.471e-05 3.471e-05 3.472e-05 3.474e-05 3.475e-05 3.476e-05 3.476e-05 3.477e-05 3.478e-05 3.480e-05 3.500e-05 3.517e-05 3.518e-05 3.545e-05 3.547e-05 3.549e-05 3.571e-05 3.604e-05 3.863e-05
 launch/host/products-16	alloc_words	exact	54
-launch/host/products-16	wall_time	batch=1	n=20	9.200e-06	8.916e-06 8.989e-06 9.012e-06 9.062e-06 9.077e-06 9.107e-06 9.110e-06 9.115e-06 9.177e-06 9.187e-06 9.213e-06 9.226e-06 9.888e-06 1.207e-05 1.287e-05 1.290e-05 1.402e-05 1.816e-05 6.905e-05 9.342e-05
-launch/instructions/alike-64	alloc_words	exact	54
-launch/instructions/alike-64	wall_time	batch=256	n=20	2.046e-05	2.037e-05 2.039e-05 2.041e-05 2.041e-05 2.041e-05 2.043e-05 2.043e-05 2.044e-05 2.045e-05 2.046e-05 2.046e-05 2.048e-05 2.048e-05 2.052e-05 2.062e-05 2.072e-05 2.079e-05 2.092e-05 2.126e-05 2.154e-05
-launch/instructions/lower-800	wall_time	batch=1	n=20	3.687e-01	3.557e-01 3.563e-01 3.614e-01 3.616e-01 3.625e-01 3.647e-01 3.655e-01 3.656e-01 3.681e-01 3.685e-01 3.689e-01 3.689e-01 3.691e-01 3.720e-01 3.735e-01 3.740e-01 3.764e-01 3.774e-01 3.776e-01 3.791e-01
-launch/instructions/lower-800-fresh	alloc_words	batch=1	n=20	8.620e+07	8.539e+07 8.551e+07 8.560e+07 8.565e+07 8.581e+07 8.588e+07 8.589e+07 8.603e+07 8.605e+07 8.616e+07 8.624e+07 8.648e+07 8.649e+07 8.650e+07 8.651e+07 8.656e+07 8.666e+07 8.697e+07 8.700e+07 8.708e+07
-launch/instructions/product-before-1600	alloc_words	exact	54
-launch/instructions/product-before-1600	wall_time	batch=256	n=20	3.479e-05	3.469e-05 3.471e-05 3.471e-05 3.472e-05 3.474e-05 3.475e-05 3.476e-05 3.476e-05 3.477e-05 3.478e-05 3.480e-05 3.500e-05 3.517e-05 3.518e-05 3.545e-05 3.547e-05 3.549e-05 3.571e-05 3.604e-05 3.863e-05
-launch/instructions/products-16	alloc_words	exact	54
-launch/instructions/products-16	wall_time	batch=1024	n=20	9.174e-06	9.115e-06 9.125e-06 9.132e-06 9.133e-06 9.141e-06 9.144e-06 9.146e-06 9.146e-06 9.156e-06 9.157e-06 9.192e-06 9.199e-06 9.200e-06 9.216e-06 9.221e-06 9.225e-06 9.252e-06 9.265e-06 9.332e-06 9.379e-06
+launch/host/products-16	wall_time	batch=1024	n=20	9.174e-06	9.115e-06 9.125e-06 9.132e-06 9.133e-06 9.141e-06 9.144e-06 9.146e-06 9.146e-06 9.156e-06 9.157e-06 9.192e-06 9.199e-06 9.200e-06 9.216e-06 9.221e-06 9.225e-06 9.252e-06 9.265e-06 9.332e-06 9.379e-06
 launch/lower-256	wall_time	batch=1	n=20	4.072e-02	3.785e-02 3.870e-02 3.892e-02 3.892e-02 3.936e-02 3.992e-02 4.008e-02 4.018e-02 4.029e-02 4.038e-02 4.106e-02 4.122e-02 4.153e-02 4.289e-02 4.291e-02 4.311e-02 4.370e-02 4.711e-02 4.727e-02 5.208e-02
 launch/lower-256-fresh	alloc_words	batch=1	n=20	9.287e+06	9.190e+06 9.257e+06 9.264e+06 9.265e+06 9.275e+06 9.277e+06 9.278e+06 9.279e+06 9.279e+06 9.286e+06 9.288e+06 9.296e+06 9.302e+06 9.310e+06 9.315e+06 9.318e+06 9.321e+06 9.327e+06 9.327e+06 9.337e+06
+launch/lower-800	wall_time	batch=1	n=20	4.357e-01	4.268e-01 4.283e-01 4.295e-01 4.309e-01 4.314e-01 4.319e-01 4.327e-01 4.334e-01 4.347e-01 4.352e-01 4.363e-01 4.365e-01 4.376e-01 4.391e-01 4.405e-01 4.412e-01 4.413e-01 4.424e-01 4.499e-01 4.573e-01
+launch/lower-800-fresh	alloc_words	exact	110629920
+launch/render-400	wall_time	batch=1	n=20	6.495e-02	6.207e-02 6.221e-02 6.276e-02 6.280e-02 6.284e-02 6.302e-02 6.322e-02 6.419e-02 6.424e-02 6.466e-02 6.524e-02 6.541e-02 6.585e-02 6.665e-02 6.789e-02 6.819e-02 6.828e-02 6.953e-02 7.096e-02 7.100e-02
+launch/render-400-fresh	alloc_words	exact	22265171
 launch/split-1600	wall_time	batch=1	n=20	9.168e-03	7.928e-03 8.183e-03 8.286e-03 8.463e-03 8.466e-03 8.716e-03 8.849e-03 8.859e-03 8.880e-03 9.133e-03 9.202e-03 9.236e-03 9.270e-03 9.314e-03 9.349e-03 9.371e-03 9.395e-03 9.471e-03 9.533e-03 9.576e-03
 launch/split-1600-fresh	alloc_words	batch=1	n=20	2.545e+06	2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.545e+06 2.554e+06 2.563e+06 2.577e+06 2.599e+06
 lorenz/r_128_16_3_4_4_3_3_400_400/heuristic	alloc_words	exact	52
-lorenz/r_128_16_3_4_4_3_3_400_400/heuristic	wall_time	batch=1	n=20	5.958e-04	5.323e-04 5.342e-04 5.353e-04 5.388e-04 5.621e-04 5.641e-04 5.660e-04 5.716e-04 5.950e-04 5.955e-04 5.961e-04 6.083e-04 6.186e-04 6.476e-04 6.525e-04 7.235e-04 7.336e-04 7.688e-04 8.240e-04 1.071e-03
+lorenz/r_128_16_3_4_4_3_3_400_400/heuristic	wall_time	batch=16	n=20	4.686e-04	4.549e-04 4.573e-04 4.578e-04 4.596e-04 4.611e-04 4.619e-04 4.623e-04 4.644e-04 4.647e-04 4.661e-04 4.711e-04 4.736e-04 4.762e-04 4.850e-04 4.896e-04 5.033e-04 5.058e-04 5.125e-04 5.609e-04 6.100e-04
 lorenz/r_128_16_3_4_4_3_3_400_400/searched	alloc_words	exact	52
-lorenz/r_128_16_3_4_4_3_3_400_400/searched	wall_time	batch=1	n=20	5.742e-04	5.553e-04 5.604e-04 5.616e-04 5.649e-04 5.652e-04 5.656e-04 5.676e-04 5.678e-04 5.689e-04 5.701e-04 5.784e-04 5.844e-04 5.957e-04 6.304e-04 6.479e-04 7.076e-04 7.264e-04 7.409e-04 7.824e-04 8.538e-04
+lorenz/r_128_16_3_4_4_3_3_400_400/searched	wall_time	batch=16	n=20	4.463e-04	4.449e-04 4.449e-04 4.454e-04 4.456e-04 4.457e-04 4.458e-04 4.458e-04 4.458e-04 4.460e-04 4.462e-04 4.464e-04 4.467e-04 4.477e-04 4.481e-04 4.492e-04 4.502e-04 4.504e-04 4.526e-04 4.962e-04 5.229e-04
 lorenz/r_32_256_50_4_4_2_4_4/heuristic	alloc_words	exact	52
-lorenz/r_32_256_50_4_4_2_4_4/heuristic	wall_time	batch=8	n=20	7.745e-04	7.675e-04 7.692e-04 7.697e-04 7.697e-04 7.710e-04 7.722e-04 7.727e-04 7.727e-04 7.728e-04 7.744e-04 7.747e-04 7.751e-04 7.768e-04 7.786e-04 7.814e-04 7.987e-04 8.124e-04 8.361e-04 8.807e-04 8.819e-04
+lorenz/r_32_256_50_4_4_2_4_4/heuristic	wall_time	batch=8	n=20	6.467e-04	6.324e-04 6.335e-04 6.349e-04 6.349e-04 6.354e-04 6.370e-04 6.380e-04 6.388e-04 6.430e-04 6.466e-04 6.468e-04 6.476e-04 6.493e-04 6.517e-04 6.525e-04 6.610e-04 7.124e-04 7.136e-04 7.161e-04 8.572e-04
 lorenz/r_32_3_2_4_3_400/heuristic	alloc_words	exact	52
-lorenz/r_32_3_2_4_3_400/heuristic	wall_time	batch=2048	n=20	2.964e-06	2.931e-06 2.932e-06 2.932e-06 2.932e-06 2.936e-06 2.938e-06 2.938e-06 2.941e-06 2.952e-06 2.954e-06 2.974e-06 3.002e-06 3.080e-06 3.210e-06 3.215e-06 3.216e-06 3.223e-06 3.258e-06 3.376e-06 3.379e-06
+lorenz/r_32_3_2_4_3_400/heuristic	wall_time	batch=2048	n=20	3.099e-06	3.090e-06 3.091e-06 3.091e-06 3.091e-06 3.092e-06 3.094e-06 3.095e-06 3.096e-06 3.098e-06 3.099e-06 3.099e-06 3.101e-06 3.102e-06 3.105e-06 3.109e-06 3.124e-06 3.227e-06 3.229e-06 3.231e-06 3.378e-06
 matmul/codegen	wall_time	batch=1	n=20	2.692e-03	2.546e-03 2.562e-03 2.567e-03 2.581e-03 2.586e-03 2.598e-03 2.609e-03 2.653e-03 2.656e-03 2.664e-03 2.719e-03 2.731e-03 2.766e-03 2.877e-03 2.886e-03 2.914e-03 2.950e-03 2.964e-03 3.189e-03 3.333e-03
 matmul/codegen-fresh	alloc_words	exact	667585
 matmul/kernel_graph	wall_time	batch=64	n=20	9.127e-05	8.905e-05 8.909e-05 8.919e-05 8.985e-05 8.998e-05 9.018e-05 9.039e-05 9.046e-05 9.121e-05 9.124e-05 9.130e-05 9.184e-05 9.336e-05 9.357e-05 9.659e-05 9.668e-05 9.696e-05 9.707e-05 9.836e-05 9.957e-05
@@ -644,107 +640,3 @@ stream/q8_0-64	wall_time	batch=2	n=20	2.543e-03	2.492e-03 2.495e-03 2.496e-03 2.
 stream/q8_0-core-64	wall_time	batch=256	n=20	3.400e-05	3.397e-05 3.398e-05 3.398e-05 3.398e-05 3.399e-05 3.399e-05 3.399e-05 3.399e-05 3.400e-05 3.400e-05 3.400e-05 3.401e-05 3.402e-05 3.402e-05 3.402e-05 3.436e-05 3.535e-05 3.535e-05 3.536e-05 3.547e-05
 stream/routed-512-bf16	wall_time	batch=1	n=20	1.019e-02	1.017e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.019e-02 1.019e-02 1.019e-02 1.019e-02 1.019e-02 1.019e-02 1.019e-02 1.019e-02 1.020e-02 1.108e-02 1.110e-02 1.123e-02 1.143e-02 1.145e-02 1.158e-02
 stream/routed-argmax-16-bf16	wall_time	batch=16	n=20	5.038e-04	5.032e-04 5.033e-04 5.033e-04 5.033e-04 5.033e-04 5.033e-04 5.033e-04 5.033e-04 5.033e-04 5.035e-04 5.041e-04 5.042e-04 5.042e-04 5.042e-04 5.043e-04 5.043e-04 5.043e-04 5.044e-04 5.044e-04 5.050e-04
-x86/any_10000/heuristic	alloc_words	exact	52
-x86/any_10000/heuristic	wall_time	batch=16384	n=20	5.729e-07	5.716e-07 5.719e-07 5.719e-07 5.720e-07 5.722e-07 5.724e-07 5.726e-07 5.727e-07 5.727e-07 5.728e-07 5.730e-07 5.730e-07 5.733e-07 5.736e-07 5.737e-07 5.740e-07 5.742e-07 5.755e-07 5.757e-07 5.780e-07
-x86/binary_search/heuristic	alloc_words	exact	52
-x86/binary_search/heuristic	wall_time	batch=1024	n=20	7.081e-06	7.045e-06 7.047e-06 7.052e-06 7.055e-06 7.055e-06 7.056e-06 7.059e-06 7.069e-06 7.075e-06 7.080e-06 7.083e-06 7.083e-06 7.083e-06 7.084e-06 7.084e-06 7.085e-06 7.086e-06 7.086e-06 7.093e-06 7.093e-06
-x86/choose_by_flag/heuristic	alloc_words	exact	52
-x86/choose_by_flag/heuristic	wall_time	batch=4096	n=20	1.809e-06	1.787e-06 1.788e-06 1.789e-06 1.790e-06 1.793e-06 1.797e-06 1.799e-06 1.802e-06 1.805e-06 1.808e-06 1.810e-06 1.811e-06 1.811e-06 1.812e-06 1.813e-06 1.815e-06 1.815e-06 1.816e-06 1.818e-06 1.826e-06
-x86/complex_rows/heuristic	alloc_words	exact	52
-x86/complex_rows/heuristic	wall_time	batch=16384	n=20	5.080e-07	5.058e-07 5.063e-07 5.069e-07 5.071e-07 5.073e-07 5.076e-07 5.077e-07 5.078e-07 5.078e-07 5.079e-07 5.080e-07 5.082e-07 5.084e-07 5.084e-07 5.086e-07 5.093e-07 5.097e-07 5.097e-07 5.098e-07 5.156e-07
-x86/conv/heuristic	alloc_words	exact	52
-x86/conv/heuristic	wall_time	batch=512	n=20	1.503e-05	1.501e-05 1.501e-05 1.502e-05 1.502e-05 1.502e-05 1.502e-05 1.502e-05 1.503e-05 1.503e-05 1.503e-05 1.503e-05 1.503e-05 1.503e-05 1.504e-05 1.505e-05 1.507e-05 1.510e-05 1.511e-05 1.531e-05 1.534e-05
-x86/decode_8_bits/heuristic	alloc_words	exact	52
-x86/decode_8_bits/heuristic	wall_time	batch=512	n=20	9.972e-06	9.955e-06 9.957e-06 9.963e-06 9.963e-06 9.964e-06 9.965e-06 9.966e-06 9.967e-06 9.969e-06 9.969e-06 9.974e-06 9.979e-06 9.979e-06 1.001e-05 1.002e-05 1.003e-05 1.013e-05 1.038e-05 1.050e-05 1.050e-05
-x86/eighths/heuristic	alloc_words	exact	52
-x86/eighths/heuristic	wall_time	batch=8192	n=20	7.047e-07	7.037e-07 7.038e-07 7.039e-07 7.041e-07 7.041e-07 7.042e-07 7.044e-07 7.045e-07 7.045e-07 7.046e-07 7.048e-07 7.048e-07 7.055e-07 7.056e-07 7.056e-07 7.056e-07 7.057e-07 7.064e-07 7.067e-07 7.070e-07
-x86/first_not_positive/heuristic	alloc_words	exact	52
-x86/first_not_positive/heuristic	wall_time	batch=2048	n=20	2.909e-06	2.899e-06 2.900e-06 2.902e-06 2.902e-06 2.902e-06 2.903e-06 2.904e-06 2.906e-06 2.907e-06 2.908e-06 2.909e-06 2.909e-06 2.909e-06 2.910e-06 2.910e-06 2.910e-06 2.914e-06 2.916e-06 2.919e-06 2.969e-06
-x86/first_of_2000/heuristic	alloc_words	exact	52
-x86/first_of_2000/heuristic	wall_time	batch=32768	n=20	2.915e-07	2.907e-07 2.908e-07 2.910e-07 2.911e-07 2.912e-07 2.914e-07 2.914e-07 2.915e-07 2.915e-07 2.915e-07 2.915e-07 2.916e-07 2.916e-07 2.916e-07 2.917e-07 2.917e-07 2.936e-07 2.938e-07 2.943e-07 2.946e-07
-x86/first_places/heuristic	alloc_words	exact	52
-x86/first_places/heuristic	wall_time	batch=8192	n=20	1.071e-06	1.069e-06 1.070e-06 1.070e-06 1.070e-06 1.070e-06 1.070e-06 1.070e-06 1.071e-06 1.071e-06 1.071e-06 1.071e-06 1.071e-06 1.071e-06 1.072e-06 1.072e-06 1.072e-06 1.073e-06 1.073e-06 1.074e-06 1.074e-06
-x86/first_row/heuristic	alloc_words	exact	52
-x86/first_row/heuristic	wall_time	batch=8192	n=20	9.233e-07	9.211e-07 9.215e-07 9.219e-07 9.224e-07 9.225e-07 9.229e-07 9.229e-07 9.231e-07 9.231e-07 9.232e-07 9.233e-07 9.233e-07 9.233e-07 9.234e-07 9.234e-07 9.234e-07 9.238e-07 9.238e-07 9.276e-07 9.308e-07
-x86/gather_or_nan/heuristic	alloc_words	exact	52
-x86/gather_or_nan/heuristic	wall_time	batch=4096	n=20	1.596e-06	1.592e-06 1.594e-06 1.594e-06 1.595e-06 1.596e-06 1.596e-06 1.596e-06 1.596e-06 1.596e-06 1.596e-06 1.597e-06 1.597e-06 1.597e-06 1.597e-06 1.598e-06 1.600e-06 1.600e-06 1.600e-06 1.601e-06 1.612e-06
-x86/gpt_oss_kv/heuristic	alloc_words	exact	52
-x86/gpt_oss_kv/heuristic	wall_time	batch=512	n=20	8.595e-06	8.513e-06 8.546e-06 8.561e-06 8.564e-06 8.579e-06 8.579e-06 8.588e-06 8.589e-06 8.590e-06 8.595e-06 8.596e-06 8.599e-06 8.605e-06 8.627e-06 8.881e-06 9.002e-06 9.103e-06 9.402e-06 1.043e-05 1.150e-05
-x86/grid_cells/heuristic	alloc_words	exact	52
-x86/grid_cells/heuristic	wall_time	batch=2048	n=20	4.761e-06	4.729e-06 4.730e-06 4.732e-06 4.735e-06 4.744e-06 4.751e-06 4.755e-06 4.756e-06 4.758e-06 4.761e-06 4.761e-06 4.764e-06 4.771e-06 4.778e-06 4.780e-06 4.789e-06 4.813e-06 4.817e-06 4.856e-06 4.861e-06
-x86/identity_16/heuristic	alloc_words	exact	52
-x86/identity_16/heuristic	wall_time	batch=32768	n=20	2.536e-07	2.533e-07 2.533e-07 2.533e-07 2.533e-07 2.534e-07 2.534e-07 2.534e-07 2.535e-07 2.536e-07 2.536e-07 2.537e-07 2.538e-07 2.539e-07 2.539e-07 2.540e-07 2.543e-07 2.543e-07 2.554e-07 2.562e-07 2.566e-07
-x86/invert_permutation/heuristic	alloc_words	exact	52
-x86/invert_permutation/heuristic	wall_time	batch=16384	n=20	4.184e-07	4.174e-07 4.178e-07 4.179e-07 4.179e-07 4.182e-07 4.182e-07 4.182e-07 4.182e-07 4.183e-07 4.183e-07 4.186e-07 4.191e-07 4.195e-07 4.198e-07 4.202e-07 4.214e-07 4.216e-07 4.247e-07 4.300e-07 4.307e-07
-x86/log_prob_or_inf/heuristic	alloc_words	exact	52
-x86/log_prob_or_inf/heuristic	wall_time	batch=8192	n=20	6.016e-07	5.977e-07 5.985e-07 5.987e-07 5.993e-07 5.996e-07 6.002e-07 6.005e-07 6.013e-07 6.013e-07 6.016e-07 6.017e-07 6.017e-07 6.018e-07 6.018e-07 6.019e-07 6.027e-07 6.056e-07 6.062e-07 6.110e-07 6.210e-07
-x86/loop_of_rows/heuristic	alloc_words	exact	52
-x86/loop_of_rows/heuristic	wall_time	batch=16384	n=20	4.325e-07	4.315e-07 4.318e-07 4.318e-07 4.318e-07 4.320e-07 4.321e-07 4.321e-07 4.321e-07 4.324e-07 4.325e-07 4.325e-07 4.326e-07 4.329e-07 4.343e-07 4.343e-07 4.344e-07 4.347e-07 4.348e-07 4.353e-07 4.356e-07
-x86/masked_take/heuristic	alloc_words	exact	52
-x86/masked_take/heuristic	wall_time	batch=4096	n=20	1.252e-06	1.238e-06 1.244e-06 1.245e-06 1.246e-06 1.247e-06 1.247e-06 1.249e-06 1.250e-06 1.250e-06 1.251e-06 1.252e-06 1.252e-06 1.252e-06 1.254e-06 1.254e-06 1.259e-06 1.260e-06 1.266e-06 1.268e-06 1.286e-06
-x86/matmul/heuristic	alloc_words	exact	52
-x86/matmul/heuristic	wall_time	batch=1024	n=20	5.419e-06	5.399e-06 5.404e-06 5.411e-06 5.412e-06 5.412e-06 5.413e-06 5.413e-06 5.414e-06 5.415e-06 5.416e-06 5.423e-06 5.431e-06 5.472e-06 5.519e-06 5.607e-06 5.788e-06 5.837e-06 5.850e-06 5.899e-06 5.965e-06
-x86/matmul_f64/heuristic	alloc_words	exact	52
-x86/matmul_f64/heuristic	wall_time	batch=1024	n=20	9.330e-06	9.307e-06 9.313e-06 9.314e-06 9.319e-06 9.319e-06 9.322e-06 9.322e-06 9.323e-06 9.324e-06 9.329e-06 9.332e-06 9.332e-06 9.338e-06 9.339e-06 9.340e-06 9.359e-06 9.367e-06 9.392e-06 9.484e-06 9.577e-06
-x86/matvec_f64/heuristic	alloc_words	exact	52
-x86/matvec_f64/heuristic	wall_time	batch=4096	n=20	1.285e-06	1.283e-06 1.283e-06 1.284e-06 1.284e-06 1.284e-06 1.284e-06 1.284e-06 1.284e-06 1.285e-06 1.285e-06 1.285e-06 1.285e-06 1.285e-06 1.285e-06 1.286e-06 1.286e-06 1.286e-06 1.287e-06 1.287e-06 1.291e-06
-x86/median_5/heuristic	alloc_words	exact	52
-x86/median_5/heuristic	wall_time	batch=8192	n=20	6.574e-07	6.555e-07 6.558e-07 6.561e-07 6.562e-07 6.563e-07 6.564e-07 6.569e-07 6.569e-07 6.571e-07 6.573e-07 6.574e-07 6.578e-07 6.580e-07 6.582e-07 6.582e-07 6.583e-07 6.585e-07 6.612e-07 6.614e-07 6.726e-07
-x86/most_201/heuristic	alloc_words	exact	52
-x86/most_201/heuristic	wall_time	batch=32768	n=20	2.977e-07	2.970e-07 2.971e-07 2.971e-07 2.971e-07 2.972e-07 2.972e-07 2.974e-07 2.974e-07 2.976e-07 2.976e-07 2.978e-07 2.980e-07 2.980e-07 2.981e-07 2.981e-07 2.985e-07 2.988e-07 2.989e-07 2.998e-07 2.999e-07
-x86/multiply_add_1027/heuristic	alloc_words	exact	52
-x86/multiply_add_1027/heuristic	wall_time	batch=16384	n=20	4.031e-07	4.016e-07 4.020e-07 4.022e-07 4.026e-07 4.027e-07 4.028e-07 4.028e-07 4.028e-07 4.029e-07 4.031e-07 4.031e-07 4.032e-07 4.033e-07 4.033e-07 4.035e-07 4.039e-07 4.041e-07 4.041e-07 4.048e-07 4.051e-07
-x86/normal_f64/heuristic	alloc_words	exact	52
-x86/normal_f64/heuristic	wall_time	batch=2048	n=20	2.967e-06	2.942e-06 2.957e-06 2.958e-06 2.960e-06 2.964e-06 2.964e-06 2.965e-06 2.965e-06 2.966e-06 2.966e-06 2.968e-06 2.968e-06 2.971e-06 2.973e-06 2.974e-06 2.980e-06 3.010e-06 3.054e-06 3.085e-06 3.140e-06
-x86/norms_of_3/heuristic	alloc_words	exact	52
-x86/norms_of_3/heuristic	wall_time	batch=16384	n=20	3.849e-07	3.844e-07 3.845e-07 3.845e-07 3.845e-07 3.846e-07 3.847e-07 3.848e-07 3.848e-07 3.848e-07 3.849e-07 3.849e-07 3.850e-07 3.851e-07 3.851e-07 3.854e-07 3.859e-07 3.865e-07 3.874e-07 3.875e-07 3.902e-07
-x86/paired_products/heuristic	alloc_words	exact	52
-x86/paired_products/heuristic	wall_time	batch=1024	n=20	8.070e-06	8.050e-06 8.054e-06 8.061e-06 8.061e-06 8.064e-06 8.065e-06 8.065e-06 8.067e-06 8.067e-06 8.069e-06 8.071e-06 8.071e-06 8.073e-06 8.073e-06 8.079e-06 8.079e-06 8.082e-06 8.107e-06 8.150e-06 8.235e-06
-x86/polar_angles/heuristic	alloc_words	exact	52
-x86/polar_angles/heuristic	wall_time	batch=1024	n=20	6.243e-06	6.225e-06 6.226e-06 6.230e-06 6.235e-06 6.236e-06 6.239e-06 6.241e-06 6.241e-06 6.242e-06 6.243e-06 6.243e-06 6.246e-06 6.247e-06 6.249e-06 6.250e-06 6.253e-06 6.254e-06 6.277e-06 6.281e-06 6.416e-06
-x86/rank_search/heuristic	alloc_words	exact	52
-x86/rank_search/heuristic	wall_time	batch=2048	n=20	3.887e-06	3.864e-06 3.874e-06 3.874e-06 3.876e-06 3.876e-06 3.877e-06 3.879e-06 3.885e-06 3.885e-06 3.886e-06 3.889e-06 3.889e-06 3.890e-06 3.891e-06 3.894e-06 3.898e-06 3.899e-06 3.901e-06 3.903e-06 3.903e-06
-x86/remainder_100_i8/heuristic	alloc_words	exact	52
-x86/remainder_100_i8/heuristic	wall_time	batch=8192	n=20	7.927e-07	7.920e-07 7.922e-07 7.923e-07 7.924e-07 7.924e-07 7.925e-07 7.925e-07 7.926e-07 7.926e-07 7.926e-07 7.927e-07 7.929e-07 7.932e-07 7.933e-07 7.933e-07 7.939e-07 7.943e-07 7.978e-07 7.980e-07 8.081e-07
-x86/remainder_16/heuristic	alloc_words	exact	52
-x86/remainder_16/heuristic	wall_time	batch=16384	n=20	4.534e-07	4.527e-07 4.529e-07 4.529e-07 4.532e-07 4.532e-07 4.532e-07 4.532e-07 4.532e-07 4.532e-07 4.534e-07 4.535e-07 4.536e-07 4.536e-07 4.537e-07 4.538e-07 4.550e-07 4.551e-07 4.568e-07 4.570e-07 4.575e-07
-x86/remainder_200/heuristic	alloc_words	exact	52
-x86/remainder_200/heuristic	wall_time	batch=8192	n=20	7.049e-07	7.040e-07 7.043e-07 7.043e-07 7.044e-07 7.044e-07 7.045e-07 7.047e-07 7.047e-07 7.047e-07 7.048e-07 7.050e-07 7.051e-07 7.051e-07 7.053e-07 7.058e-07 7.060e-07 7.064e-07 7.065e-07 7.073e-07 7.076e-07
-x86/remainder_3/heuristic	alloc_words	exact	52
-x86/remainder_3/heuristic	wall_time	batch=16384	n=20	3.296e-07	3.280e-07 3.281e-07 3.282e-07 3.286e-07 3.286e-07 3.288e-07 3.289e-07 3.289e-07 3.292e-07 3.296e-07 3.297e-07 3.298e-07 3.301e-07 3.304e-07 3.306e-07 3.308e-07 3.308e-07 3.314e-07 3.315e-07 3.376e-07
-x86/rolled_rows/heuristic	alloc_words	exact	52
-x86/rolled_rows/heuristic	wall_time	batch=16384	n=20	5.177e-07	5.166e-07 5.169e-07 5.172e-07 5.172e-07 5.173e-07 5.174e-07 5.174e-07 5.175e-07 5.175e-07 5.176e-07 5.177e-07 5.182e-07 5.184e-07 5.185e-07 5.187e-07 5.190e-07 5.194e-07 5.205e-07 5.212e-07 5.247e-07
-x86/row_norms/heuristic	alloc_words	exact	52
-x86/row_norms/heuristic	wall_time	batch=2048	n=20	2.533e-06	2.520e-06 2.523e-06 2.524e-06 2.524e-06 2.526e-06 2.528e-06 2.531e-06 2.531e-06 2.531e-06 2.533e-06 2.533e-06 2.534e-06 2.534e-06 2.535e-06 2.536e-06 2.538e-06 2.538e-06 2.543e-06 2.543e-06 2.593e-06
-x86/row_sums/heuristic	alloc_words	exact	52
-x86/row_sums/heuristic	wall_time	batch=4096	n=20	1.294e-06	1.293e-06 1.293e-06 1.293e-06 1.293e-06 1.293e-06 1.293e-06 1.294e-06 1.294e-06 1.294e-06 1.294e-06 1.294e-06 1.294e-06 1.294e-06 1.295e-06 1.295e-06 1.296e-06 1.296e-06 1.296e-06 1.297e-06 1.298e-06
-x86/rows_flagged/heuristic	alloc_words	exact	52
-x86/rows_flagged/heuristic	wall_time	batch=2048	n=20	3.901e-06	3.797e-06 3.813e-06 3.822e-06 3.823e-06 3.825e-06 3.827e-06 3.863e-06 3.881e-06 3.896e-06 3.899e-06 3.902e-06 3.906e-06 3.936e-06 3.960e-06 3.963e-06 4.015e-06 4.091e-06 4.226e-06 4.396e-06 4.511e-06
-x86/scaled_norms/heuristic	alloc_words	exact	52
-x86/scaled_norms/heuristic	wall_time	batch=512	n=20	1.447e-05	1.434e-05 1.435e-05 1.436e-05 1.436e-05 1.436e-05 1.438e-05 1.438e-05 1.439e-05 1.440e-05 1.446e-05 1.448e-05 1.452e-05 1.454e-05 1.482e-05 1.503e-05 1.514e-05 1.529e-05 1.743e-05 1.892e-05 1.896e-05
-x86/scatter_add/heuristic	alloc_words	exact	52
-x86/scatter_add/heuristic	wall_time	batch=128	n=20	5.758e-05	5.732e-05 5.737e-05 5.742e-05 5.742e-05 5.742e-05 5.744e-05 5.745e-05 5.747e-05 5.749e-05 5.756e-05 5.761e-05 5.770e-05 5.792e-05 5.797e-05 5.803e-05 5.921e-05 5.941e-05 6.017e-05 6.047e-05 7.017e-05
-x86/scatter_most/heuristic	alloc_words	exact	52
-x86/scatter_most/heuristic	wall_time	batch=1	n=20	2.363e-05	2.348e-05 2.349e-05 2.354e-05 2.359e-05 2.361e-05 2.361e-05 2.361e-05 2.362e-05 2.362e-05 2.363e-05 2.363e-05 2.365e-05 2.368e-05 2.371e-05 2.377e-05 2.378e-05 2.652e-05 2.838e-05 5.441e-05 1.520e-04
-x86/scatter_rows/heuristic	alloc_words	exact	52
-x86/scatter_rows/heuristic	wall_time	batch=2048	n=20	2.638e-06	2.634e-06 2.635e-06 2.635e-06 2.635e-06 2.636e-06 2.636e-06 2.637e-06 2.637e-06 2.637e-06 2.638e-06 2.638e-06 2.639e-06 2.641e-06 2.642e-06 2.642e-06 2.646e-06 2.647e-06 2.648e-06 2.648e-06 2.649e-06
-x86/select_mask/heuristic	alloc_words	exact	52
-x86/select_mask/heuristic	wall_time	batch=8192	n=20	6.372e-07	6.360e-07 6.362e-07 6.363e-07 6.369e-07 6.370e-07 6.371e-07 6.371e-07 6.371e-07 6.371e-07 6.371e-07 6.372e-07 6.373e-07 6.380e-07 6.383e-07 6.401e-07 6.430e-07 6.438e-07 6.444e-07 6.466e-07 6.501e-07
-x86/sin_nested_8/heuristic	alloc_words	exact	52
-x86/sin_nested_8/heuristic	wall_time	batch=512	n=20	1.466e-05	1.459e-05 1.459e-05 1.460e-05 1.460e-05 1.461e-05 1.461e-05 1.461e-05 1.462e-05 1.464e-05 1.465e-05 1.467e-05 1.468e-05 1.469e-05 1.469e-05 1.472e-05 1.473e-05 1.483e-05 1.510e-05 1.511e-05 1.572e-05
-x86/sin_wide/heuristic	alloc_words	exact	52
-x86/sin_wide/heuristic	wall_time	batch=2048	n=20	4.240e-06	4.233e-06 4.235e-06 4.236e-06 4.238e-06 4.238e-06 4.238e-06 4.239e-06 4.240e-06 4.240e-06 4.240e-06 4.240e-06 4.241e-06 4.241e-06 4.244e-06 4.244e-06 4.246e-06 4.247e-06 4.248e-06 4.257e-06 5.188e-06
-x86/squared_norms/heuristic	alloc_words	exact	52
-x86/squared_norms/heuristic	wall_time	batch=4096	n=20	1.834e-06	1.833e-06 1.834e-06 1.834e-06 1.834e-06 1.834e-06 1.834e-06 1.834e-06 1.834e-06 1.834e-06 1.834e-06 1.835e-06 1.835e-06 1.836e-06 1.836e-06 1.836e-06 1.840e-06 1.841e-06 1.841e-06 1.842e-06 1.872e-06
-x86/store_mask/heuristic	alloc_words	exact	52
-x86/store_mask/heuristic	wall_time	batch=512	n=20	7.858e-06	7.846e-06 7.848e-06 7.849e-06 7.851e-06 7.851e-06 7.851e-06 7.852e-06 7.852e-06 7.857e-06 7.858e-06 7.858e-06 7.858e-06 7.862e-06 7.863e-06 7.875e-06 7.875e-06 7.885e-06 7.895e-06 7.911e-06 8.157e-06
-x86/sum_of_matmuls/heuristic	alloc_words	exact	52
-x86/sum_of_matmuls/heuristic	wall_time	batch=2048	n=20	3.488e-06	3.476e-06 3.479e-06 3.480e-06 3.481e-06 3.481e-06 3.485e-06 3.485e-06 3.485e-06 3.486e-06 3.488e-06 3.489e-06 3.491e-06 3.492e-06 3.492e-06 3.497e-06 3.507e-06 3.521e-06 3.557e-06 3.572e-06 3.719e-06
-x86/take_or_own/heuristic	alloc_words	exact	52
-x86/take_or_own/heuristic	wall_time	batch=8192	n=20	9.908e-07	9.596e-07 9.681e-07 9.790e-07 9.801e-07 9.830e-07 9.832e-07 9.840e-07 9.840e-07 9.859e-07 9.886e-07 9.930e-07 9.942e-07 9.945e-07 9.985e-07 9.999e-07 1.004e-06 1.012e-06 1.014e-06 1.018e-06 1.022e-06
-x86/tanh_4096/heuristic	alloc_words	exact	52
-x86/tanh_4096/heuristic	wall_time	batch=4096	n=20	1.263e-06	1.256e-06 1.257e-06 1.257e-06 1.257e-06 1.260e-06 1.260e-06 1.260e-06 1.262e-06 1.262e-06 1.263e-06 1.263e-06 1.263e-06 1.263e-06 1.264e-06 1.264e-06 1.264e-06 1.265e-06 1.265e-06 1.274e-06 1.285e-06
-x86/wrapped_axpy/heuristic	alloc_words	exact	52
-x86/wrapped_axpy/heuristic	wall_time	batch=16384	n=20	5.247e-07	5.236e-07 5.236e-07 5.238e-07 5.238e-07 5.240e-07 5.241e-07 5.241e-07 5.242e-07 5.244e-07 5.246e-07 5.247e-07 5.250e-07 5.251e-07 5.255e-07 5.258e-07 5.259e-07 5.259e-07 5.283e-07 5.288e-07 5.301e-07
-x86/zeros_10000/heuristic	alloc_words	exact	52
-x86/zeros_10000/heuristic	wall_time	batch=32768	n=20	2.738e-07	2.726e-07 2.726e-07 2.730e-07 2.731e-07 2.731e-07 2.731e-07 2.733e-07 2.733e-07 2.734e-07 2.735e-07 2.740e-07 2.740e-07 2.749e-07 2.752e-07 2.755e-07 2.756e-07 2.763e-07 2.767e-07 2.769e-07 2.773e-07

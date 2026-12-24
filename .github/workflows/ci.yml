@@ -96,10 +96,11 @@ jobs:
           # packages but jord.safe's xmlm.
           opam install xmlm
 
-      # A suite's tests that compile for the CPU skip where the host compiles
-      # nothing, as without Clang. Every job here has a Clang, so this fails
-      # where it does not compile, instead of letting the tests skip.
-      - name: Check that the host compiles
+      # The tests that compile for the CPU skip where the host's default
+      # renderer does not, as tolk's below x86-64-v3, and those that need Clang
+      # where it does not. Every job here has both, so this fails where either
+      # does not compile, instead of letting the tests skip.
+      - name: Check that the host's kernels compile
         run: opam exec -- dune exec --release packages/tolk/test/compiles/compiles.exe
 
       # dune keeps building after a failure, so one run shows every package's.

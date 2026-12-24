@@ -218,7 +218,7 @@ let of_case ?targets f case =
   | None ->
       Clang.here recorded_target.arch;
       Setting.context
-        [ B (Setting.machine_code, false) ]
+        [ B (Setting.machine_code, Some false) ]
         (fun () -> given (fun _ -> recorded_target))
 
 let lower ?targets case =

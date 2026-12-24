@@ -18,8 +18,8 @@
   `stale_table` are fixtures of `Golden`'s suite; `programs/` holds tinygrad
   output (`gen/support/programs.py`) and feeds the bench.
 - `compiles/` holds the executable CI runs before the tests. It fails where
-  the host's programs cannot compile, so that a job with a Clang fails
-  instead of skipping the compiling tests.
+  the host's default renderer or Clang does not compile for it, so that a job
+  that has both fails instead of skipping the tests that need them.
 - `gen/` generates the goldens from tinygrad.
 - `REGRESSIONS.md` lists the tests of tinygrad that have no counterpart here,
   each with why. `../DIVERGENCES.md` lists where tolk differs from tinygrad.
@@ -58,12 +58,14 @@ leaves no test out, and a tagged run that selects nothing fails, so no
 stanza names a tag its suite dropped. The suites that need a GPU skip
 without one; Metal's run on macOS alone.
 
-On x86-64, arm64 and riscv64, `MACHINE_CODE=1` runs a suite's host kernels in the
-instructions tolk writes (`Setting.machine_code`) instead of through Clang, for
-the suites of every package that compiles: run its executable with the variable
-set, from its directory under `_build/default`. `runtest` runs the suites that
-compile and run the most host kernels both ways. A test of what a C program
-alone does takes its renderer from `Run.clang`.
+A suite's host kernels run in the instructions tolk writes on x86-64, and
+through Clang on arm64 and riscv64. `MACHINE_CODE` chooses
+(`Setting.machine_code`), for the suites of every package that compiles: run its
+executable with the variable set to `1` or `0`, from its directory under
+`_build/default`. `runtest` runs the suites that compile and run the most host
+kernels both ways: their second run takes the renderer that is not the host's
+default (`support/other_code`). A test of what a C program alone does takes its
+renderer from `Run.clang`.
 
 ## Hardware checks
 
@@ -351,10 +353,11 @@ new repository, `git fetch --depth 1 https://github.com/tinygrad/tinygrad.git
 COMMIT`, `COMMIT` being `TINYGRAD`, then `git checkout FETCH_HEAD`, gives one.
 No golden needs a GPU or its toolchain: the compilers of Metal and CUDA
 renderers are stand-ins with the real ones' cache keys that compile nothing.
-`codegen/prepare` runs a host kernel, so it needs a `clang` on `PATH`. tinygrad
-folds a sine, a logarithm and the powers with the host's C library, so goldens
-are recorded on Linux with glibc: another C library moves the few that fold one
-in its last bits. No Python runs at test time. To regenerate:
+`codegen/prepare` runs a host kernel, which off x86-64 needs a `clang` on
+`PATH`. tinygrad folds a sine, a logarithm and the powers with the host's C
+library, so goldens are recorded on Linux with glibc: another C library moves
+the few that fold one in its last bits. No Python runs at test time. To
+regenerate:
 
 1. `uv run packages/tolk/test/gen/generate.py --check` writes nothing,
    prints the diff of every golden that would change, names every golden no

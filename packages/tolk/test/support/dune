@@ -151,3 +151,19 @@
   (glob_files *.tolk)
   ../codegen/schedule/chained_functions.golden
   (glob_files ../codegen/schedule/chained_functions.tolk)))
+
+; The MACHINE_CODE that has the host's kernels made by the renderer that is not
+; its default ({!Tolk.Setting.machine_code}), for the stanzas that run a suite
+; again.
+
+(rule
+ (enabled_if
+  (= %{architecture} amd64))
+ (action
+  (write-file other_code 0)))
+
+(rule
+ (enabled_if
+  (<> %{architecture} amd64))
+ (action
+  (write-file other_code 1)))

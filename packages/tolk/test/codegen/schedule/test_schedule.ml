@@ -3289,7 +3289,9 @@ let memory_only () =
    makes, as the environment holds it: a flag flipped, a number plus one, and a
    string from this table, which a string declared later must join. *)
 let other_values () =
-  let strings = [ ("GPU_RENDERERS", "NVIDIA"); ("JITBEAM", "1") ] in
+  let strings =
+    [ ("GPU_RENDERERS", "NVIDIA"); ("JITBEAM", "1"); ("MACHINE_CODE", "1") ]
+  in
   List.map
     (fun (name, value) ->
       match (value, int_of_string_opt value, float_of_string_opt value) with

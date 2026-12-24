@@ -6,6 +6,7 @@
 # ocaml: 5.5.2 · 64-bit · release
 # pending: wall_time of every row, recorded on cores 2 and 3 under load, to record on a quiet machine
 # forced: blessed under load 6.4 on 2 cores
+# pending: every row of a kernel compiled for the host, recorded in Clang's code, to record on a quiet machine
 
 decode-q8_0/512	alloc_words	exact	82725
 decode-q8_0/512	wall_time	batch=1	n=3	3.780e-01	3.750e-01 3.780e-01 3.793e-01

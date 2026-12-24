@@ -1919,15 +1919,15 @@ val jit :
     a compiled call may give [+0.] where its function called eagerly gives [-0.]
     ({!section-tangents}).
 
-    A variant ({!section-compiled}) gives the same bits at every call with
-    the same arguments: its kernels fix the order in which each sum combines
-    its terms. Compiled again, in this process or another, on any domain,
-    for any device of its target, whatever its compute units or caches, and
-    whatever the process compiled before, it has the same kernels where the
-    same version of raven and the same compiler compile it: the system's
-    Clang on the host, NVRTC on NVIDIA GPUs, MTLCompiler on Apple's and comgr
-    on AMD's, each at one version, or raven itself where
-    {!Tolk.Setting.gpu_renderers} says so. A variant whose kernels are searched
+    A variant ({!section-compiled}) gives the same bits at every call with the
+    same arguments: its kernels fix the order in which each sum combines its
+    terms. Compiled again, in this process or another, on any domain, for any
+    device of its target, whatever its compute units or caches, and whatever the
+    process compiled before, it has the same kernels where the same version of
+    raven and the same compiler compile it: raven itself on an x86-64 host, the
+    system's Clang on another, NVRTC on NVIDIA GPUs, MTLCompiler on Apple's and
+    comgr on AMD's, each at one version, or as {!Tolk.Setting.machine_code} and
+    {!Tolk.Setting.gpu_renderers} say. A variant whose kernels are searched
     ({!section-search}) is the exception: a search chooses by timing, so two
     searches may choose kernels that combine a sum's terms in different
     orders.
@@ -2315,8 +2315,8 @@ val jit :
       one on a host or software device, such as an operation computed there or a
       copy into a result's memory, where rig links no host code
       ({!Rig.Image.links}), as on ppc64le, or whose processor lacks instructions
-      the device's kernels use, as an x86-64 one below x86-64-v3 under
-      {!Tolk.Setting.machine_code};
+      the device's kernels use, as an x86-64 one below x86-64-v3, unless
+      {!Tolk.Setting.machine_code} names Clang;
     - a check whose flags lie on another set than the program's first argument,
       or else its first result, which raises at a wait on that set;
     - no value, or an argument or a result with an element on a device other

@@ -11,10 +11,11 @@ raven now compiles OCaml functions of nx arrays into kernels for CPUs and GPUs.
 In alpha3, arrays computed on the CPU alone and rune had no compiler.
 `Rune.jit` records a function's nx operations, `tolk` turns them into kernels
 and `rig` runs the kernels on the device. All three are part of raven, down to
-the code that talks to NVIDIA's and AMD's kernel drivers. Compiling a kernel
-still needs the device's compiler. Clang compiles host kernels, and NVRTC,
-ROCm's comgr and Apple's MTLCompiler compile GPU kernels; `tolk` loads those
-three at run time.
+the code that talks to NVIDIA's and AMD's kernel drivers. `tolk` writes the
+machine code of x86-64 hosts itself. By default, compiling a kernel for another
+device still needs the device's compiler. Clang compiles the kernels of arm64
+and riscv64 hosts, and NVRTC, ROCm's comgr and Apple's MTLCompiler compile GPU
+kernels; `tolk` loads those three at run time.
 [The release post](https://github.com/raven-ml/raven/blob/main/docs/blog/2026-11-23-raven-beta1.md)
 goes into more detail.
 
@@ -242,6 +243,9 @@ covers files.
 
 ### Tolk (new)
 
+- On an x86-64 host, `Rune.jit` needs no compiler: `tolk` writes the machine
+  code of its kernels itself, where Clang compiled them from C. `MACHINE_CODE=0`
+  has Clang compile them.
 - `Rune.jit` compiles nested maxima, and other nested selections, of padded
   values that are computed from their places, as an odd count of 4-bit floats
   is. It raised `Invalid_argument` ("graph_rewrite does not terminate"), and
@@ -255,8 +259,8 @@ covers files.
   that compiles it, such as `GPU_RENDERERS=CUDA`.
 - A matrix product under a mask runs on vectors on CPUs where one flag selects a
   term for several outputs, as a padding mask's or a causal one's does. A
-  `float32` product of 256 by 512 by 256 takes 1.2 ms on one core of a Core Ultra
-  5 235, where it took 7.7, and with `MACHINE_CODE=1` 0.9, where it took 6.5.
+  `float32` product of 256 by 512 by 256 takes 0.9 ms on one core of a Core Ultra
+  5 235, where it took 6.5, and with `MACHINE_CODE=0` 1.2, where it took 7.7.
 - A `float32` or `float64` sum of products adds each product rounded once also
   where the sum is padded or a mask selects its products against 0, as
   `Codegen` states. The last bits of such sums change: on GPUs, of products
@@ -298,20 +302,20 @@ covers files.
 - In a loop, a statement after a store that writes nothing, such as one of a
   cell's own value, reads what its trip finds. It could read what the first trip
   found on every trip, and the loop left a wrong value.
-- With `MACHINE_CODE=1` on x86-64, arm64 and riscv64, an index computed in 64
-  bits and cut to 32 is read as it was, where the cut keeps its value. A search
-  over sorted ranks takes 0.84 times what it did on x86-64.
+- In the machine code `tolk` writes for hosts, an index computed in 64 bits and
+  cut to 32 is read as it was, where the cut keeps its value. A search over
+  sorted ranks takes 0.84 times what it did on x86-64.
 - In the machine code `tolk` writes for NVIDIA GPUs a load or a store of a
   workgroup's shared memory adds the buffer's place itself, where a register held
   the sum. Of 377 recorded kernels 74 are shorter, by 0.4% of all lines, and the
   54 changed ones of 10 us or more take 0.8% less time.
-- With `MACHINE_CODE=1`, a kernel with an inner loop that updates a row in place
-  compiles whatever its length. It was refused where vectors left two elements or
-  more, as at 18 float32 on x86-64.
-- With `MACHINE_CODE=1` on x86-64, chains of instructions run beside each other
-  in short kernels as in long ones, where the registers allow. A routing step of
-  gpt-oss takes 0.86 times what it did and a `Nx.matmul` of 1024 by 1024 float32
-  0.91. In the mean of 1,184 programs it is 0.98; 21 take 1.05 to 1.19.
+- In the machine code `tolk` writes for hosts, a kernel with an inner loop that
+  updates a row in place compiles whatever its length. It was refused where
+  vectors left two elements or more, as at 18 float32 on x86-64.
+- On x86-64, chains of instructions run beside each other in short kernels as in
+  long ones, where the registers allow. A routing step of gpt-oss takes 0.86
+  times what it did and a `Nx.matmul` of 1024 by 1024 float32 0.91. In the mean
+  of 1,184 programs it is 0.98; 21 take 1.05 to 1.19.
 - An effect that only the length of a loop waits for runs where the loop does
   nothing, as where its one store never writes. It was dropped with the loop, so
   its buffer was left unwritten.
@@ -326,10 +330,10 @@ covers files.
   off where it was 1.02, and 4 million take 206 us where they took 316.
 - Kernels lose masks and narrowing round trips of integers that clear only bits
   that are clear already or that a shift or a cast drops next. In the machine
-  code `MACHINE_CODE=1` writes, the router of gpt-oss-20b's prefill takes 0.88
-  times what it did on one x86-64 core.
+  code `tolk` writes, the router of gpt-oss-20b's prefill takes 0.88 times what
+  it did on one x86-64 core.
 - In the machine code `tolk` writes, a launch of many different kernels compiles
-  faster, its kernels on up to `PARALLEL` domains: one of 1,600 takes 7.0 s on
+  faster, its kernels on up to `PARALLEL` domains: one of 1,600 takes 4.6 s on
   the 14 cores of an x86-64 host.
 - With `GPU_RENDERERS=NVIDIA` or `AMD`, a float divided by a constant power of
   two is a product, as on the host. On an RTX 5000 Ada, 32 divisions by 8 of
@@ -343,16 +347,16 @@ covers files.
   the aion app's three programs take 0.96 to 0.97 times what they did. Lowering
   a kernel allocates about 7% more.
 - A compiled `Nx.scatter` of integers with `~combine:Max` or `Min` loads the
-  element a position names only where the position is in bounds. In the code
-  `MACHINE_CODE=1` writes, 22 recorded ones take 0.73 times what they did on one
-  x86-64 core, in the geometric mean.
+  element a position names only where the position is in bounds. In the machine
+  code `tolk` writes for x86-64, 22 recorded ones take 0.73 times what they did
+  on one core, in the geometric mean.
 - A running sum of values computed from their positions, as the weights of
   norn's nested sampling, adds the total of each block of 16 once, where each
   result added it again from its terms. The sum over 199 places takes a tenth of
   the time it took.
-- With `MACHINE_CODE=1` on x86-64, values are narrowed to 16 or 8 bits in fewer
-  instructions. A normalization of bfloat16 rows takes 0.86 times what it did,
-  and a cast of float32 to bfloat16 0.79.
+- On x86-64, values are narrowed to 16 or 8 bits in fewer instructions. A
+  normalization of bfloat16 rows takes 0.86 times what it did, and a cast of
+  float32 to bfloat16 0.79.
 - With `GPU_RENDERERS=NVIDIA`, the values that an instruction reads together lie
   in registers that the processor reads in the same cycle, where one that the
   kernel already uses is free. On an RTX 5000 Ada the aion app embeds, infers
@@ -396,9 +400,9 @@ covers files.
   processor's own power of two, as with NVRTC, and faster. So do `exp2` and the
   float powers of a kernel written with `Ops`. At `float32` it is within 2 ulps of
   the exact power, where it was within 1, and exact at whole numbers.
-- With `MACHINE_CODE=1` on x86-64, a kernel that reads rows of 3, 5 or 6 values
-  by their columns gathers these in fewer instructions: the squared norms of
-  1024 rows of 3 `float32` values take 0.40 us where they took 0.81.
+- On x86-64, a kernel that reads rows of 3, 5 or 6 values by their columns
+  gathers these in fewer instructions: the squared norms of 1024 rows of 3
+  `float32` values take 0.40 us where they took 0.81.
 - In a kernel written with `Ops`, a float sum over rows and columns beside a sum
   over the same loop of rows adds row by row, as the kernel states. It added
   column by column, so its last digits may differ from an earlier version's.
@@ -408,9 +412,9 @@ covers files.
   update.
 - With `GPU_RENDERERS=AMD`, kernels that do not wait for each other run as one
   launch, as they do with comgr. No launch of these has run on a GPU yet.
-- With `MACHINE_CODE=1` on x86-64, a kernel that computes several rows of a
-  matrix at once transposes them in fewer instructions: a `float64` matrix of
-  128 rows by a vector takes 1.35 us where it took 1.77.
+- On x86-64, a kernel that computes several rows of a matrix at once transposes
+  them in fewer instructions: a `float64` matrix of 128 rows by a vector takes
+  1.35 us where it took 1.77.
 - On the CPU, compiled running sums, products and maxima (`Nx.cumsum`,
   `Nx.cummax`) of `float64` and `int64` values over a long axis take about half
   as long on x86-64, and some a tenth. They compute less on arm64 and riscv64
@@ -421,10 +425,10 @@ covers files.
 - On x86-64 with AVX2, a float sum that gives few values, such as the sums of
   250 rows of squares, takes about half as long. Its last digits may differ from
   those of an earlier version; the bound on its error does not grow.
-- With `MACHINE_CODE=1` on x86-64, a kernel whose computations are long runs as
-  many of them beside each other as keep the processor busy, where it ran one
-  after another. The 1,553 kernels among 7,219 of raven's that this changes take
-  15% less time in all on a Core Ultra 5 235; one of 23 ms takes 29% less.
+- On x86-64, a kernel whose computations are long runs as many of them beside
+  each other as keep the processor busy, where it ran one after another. The
+  1,553 kernels among 7,219 of raven's that this changes take 15% less time in
+  all on a Core Ultra 5 235; one of 23 ms takes 29% less.
 - `DEBUG=2` counts all the operations of a kernel that `tolk` writes in the
   GPU's instructions. It left out those that a store in a branch waits for,
   more than half of them in 517 of 25,032 recorded kernels on NVIDIA GPUs.
@@ -432,13 +436,13 @@ covers files.
   of them stores. A `float32` product of 8x64 by 64x32 compiled by NVRTC takes
   20 us on an RTX 5000 Ada where it took 61. Of 200 recorded kernels thirteen
   take about a quarter of their time or less.
-- In the machine code `tolk` writes (`MACHINE_CODE=1`, `GPU_RENDERERS`), a
+- In the machine code `tolk` writes, for a host or under `GPU_RENDERERS`, a
   kernel with a branch, as a loop that may run no trip has, is read from the
   disk cache. A program that shared such kernels with an earlier one compiled
   them again.
-- With `MACHINE_CODE=1` on x86-64, a kernel that shifts `int64` elements right
-  shifts them in vector registers, without taking each through a general one.
-  The 27 such kernels among 7,219 of raven's take up to 18% less time.
+- On x86-64, a kernel that shifts `int64` elements right shifts them in vector
+  registers, without taking each through a general one. The 27 such kernels
+  among 7,219 of raven's take up to 18% less time.
 - A sum over a loop of a computed size, such as `a + b` steps, is replaced by
   its closed form where it has one, as over a constant size.
 - A kernel built with tolk that names a variable `in0`, `fake0`, `load0` and so
@@ -487,10 +491,11 @@ covers files.
 - `tolk` compiles in less time and memory with `GPU_RENDERERS=NVIDIA`: lowering
   and assembling `Nx.betainc` in `float64` takes 4.0 s where it took 5.0, and
   the heap reaches 522 MB where it reached 736.
-- With `MACHINE_CODE=1`, a kernel that reads or writes consecutive elements at
-  an unsigned index reaches the first element again where the index wraps inside
-  the buffer, as a `uint8` one over 256 elements does. It went past the buffer.
-- In the machine code `tolk` writes (`MACHINE_CODE=1`, `GPU_RENDERERS`), a
+- In the machine code `tolk` writes for hosts, a kernel that reads or writes
+  consecutive elements at an unsigned index reaches the first element again
+  where the index wraps inside the buffer, as a `uint8` one over 256 elements
+  does. It went past the buffer.
+- In the machine code `tolk` writes, for a host or under `GPU_RENDERERS`, a
   kernel reads the right element at a signed index `x + c`, `c` a constant,
   where `x` or the sum wraps. It could read far outside the buffer.
 - With `GPU_RENDERERS=NVIDIA`, a kernel compiles where it adds a constant to an
@@ -524,17 +529,17 @@ covers files.
   loop of no trip, and leave a wrong value. With `GPU_RENDERERS=NVIDIA`,
   an int64 computed as `x lor -1` and stored where a condition holds no longer
   replaces the one stored where it does not.
-- With `MACHINE_CODE=1`, a kernel compiles on x86-64 where a loop with a condition
-  runs at each of as many steps as lanes don't divide, such as 3 or 7. It was
-  refused.
+- In the machine code `tolk` writes for hosts, a kernel compiles on x86-64 where
+  a loop with a condition runs at each of as many steps as lanes don't divide,
+  such as 3 or 7. It was refused.
 - A kernel's sum in lanes counts every lane of a value that is the same in each,
   as a register that each step starts again. It counted one, or was refused.
 - A kernel compiles where the count or the condition of a loop is a sum taken in
   lanes. It was refused.
-- With `MACHINE_CODE=1`, a kernel that takes the least of a vector and one
-  constant compiles, where it was refused. So do, on x86-64, a selection of
-  constants by an integer and a float comparison joined, and a lane of floats'
-  bits at a loaded place.
+- In the machine code `tolk` writes for hosts, a kernel that takes the least of
+  a vector and one constant compiles, where it was refused. So do, on x86-64, a
+  selection of constants by an integer and a float comparison joined, and a lane
+  of floats' bits at a loaded place.
 - With `GPU_RENDERERS=AMD`, `Rune.jit` compiles for AMD's RDNA4 GPUs (`gfx1200`,
   `gfx1201`) without AMD's compiler: `tolk` writes their machine code itself, as
   for a target that names the renderer (`AMD:AMD:gfx1201`). It is off by
@@ -563,10 +568,10 @@ covers files.
   elements takes about 3 s where it took 24 to 51, and a later one 42 µs over
   `[| 4096; 16 |]` against 138: its draws are stored before their rows are
   reduced, where one kernel held a copy of the draw for each element.
-- A kernel built with `tolk` keeps the fractions of a `Weak_float` value cast
-  to a committed type in vector lanes: with `MACHINE_CODE=1` they were dropped,
-  and `0.5 + i` was stored as `i`. No program of `Rune.jit` is known to be
-  affected.
+- A kernel built with `tolk` keeps the fractions of a `Weak_float` value cast to
+  a committed type in vector lanes: in the machine code `tolk` writes for hosts
+  they were dropped, and `0.5 + i` was stored as `i`. No program of `Rune.jit`
+  is known to be affected.
 - A compiled `Nx.cumsum`, `cumprod`, `cummax` or `cummin` along more than 16
   elements computes those past the last multiple of 16 once, where it reduced
   them again at each result: 100 rows of 3103 float64 sums take 0.36 ms on one
@@ -594,10 +599,24 @@ Our gpt-oss-20b app has no kernel written by hand. `tolk` generates all of
 them, and the app decodes 126 tokens a second on an NVIDIA RTX 5000 Ada,
 against vLLM's 122.
 
-Each kind of device needs its compiler on the machine. Host kernels are C,
-compiled by the `clang` on `PATH` or the program `CC` names, which must be
-Clang 16 or later (Apple's Clang 15 or later); they run on x86_64, arm64 and,
-under Linux, riscv64.
+On an x86-64 host, `tolk` writes a kernel's machine code itself, and `Rune.jit`
+needs no compiler. The CPU must be of level x86-64-v3 or above, with AVX2, FMA
+and BMI2: on one below, `Rune.jit` runs a program with nx's eager kernels. On
+one core of a Core Ultra 5 235, the 3,611 programs of raven's benches that were
+timed take 0.82 times as long as Clang's code, in the geometric mean over those
+of 50 ns or more, and 99 of them take over 1.25 times as long. On one core, the
+first call of 26 functions of rune's compile bench, which compiles them, takes
+0.59 times the CPU time it takes with Clang in the geometric mean, each at the
+best of three runs. Two take more: a gradient of `Nx.betaincinv` in `float32`
+1.63 times, and a pendulum of 200 steps written as an OCaml loop 1.03 times.
+
+By default, every other device needs its compiler on the machine;
+`GPU_RENDERERS` has `tolk` write a GPU's machine code. The kernels of arm64
+hosts and, under Linux, riscv64 ones are C, compiled by the `clang` on `PATH` or
+the program `CC` names, which must be Clang 16 or later (Apple's Clang 15 or
+later). `tolk` can write their machine code too: run a program with
+`MACHINE_CODE=1` (`Setting.machine_code`). `MACHINE_CODE=0` has Clang compile an
+x86-64 host's kernels as well.
 Apple GPUs take Metal, compiled by MTLCompiler, which only macOS has. NVIDIA
 GPUs take CUDA C++, compiled by NVRTC, and AMD GPUs take HIP, compiled by
 ROCm's comgr. `tolk` loads these three at run time, so raven builds and runs
@@ -605,17 +624,6 @@ without Metal, CUDA or ROCm. A compile that needs a missing one raises
 `Failure` naming the variable that locates it (`MTLCOMPILER_PATH`,
 `NVRTC_PATH`, `COMGR_PATH`). `Tolk_engine.compiles` tells beforehand whether
 a device's compiler runs on this machine.
-
-`tolk` can also write a host kernel's machine code itself, without Clang, for an
-arm64 CPU, a riscv64 one or an x86-64 one of level x86-64-v3 or above: run a
-program with `MACHINE_CODE=1` (`Setting.machine_code`), and `Rune.jit` needs no
-compiler on the host. On an x86-64 CPU below that level, `Rune.jit` then runs a
-program with nx's eager kernels. A store under a condition, such as a scatter's,
-skips its work where the condition fails. On x86-64 its kernels took 0.94 times
-as long as Clang's over raven's benches, in geometric mean, each timed on one
-core while other work held the machine at a load of 5 to 6; arm64's and
-riscv64's are not timed yet. Without it, `Rune.jit` compiles host kernels with
-Clang.
 
 `tolk` keeps compiled programs and search results on disk, in `tolk/cache`
 under `$XDG_CACHE_HOME`, or else under `~/Library/Caches` on macOS and

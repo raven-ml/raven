@@ -26,6 +26,7 @@
 # pending: wall_time of Quant/cuda/q4_k-product-of-4096-64-float32-tokens, to record on a quiet machine
 # pending: wall_time of DeltaRule/cuda/one-token-8-layers-of-32-heads-128-in-pools, blessed at load 0.3 on fudge beside other sessions, to record on a quiet machine
 # pending: wall_time of the Quant/cuda/q4_k-routed-product rows, Quant/cuda/q4_k-product-of-4096-48 and -64-float32-tokens, Quant/cuda/routed-product-512-tokens and Quant/host/q4_k-routed-product-512-float32-tokens-8-of-256-gate-and-up, blessed at load 3-5 on fudge beside other sessions, to record on a quiet machine
+# pending: every row of a kernel compiled for the host, recorded in Clang's code, to record on a quiet machine
 
 Attention/cuda/prefill-attention-64/8-heads-512-tokens	wall_time	batch=128	n=20	5.007e-05	4.952e-05 4.968e-05 4.977e-05 4.985e-05 4.986e-05 4.986e-05 4.988e-05 4.990e-05 4.998e-05 5.002e-05 5.012e-05 5.020e-05 5.025e-05 5.029e-05 5.033e-05 5.034e-05 5.037e-05 5.038e-05 5.040e-05 5.043e-05
 Attention/cuda/prefill-attention-8/8-heads-2048-tokens	wall_time	batch=64	n=20	9.372e-05	9.302e-05 9.319e-05 9.322e-05 9.329e-05 9.331e-05 9.338e-05 9.349e-05 9.352e-05 9.352e-05 9.353e-05 9.392e-05 9.394e-05 9.396e-05 9.407e-05 9.412e-05 9.431e-05 9.462e-05 9.480e-05 9.481e-05 9.493e-05
@@ -125,22 +126,22 @@ Attention/cuda/prefill-attention-8/8-heads-4096-tokens-widest-reach	wall_time	ba
 DeltaRule/cuda/one-token-8-layers-of-32-heads-128-in-pools	wall_time	batch=64	n=20	7.551e-05	7.534e-05 7.534e-05 7.536e-05 7.540e-05 7.544e-05 7.544e-05 7.545e-05 7.545e-05 7.547e-05 7.550e-05 7.551e-05 7.552e-05 7.555e-05 7.555e-05 7.555e-05 7.555e-05 7.559e-05 7.566e-05 7.576e-05 7.651e-05
 Gpt2/cuda/decode-step-at-128-width-256	wall_time	batch=4	n=20	1.251e-03	1.246e-03 1.248e-03 1.249e-03 1.249e-03 1.250e-03 1.250e-03 1.250e-03 1.250e-03 1.251e-03 1.251e-03 1.251e-03 1.252e-03 1.253e-03 1.253e-03 1.254e-03 1.254e-03 1.262e-03 1.263e-03 1.265e-03 1.280e-03
 Gpt2/cuda/decode-step-at-128-width-65536	wall_time	batch=4	n=20	1.397e-03	1.393e-03 1.394e-03 1.395e-03 1.395e-03 1.396e-03 1.396e-03 1.396e-03 1.396e-03 1.397e-03 1.397e-03 1.398e-03 1.398e-03 1.398e-03 1.399e-03 1.399e-03 1.400e-03 1.405e-03 1.410e-03 1.410e-03 1.418e-03
-Gpt2/decode-step-at-128-width-1024	alloc_words	exact	9724
-Gpt2/decode-step-at-128-width-1024	wall_time	batch=1	n=20	6.946e-03	6.921e-03 6.926e-03 6.928e-03 6.929e-03 6.931e-03 6.933e-03 6.934e-03 6.941e-03 6.941e-03 6.944e-03 6.947e-03 6.952e-03 6.970e-03 7.046e-03 7.080e-03 7.209e-03 7.436e-03 7.517e-03 7.590e-03 7.952e-03
-Gpt2/decode-step-at-128-width-1024-through-apply	alloc_words	exact	11041
-Gpt2/decode-step-at-128-width-1024-through-apply	wall_time	batch=1	n=20	7.027e-03	6.911e-03 6.911e-03 6.912e-03 6.920e-03 6.938e-03 6.940e-03 6.950e-03 6.994e-03 7.012e-03 7.018e-03 7.037e-03 7.067e-03 7.117e-03 7.132e-03 7.135e-03 7.474e-03 7.654e-03 7.676e-03 7.851e-03 8.123e-03
-Gpt2/decode-step-at-128-width-256	alloc_words	exact	9720
-Gpt2/decode-step-at-128-width-256	wall_time	batch=1	n=20	7.293e-03	7.183e-03 7.200e-03 7.208e-03 7.216e-03 7.247e-03 7.262e-03 7.282e-03 7.288e-03 7.290e-03 7.293e-03 7.294e-03 7.294e-03 7.294e-03 7.296e-03 7.297e-03 7.361e-03 7.385e-03 7.555e-03 7.719e-03 8.259e-03
-Gpt2/decode-step-at-128-width-4096	alloc_words	exact	9720
-Gpt2/decode-step-at-128-width-4096	wall_time	batch=1	n=20	8.019e-03	7.923e-03 7.942e-03 7.966e-03 7.988e-03 7.990e-03 7.997e-03 8.003e-03 8.009e-03 8.012e-03 8.018e-03 8.020e-03 8.030e-03 8.030e-03 8.037e-03 8.042e-03 8.052e-03 8.063e-03 8.082e-03 8.130e-03 8.270e-03
-Gpt2/decode-step-cache-1024	alloc_words	exact	9720
-Gpt2/decode-step-cache-1024	wall_time	batch=1	n=20	7.955e-03	7.937e-03 7.939e-03 7.945e-03 7.945e-03 7.951e-03 7.951e-03 7.951e-03 7.952e-03 7.952e-03 7.953e-03 7.957e-03 7.958e-03 7.966e-03 7.999e-03 8.023e-03 8.035e-03 8.047e-03 8.065e-03 8.602e-03 8.797e-03
-Gpt2/decode-step-cache-256	alloc_words	exact	9720
-Gpt2/decode-step-cache-256	wall_time	batch=1	n=20	7.291e-03	7.270e-03 7.274e-03 7.277e-03 7.278e-03 7.284e-03 7.285e-03 7.285e-03 7.285e-03 7.287e-03 7.288e-03 7.293e-03 7.295e-03 7.298e-03 7.298e-03 7.300e-03 7.302e-03 7.302e-03 7.318e-03 7.343e-03 7.546e-03
-Parallel/mixture-of-experts-row-parallel-over-4-memory-devices	alloc_words	batch=128	n=20	2.259e+03	2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.260e+03 2.260e+03 2.261e+03 2.261e+03 2.261e+03 2.261e+03 2.261e+03 2.267e+03
-Parallel/mixture-of-experts-row-parallel-over-4-memory-devices	wall_time	batch=128	n=20	6.209e-05	6.183e-05 6.186e-05 6.187e-05 6.187e-05 6.192e-05 6.196e-05 6.196e-05 6.204e-05 6.204e-05 6.205e-05 6.214e-05 6.214e-05 6.218e-05 6.272e-05 6.281e-05 6.329e-05 6.351e-05 6.434e-05 6.565e-05 6.573e-05
-Parallel/tensor-parallel-feed-forward-over-4-memory-devices	alloc_words	exact	2259
-Parallel/tensor-parallel-feed-forward-over-4-memory-devices	wall_time	batch=32	n=20	2.696e-04	2.320e-04 2.593e-04 2.615e-04 2.619e-04 2.633e-04 2.649e-04 2.664e-04 2.674e-04 2.679e-04 2.694e-04 2.697e-04 2.707e-04 2.735e-04 2.738e-04 2.744e-04 2.763e-04 2.891e-04 3.123e-04 3.131e-04 3.179e-04
+Gpt2/decode-step-at-128-width-1024	alloc_words	exact	9083
+Gpt2/decode-step-at-128-width-1024	wall_time	batch=1	n=20	6.974e-03	6.855e-03 6.878e-03 6.881e-03 6.888e-03 6.888e-03 6.900e-03 6.945e-03 6.955e-03 6.957e-03 6.972e-03 6.975e-03 6.979e-03 6.984e-03 7.038e-03 7.083e-03 7.119e-03 7.120e-03 7.237e-03 7.548e-03 7.667e-03
+Gpt2/decode-step-at-128-width-1024-through-apply	alloc_words	exact	10173
+Gpt2/decode-step-at-128-width-1024-through-apply	wall_time	batch=1	n=20	6.972e-03	6.861e-03 6.877e-03 6.888e-03 6.889e-03 6.918e-03 6.949e-03 6.955e-03 6.962e-03 6.964e-03 6.968e-03 6.976e-03 6.999e-03 7.006e-03 7.057e-03 7.183e-03 7.261e-03 7.293e-03 7.403e-03 7.709e-03 8.202e-03
+Gpt2/decode-step-at-128-width-256	alloc_words	exact	9083
+Gpt2/decode-step-at-128-width-256	wall_time	batch=1	n=20	6.722e-03	6.703e-03 6.703e-03 6.706e-03 6.707e-03 6.710e-03 6.712e-03 6.712e-03 6.715e-03 6.721e-03 6.721e-03 6.722e-03 6.724e-03 6.732e-03 6.733e-03 6.734e-03 6.750e-03 6.752e-03 6.969e-03 7.170e-03 7.324e-03
+Gpt2/decode-step-at-128-width-4096	alloc_words	exact	9083
+Gpt2/decode-step-at-128-width-4096	wall_time	batch=1	n=20	8.267e-03	8.214e-03 8.215e-03 8.224e-03 8.225e-03 8.226e-03 8.227e-03 8.229e-03 8.255e-03 8.256e-03 8.257e-03 8.277e-03 8.290e-03 8.343e-03 8.357e-03 8.608e-03 8.652e-03 8.805e-03 8.806e-03 8.830e-03 8.854e-03
+Gpt2/decode-step-cache-1024	alloc_words	exact	9083
+Gpt2/decode-step-cache-1024	wall_time	batch=1	n=20	7.245e-03	7.196e-03 7.203e-03 7.207e-03 7.207e-03 7.207e-03 7.213e-03 7.221e-03 7.223e-03 7.225e-03 7.239e-03 7.251e-03 7.267e-03 7.334e-03 7.338e-03 7.354e-03 7.413e-03 7.796e-03 8.267e-03 8.605e-03 8.900e-03
+Gpt2/decode-step-cache-256	alloc_words	exact	9083
+Gpt2/decode-step-cache-256	wall_time	batch=1	n=20	6.892e-03	6.713e-03 6.723e-03 6.724e-03 6.736e-03 6.744e-03 6.756e-03 6.777e-03 6.783e-03 6.804e-03 6.822e-03 6.962e-03 7.005e-03 7.039e-03 7.062e-03 7.077e-03 7.176e-03 7.261e-03 7.308e-03 7.467e-03 7.644e-03
+Parallel/mixture-of-experts-row-parallel-over-4-memory-devices	alloc_words	batch=128	n=20	2.210e+03	2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.210e+03 2.218e+03
+Parallel/mixture-of-experts-row-parallel-over-4-memory-devices	wall_time	batch=128	n=20	4.659e-05	4.557e-05 4.572e-05 4.584e-05 4.635e-05 4.647e-05 4.649e-05 4.651e-05 4.653e-05 4.654e-05 4.657e-05 4.660e-05 4.674e-05 4.715e-05 4.750e-05 4.753e-05 4.789e-05 4.791e-05 4.804e-05 4.961e-05 5.011e-05
+Parallel/tensor-parallel-feed-forward-over-4-memory-devices	alloc_words	exact	2210
+Parallel/tensor-parallel-feed-forward-over-4-memory-devices	wall_time	batch=32	n=20	3.083e-04	2.682e-04 2.686e-04 2.765e-04 2.949e-04 2.971e-04 2.977e-04 3.007e-04 3.024e-04 3.037e-04 3.079e-04 3.088e-04 3.089e-04 3.106e-04 3.108e-04 3.176e-04 3.183e-04 3.212e-04 3.293e-04 3.311e-04 3.472e-04
 Quant/cuda/mxfp4-blocks-product-1-token	wall_time	batch=256	n=20	2.378e-05	2.340e-05 2.340e-05 2.342e-05 2.346e-05 2.350e-05 2.352e-05 2.353e-05 2.371e-05 2.375e-05 2.377e-05 2.378e-05 2.381e-05 2.381e-05 2.381e-05 2.382e-05 2.386e-05 2.386e-05 2.387e-05 2.388e-05 2.389e-05
 Quant/cuda/mxfp4-product-1-token	wall_time	batch=256	n=20	2.221e-05	2.183e-05 2.186e-05 2.198e-05 2.198e-05 2.198e-05 2.199e-05 2.200e-05 2.204e-05 2.221e-05 2.221e-05 2.222e-05 2.224e-05 2.226e-05 2.229e-05 2.232e-05 2.234e-05 2.234e-05 2.236e-05 2.236e-05 2.236e-05
 Quant/cuda/mxfp4-product-of-16384-1-bfloat16-tokens	wall_time	batch=32	n=20	2.782e-04	2.777e-04 2.777e-04 2.778e-04 2.778e-04 2.779e-04 2.781e-04 2.781e-04 2.781e-04 2.782e-04 2.782e-04 2.782e-04 2.782e-04 2.782e-04 2.784e-04 2.787e-04 2.791e-04 2.792e-04 2.806e-04 2.813e-04 2.824e-04
@@ -178,31 +179,31 @@ Quant/cuda/q8_0-product-of-16384-7-bfloat16-tokens	wall_time	batch=16	n=20	5.715
 Quant/cuda/q8_0-product-of-16384-8-bfloat16-tokens	wall_time	batch=16	n=20	5.736e-04	5.718e-04 5.720e-04 5.722e-04 5.724e-04 5.728e-04 5.728e-04 5.729e-04 5.733e-04 5.733e-04 5.736e-04 5.737e-04 5.741e-04 5.755e-04 5.776e-04 5.778e-04 5.790e-04 5.790e-04 5.792e-04 5.811e-04 6.048e-04
 Quant/cuda/routed-product-1-tokens	wall_time	batch=128	n=20	5.716e-05	5.684e-05 5.692e-05 5.692e-05 5.696e-05 5.703e-05 5.711e-05 5.713e-05 5.714e-05 5.715e-05 5.715e-05 5.716e-05 5.716e-05 5.719e-05 5.746e-05 5.764e-05 5.770e-05 5.773e-05 5.776e-05 5.779e-05 5.812e-05
 Quant/cuda/routed-product-512-tokens	wall_time	batch=1	n=20	6.015e-03	6.002e-03 6.005e-03 6.007e-03 6.009e-03 6.010e-03 6.011e-03 6.012e-03 6.013e-03 6.015e-03 6.015e-03 6.015e-03 6.015e-03 6.016e-03 6.018e-03 6.018e-03 6.023e-03 6.024e-03 6.024e-03 6.035e-03 6.069e-03
-Quant/host/mxfp4-blocks-product-1-token	alloc_words	exact	646
-Quant/host/mxfp4-blocks-product-1-token	wall_time	batch=16	n=20	4.830e-04	4.709e-04 4.709e-04 4.710e-04 4.714e-04 4.715e-04 4.715e-04 4.719e-04 4.824e-04 4.830e-04 4.830e-04 4.831e-04 4.832e-04 4.833e-04 4.840e-04 4.841e-04 4.846e-04 4.902e-04 4.924e-04 5.077e-04 5.248e-04
-Quant/host/mxfp4-product-1-token	alloc_words	exact	646
-Quant/host/mxfp4-product-1-token	wall_time	batch=16	n=20	4.878e-04	4.769e-04 4.777e-04 4.778e-04 4.780e-04 4.838e-04 4.858e-04 4.867e-04 4.877e-04 4.877e-04 4.877e-04 4.879e-04 4.880e-04 4.881e-04 4.882e-04 4.884e-04 4.886e-04 4.887e-04 5.102e-04 5.183e-04 5.268e-04
+Quant/host/mxfp4-blocks-product-1-token	alloc_words	exact	614
+Quant/host/mxfp4-blocks-product-1-token	wall_time	batch=16	n=20	3.934e-04	3.929e-04 3.931e-04 3.931e-04 3.932e-04 3.932e-04 3.932e-04 3.932e-04 3.933e-04 3.933e-04 3.934e-04 3.934e-04 3.936e-04 3.937e-04 3.938e-04 3.938e-04 3.940e-04 3.941e-04 3.948e-04 3.949e-04 4.062e-04
+Quant/host/mxfp4-product-1-token	alloc_words	exact	614
+Quant/host/mxfp4-product-1-token	wall_time	batch=16	n=20	3.268e-04	3.242e-04 3.243e-04 3.249e-04 3.264e-04 3.265e-04 3.265e-04 3.265e-04 3.267e-04 3.267e-04 3.268e-04 3.269e-04 3.273e-04 3.285e-04 3.291e-04 3.324e-04 3.397e-04 3.404e-04 3.433e-04 3.570e-04 3.634e-04
 Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens	alloc_words	exact	614
-Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens	wall_time	batch=128	n=20	4.572e-05	4.549e-05 4.551e-05 4.552e-05 4.553e-05 4.555e-05 4.558e-05 4.559e-05 4.562e-05 4.566e-05 4.570e-05 4.574e-05 4.588e-05 4.633e-05 4.724e-05 4.861e-05 5.034e-05 5.044e-05 5.073e-05 5.091e-05 6.003e-05
+Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens	wall_time	batch=128	n=20	4.686e-05	4.536e-05 4.539e-05 4.626e-05 4.628e-05 4.632e-05 4.634e-05 4.638e-05 4.642e-05 4.659e-05 4.663e-05 4.709e-05 4.881e-05 4.887e-05 5.054e-05 5.079e-05 5.083e-05 5.091e-05 5.115e-05 5.235e-05 5.410e-05
 Quant/host/mxfp4-product-of-1024-64-bfloat16-tokens	alloc_words	exact	614
-Quant/host/mxfp4-product-of-1024-64-bfloat16-tokens	wall_time	batch=32	n=20	1.432e-04	1.428e-04 1.429e-04 1.429e-04 1.429e-04 1.429e-04 1.430e-04 1.430e-04 1.430e-04 1.431e-04 1.432e-04 1.433e-04 1.440e-04 1.456e-04 1.468e-04 1.481e-04 1.543e-04 1.646e-04 2.196e-04 2.201e-04 2.477e-04
-Quant/host/q4_k-product-1-token	alloc_words	exact	646
-Quant/host/q4_k-product-1-token	wall_time	batch=16	n=20	3.668e-04	3.644e-04 3.645e-04 3.645e-04 3.647e-04 3.648e-04 3.649e-04 3.661e-04 3.665e-04 3.666e-04 3.668e-04 3.668e-04 3.669e-04 3.671e-04 3.671e-04 3.671e-04 3.671e-04 3.681e-04 3.698e-04 3.785e-04 4.107e-04
-Quant/host/q4_k-product-of-4096-64-bfloat16-tokens	alloc_words	exact	646
-Quant/host/q4_k-product-of-4096-64-bfloat16-tokens	wall_time	batch=2	n=20	3.059e-03	2.907e-03 2.908e-03 2.910e-03 2.914e-03 2.914e-03 2.934e-03 2.941e-03 2.971e-03 3.018e-03 3.026e-03 3.091e-03 3.116e-03 3.119e-03 3.126e-03 3.129e-03 3.131e-03 3.133e-03 3.135e-03 3.154e-03 3.317e-03
-Quant/host/q4_k-product-of-4096-64-float32-tokens	alloc_words	exact	646
-Quant/host/q4_k-product-of-4096-64-float32-tokens	wall_time	batch=2	n=20	3.636e-03	3.533e-03 3.540e-03 3.542e-03 3.546e-03 3.547e-03 3.553e-03 3.556e-03 3.604e-03 3.616e-03 3.627e-03 3.646e-03 3.652e-03 3.673e-03 3.678e-03 3.688e-03 3.693e-03 3.756e-03 3.765e-03 3.774e-03 3.901e-03
-Quant/host/q4_k-routed-product-512-float32-tokens-8-of-256-gate-and-up	alloc_words	exact	753
-Quant/host/q4_k-routed-product-512-float32-tokens-8-of-256-gate-and-up	wall_time	batch=1	n=20	5.605e-02	5.505e-02 5.534e-02 5.557e-02 5.560e-02 5.576e-02 5.580e-02 5.586e-02 5.590e-02 5.591e-02 5.604e-02 5.606e-02 5.620e-02 5.625e-02 5.627e-02 5.627e-02 5.630e-02 5.634e-02 5.639e-02 5.639e-02 5.686e-02
-Quant/host/q6_k-product-1-token	alloc_words	exact	646
-Quant/host/q6_k-product-1-token	wall_time	batch=8	n=20	7.346e-04	7.320e-04 7.324e-04 7.325e-04 7.338e-04 7.339e-04 7.339e-04 7.340e-04 7.340e-04 7.343e-04 7.346e-04 7.346e-04 7.347e-04 7.348e-04 7.348e-04 7.349e-04 7.350e-04 7.357e-04 7.432e-04 7.722e-04 7.911e-04
-Quant/host/q8_0-product-1-token	alloc_words	exact	646
-Quant/host/q8_0-product-1-token	wall_time	batch=32	n=20	2.039e-04	2.031e-04 2.031e-04 2.032e-04 2.032e-04 2.032e-04 2.032e-04 2.032e-04 2.033e-04 2.033e-04 2.038e-04 2.041e-04 2.046e-04 2.051e-04 2.057e-04 2.058e-04 2.059e-04 2.060e-04 2.121e-04 2.204e-04 2.703e-04
-Quant/host/routed-product-1-tokens	alloc_words	exact	753
-Quant/host/routed-product-1-tokens	wall_time	batch=4	n=20	1.407e-03	1.385e-03 1.389e-03 1.393e-03 1.394e-03 1.401e-03 1.401e-03 1.404e-03 1.405e-03 1.407e-03 1.407e-03 1.407e-03 1.408e-03 1.408e-03 1.409e-03 1.409e-03 1.411e-03 1.413e-03 1.414e-03 1.430e-03 1.485e-03
-Quant/host/routed-product-1-tokens-eager	alloc_words	exact	847
-Quant/host/routed-product-1-tokens-eager	wall_time	batch=8	n=20	8.066e-04	8.006e-04 8.013e-04 8.016e-04 8.017e-04 8.019e-04 8.021e-04 8.022e-04 8.023e-04 8.029e-04 8.059e-04 8.072e-04 8.289e-04 8.313e-04 8.321e-04 8.323e-04 8.352e-04 8.588e-04 8.733e-04 8.794e-04 9.999e-04
-Quant/host/routed-product-64-tokens	alloc_words	exact	753
-Quant/host/routed-product-64-tokens	wall_time	batch=1	n=20	7.716e-02	7.694e-02 7.697e-02 7.698e-02 7.699e-02 7.700e-02 7.700e-02 7.703e-02 7.705e-02 7.705e-02 7.715e-02 7.716e-02 7.720e-02 7.729e-02 7.747e-02 7.760e-02 7.803e-02 7.818e-02 8.177e-02 8.316e-02 8.318e-02
-Quant/host/routed-product-of-8-experts-of-512-64-bfloat16-tokens	alloc_words	exact	753
-Quant/host/routed-product-of-8-experts-of-512-64-bfloat16-tokens	wall_time	batch=16	n=20	4.225e-04	4.199e-04 4.204e-04 4.210e-04 4.210e-04 4.210e-04 4.210e-04 4.210e-04 4.212e-04 4.213e-04 4.224e-04 4.226e-04 4.246e-04 4.347e-04 4.429e-04 4.944e-04 5.217e-04 5.221e-04 5.236e-04 5.238e-04 5.300e-04
+Quant/host/mxfp4-product-of-1024-64-bfloat16-tokens	wall_time	batch=32	n=20	1.414e-04	1.412e-04 1.412e-04 1.412e-04 1.412e-04 1.413e-04 1.413e-04 1.414e-04 1.414e-04 1.414e-04 1.414e-04 1.415e-04 1.428e-04 1.446e-04 1.489e-04 1.489e-04 1.540e-04 1.644e-04 2.185e-04 2.260e-04 2.330e-04
+Quant/host/q4_k-product-1-token	alloc_words	exact	614
+Quant/host/q4_k-product-1-token	wall_time	batch=32	n=20	2.398e-04	2.380e-04 2.380e-04 2.380e-04 2.382e-04 2.382e-04 2.385e-04 2.397e-04 2.397e-04 2.397e-04 2.397e-04 2.398e-04 2.398e-04 2.406e-04 2.406e-04 2.406e-04 2.410e-04 2.440e-04 2.485e-04 2.488e-04 2.833e-04
+Quant/host/q4_k-product-of-4096-64-bfloat16-tokens	alloc_words	exact	614
+Quant/host/q4_k-product-of-4096-64-bfloat16-tokens	wall_time	batch=2	n=20	3.283e-03	3.134e-03 3.158e-03 3.178e-03 3.199e-03 3.217e-03 3.267e-03 3.270e-03 3.277e-03 3.280e-03 3.281e-03 3.285e-03 3.286e-03 3.296e-03 3.304e-03 3.308e-03 3.308e-03 3.388e-03 3.402e-03 3.428e-03 3.750e-03
+Quant/host/q4_k-product-of-4096-64-float32-tokens	alloc_words	exact	614
+Quant/host/q4_k-product-of-4096-64-float32-tokens	wall_time	batch=2	n=20	3.083e-03	2.772e-03 2.828e-03 2.911e-03 2.937e-03 2.950e-03 2.981e-03 2.986e-03 3.058e-03 3.068e-03 3.073e-03 3.092e-03 3.093e-03 3.103e-03 3.166e-03 3.176e-03 3.204e-03 3.221e-03 3.251e-03 3.263e-03 3.311e-03
+Quant/host/q4_k-routed-product-512-float32-tokens-8-of-256-gate-and-up	alloc_words	exact	714
+Quant/host/q4_k-routed-product-512-float32-tokens-8-of-256-gate-and-up	wall_time	batch=1	n=20	5.432e-02	5.393e-02 5.398e-02 5.404e-02 5.405e-02 5.405e-02 5.406e-02 5.410e-02 5.412e-02 5.416e-02 5.424e-02 5.441e-02 5.452e-02 5.455e-02 5.477e-02 5.481e-02 5.512e-02 5.520e-02 5.524e-02 5.524e-02 5.559e-02
+Quant/host/q6_k-product-1-token	alloc_words	exact	614
+Quant/host/q6_k-product-1-token	wall_time	batch=4	n=20	1.740e-03	1.734e-03 1.736e-03 1.736e-03 1.737e-03 1.737e-03 1.738e-03 1.738e-03 1.739e-03 1.740e-03 1.740e-03 1.740e-03 1.741e-03 1.741e-03 1.742e-03 1.742e-03 1.743e-03 1.745e-03 1.745e-03 1.745e-03 1.819e-03
+Quant/host/q8_0-product-1-token	alloc_words	exact	614
+Quant/host/q8_0-product-1-token	wall_time	batch=64	n=20	1.143e-04	1.125e-04 1.126e-04 1.127e-04 1.128e-04 1.128e-04 1.129e-04 1.130e-04 1.131e-04 1.134e-04 1.137e-04 1.149e-04 1.149e-04 1.150e-04 1.152e-04 1.176e-04 1.186e-04 1.234e-04 1.237e-04 1.274e-04 1.284e-04
+Quant/host/routed-product-1-tokens	alloc_words	exact	714
+Quant/host/routed-product-1-tokens	wall_time	batch=4	n=20	1.399e-03	1.395e-03 1.396e-03 1.396e-03 1.396e-03 1.396e-03 1.397e-03 1.397e-03 1.397e-03 1.398e-03 1.398e-03 1.399e-03 1.399e-03 1.399e-03 1.400e-03 1.403e-03 1.405e-03 1.462e-03 1.480e-03 1.528e-03 1.607e-03
+Quant/host/routed-product-1-tokens-eager	alloc_words	exact	894
+Quant/host/routed-product-1-tokens-eager	wall_time	batch=8	n=20	8.884e-04	8.789e-04 8.800e-04 8.807e-04 8.814e-04 8.842e-04 8.854e-04 8.864e-04 8.864e-04 8.868e-04 8.878e-04 8.890e-04 8.918e-04 8.956e-04 9.033e-04 9.041e-04 9.114e-04 9.207e-04 9.621e-04 9.680e-04 1.043e-03
+Quant/host/routed-product-64-tokens	alloc_words	exact	714
+Quant/host/routed-product-64-tokens	wall_time	batch=1	n=20	7.778e-02	7.741e-02 7.744e-02 7.756e-02 7.764e-02 7.766e-02 7.767e-02 7.770e-02 7.774e-02 7.778e-02 7.778e-02 7.779e-02 7.784e-02 7.787e-02 7.803e-02 7.804e-02 7.804e-02 7.806e-02 7.828e-02 7.905e-02 8.099e-02
+Quant/host/routed-product-of-8-experts-of-512-64-bfloat16-tokens	alloc_words	exact	714
+Quant/host/routed-product-of-8-experts-of-512-64-bfloat16-tokens	wall_time	batch=8	n=20	4.581e-04	4.390e-04 4.521e-04 4.521e-04 4.530e-04 4.548e-04 4.559e-04 4.561e-04 4.567e-04 4.579e-04 4.579e-04 4.584e-04 4.621e-04 4.632e-04 4.923e-04 4.946e-04 4.998e-04 5.025e-04 5.547e-04 5.706e-04 6.073e-04

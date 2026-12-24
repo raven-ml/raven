@@ -90,8 +90,8 @@ the file's own module reads as the file does. Those of code generation, under
 | `Shared_compiles` | a text several workers render, compiled once |
 
 And under `lib/renderer/`, where tinygrad selects a processor's instructions for
-x86-64 alone. The others are tolk's own, for hosts without Clang and GPUs without
-their vendor's compiler, and their interfaces say what they do:
+x86-64 alone. The others are tolk's own, for hosts and for GPUs without their
+vendor's compiler, and their interfaces say what they do:
 
 | module | what it holds |
 |---|---|
@@ -120,7 +120,7 @@ is scope, not a divergence: the part left out is listed here, and
 | The device registry of `device.py`, which finds a device by its name | the engine has no registry: the trace hands `link` the device of each buffer (RFC 0012). |
 | `device.py` but `Compiled`'s choice of renderer: `ALL_DEVICES`, `MultiBuffer`, `BufferStorage`, the allocators, `Program`, the rest of `Compiled` (its timeline, runtime buffers, signal waits, synchronization, interfaces and `link_bufs`) and `enumerate_devices_str`; the renderers that `Compiled` lists but tolk does not port (LLVM, LVP, PTX, NVCC, NAK, HIPCC) | the runtime is `tolk.engine`'s and rig's (see D3), and those renderers are excluded above. |
 | `TinyELF` in `renderer/__init__.py` but `iter_sig`: the record and `from_program` | the engine reads a program's binary and name from the program; nothing read a program's profile key. |
-| In `select_renderer` of `device.py`, the choice among several renderers: trying each in order until one is made (`select_first_inited` in `helpers.py`), and the misspelling that `select_by_name` in `helpers.py` suggests (`difflib.get_close_matches`), with `select_by_name` itself | each device has one renderer by default: a target that names one tolk does not port fails with `D has no renderer 'R'`, and one that names none gets the device's first, or under `MACHINE_CODE` a host's gets its machine's. |
+| In `select_renderer` of `device.py`, the choice among several renderers: trying each in order until one is made (`select_first_inited` in `helpers.py`), and the misspelling that `select_by_name` in `helpers.py` suggests (`difflib.get_close_matches`), with `select_by_name` itself | each device has one renderer by default: a target that names one tolk does not port fails with `D has no renderer 'R'`, and one that names none gets the device's first, or on a host the one `MACHINE_CODE` chooses, `X86` on x86-64 where it is unset. |
 | Pickling a captured jit (`CapturedJit.__reduce__`) | raven has no persistent jit cache. |
 | `mixin/gradient.py` and the `compute_gradient` path | rune owns differentiation. |
 | `llm/*` | models are examples or a package of their own, never part of the compiler. |

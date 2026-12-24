@@ -171,7 +171,7 @@ let clang () =
   Cstyle.clang (Tolk_engine.target Rig.host)
 
 let instructions () =
-  let on = [ Setting.B (Setting.machine_code, true) ] in
+  let on = [ Setting.B (Setting.machine_code, Some true) ] in
   match Setting.context on (fun () -> Tolk_engine.renderer Rig.host) with
   | exception Renderer.Uncomputable reason -> Windtrap.skip ~reason ()
   | r -> Checked.renderer r

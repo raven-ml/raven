@@ -292,7 +292,15 @@ let scache = int ~reach:Process "SCACHE" 2
 let beam_strict_mode = bool ~reach:Process "BEAM_STRICT_MODE" false
 let beam_log_surpass_max = bool ~reach:Process "BEAM_LOG_SURPASS_MAX" false
 let beam_debug = int ~reach:Process "BEAM_DEBUG" 0
-let machine_code = bool ~reach:Output "MACHINE_CODE" false
+
+(* Unset stands for each machine's default, which Device states. *)
+let machine_code =
+  let parse s = Result.map (fun n -> Some (n <> 0)) (int_value s) in
+  v ~reach:Output
+    ~show:(Option.fold ~none:"" ~some:string_of_bool)
+    "MACHINE_CODE"
+    (read "MACHINE_CODE" parse None)
+
 let gpu_renderers = names ~reach:Output "GPU_RENDERERS"
 let cc = string ~reach:Process "CC" "clang"
 let cuda_path = string ~reach:Process "CUDA_PATH" ""

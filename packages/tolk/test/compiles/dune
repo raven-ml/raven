@@ -1,6 +1,6 @@
-; Whether the host compiles, for CI, outside runtest: it exits 1 where the
-; host's programs cannot compile, so that a job with a Clang fails instead of
-; skipping its suites' compiling tests.
+; Whether the host's default renderer and Clang compile for it, for CI, outside
+; runtest: it exits 1 where either does not, so that a job that has both fails
+; instead of skipping the tests that need them.
 
 (executable
  (name compiles)

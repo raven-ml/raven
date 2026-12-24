@@ -4,6 +4,7 @@
 # machine: 83e4f30ba5340e6b
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# pending: every row of a kernel compiled for the host, recorded in Clang's code, to record on a quiet machine
 
 rasterize/centres/tile	alloc_words	exact	19251
 rasterize/centres/tile	wall_time	batch=1	n=20	7.984e-03	6.226e-03 6.233e-03 6.304e-03 7.228e-03 7.352e-03 7.889e-03 7.890e-03 7.912e-03 7.945e-03 7.953e-03 8.014e-03 8.098e-03 8.101e-03 8.665e-03 8.794e-03 8.794e-03 8.810e-03 8.813e-03 8.865e-03 8.887e-03

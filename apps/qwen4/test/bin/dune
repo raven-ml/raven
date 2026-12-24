@@ -1,13 +1,16 @@
 ; main.t runs the command line on the small dense checkpoint, after the
 ; prompt test/gen/reference.py records as "medium", and on the decay
 ; checkpoint's GGUF file after "long". It compiles the model for the host,
-; so it runs where a clang is on PATH: a cram cannot skip itself where the
-; host's programs do not compile, as a test does. A Clang that only CC names,
-; as clang-16, leaves it out.
+; so off x86-64 it runs where a clang is on PATH: a cram cannot skip itself
+; where the host's programs do not compile, as a test does. A Clang that only
+; CC names, as clang-16, leaves it out.
 
 (cram
  (package qwen4)
- (enabled_if %{bin-available:clang})
+ (enabled_if
+  (or
+   (= %{architecture} amd64)
+   %{bin-available:clang}))
  (deps
   ../../bin/main.exe
   (source_tree ../checkpoints/qwen4-dense)

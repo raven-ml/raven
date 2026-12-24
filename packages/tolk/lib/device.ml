@@ -9,7 +9,8 @@ let strf = Printf.sprintf
 
 (* Renderers *)
 
-(* A device's renderers, the one of a target that names none first. *)
+(* A device's renderers. A GPU's target that names none has the first, unless
+   the setting names another. *)
 let renderers_of = function
   | "CPU" ->
       [
@@ -37,17 +38,23 @@ let preferred own =
   Option.iter refuse (List.find_opt (Fun.negate is_known) named);
   List.find_opt (fun n -> List.mem_assoc n own) named
 
+(* The renderer of a host's target that names none: its machine's, by default on
+   x86-64 alone, or else Clang. *)
+let host_name arch =
+  let name, default =
+    match (Cpu_arch.of_string arch).machine with
+    | "x86_64" -> ("X86", true)
+    | "arm64" -> ("ARM64", false)
+    | _ -> ("RISCV64", false)
+  in
+  let by_tolk = Option.value (Setting.value Setting.machine_code) ~default in
+  if by_tolk then name else "CLANG"
+
 (* The name of the renderer of a target that names none. *)
 let own_name (t : Helpers.Target.t) =
   let own = renderers_of t.device in
-  let first = fst (List.hd own) in
-  if List.mem t.device gpus then Option.value (preferred own) ~default:first
-  else if Setting.value Setting.machine_code then
-    match (Cpu_arch.of_string t.arch).machine with
-    | "x86_64" -> "X86"
-    | "arm64" -> "ARM64"
-    | _ -> "RISCV64"
-  else first
+  if t.device = "CPU" then host_name t.arch
+  else Option.value (preferred own) ~default:(fst (List.hd own))
 
 (* A renderer is a function of its name and target, which also key the programs
    it compiles, so each pair makes one. Domains compile concurrently. *)

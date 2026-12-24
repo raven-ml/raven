@@ -1179,7 +1179,7 @@ let launch_locals name = (Run.renderer (device name)).launch_locals
 (* [test] on what Clang compiles, whichever renderer the host has. *)
 let in_c test () =
   ignore (Run.clang ());
-  Setting.context [ B (Setting.machine_code, false) ] test
+  Setting.context [ B (Setting.machine_code, Some false) ] test
 
 (* The bytes of [name]'s program that runs [n] products of one kernel, a launch
    from two on. *)

@@ -12,7 +12,7 @@
   (glob_files *.tolk)))
 
 ; The searches of kernels on the host compile each candidate and time it
-; through the engine: with its C compiler, then in the instructions tolk writes.
+; through the engine: by the host's default renderer, then by the other.
 
 (executable
  (name test_search_exec)
@@ -44,5 +44,5 @@
  (action
   (setenv
    MACHINE_CODE
-   1
+   %{read:../../../support/other_code}
    (run %{exe:test_search_exec.exe}))))

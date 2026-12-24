@@ -5,6 +5,7 @@
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
 # forced: blessed under load 44.9 on 14 cores
+# pending: every row of a kernel compiled for the host, recorded in Clang's code, to record on a quiet machine
 
 age-1k/eager	alloc_words	exact	54256
 aperture-104/compiled-grad	alloc_words	exact	4293

@@ -195,12 +195,12 @@ let grad_golden name = "golden/special_grad/" ^ name ^ ".golden"
 (* Partials
 
    A function's partials share most of their program, and an incomplete beta's
-   or gamma's takes seconds to compile, most of it Clang's. So the gradient in
-   every argument is compiled once per dtype and run once, at the points of
-   every partial's golden together, and each partial reads its own values.
-   Functions that nx computes from one tail compile together, and so does a
-   quantile's gradient with its second derivative: each pair's program holds
-   that tail once. Eagerly each partial is taken alone.
+   or gamma's takes seconds to compile. So the gradient in every argument is
+   compiled once per dtype and run once, at the points of every partial's golden
+   together, and each partial reads its own values. Functions that nx computes
+   from one tail compile together, and so does a quantile's gradient with its
+   second derivative: each pair's program holds that tail once. Eagerly each
+   partial is taken alone.
 
    A program compiles once in each process that reads it, so a suite that
    reads one runs in one worker: in more, each would compile it again. *)

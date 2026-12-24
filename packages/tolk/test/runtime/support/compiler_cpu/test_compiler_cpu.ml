@@ -2,9 +2,6 @@ open Windtrap
 open Tolk
 module Compiler = Renderer.Compiler
 
-(* The host's target, as the engine gives it. *)
-let host_target () = Run.target Rig.host
-
 (* Sources *)
 
 let increment = "int increment(int x) { return x + 1; }"
@@ -312,7 +309,7 @@ let rvc lib = u32 lib 48 land 0x1
 
 let floats xs = Array.map (fun x -> `Float x) xs
 let values = array Dtypes.value
-let host = lazy (Cstyle.clang (host_target ()))
+let host = lazy (Run.clang ())
 let loaded name = Run.program (Lazy.force host) (kernel name)
 
 (* The program of out = float64 (where (c < x) c x) for one bfloat16 [x], with

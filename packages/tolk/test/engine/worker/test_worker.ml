@@ -761,6 +761,7 @@ let binaries =
 
 let compiles_as_serial () =
   let host_target = host_target () in
+  Clang.here host_target.arch;
   let renderer = Cstyle.clang host_target in
   let clang = Compiler_cpu.clang host_target.arch in
   let sources =

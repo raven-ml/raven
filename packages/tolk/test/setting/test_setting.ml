@@ -53,7 +53,7 @@ let defaults =
     D (Setting.beam_strict_mode, bool, false);
     D (Setting.beam_log_surpass_max, bool, false);
     D (Setting.beam_debug, int, 0);
-    D (Setting.machine_code, bool, false);
+    D (Setting.machine_code, option bool, None);
     D (Setting.gpu_renderers, list string, []);
     D (Setting.cc, string, "clang");
     D (Setting.cuda_path, string, "");
@@ -712,7 +712,7 @@ let outputs =
       B (beam, 1);
       B (gpu_renderers, [ "NVIDIA" ]);
       B (jitbeam, Some 0);
-      B (machine_code, true);
+      B (machine_code, Some true);
       B (noopt, true);
       B (tuple_order, false);
     ]

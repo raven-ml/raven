@@ -140,9 +140,8 @@ let interpreted row = not (List.mem_assoc (row "case") not_interpreted)
    whole, cut into functions of one statement each ({!Cstyle.clang_in_pieces}),
    and, on an x86_64 host, for Windows' convention. *)
 
-let host_target () = Run.target Rig.host
-let host = lazy (Cstyle.clang (host_target ()))
-let pieces = lazy (Cstyle.clang_in_pieces ~piece:1 (host_target ()))
+let host = lazy (Run.clang ())
+let pieces = lazy (Cstyle.clang_in_pieces ~piece:1 (Lazy.force host).target)
 
 let windows_native =
   lazy

@@ -98,8 +98,19 @@
    4
    (run %{test}))))
 
-; Matrix routines again, where the host writes its programs itself: PATH names
-; no directory, so that none of them may need a compiler.
+; Matrix routines again, by the renderer that is not the host's default.
+
+(rule
+ (enabled_if
+  (= %{architecture} amd64))
+ (action
+  (write-file other_code 0)))
+
+(rule
+ (enabled_if
+  (<> %{architecture} amd64))
+ (action
+  (write-file other_code 1)))
 
 (rule
  (alias runtest)
@@ -112,11 +123,8 @@
  (action
   (setenv
    MACHINE_CODE
-   1
-   (setenv
-    PATH
-    ""
-    (run %{exe:test_linalg.exe})))))
+   %{read:other_code}
+   (run %{exe:test_linalg.exe}))))
 
 ; The sole test compiles a fresh variant in its own worker, alongside
 ; four processes that first compile other programs.
@@ -172,12 +180,12 @@
 
 ; Settings are read when the program starts, so CACHEDB is set here, to a
 ; directory of the sandbox. The tests tagged no-clang run in a second process,
-; where CC names a program that does not exist; machine-code in a third, where
-; MACHINE_CODE is set and PATH names no directory; no-nvrtc in a fourth, where
-; NVRTC_PATH names no file and LD_LIBRARY_PATH no directory; gpu-renderers in a
-; fifth, where GPU_RENDERERS is set too; broken-nvrtc in a sixth, where
-; NVRTC_PATH names a file that is no library. It opens this machine's first GPU,
-; so it holds the lock GPU tests share.
+; where MACHINE_CODE is 0 and CC names a program that does not exist;
+; machine-code in a third, where MACHINE_CODE is 1 and PATH names no directory;
+; no-nvrtc in a fourth, where NVRTC_PATH names no file and LD_LIBRARY_PATH no
+; directory; gpu-renderers in a fifth, where GPU_RENDERERS is set too;
+; broken-nvrtc in a sixth, where NVRTC_PATH names a file that is no library. It
+; opens this machine's first GPU, so it holds the lock GPU tests share.
 
 (test
  (package rune)
@@ -206,9 +214,12 @@
      --exclude-tag
      broken-nvrtc)
     (setenv
-     CC
-     /nonexistent/clang
-     (run %{test} --tag no-clang))
+     MACHINE_CODE
+     0
+     (setenv
+      CC
+      /nonexistent/clang
+      (run %{test} --tag no-clang)))
     (setenv
      MACHINE_CODE
      1
@@ -255,11 +266,11 @@
 
 ; nx's special functions' derivatives, against goldens gen/special_grad.py
 ; writes from correctly rounded references. Their time is compiling long
-; programs in tolk and Clang, and the partials of one function read one
-; program, which compiles once per process. So the functions are cut in three
-; suites of about equal time, each run in one process, which dune runs at
-; once on every system: windtrap's workers would compile a program once in
-; each worker that reads it, and run in one process on Windows.
+; programs, and the partials of one function read one program, which compiles
+; once per process. So the functions are cut in three suites of about equal
+; time, each run in one process, which dune runs at once on every system:
+; windtrap's workers would compile a program once in each worker that reads it,
+; and run in one process on Windows.
 
 (tests
  (package rune)

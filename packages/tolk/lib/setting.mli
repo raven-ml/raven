@@ -236,12 +236,13 @@ val beam_debug : int t
     failed and the result; from [2], every candidate timed. Defaults to [0].
     Reaches {!Process}. *)
 
-val machine_code : bool t
-(** [machine_code] makes tolk write the instructions of host kernels itself
-    where it has a renderer for the host's processor, {!X86} on x86-64, {!Arm64}
-    on arm64 and {!Riscv64} on riscv64, rather than compile them with Clang,
-    from [MACHINE_CODE]. Defaults to [false]. Reaches {!Output}: it chooses the
-    renderer of a host's kernels ({!Device.val-renderer}). *)
+val machine_code : bool option t
+(** [machine_code] is who writes the instructions of host kernels, from
+    [MACHINE_CODE]: tolk itself ([Some true], [1]), by {!X86} on x86-64,
+    {!Arm64} on arm64 and {!Riscv64} on riscv64, or Clang ([Some false], [0]).
+    [None], the default, stands for tolk on x86-64 and Clang on the others.
+    Reaches {!Output}: it chooses the renderer of a host's kernels
+    ({!Device.val-renderer}). *)
 
 val gpu_renderers : string list t
 (** [gpu_renderers] names renderers that GPUs' kernels are to have, the

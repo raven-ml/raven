@@ -14,10 +14,10 @@ let on device = { Helpers.Target.empty with device }
 let every_device = [ "CPU"; "METAL"; "CUDA"; "NV"; "AMD" ]
 
 (* The renderer of a target that names none, as device.mli lists them. *)
-let own_renderer ~machine_code (t : Helpers.Target.t) =
+let own_renderer ?machine_code (t : Helpers.Target.t) =
   let machine = List.hd (String.split_on_char ',' t.arch) in
   match t.device with
-  | "CPU" when machine_code ->
+  | "CPU" when Option.value machine_code ~default:(machine = "x86_64") ->
       List.assoc machine
         [ ("x86_64", "X86"); ("arm64", "ARM64"); ("riscv64", "RISCV64") ]
   | "CPU" -> "CLANG"
@@ -44,9 +44,9 @@ let renderer_w =
   Testable.make ~pp:pp_renderer ~equal:(fun (r0 : Renderer.t) r1 ->
       r0.name = r1.name && r0.target = r1.target)
 
-(* [Device.renderer t], its host's in instructions iff [machine_code], or the
-   exception that refuses [t]. *)
-let answer ?(machine_code = false) t =
+(* [Device.renderer t] under [machine_code], unset by default, or the exception
+   that refuses [t]. *)
+let answer ?machine_code t =
   let on = [ Setting.B (Setting.machine_code, machine_code) ] in
   match Setting.context on (fun () -> Device.renderer t) with
   | r -> Ok r
@@ -83,7 +83,8 @@ let without_hint error =
   in
   cut 0
 
-(* The golden's target is the one a DEV setting gives the device. *)
+(* The golden's target is the one a DEV setting gives the device. tinygrad has
+   Clang compile a host's kernels. *)
 let selected_as_golden cell =
   let target = target_of_string (cell "target") in
   let expected =
@@ -95,7 +96,7 @@ let selected_as_golden cell =
         Error (Invalid_argument message)
     | outcome -> failf "no outcome %s" outcome
   in
-  equal renderer_or_error expected (answer target)
+  equal renderer_or_error expected (answer ~machine_code:false target)
 
 (* Architectures each device's renderer takes, then one it refuses. *)
 let arches = function
@@ -119,7 +120,7 @@ let gen_target =
     frequency
       [
         (3, constant "");
-        (3, constant (own_renderer ~machine_code:false (on device)));
+        (3, constant (own_renderer (on device)));
         ( 1,
           of_list ~pp:Format.pp_print_string
             [
@@ -146,16 +147,18 @@ let gen_placed_target =
      { t with interface; indices })
 
 let made_for ((t : Helpers.Target.t), machine_code) =
-  match answer ~machine_code t with
+  match answer ?machine_code t with
   | Error _ -> ()
   | Ok r ->
       cover "a target with an interface has a renderer" (t.interface <> "");
       cover "an AMD GPU's own instructions" (r.name = "AMD");
       cover "a target that names no renderer has its machine's"
-        (machine_code && t.device = "CPU" && t.renderer = "");
+        (machine_code = Some true && t.device = "CPU" && t.renderer = "");
+      cover "a target that names no renderer has its machine's default"
+        (machine_code = None && t.device = "CPU" && t.renderer = "");
       cover "an NVIDIA GPU's own instructions" (r.name = "NVIDIA");
       let name =
-        if t.renderer = "" then own_renderer ~machine_code t else t.renderer
+        if t.renderer = "" then own_renderer ?machine_code t else t.renderer
       in
       equal renderer_w (renderer_named name t) r
 
@@ -171,7 +174,7 @@ let preferred =
     ([ "NVIDIA"; "AMD" ], "AMD::gfx1201", "AMD");
     ([ "NVIDIA" ], "METAL::Apple9", "METAL");
     ([ "NVIDIA" ], "CUDA:CUDA:sm_89", "CUDA");
-    ([ "NVIDIA" ], "CPU::x86_64,x86-64-v3", "CLANG");
+    ([ "NVIDIA" ], "CPU::x86_64,x86-64-v3", "X86");
   ]
 
 let prefers (names, target, name) =
@@ -300,17 +303,22 @@ let renderer =
       prop "is made for the target it is given"
         ~examples:
           [
-            (target_of_string "PCI:1+AMD:HIP:gfx942", false);
-            (target_of_string "CPU:X86:x86_64,x86-64-v3", false);
-            (target_of_string "CPU::x86_64,x86-64-v3", true);
-            (target_of_string "CPU::arm64,apple-m1", true);
-            (target_of_string "CPU::riscv64,rv64gc,v", true);
-            (target_of_string "CUDA::sm_89", true);
-            (target_of_string "CUDA:NVIDIA:sm_89", false);
-            (target_of_string "NV:NVIDIA:sm_89", false);
-            (target_of_string "AMD:AMD:gfx1201", false);
+            (target_of_string "PCI:1+AMD:HIP:gfx942", None);
+            (target_of_string "CPU:X86:x86_64,x86-64-v3", Some false);
+            (target_of_string "CPU:CLANG:x86_64,x86-64-v3", None);
+            (target_of_string "CPU::x86_64,x86-64-v3", None);
+            (target_of_string "CPU::arm64,apple-m1", None);
+            (target_of_string "CPU::riscv64,rv64gc,v", None);
+            (target_of_string "CPU::x86_64,x86-64-v3", Some true);
+            (target_of_string "CPU::arm64,apple-m1", Some true);
+            (target_of_string "CPU::riscv64,rv64gc,v", Some true);
+            (target_of_string "CPU::x86_64,x86-64", Some false);
+            (target_of_string "CUDA::sm_89", Some true);
+            (target_of_string "CUDA:NVIDIA:sm_89", None);
+            (target_of_string "NV:NVIDIA:sm_89", None);
+            (target_of_string "AMD:AMD:gfx1201", None);
           ]
-        Gen.(pair gen_placed_target bool)
+        Gen.(pair gen_placed_target (option bool))
         made_for;
       cases "raises on a name that is no device, naming it"
         ~id:(Printf.sprintf "%S") refused (fun device ->
@@ -340,7 +348,7 @@ let renderer =
              (List.map target_of_string)
              [
                [ "CPU::arm64,apple-m1"; "CPU::arm64,apple-m1" ];
-               [ "CPU::arm64,apple-m1"; "CPU::x86_64,x86-64" ];
+               [ "CPU::arm64,apple-m1"; "CPU::x86_64,x86-64-v3" ];
                [ "CPU:CLANG:arm64,apple-m1"; "CPU::arm64,apple-m1" ];
                [ "CUDA::sm_89"; "NV::sm_89" ];
              ])

@@ -1118,8 +1118,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `0.09983341665`, about 10^9 units off. A remainder near a multiple of `pi/2`
   loses its low bits in the quarter turn it subtracts. Selecting the words by
   bits: (d), since a float64's index has 34 positions: tolk's bench row
-  `host/sin_nested_8` takes 15.6 us against 27.4 us (mochi, to re-measure on
-  fudge).
+  `host/sin_nested_8` takes 15.6 us against 27.4 us in Clang's code (mochi, to
+  re-measure on fudge).
 - **Pinned by:** `Tolk.Transcendental › accuracy › exp2, log2 and sin are
   within an ulp of the values their golden states › accuracy.golden`, whose
   sines near multiples of `pi/2` are their remainders; the `xsin_*` and
@@ -1616,8 +1616,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     `fast` form, the Cody-Waite reduction alone.
 - **Reason:** (d) for the arithmetic and the short reduction: the angle of a
   Gaussian draw is `2 pi u` for a uniform `u` in `[0, 1)`, and tolk's bench row
-  `host/normal_f64` takes 3.5 us against 21.9 us without them (mochi, to
-  re-measure on fudge). None for the truncation, negation and selection facets:
+  `host/normal_f64` takes 3.5 us against 21.9 us without them in Clang's code
+  (mochi, to re-measure on fudge). None for the truncation, negation and
+  selection facets:
   rune's run-time selection of its long reduction (`Lower_real.trig_big`)
   compares the angle's bits, which no float bound reaches. The 8-bit half (a float without infinities is unbounded)
   has no rune consumer, since rune stores the 8-bit floats as `uint8` (D27);
@@ -1857,24 +1858,24 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     4096 iterations and 241 at 4097. A loop of 64 iterations worth 5 blocks
     takes 8. On an Intel Core Ultra 5 235, of 6 fast cores and 8 slower, three
     kernels of the tolk bench took longer for it, against 405384a7c1: a launch
-    of 3.3 us took 1.24 times as long in `host/sin_wide` and 1.30 in
-    `x86/sin_wide`, and one of 2.7 took 1.11 in `x86/first_not_positive`.
-    `host/first_not_positive`, whose launches take 4 or 14 us from one process
-    to the next on either side, took 1.16 at its fastest. A launch ends with its
-    slowest block, the blocks are equal, and past 6 some run on slower cores: 8
-    blocks took 0.95 of the time they take on the slower cores alone, in three
-    of these four kernels, the other too uneven to tell. The rule stays: which
-    core runs a block is rig's to choose, and a count of blocks that read the
-    host's cores would give a kernel another grid on each host. A loop of a
-    prime number of iterations worth more than one block takes a block an
-    iteration. rig hands each thread its blocks in runs, each an eighth of what
-    the thread has left, so one of 1,000,003 calls its kernel about 80 times a
-    thread, the last 15 or so for one iteration, and takes 1.04 times as long as
-    in few blocks. And a loop that may be empty, or run past the 2^32 - 1 an
-    axis of rig's grid holds, runs whole on one core, where blocks that test for
-    the loop's end split both. No recorded split may be empty. One could split
-    again as a loop of its count or 1, whichever is more, inside a `LOOP` of
-    `min(1, count)` trips.
+    of 3.3 us took 1.24 times as long in Clang's code of `host/sin_wide` and
+    1.30 in `X86`'s, and one of 2.7 took 1.11 in `X86`'s code of
+    `host/first_not_positive`. Clang's of that row, whose launches take 4 or 14
+    us from one process to the next on either side, took 1.16 at its fastest. A
+    launch ends with its slowest block, the blocks are equal, and past 6 some
+    run on slower cores: 8 blocks took 0.95 of the time they take on the slower
+    cores alone, in three of these four kernels, the other too uneven to tell.
+    The rule stays: which core runs a block is rig's to choose, and a count of
+    blocks that read the host's cores would give a kernel another grid on each
+    host. A loop of a prime number of iterations worth more than one block
+    takes a block an iteration. rig hands each thread its blocks in runs, each
+    an eighth of what the thread has left, so one of 1,000,003 calls its kernel
+    about 80 times a thread, the last 15 or so for one iteration, and takes
+    1.04 times as long as in few blocks. And a loop that may be empty, or run
+    past the 2^32 - 1 an axis of rig's grid holds, runs whole on one core,
+    where blocks that test for the loop's end split both. No recorded split may
+    be empty. One could split again as a loop of its count or 1, whichever is
+    more, inside a `LOOP` of `min(1, count)` trips.
 - **Reason:** (d): sofo's and symo's training steps on the CPU (outside the
   repository), which ran each kernel on one core. On fudge the tolk bench's
   `lorenz/r_128_16_3_4_4_3_3_400_400/heuristic` takes 0.79 ms against 5.85 ms in
@@ -2555,10 +2556,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `x86_64,x86-64-v3,avxvnni`, on arm64 `generic` with the features its arch
   names, as in `arm64,generic,fp16`, and on riscv64 `rv64gc` with its
   extensions; for Clang, this machine's host also tunes
-  for its processor, as in `x86_64,x86-64-v3,avxvnni,tune=native`. Under the
-  setting `MACHINE_CODE`, `Device.renderer` renders for a host's target that
-  names no renderer with its machine's: `X86`, as `DEV=CPU:X86` does, `ARM64` or
-  `RISCV64`. `X86` raises `Renderer.Uncomputable` on a processor below
+  for its processor, as in `x86_64,x86-64-v3,avxvnni,tune=native`. Where a
+  host's target names no renderer, tinygrad's is Clang; `Device.renderer`'s is
+  `X86` on x86-64, as `DEV=CPU:X86` names, and Clang on arm64 and riscv64. Under
+  `MACHINE_CODE=1` it is `ARM64` and `RISCV64` there, and under `MACHINE_CODE=0`
+  Clang on every host. `X86` raises `Renderer.Uncomputable` on a processor below
   x86-64-v3, so that `Rune.jit` evaluates the program. Under the setting
   `GPU_RENDERERS`, a list of names, a GPU's target that names no renderer has
   the first in the list that its device has, where tinygrad's `DEV` names
@@ -2568,7 +2570,10 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   meant for another program failed every program linking tolk. A program
   records the arch it was compiled for, which `Rig_program.load` checks
   against the device's, and `native` would use instructions beyond the level
-  it records; tuning adds none.
+  it records; tuning adds none. `X86` by default: (d), over the
+  programs of 50 ns or more among the 3,611 of raven's benches that were timed,
+  its code takes 0.82 of the time of Clang's in the geometric mean, on one core
+  of mochi, to re-measure on fudge.
 - **Pinned by:** `Tolk.Setting › environment › DEV is read by no setting: a
   program starts whatever it holds`;
   `Tolk_engine on another machine's host › another machine's host compiles for
@@ -3618,6 +3623,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   vector kernels; `-fno-vectorize` on scalar kernels and 16-byte registers,
   which trade replay for compile time (D167 takes `-fno-vectorize` for a
   source of more than 400 000 bytes).
+  The host's times are of Clang's code: to re-measure in `X86`'s.
 - **Pinned by:** the Cstyle suite's `render › writes each recorded kernel as its golden states ›
   clang_vector_*`, and `clang › on the host › every kernel the interpreter
   runs writes what it computes, whole, cut into pieces and for Windows`; the Codegen suite's `vectors in programs › a host program
@@ -5167,6 +5173,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   one run of each suite, 2 of 6,706 in rune's `test_jit` change, 0 of 1,451
   in `test_lower_reduce`, 0 of 112 in kaun's decode bench and 1 of 28 in
   tolk's bench, `r_128_16_3_4_4_3_3_400_400`; none on a GPU.
+  The host's times are of Clang's code: to re-measure in `X86`'s.
 - **Pinned by:** the Heuristic suite: `held_registers › on AVX2 a kernel's
   accumulators hold` (every case), `the host's budget › the register
   budget › a kernel's accumulators take at most half the registers` and
@@ -5248,6 +5255,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `Jit/top-k-4-of-512x32` 15.8 against 28.7; a uint8 sum of two matrices of 1024
   by 1024 takes 38 µs on one core against 146, and a fill 18 against 42 (mochi,
   to re-measure on fudge).
+  The host's times are of Clang's code: to re-measure in `X86`'s.
 - **Pinned by:** `rune jit › Numerics › a running sum of a widening bitcast
   gives eager's bits`; the Coalesce suite's `lengths › thirty-two byte loads
   each read by a computation stay apart, on` and `› eight consecutive stores
@@ -5384,6 +5392,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   the tolk bench's `host/sin_nested_8/heuristic` and
   `host/select_zero/heuristic` the elementwise kernels, and rune's compile
   bench `trig/sin-nested-8` their compile.
+  The host's times are of Clang's code: to re-measure in `X86`'s.
 - **Pinned by:** the Heuristic suite's `hand_coded_optimizations ›
   the table's optimisations are the optimised kernel's`: the host cases
   `exp_float`, `exp_double`,
@@ -6369,6 +6378,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     takes 0.53-0.56 s cold against 1.45-1.46 s with run times held. Vectors
     of 16 made the compile bench's `lanes/held-fp8-36` 1.30-1.36 times as
     long.
+  The host's times are of Clang's code: to re-measure in `X86`'s.
 - **Pinned by:** the Heuristic suite's `the host's lanes › on AVX2 a
   recorded host kernel's conversions take their lanes` and `› on the host a
   conversion computes at most 64 lanes`, over every recorded kernel and
@@ -7326,9 +7336,9 @@ folded to another value.
   would cover Clang alone: NVRTC's library holds no such option. On fudge,
   the kernels of the bench rows it changes (`host/sin_nested_8`,
   `host/normal_f64`, `gpt_oss/gpt_oss_decode_values`, `stream/decode-keys`,
-  `stream/routed-argmax-16-bf16`) compile to the same machine code, host
-  and SASS, as before, and the stages that linearize and render such operations allocate
-  up to 14% more words (`embedding/render`), for the casts.
+  `stream/routed-argmax-16-bf16`) compile to the same machine code, Clang's
+  and SASS, as before, and the stages that linearize and render such operations
+  allocate up to 14% more words (`embedding/render`), for the casts.
 - **Reason:** (e): at the pinned commit, a CUDA kernel computes
   `x + y < x` of int32 as `y < 0`, true where `x + y` wraps below `x`.
 - **Pinned by:** the Cstyle suite's `a signed integer's sum, difference,
@@ -7587,6 +7597,7 @@ folded to another value.
     device and the bytes. (e): such a frame overflows a thread's stack
     where a program starts the thread on musl, and nothing below tolk
     refuses it.
+  The host's times are of Clang's code: to re-measure in `X86`'s.
 - **Pinned by:** the Tolk_engine suite's `loops of lanes › a stage past a
   host kernel's frame is refused` and `› carries past a host kernel's frame
   lie in rows of storage`; the Stage suite's `panels`: `on the host a staged
@@ -8286,8 +8297,7 @@ folded to another value.
   bounded by a loaded count` and their cases in instructions, `› a launch of
   more operations than 32 bits hold`, `host programs in blocks › a launch counts
   the blocks that the engine runs`, the Codegen suite's `a host launch splits
-  into blocks of its members' operations`, and the row
-  `launch/instructions/product-before-1600`. The rows `launch/host/*`,
+  into blocks of its members' operations`. The rows `launch/host/*`,
   `launch/cuda/*`, `launch/lower-256`, rune's `Cuda/cat-16-columns-of-exp-64x64`,
   `Cuda/products-of-one-vector` and `Cuda/products-of-one-input-512`, and norn's
   `nuts/schools/4` and `nuts/schools-density-cuda/4`. The estimates: the
@@ -9427,6 +9437,7 @@ folded to another value.
   256 x 300 x 512 took 18.9 ms on mochi against 0.70. A GPU keeps the gate,
   since a bound of its own took up to 1.4 times as long for float32 sums of
   one output a thread.
+  The host's times are of Clang's code: to re-measure in `X86`'s.
 - **Pinned by:** rune's `rune jit › Numerics › a long sum holds the blocked
   bound` and `› a weight gradient holds the blocked bound`, which fail with
   one running sum (terms that lose half an ulp each in it), and `Rune.jit on
@@ -11142,7 +11153,7 @@ folded to another value.
   accumulator of an unrolled sum is loaded and stored at each step. (e) for the
   trips: a step whose gate fails gave the register back what it held before the
   loop. (d) for the store of what a gate read: the next trip's load of the place
-  waited for the address to be selected, `x86/scatter_most` in
+  waited for the address to be selected, `host/scatter_most` in
   `bench/bench_tolk.ml`. (e) for the zeros: D542 refuses a register read before
   any write. (b)
   for the frame, `Rune.jit` on a GPU without its vendor's compiler: `LOCAL` is
@@ -11154,7 +11165,7 @@ folded to another value.
   whose gate holds` and `a register keeps its sum on the trips whose gate
   fails`; the Uniform suite, `memory of the thread's own`; the X86, Arm64 and
   Riscv64 selection suites, `a tile of a product stays in registers in its
-  innermost loop`; `x86/*` in `bench/bench_tolk.ml`.
+  innermost loop`; `host/*` in `bench/bench_tolk.ml`.
 
 ## D542. An allocated list computes what it did on virtual registers
 
@@ -11191,7 +11202,7 @@ folded to another value.
   than it began is stored and loaded.
 - **Pinned by:** the Regalloc suite, `registers`; the X86, Arm64 and Riscv64
   selection suites, `a tile of a product stays in registers in its innermost
-  loop`; `x86/*` in `bench/bench_tolk.ml`.
+  loop`; `host/*` in `bench/bench_tolk.ml`.
 
 ## D544. x86-64 instructions compute vectors, selected by one function
 
@@ -11273,12 +11284,12 @@ folded to another value.
   nothing packs them after an instruction set. A machine loads an element into
   every lane without a shuffle. Taking a lane that a scalar reads out of its
   register is an instruction, and two vectors that are accumulated apart and move
-  as one are put together and taken apart on every trip. `x86/matmul`,
-  `x86/gpt_oss_kv`, `x86/row_sums` and `x86/sum_of_matmuls` in
+  as one are put together and taken apart on every trip. `host/matmul`,
+  `host/gpt_oss_kv`, `host/row_sums` and `host/sum_of_matmuls` in
   `bench/bench_tolk.ml` measure it. An instruction's access starts at any
   element, and rows cut alike are moved to columns together: blocks of 34 bytes,
   a scale and 32 weights each, were read two bytes at a time, and
-  `x86/decode_8_bits` takes 0.61 times as long since they merge, on one x86-64
+  `host/decode_8_bits` takes 0.61 times as long since they merge, on one x86-64
   machine.
 - **Pinned by:** the Coalesce suite, `the rows of a matrix of odd rows are`,
   `where instructions are selected, 16 bytes move as one from the second
@@ -11338,7 +11349,7 @@ folded to another value.
   axis that is longer than a split and that its lanes do not divide is cut:
   blocks of 8 vectors, the last followed by one vector of the lanes left over. A
   `cut` is no `Opt.t`.
-- **Reason:** (d): nothing makes vectors after selection. `x86/multiply_add_1027`
+- **Reason:** (d): nothing makes vectors after selection. `host/multiply_add_1027`
   in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Postrange suite, `cut keeps the kernel's writes`; the X86,
   Arm64 and Riscv64 selection suites, `a kernel of any length computes vectors`.
@@ -11352,7 +11363,7 @@ folded to another value.
   each, as a counter's, is computed as the terms in every lane plus a vector of
   the constants. Booleans computed lane by lane are gathered into a mask. For a
   compiler both stay lane by lane.
-- **Reason:** (d): as for D551. `x86/normal_f64` in `bench/bench_tolk.ml`
+- **Reason:** (d): as for D551. `host/normal_f64` in `bench/bench_tolk.ml`
   measures it.
 - **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a kernel of any
   length computes vectors`, their rows of places.
@@ -11379,7 +11390,7 @@ folded to another value.
   could take holds a value wanted sooner. The scan orders evictions by each
   loop's end too, where the next trip reads a register before writing it.
 - **Reason:** (d): a fill evicts a value of the loop that is then filled again.
-  `x86/sin_nested_8` in `bench/bench_tolk.ml` measures it.
+  `host/sin_nested_8` in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Regalloc suite, `values`, whose cover `an operand in a slot`
   counts them; the X86 suite, whose rows have their memory forms.
 
@@ -11391,7 +11402,7 @@ folded to another value.
 - **Differs:** the count is compared after its step, and the loop jumps back
   while it is below the bound. A loop that may run no trip is tested before its
   first too.
-- **Reason:** (d): one jump a trip in place of two. `x86/select_mask` in
+- **Reason:** (d): one jump a trip in place of two. `host/select_mask` in
   `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Selection suite, `a loop counts in a register`.
 
@@ -11487,7 +11498,7 @@ folded to another value.
 - **Reason:** (d): a trip whose gate fails did all the work of one whose gate
   holds, for a store that writes nothing. A branch a processor predicts costs no
   more than the selection, and one it does not up to ten times a lone store.
-  `x86/scatter_add`, `x86/scatter_rows`, `x86/scatter_most` and `x86/store_mask` in
+  `host/scatter_add`, `host/scatter_rows`, `host/scatter_most` and `host/store_mask` in
   `bench/bench_tolk.ml` measure it.
   A compiler does this for a value that one store reads, and NVRTC does not for
   a loop whose results several gated stores read, as the sum over a workgroup's
@@ -11522,8 +11533,8 @@ folded to another value.
   that leaves out most alone splits the store.
 - **Reason:** (d): both sides were computed on every trip, for one of them. A
   solver's kernels compute a step's 40 terms where a row has not converged and
-  copy it where it has. `x86/gather_or_nan`, `x86/choose_by_flag` and
-  `x86/log_prob_or_inf` in `bench/bench_tolk.ml` measure it.
+  copy it where it has. `host/gather_or_nan`, `host/choose_by_flag` and
+  `host/log_prob_or_inf` in `bench/bench_tolk.ml` measure it.
   C takes the split because the pass is one for every renderer, and by NVRTC
   gains nothing by it: of 200 recorded kernels it splits a store in 23, whose
   times on an RTX 5000 Ada are level but for two. One goes from 23.4, 23.7 to
@@ -11547,8 +11558,8 @@ folded to another value.
 - **Reason:** (d): a sort key or a three-way comparison selects constants to
   compare them again. A maximum that was a selection by then was taken apart by
   what compared it, and computed twice where its value was read too:
-  `x86/first_not_positive` in `bench/bench_tolk.ml` took 1.12 times as long.
-  `x86/median_5` times the least of two integers.
+  `host/first_not_positive` in `bench/bench_tolk.ml` took 1.12 times as long.
+  `host/median_5` times the least of two integers.
 - **Pinned by:** the Selection suite, the kernels named `64 of … of
   complements` and `… statuses of …`, and the operations named `… is less than
   …` and `MAX …`; the X86 selection suite, `an equality with a choice of
@@ -11569,7 +11580,7 @@ folded to another value.
   slot of the frame.
 - **Reason:** (d): a kernel of more constants than registers stored each and
   filled it on every trip, and a short one spent as long making its constants as
-  computing. `x86/normal_f64` in `bench/bench_tolk.ml` measures it.
+  computing. `host/normal_f64` in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Regalloc suite, `values`; the X86 suite, `assemble`; the
   X86, Arm64 and Riscv64 selection suites, every kernel.
 
@@ -11593,14 +11604,14 @@ folded to another value.
   by need and more than it has.
 - **Reason:** (d): tinygrad's order lists the loads, then the operations, which a
   compiler orders again. Allocated as it stands, a block held every value it
-  loads at once. `x86/sin_nested_8` in `bench/bench_tolk.ml` measures it.
+  loads at once. `host/sin_nested_8` in `bench/bench_tolk.ml` measures it.
   By need alone, a chain of lines comes after another, and a processor that
-  holds less than one of them runs them one at a time. `x86/sin_wide`, two sines
+  holds less than one of them runs them one at a time. `host/sin_wide`, two sines
   of 4 `float64` each, takes 1.2 times as long so listed as with the two beside
   each other. Beside each other, more chains take more registers: no more are
   than keep the processor busy.
   The order matters among lines that the processor holds whole, too.
-  `x86/gpt_oss_prefill_router`, whose two divisions came 100 lines apart, takes
+  `host/gpt_oss_prefill_router`, whose two divisions came 100 lines apart, takes
   0.86 of the time by time, and rune's `Jit/matmul-f32-1024`, eight sums, 0.91.
   Stores by time would alternate between buffers. A kernel of jera's
   `quad-cubature-3d-4-budget-2k` took 1.4 times as long so, and as long with only
@@ -11617,7 +11628,7 @@ folded to another value.
   over 1.05 times as long in each of four passes, the worst 1.18, at 1 us. Five of
   them, of 1 to 4 us and at 1.06 to 1.10, are unexplained: 5c508618, 1acdd433,
   df3ec533, 2097ecf7 and 117cf4fa. The others keep more values on the stack, as
-  more chains hold them. `x86/sin_nested_8` is one, at 1.06: its loop is 6%
+  more chains hold them. `host/sin_nested_8` is one, at 1.06: its loop is 6%
   longer, and at 127 KB was past the 64 KB of the instruction cache before.
   Listed by time where that holds no more, 1,184 of the benches' programs of over
   1 us take 0.98 of the time that they did by need (geometric mean). 21 take over
@@ -11625,7 +11636,7 @@ folded to another value.
   Where both orders hold more than there are registers, the most that they hold at
   once doesn't tell which stores more: a program of jera's
   `quad-adaptive-kronrod7-100_grad` is at 1.09 for it. Why the others lose isn't
-  known, `x86/polar_angles` among them, at 1.07. In one of the worst, at 1.17, one
+  known, `host/polar_angles` among them, at 1.07. In one of the worst, at 1.17, one
   loop loses it all, with as many instructions, and stores put back early regain a
   third.
   `matvec_f64` of `bench/bench_tolk.ml` is another, at 1.16: a sum that a loop
@@ -11653,7 +11664,7 @@ folded to another value.
 - **Differs:** a float divided by a power of two whose reciprocal the type holds
   is multiplied by that reciprocal. The result is the same, bit for bit.
 - **Reason:** (d): a division takes three to four times a product, and no compiler
-  after tolk makes one of the other. `x86/eighths` in `bench/bench_tolk.ml`
+  after tolk makes one of the other. `host/eighths` in `bench/bench_tolk.ml`
   measures it: 1.4 times as long divided. A GPU has no division at all, and
   takes an estimate, some ten more instructions and a branch
   (`gated-nv/eighths-32x4194304`, on an RTX 5000 Ada: 21.6 us as products, 69.6
@@ -11669,7 +11680,7 @@ folded to another value.
   and cast back to a narrow type are shifted in that type.
 - **Reason:** (d): lanes of 8 bits decoded in 32 took four registers and as many
   shuffles to come back, and Clang did this for the C renderer.
-  `x86/decode_2_bits` in `bench/bench_tolk.ml` measures it.
+  `host/decode_2_bits` in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Selection suite, the operations named `SHL by … in 32
   bits to …` and `SHR by … in 32 bits to …`.
 
@@ -11690,8 +11701,8 @@ folded to another value.
   in the dividend's type, where tinygrad chooses it between weak constants,
   which int32 computes. A division by a negative constant, but for the type's
   least value, is by its magnitude, and its quotient negated.
-- **Reason:** (d): D553's. In `bench/bench_tolk.ml`, `x86/remainder_100_i8`
-  times the product and `x86/remainder_200` the high half. An int8 multiplied in
+- **Reason:** (d): D553's. In `bench/bench_tolk.ml`, `host/remainder_100_i8`
+  times the product and `host/remainder_200` the high half. An int8 multiplied in
   int16 is faster on x86-64 and up to 1.3 times slower on an NVIDIA GPU, so one
   width serves every target.
 - **Pinned by:** the Decomp_op suite, `fast_idiv x d rounds a dividend of any
@@ -11717,7 +11728,7 @@ folded to another value.
   own. The cut is no `Opt.t`.
 - **Reason:** (d): Clang made vectors of the loops left, of any length, and
   unrolled them. The greatest of 201 values took 21 times its time.
-  `x86/most_201` in `bench/bench_tolk.ml` measures it.
+  `host/most_201` in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Postrange suite, `cut_reduce keeps the kernel's writes`; the
   X86, Arm64 and Riscv64 selection suites, `a reduction of any length combines
   vectors`.
@@ -11730,7 +11741,7 @@ folded to another value.
 - **Differs:** in a kernel without a reduce, an axis whose lanes a store writes at
   consecutive addresses comes last.
 - **Reason:** (d): Clang moves a permutation of every operand and of the result out
-  of a computation, and nothing does after selection. `x86/complex_rows`
+  of a computation, and nothing does after selection. `host/complex_rows`
   in `bench/bench_tolk.ml` measures it: 1.2 times as long in tinygrad's order.
 - **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a vector holds
   lanes a store writes at consecutive addresses`.
@@ -11748,7 +11759,7 @@ folded to another value.
 - **Reason:** (d): a masked read of `nx` compares a position's bits as an
   unsigned integer to the size, and clamps the position. The clamp was kept under
   the mask, two comparisons and two selections a lane, which Clang dropped.
-  `x86/masked_take` in `bench/bench_tolk.ml` measures it: 1.5 times as long with
+  `host/masked_take` in `bench/bench_tolk.ml` measures it: 1.5 times as long with
   the clamp.
 - **Pinned by:** the Ops suite, `are those of the integer a bitcast reads, where
   both types hold them`; the Symbolic suite, `assumes a signed integer from 0
@@ -11766,7 +11777,7 @@ folded to another value.
 - **Reason:** (d): Clang unrolls such loops four times. One vector a trip spends as
   long on the loop as on the copy: a fill of 10,000 bytes took 3.6 times Clang's
   time. Lanes read at loaded positions gain nothing and hold registers.
-  `x86/zeros_10000` in `bench/bench_tolk.ml` measures it.
+  `host/zeros_10000` in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a copy takes four
   registers a trip`.
 
@@ -11787,7 +11798,7 @@ folded to another value.
   copies its 64 outputs so took 8.5 times Clang's time, and a loop of lanes copies
   its carries so each trip. A solver's step over lanes that stop apart is several
   such loops, of which one took lanes: 9.3 times Clang's time, and 1.07 with each.
-  `x86/loop_of_rows` and `lanes/heun-64` in `bench/bench_tolk.ml` measure it.
+  `host/loop_of_rows` and `lanes/heun-64` in `bench/bench_tolk.ml` measure it.
 - **Pinned by:** the Store_lanes suite; the X86, Arm64 and Riscv64 selection
   suites, `a loop that only stores takes vectors`; the Selection suite, the
   kernels named `loops of rows of …` and `a loop writes what its trips do in
@@ -11860,7 +11871,7 @@ folded to another value.
   conjunction of two is tested by `test`.
 - **Reason:** (d): `setcc` waits for whoever wrote the rest of the register, so a
   loop's trips waited for each other where nothing in the kernel makes them.
-  `x86/binary_search` in `bench/bench_tolk.ml` measures it.
+  `host/binary_search` in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Selection suite, `an operation is what the interpreter
   computes` and the kernels named `… between bounds`.
 
@@ -11955,7 +11966,7 @@ folded to another value.
 - **Reason:** (d): an `int64` narrowed to `int32` by its bits is a cast, a
   bitcast, a cast and a bitcast. A loop's count passed through them was no longer
   known to be one, so a sum over it did not collapse, and lanes were narrowed
-  through 64 bits. `x86/first_row` in `bench/bench_tolk.ml` measures it.
+  through 64 bits. `host/first_row` in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Shape suite, `a bitcast between integers that keeps the value
   is a cast`.
 
@@ -11973,11 +11984,11 @@ folded to another value.
   out different elements, are combined one by one, as each goes on from the one
   before.
 - **Reason:** (d): nothing makes vectors after selection, so each lane was a chain
-  of scalars. `x86/invert_permutation` in `bench/bench_tolk.ml` measures it: 5
+  of scalars. `host/invert_permutation` in `bench/bench_tolk.ml` measures it: 5
   times as long lane by lane. That gathered lanes are computed whole is fitted to
-  reductions of flags over 4 rows of float64 values: in runs, `x86/rows_flagged`
+  reductions of flags over 4 rows of float64 values: in runs, `host/rows_flagged`
   takes 2.1 times as long on a Core Ultra 5 235. It costs two log densities of
-  rows of 8 float64 values, `x86/log_prob_or_inf` and the same with a location
+  rows of 8 float64 values, `host/log_prob_or_inf` and the same with a location
   that is no product: with neither this nor `Unrolled.in_runs` (D141) they take
   0.64 and 0.68 times as long. The exception is fitted to products of `bfloat16`
   and `float16`.
@@ -11995,7 +12006,7 @@ folded to another value.
   instruction that negates the product or the term. NaNs may differ in their
   sign.
 - **Reason:** (d): the opposite was an instruction and a register for its
-  constant. `x86/tanh_4096` in `bench/bench_tolk.ml` measures it: 1.07 times as
+  constant. `host/tanh_4096` in `bench/bench_tolk.ml` measures it: 1.07 times as
   long.
 - **Pinned by:** the Selection suite, the operations named `MULACC … of`; the
   X86, Arm64, Riscv64 and Amd suites, the encodings.
@@ -12031,7 +12042,7 @@ folded to another value.
   reads the condition, no loop holds it, and the selection made still reads
   flags: on x86-64, one of constants chosen by floats is in a vector register.
 - **Reason:** (d): a selection reads the flags that a comparison sets.
-  `x86/wrapped_axpy` and `x86/grid_cells` in `bench/bench_tolk.ml` measure it:
+  `host/wrapped_axpy` and `host/grid_cells` in `bench/bench_tolk.ml` measure it:
   1.3 and 1.2 times as long.
 - **Pinned by:** the Selection suite, the kernel `24 elements at places chosen
   by comparisons` and the selections by comparisons of floats; the X86 and
@@ -12047,7 +12058,7 @@ folded to another value.
 - **Differs:** where `x` is never negative, `x` itself is shifted.
 - **Reason:** (d): the zero is committed to the type of `x` before it folds, and
   the sum stays. C compilers drop it, and nothing does where tolk selects
-  instructions. `x86/binary_search` in `bench/bench_tolk.ml` measures it.
+  instructions. `host/binary_search` in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Decomp_op suite, `late_cdiv_shr.golden`,
   `late_cdiv_shr_fast_idiv.golden` and `late_cdiv_shr_fast_idiv_narrow.golden`.
 
@@ -12073,7 +12084,7 @@ folded to another value.
 - **Differs:** where an expression congruent to the index reaches one multiple
   of the constant, the test is that the terms it adds equal those it takes away.
 - **Reason:** (d): the places of an identity matrix's ones are such a test.
-  `x86/identity_16` in `bench/bench_tolk.ml` measures it: 3 times as long.
+  `host/identity_16` in `bench/bench_tolk.ml` measures it: 3 times as long.
 - **Pinned by:** the Shape suite, the group `pm_multiples`.
 
 ## D652. Where tolk fills vector registers, places are compared as vectors
@@ -12084,7 +12095,7 @@ folded to another value.
 - **Differs:** the lanes of a vector of booleans that compare a counter and a
   constant each are one comparison of vectors, unless a gate reads one too.
 - **Reason:** (d): each lane was moved to a vector register, compared there and
-  joined to the others. `x86/identity_16` in `bench/bench_tolk.ml` measures it:
+  joined to the others. `host/identity_16` in `bench/bench_tolk.ml` measures it:
   1.6 times as long.
 - **Pinned by:** the Selection suite, the kernels named `where i`.
 
@@ -12103,7 +12114,7 @@ folded to another value.
   `pm_reduce_collapse` stay, for their symbolic bounds, which no constant
   orders.
 - **Reason:** (d): the greatest of a step's error and of -inf at every other step
-  ran the whole loop. `x86/first_of_2000` in `bench/bench_tolk.ml` measures it:
+  ran the whole loop. `host/first_of_2000` in `bench/bench_tolk.ml` measures it:
   470 times as long. Clang folds such a loop itself.
 - **Pinned by:** the Simplify suite, the group `pm_load_collapse`, `keeps a
   reduction of comparisons and leaves no range`, `keeps a float reduction of
@@ -12570,8 +12581,7 @@ folded to another value.
   the kernel contract's bound`; the Heuristic suite's `on AVX2 a loop's sums
   unroll by two registers whose values fit`; the Selection suite, the kernels named
   `64 of …`; the rows of the heuristic's `cases.tolk` that name D736; tolk's
-  bench rows `x86/any_10000`, `x86/row_norms` and `host/row_norms` (the last
-  two's baselines to record).
+  bench rows `host/any_10000` and `host/row_norms`.
 
 ## D737. A host takes a running operation's chunk whole
 
@@ -12713,8 +12723,8 @@ folded to another value.
   join as booleans, as tinygrad's do.
 - **Reason:** (d): on a host a boolean in lanes is a mask as wide as what it was
   compared from, so joining it to a stored byte widens the byte and narrows the
-  result on each trip. The tolk bench's rows `x86/rows_flagged` and
-  `x86/any_10000`, to re-measure on fudge. A GPU joins bytes too: on a CUDA
+  result on each trip. The tolk bench's rows `host/rows_flagged` and
+  `host/any_10000`, to re-measure on fudge. A GPU joins bytes too: on a CUDA
   card the calls that hold a greatest take the time they took, within 2%, and
   no card has timed a product in this form.
 - **Pinned by:** the Codegen suite's `a loop finds one that is not 0 in each
@@ -12772,8 +12782,8 @@ folded to another value.
 - **Reason:** (d): no compiler follows tolk's instructions, and one that does
   follow doesn't know the bounds of a kernel's loops. The bfloat16 values of
   gpt-oss's router were masked and packed before a shift that dropped what the
-  mask cleared: `x86/gpt_oss_prefill_router` in `bench/bench_tolk.ml` takes 0.88
-  times as long without, on one core of an x86-64 machine.
+  mask cleared: `host/gpt_oss_prefill_router` in `bench/bench_tolk.ml` takes
+  0.88 times as long without, on one core of an x86-64 machine.
 - **Pinned by:** the Shape suite's `cleared bits`, whose law compares values
   over every integer type.
 

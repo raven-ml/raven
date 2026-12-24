@@ -4,6 +4,7 @@
 # machine: 83e4f30ba5340e6b
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# pending: every row of a kernel compiled for the host, recorded in Clang's code, to record on a quiet machine
 
 cpu/encode/large	wall_time	batch=1	n=3	7.032e-01	7.024e-01 7.032e-01 7.050e-01
 cpu/encode/medium	wall_time	batch=1	n=3	3.456e-01	3.453e-01 3.456e-01 3.462e-01

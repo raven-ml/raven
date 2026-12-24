@@ -3093,11 +3093,14 @@ let test_fresh () =
   equal bits_t (bits (Nx.add_s x 1.)) (bits r);
   equal bits_t (bits r) (bits (Nx.reshape [| 2 |] w))
 
+(* [f ()], the host's kernels in tolk's own instructions if [on], by Clang if
+   not. *)
+let under on f = Tolk.Setting.(context [ B (machine_code, Some on) ] f)
+
 (* The host's kernels in tolk's own instructions and through Clang are variants
    of one program: a call under the other setting runs neither the first's nor
    compiles it again. *)
 let test_renderers () =
-  let under on f = Tolk.Setting.(context [ B (machine_code, on) ] f) in
   List.iter (fun on -> under on Compiled.here) [ false; true ];
   let g = Rune.jit' (fun x -> Nx.add x x) in
   let x = Nx.create Nx.float32 [| 3 |] [| 1.; 2.; 3. |] in
@@ -3117,7 +3120,8 @@ let test_renderers () =
    The sum adds in blocks of at most 256 terms. The last is short where no
    divisor of the length is from 128 to 256, and its loop's trips are read from
    the loop over the blocks. The elements are integers, whose sums are exact in
-   any order. *)
+   any order. Each order runs in tolk's own instructions, then by Clang, which
+   it needs. *)
 let short_blocks = [ 257; 2049; 8191 ]
 
 let orders =
@@ -3134,22 +3138,20 @@ let orders =
     [ min; max; sum ];
   ]
 
-let law_short_blocks reductions =
+let law_short_blocks (on, reductions) =
+  under on @@ fun () ->
   Compiled.here ();
   let weigh k y = Nx.mul_s y (Float.of_int (k + 1)) in
   let f x =
     List.mapi (fun k (_, reduce) -> weigh k (reduce x)) reductions
     |> List.fold_left Nx.add (Nx.zeros Nx.float32 [||])
   in
-  let holds on n =
+  let holds n =
     let x = Nx.init Nx.float32 [| n |] (fun i -> Float.of_int (i.(0) mod 7)) in
-    let y =
-      Tolk.Setting.(context [ B (machine_code, on) ]) (fun () -> Rune.jit' f x)
-    in
-    let msg = Printf.sprintf "%d elements, MACHINE_CODE=%b" n on in
-    equal ~msg float_exact (Nx.item [] (f x)) (Nx.item [] y)
+    let msg = Printf.sprintf "%d elements" n in
+    equal ~msg float_exact (Nx.item [] (f x)) (Nx.item [] (Rune.jit' f x))
   in
-  List.iter (fun on -> List.iter (holds on) short_blocks) [ false; true ]
+  List.iter holds short_blocks
 
 (* An argument whose memory starts off 16 bytes binds where it lies, through a
    program compiled for that phase. *)
@@ -4053,7 +4055,7 @@ let updated
 (* In tolk's own instructions where it has the host's: Clang 19 leaves out, at
    -O1, a store of 2 of 10 lanes of bytes that are constants in some rows. *)
 let law_updates cs =
-  Tolk.Setting.(context [ B (machine_code, true) ]) @@ fun () ->
+  under true @@ fun () ->
   Compiled.here ();
   Batch.checks (List.map updated cs)
 
@@ -9874,8 +9876,13 @@ let () =
              Windtrap.cases
                "reductions of one axis give eager's values where a sum's last \
                 block is short"
-               ~id:(fun rs -> String.concat ", " (List.map fst rs))
-               orders law_short_blocks;
+               ~id:(fun (on, rs) ->
+                 let by = if on then "" else ", by Clang" in
+                 String.concat ", " (List.map fst rs) ^ by)
+               (List.concat_map
+                  (fun on -> List.map (fun rs -> (on, rs)) orders)
+                  [ true; false ])
+               law_short_blocks;
              test "an argument off 16 bytes binds where it lies" test_phase;
              test "a view off 16 bytes is read in place" test_views_in_place;
              prop "a first call lowers once at phase 0 on one device"

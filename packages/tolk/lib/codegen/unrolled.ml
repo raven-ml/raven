@@ -187,11 +187,11 @@ let rec element memo x idx =
    an operation computed from a load whose lanes are no neighbours: it gathers
    them once for whole registers. This is fitted to reductions of flags over 4
    rows of float64 values, which on a Core Ultra 5 235 take up to 2.1 times as
-   long without it ([x86/rows_flagged] in bench/bench_tolk.ml). It costs two log
-   densities of rows of 8 float64 values, which would take 0.64 and 0.68 were
-   both this and [in_runs] gone: [x86/log_prob_or_inf], and the same with a
-   location that is no product. A slicer keeps the slices it has computed, which
-   a sum's runs share. *)
+   long without it ([host/rows_flagged] in bench/bench_tolk.ml). It costs two
+   log densities of rows of 8 float64 values, which would take 0.64 and 0.68
+   were both this and [in_runs] gone: [host/log_prob_or_inf], and the same with
+   a location that is no product. A slicer keeps the slices it has computed,
+   which a sum's runs share. *)
 let slicer ~lanes ~narrow ~bitcasts =
   let memo = Tbl.create 64 and gathering = Tbl.create 64 in
   let whole s = is_invalid s || shape s = [] in

@@ -5,6 +5,7 @@
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
 # forced: blessed under load 14.5 on 2 cores
+# pending: every row of a kernel compiled for the host, recorded in Clang's code, to record on a quiet machine
 
 Mynd/Canny/1080p	alloc_words	exact	59993
 Mynd/Canny/1080p	wall_time	batch=1	n=20	2.220e-01	1.578e-01 1.643e-01 1.669e-01 1.685e-01 1.786e-01 1.917e-01 1.971e-01 2.003e-01 2.123e-01 2.150e-01 2.290e-01 2.999e-01 3.048e-01 3.179e-01 3.199e-01 3.255e-01 3.313e-01 3.995e-01 4.280e-01 4.464e-01

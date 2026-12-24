@@ -1997,17 +1997,23 @@ let unordered_loops flip =
   and fill = loop 1 (fun at -> Ops.store (at a) (Ops.int ~dtype:Int32 1)) in
   Ops.replace unordered ~src:(if flip then [ fill; copy ] else [ copy; fill ])
 
-let reads_before_stores (_, k, n) =
-  let ints f = Array.init n (fun i -> `Int (Bigint.of_int (f i))) in
-  let old = ints (fun i -> 7 + i) in
-  let runs msg ren =
-    let out = Run.on_host (Codegen.to_program k ren) [ (1, old) ] in
+let reads_before_stores name ren =
+  let reads (_, k, n) =
+    let ints f = Array.init n (fun i -> `Int (Bigint.of_int (f i))) in
+    let old = ints (fun i -> 7 + i) in
+    let out = Run.on_host (Codegen.to_program k (ren ())) [ (1, old) ] in
     let values = array Dtypes.value in
-    equal ~msg values old (List.assoc 0 out);
-    equal ~msg values (ints (fun _ -> 1)) (List.assoc 1 out)
+    equal ~msg:"read" values old (List.assoc 0 out);
+    equal ~msg:"stored" values (ints (fun _ -> 1)) (List.assoc 1 out)
   in
-  runs "compiled" (Lazy.force host_clang);
-  runs "in instructions" (Run.instructions ())
+  cases name
+    ~id:(fun (name, _, _) -> name)
+    [
+      ("beside the store", unordered, 1);
+      ("in a loop listed first", unordered_loops false, 4);
+      ("in a loop listed last", unordered_loops true, 4);
+    ]
+    reads
 
 (* Kernels in instructions among kernels that are compiled. *)
 let assembles_among_compiled () =
@@ -2060,14 +2066,13 @@ let in_instructions =
         selects_packed;
       test "a list is readied, given registers and a frame, then finished"
         allocates_in_order;
-      cases "a load that no store orders reads what was there before"
-        ~id:(fun (name, _, _) -> name)
-        [
-          ("beside the store", unordered, 1);
-          ("in a loop listed first", unordered_loops false, 4);
-          ("in a loop listed last", unordered_loops true, 4);
-        ]
-        reads_before_stores;
+      reads_before_stores
+        "a load that no store orders reads what was there before" (fun () ->
+          Lazy.force host_clang);
+      reads_before_stores
+        "a load that no store orders reads what was there before, in \
+         instructions"
+        Run.instructions;
       test "to_programs assembles kernels among others it compiles"
         assembles_among_compiled;
       test "to_programs makes the programs a host's launch calls together"
@@ -2296,7 +2301,12 @@ let races () =
    string from this table, which a string declared later must join. *)
 let other_values () =
   let strings =
-    [ ("GPU_RENDERERS", "NVIDIA"); ("HCQ_NUM_SDMA", "2"); ("JITBEAM", "1") ]
+    [
+      ("GPU_RENDERERS", "NVIDIA");
+      ("HCQ_NUM_SDMA", "2");
+      ("JITBEAM", "1");
+      ("MACHINE_CODE", "1");
+    ]
   in
   List.map
     (fun (name, value) ->

@@ -28,7 +28,7 @@ let recorded_target = target_of_string "CPU::x86_64,x86-64"
 let recording f =
   Clang.here recorded_target.arch;
   Setting.context
-    [ B (Setting.tuple_order, false); B (Setting.machine_code, false) ]
+    [ B (Setting.tuple_order, false); B (Setting.machine_code, Some false) ]
     f
 
 (* Recorded schedules *)
@@ -85,7 +85,7 @@ let doubled_on d =
 let compiled_for target () =
   let targets _ = target_of_string target in
   Setting.context
-    [ B (Setting.machine_code, true) ]
+    [ B (Setting.machine_code, Some true) ]
     (fun () ->
       Compile.lower_and_compile ~targets
         (linear [ Ops.call plus_one [ storage 4; storage 4 ] ]))

@@ -18,7 +18,7 @@ A few things are still missing:
 
 - Ahead-of-time compilation. We can't save a compiled function and load it in another program yet.
 - The GPU in an image. Our driver-less GPU path is still experimental, and has never run from inside a unikernel.
-- Our own machine code. Tolk generates the source of our kernels, but still hands it to Clang, NVRTC or AMD's comgr to compile.
+- Our own machine code. Tolk writes the instructions of x86-64 CPUs itself, but by default still hands the source of other devices' kernels to Clang, NVRTC or AMD's comgr to compile.
 - Reproducibility. We're still far from bit-exact results across different hardware, and we have yet to show that an image built on two machines has the same hash.
 
 ## The goal post

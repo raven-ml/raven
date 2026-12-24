@@ -7,11 +7,12 @@
    does not lower is evaluated, to eager's values; the compiler declines nothing
    else, so the programs of two fixed bugs, which ran evaluated, compile to
    eager's bits. A compiler that is missing or broken raises its own failure at
-   the call, on the host and on a GPU: the tests tagged no-clang run where CC
-   names no program, no-nvrtc where no NVRTC is found, and broken-nvrtc where
-   NVRTC_PATH names a file that is no library. The tests tagged machine-code run
-   where MACHINE_CODE is set and PATH names no directory, and gpu-renderers
-   where GPU_RENDERERS names NVIDIA's instructions and no NVRTC is found. *)
+   the call, on the host and on a GPU: the tests tagged no-clang run where
+   MACHINE_CODE is 0 and CC names no program, no-nvrtc where no NVRTC is found,
+   and broken-nvrtc where NVRTC_PATH names a file that is no library. The tests
+   tagged machine-code run where MACHINE_CODE is set and PATH names no
+   directory, and gpu-renderers where GPU_RENDERERS names NVIDIA's instructions
+   and no NVRTC is found. *)
 
 open Windtrap
 open Rune_support
@@ -181,7 +182,7 @@ let without_clang () =
       | _ -> false)
     (fun () -> Rune.jit' double (host_x ()))
 
-(* An x86-64 or arm64 host writes its programs itself. *)
+(* An x86-64 or arm64 host writes its programs itself under MACHINE_CODE. *)
 let without_a_compiler () =
   if not (List.mem (Rig.instruction_set Rig.host) [ "x86_64"; "arm64" ]) then
     skip ~reason:"no renderer writes this host's instructions" ();
@@ -263,7 +264,9 @@ let () =
            ~id:(fun (name, _, _) -> name)
            programs computes_as_eager;
          tag "no-clang"
-         @@ test "a call on the host raises Compile_error naming CC's program"
+         @@ test
+              "where Clang compiles for the host, a call raises Compile_error \
+               naming CC's program"
               without_clang;
          tag "machine-code"
          @@ test "under MACHINE_CODE a call on the host needs no compiler"

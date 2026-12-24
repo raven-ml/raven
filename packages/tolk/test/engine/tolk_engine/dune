@@ -21,7 +21,7 @@
   (glob_files ../../codegen/late/linearizer/*.golden)
   (glob_files ../../codegen/late/linearizer/*.tolk)))
 
-; The host's kernels again, in the instructions tolk writes.
+; The host's kernels again, by the renderer that is not its default.
 
 (rule
  (alias runtest)
@@ -39,7 +39,7 @@
  (action
   (setenv
    MACHINE_CODE
-   1
+   %{read:../../support/other_code}
    (run %{exe:test_tolk_engine.exe}))))
 
 (rule
@@ -53,7 +53,7 @@
  (action
   (setenv
    MACHINE_CODE
-   1
+   %{read:../../support/other_code}
    (run %{exe:test_tolk_engine_disk.exe}))))
 
 ; The Metal tests run again under Metal's API validation, which aborts a

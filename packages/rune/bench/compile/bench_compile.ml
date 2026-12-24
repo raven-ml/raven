@@ -27,10 +27,11 @@
 
    [--cold ID] runs one case's first call and prints its milliseconds over the
    disk cache [CACHEDB], then the CPU milliseconds of the processes it ran: a
-   host case's are Clang's, so under [PARALLEL=1], where they follow one
-   another, their ratio is Clang's share of the call. A cold sample runs it at
-   an empty path and [PARALLEL=1], or the default [PARALLEL] for a case whose
-   kernels compile at once, and a warm one over its setup's cache. *)
+   host case runs none where tolk writes its code, and Clang elsewhere, so under
+   [PARALLEL=1], where they follow one another, their ratio is Clang's share of
+   the call. A cold sample runs it at an empty path and [PARALLEL=1], or the
+   default [PARALLEL] for a case whose kernels compile at once, and a warm one
+   over its setup's cache. *)
 
 let f64 = Nx.float64
 

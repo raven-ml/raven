@@ -45,8 +45,8 @@
    grow with the chain, the block, the copy or the selections, not its square.
 
    [host] runs, on the host, kernels whose lanes the host's register budget and
-   vector width decide, each with the hand-coded optimisations. [x86] runs some
-   of them as {!X86.renderer} writes them, on a host it writes for.
+   vector width decide, each with the hand-coded optimisations, as the host's
+   default renderer writes them.
 
    [gpt_oss] runs, on the first CUDA GPU, kernels of gpt-oss-20b's step at
    bfloat16 as rune compiles them, with the hand-coded optimisations: a decode
@@ -115,20 +115,19 @@
    [2^x], and 16 products of a [64; 1024] matrix and a vector, each piece a
    reduce. On the host it also runs a product of a [128; 8192] matrix before
    1600 pieces of 64 elements, whose rows fall to one thread where a launch
-   counts iterations alike. [launch/instructions] runs these on the host as
-   tolk's own machine code. [launch/cuda] runs the first two on the GPU as NVRTC
+   counts iterations alike. [launch/cuda] runs the first two on the GPU as NVRTC
    compiles them and [launch/cuda/instructions] as tolk's NVIDIA instructions,
    and [compile-256] in each compiles, past every cache, the kernel of a launch
    of the most members that 256 alike such pieces run as. [launch/lower-256]
    lowers, for the host, the launch of 256 alike pieces up to its C, and
-   [launch/instructions/lower-800] that of 800 up to its instructions, which
-   takes 3 times as long where each call is looked for in the whole launch: the
-   compile work that grows with the pieces. [launch/instructions/render-400]
-   writes the text of the instructions of the product and 400 such pieces, each
-   a program of its own, which takes 9 times as long where each program's lines
-   are appended to all before them. [launch/split-1600] fits a launch of 1600 to
-   what the host's programs hold, which takes 25 times as long where each piece
-   counts all the arguments again. *)
+   [launch/lower-800] that of 800 up to x86-64's instructions, which takes 3
+   times as long where each call is looked for in the whole launch: the compile
+   work that grows with the pieces. [launch/render-400] writes the text of the
+   instructions of the product and 400 such pieces, each a program of its own,
+   which takes 9 times as long where each program's lines are appended to all
+   before them. [launch/split-1600] fits a launch of 1600 to what the host's
+   programs hold, which takes 25 times as long where each piece counts all the
+   arguments again. *)
 
 open Tolk
 
@@ -142,6 +141,9 @@ let target =
 
 let renderer =
   Renderer.with_compiler (Renderer.Compiler.v Fun.id) (Cstyle.clang target)
+
+let x86_64 =
+  X86.renderer { target with renderer = "X86"; arch = "x86_64,x86-64-v3" }
 
 let graph name = Graph.of_string (List.assoc name Programs.all)
 let prepared name = Prepare.prepare_rangeify ~cores:[] (graph name)
@@ -349,7 +351,7 @@ let host_element kernel dt n i : Dtype.value =
       `Int (Bigint.of_int (Hashtbl.hash (Dtype.itemsize dt, i) mod 4096))
   | _ -> element dt n i
 
-let host_kernel ?renderer (kernel, text) =
+let host_kernel (kernel, text) =
   Thumper.group kernel
     [
       Thumper.bench_with_setup
@@ -361,8 +363,7 @@ let host_kernel ?renderer (kernel, text) =
             b
           in
           let run =
-            compiled ?renderer ~scratch Rig.host
-              (lorenz_kernel ~heuristic:true text)
+            compiled ~scratch Rig.host (lorenz_kernel ~heuristic:true text)
           in
           if kernel <> "scatter_most" then run
           else
@@ -410,95 +411,7 @@ let prime_loops =
     ]
 
 let host =
-  Thumper.group "host"
-    (prime_loops :: List.map (fun kernel -> host_kernel kernel) Host_kernels.all)
-
-(* Products of float32 and of float64, a sum of narrow rows and one of products
-   in pairs: kernels of accumulators in vector registers, and a matrix by a
-   vector, whose rows are transposed in registers, and rows of 3, whose columns
-   are gathered. Then products by matrices of bfloat16, whose loads are merged
-   and whose values lose masks that a shift makes needless. The rest reduce
-   nothing: a selection by a mask, an axis cut into vectors and a rest, scatters
-   of elements and of rows, which skip a position out of bounds, a store where a
-   mask holds, which skips less than a wrong prediction costs, a binary search,
-   which selects by one comparison after another, sines that hold more constants
-   than there are registers, random bits, which rotate and multiply integers,
-   whether any integer is -1, whose lanes are combined last, values gathered or
-   NaN, by a flag that no loop changes, weights decoded from bytes, divisions by
-   a constant, the greatest of values no vector divides, lanes in an order of
-   their own, the least of integers, divisions by a power of two, a block longer
-   than a processor holds at once, signed shifts of 64-bit lanes, a greatest
-   that is stored and compared, and sums of one output a row, whose lanes have
-   running sums of their own. *)
-let instruction_kernels =
-  [
-    "matmul";
-    "matmul_f64";
-    "matvec_f64";
-    "norms_of_3";
-    "conv";
-    "paired_products";
-    "gpt_oss_kv";
-    "gpt_oss_prefill_router";
-    "select_mask";
-    "multiply_add_1027";
-    "scatter_add";
-    "scatter_rows";
-    "scatter_most";
-    "store_mask";
-    "binary_search";
-    "rank_search";
-    "sin_nested_8";
-    "normal_f64";
-    "any_10000";
-    "gather_or_nan";
-    "decode_2_bits";
-    "decode_8_bits";
-    "remainder_3";
-    "remainder_200";
-    "remainder_16";
-    "remainder_100_i8";
-    "most_201";
-    "rolled_rows";
-    "complex_rows";
-    "masked_take";
-    "zeros_10000";
-    "loop_of_rows";
-    "median_5";
-    "eighths";
-    "sin_wide";
-    "invert_permutation";
-    "first_row";
-    "squared_norms";
-    "scaled_norms";
-    "first_places";
-    "identity_16";
-    "first_of_2000";
-    "take_or_own";
-    "row_sums";
-    "row_norms";
-    "rows_flagged";
-    "sum_of_matmuls";
-    "choose_by_flag";
-    "log_prob_or_inf";
-    "tanh_4096";
-    "wrapped_axpy";
-    "grid_cells";
-    "first_not_positive";
-    "polar_angles";
-  ]
-
-let x86 =
-  let rows =
-    match X86.renderer (Tolk_engine.target Rig.host) with
-    | exception Renderer.Uncomputable _ -> []
-    | renderer ->
-        List.map
-          (fun kernel ->
-            host_kernel ~renderer (kernel, List.assoc kernel Host_kernels.all))
-          instruction_kernels
-  in
-  Thumper.group "x86" rows
+  Thumper.group "host" (prime_loops :: List.map host_kernel Host_kernels.all)
 
 (* gpt-oss kernels *)
 
@@ -1116,12 +1029,10 @@ let launch_rows ?target d =
         (fun run -> run ()))
     launch_cases
 
-(* The product and the pieces after it on the host, compiled [within] a
-   context. *)
-let product_before within =
-  let setup () = scheduled Rig.host (uneven "LAUNCH" ~n:1600) in
+(* The product and the pieces after it on the host. *)
+let product_before =
   Thumper.bench_with_setup "product-before-1600"
-    ~setup:(fun () -> within setup)
+    ~setup:(fun () -> scheduled Rig.host (uneven "LAUNCH" ~n:1600))
     (fun run -> run ())
 
 (* The call of the launch that [big] schedules, to split and lower for the host:
@@ -1143,39 +1054,6 @@ let launch_call big =
 let alike n = assembly "CPU" ~n ~width:64 ~k:1
 let launch_kernel big = Ops.body (launch_call big)
 
-(* The launches on the host as tolk's own machine code, where tolk writes its
-   instructions. *)
-let launch_instructions () =
-  let in_instructions f =
-    Setting.context [ B (Setting.machine_code, true) ] f
-  in
-  let row name big =
-    Thumper.bench_with_setup name
-      ~setup:(fun () -> in_instructions (fun () -> scheduled Rig.host (big ())))
-      (fun run -> run ())
-  in
-  let written () = Tolk_engine.renderer Rig.host in
-  match in_instructions written with
-  | exception Renderer.Uncomputable _ -> []
-  | (_ : Renderer.t) ->
-      List.map
-        (fun (name, (n, width, k)) ->
-          row name (fun () -> assembly "LAUNCH" ~n ~width ~k))
-        launch_cases
-      @ [ product_before in_instructions ]
-      @ staged
-          ~setup:(fun () ->
-            (launch_kernel (alike 800), in_instructions written))
-          "lower-800"
-          (fun (k, renderer) -> Codegen.linearize k renderer)
-      @ staged
-          ~setup:(fun () ->
-            let renderer = in_instructions written in
-            let ast = launch_kernel (uneven "CPU" ~n:400) in
-            (Ops.src (Ops.nth (Codegen.linearize ast renderer) 1), renderer))
-          "render-400"
-          (fun (uops, renderer) -> renderer.render uops)
-
 (* The first of the launches that 256 alike pieces run as, compiled for [target]
    of a device from its kernel to machine code, past every cache. NVRTC's time
    grows with the call sites of a launch, which [Renderer.t.launch_members]
@@ -1193,8 +1071,7 @@ let launch device =
   Thumper.group "launch"
     ([
        Thumper.group "host"
-         (launch_rows (fun () -> Rig.host) @ [ product_before Fun.id ]);
-       Thumper.group "instructions" (launch_instructions ());
+         (launch_rows (fun () -> Rig.host) @ [ product_before ]);
        gpu_group device "cuda" (fun open_device ->
            let by renderer d = { (Tolk_engine.target d) with renderer } in
            let nvrtc = by "CUDA" and instructions = by "NVIDIA" in
@@ -1210,6 +1087,15 @@ let launch device =
         ~setup:(fun () -> launch_kernel (alike 256))
         "lower-256"
         (fun k -> Codegen.linearize k renderer)
+    @ staged
+        ~setup:(fun () -> launch_kernel (alike 800))
+        "lower-800"
+        (fun k -> Codegen.linearize k x86_64)
+    @ staged
+        ~setup:(fun () ->
+          let ast = launch_kernel (uneven "CPU" ~n:400) in
+          Ops.src (Ops.nth (Codegen.linearize ast x86_64) 1))
+        "render-400" x86_64.render
     @ staged
         ~setup:(fun () -> launch_call (alike 1600))
         "split-1600"
@@ -1502,7 +1388,6 @@ let kernel_groups () =
   [
     lorenz;
     host;
-    x86;
     gpu_group cuda "gpt_oss" gpt_oss;
     gpu_group cuda "stream" (gpu_rows Stream_kernels.all);
     gpu_group (gpu "NV") "stream-nv" (gpu_rows stream_nv);

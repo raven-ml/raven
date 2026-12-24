@@ -187,9 +187,13 @@ let compiles =
           let cc = Filename.concat (temp_dir ()) "clang" in
           contains ~sub:cc
             (asked [ ("CC", cc); ("MACHINE_CODE", "0") ] "compiles"));
-      test "under MACHINE_CODE a host needs no compiler" (fun () ->
+      test
+        "a host needs no compiler under MACHINE_CODE, nor an x86-64 one where \
+         it is unset" (fun () ->
           ignore (Run.instructions ());
-          let env = [ ("MACHINE_CODE", "1"); ("PATH", ""); ("CC", "clang") ] in
+          (* An empty variable reads as unset. *)
+          let set = if Rig.instruction_set host = "x86_64" then "" else "1" in
+          let env = [ ("MACHINE_CODE", set); ("PATH", ""); ("CC", "clang") ] in
           equal string "ok" (asked env "compiles");
           equal string "13 26 " (asked env "axpy"));
     ]
@@ -611,7 +615,7 @@ let counts ~machine_code ~least worth =
   let sink =
     Ops.sink ~kernel:(Ops.kernel_info ~name:"counts" ()) [ Ops.end_ more [ i ] ]
   in
-  let ren = if machine_code then Run.instructions () else Lazy.force renderer in
+  let ren = if machine_code then Run.instructions () else Run.clang () in
   let prg = Codegen.to_program sink ren in
   let kernel = Ops.nth prg 0 in
   match Ops.arg kernel with
@@ -786,7 +790,7 @@ let member ?extent { m; row; inputs; unread; plus; writes } ~seed =
 let compiled_launch ~machine_code calls =
   let launch = Shape.launch calls in
   Setting.context
-    [ B (Setting.machine_code, machine_code) ]
+    [ B (Setting.machine_code, Some machine_code) ]
     (fun () -> compile (Ops.v Op.Linear ~src:[ launch ]))
 
 let launched ~machine_code members =
@@ -977,8 +981,9 @@ let in_blocks =
       test "a launch of a member of as many iterations as a run says is refused"
         launch_of_some;
       test "a launch counts the blocks that the engine runs" (fun () ->
-          launch_of_two_measures false;
-          launch_of_two_measures true);
+          launch_of_two_measures false);
+      test "a launch counts the blocks that the engine runs, in instructions"
+        (fun () -> launch_of_two_measures true);
       prop ~count:60
         ~examples:[ (512, 1, 0); (17, 17, 1); (17, 3, 2); (17, 10, 3) ]
         "a program writes the same bits in any blocks" gen_split
@@ -1510,7 +1515,7 @@ let custom_kernel_scalars ?(devices = devices) () =
     test "a call in a custom kernel that closes over a bound variable reads it"
       (fun () ->
         Setting.context
-          [ B (Setting.machine_code, false) ]
+          [ B (Setting.machine_code, Some false) ]
           (runs_to ~devices "custom_kernel_captured_scalar" 2 (fun before ->
                Array.map (( + ) 3) (before 3))));
     test
@@ -5634,15 +5639,16 @@ let launches_of_loaded_trips =
   let counts name machine_code =
     cases name ~id [ Bare; Clamped ] (launch_of_loaded_trips machine_code)
   in
+  (* A row counts as a block's operations. *)
+  let rows = ((1 lsl 32) / Blocks.block_work) + 5 in
   [
     counts "a launch holds a loop bounded by a loaded count" false;
     counts "a launch holds a loop bounded by a loaded count, in instructions"
       true;
-    (* A row counts as a block's operations. *)
     test "a launch of more operations than 32 bits hold" (fun () ->
-        let rows = ((1 lsl 32) / Blocks.block_work) + 5 in
-        launch_of_loaded_trips ~rows false Clamped;
-        launch_of_loaded_trips ~rows true Clamped);
+        launch_of_loaded_trips ~rows false Clamped);
+    test "a launch of more operations than 32 bits hold, in instructions"
+      (fun () -> launch_of_loaded_trips ~rows true Clamped);
   ]
 
 let estimates_past_an_int =

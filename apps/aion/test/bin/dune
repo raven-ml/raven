@@ -8,13 +8,17 @@
  (names cache npz reference)
  (libraries aion aion_support kaun.hf nx nx.io nx.io.unix))
 
-; aion.t's commands compile for the host, so it runs where a clang is on
-; PATH: a cram cannot skip itself where the host's programs do not compile,
-; as a test does. A Clang that only CC names, as clang-16, leaves it out.
+; aion.t's commands compile for the host, so off x86-64 it runs where a clang
+; is on PATH: a cram cannot skip itself where the host's programs do not
+; compile, as a test does. A Clang that only CC names, as clang-16, leaves it
+; out.
 
 (cram
  (package aion)
- (enabled_if %{bin-available:clang})
+ (enabled_if
+  (or
+   (= %{architecture} amd64)
+   %{bin-available:clang}))
  (deps
   cache.exe
   npz.exe

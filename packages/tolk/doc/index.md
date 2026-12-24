@@ -1,6 +1,6 @@
 # tolk
 
-Tolk is a port of [tinygrad](https://github.com/tinygrad/tinygrad) in OCaml — a minimal compiler for GPU tensor computation. It takes tensor-level computation graphs, optimizes them, and emits kernels for the CPU (C, compiled with Clang), Metal, CUDA and NVIDIA's kernel driver (CUDA C, compiled with NVRTC), and AMD (HIP, compiled with comgr).
+Tolk is a port of [tinygrad](https://github.com/tinygrad/tinygrad) in OCaml — a minimal compiler for GPU tensor computation. It takes tensor-level computation graphs, optimizes them, and emits kernels for the CPU (machine code on x86-64; C, compiled with Clang, on arm64 and riscv64), Metal, CUDA and NVIDIA's kernel driver (CUDA C, compiled with NVRTC), and AMD (HIP, compiled with comgr). These are the defaults: tolk can also write the machine code of arm64 and riscv64 CPUs, and of NVIDIA's and AMD's GPUs.
 
 Most programs never call tolk themselves: [`Rune.jit`](../../rune/doc/06-compilation.md) compiles through it. This page is for working on the compiler, or for driving it directly.
 
