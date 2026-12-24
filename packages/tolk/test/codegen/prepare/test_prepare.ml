@@ -1189,6 +1189,8 @@ let broadcast_stores =
   let tall =
     Shape.expand (Shape.reshape row (ints [ 1; 4 ])) [ Ops.Sym n; Int 4 ]
   in
+  let mask = Shape.param ~device:cpu ~shape:(ints [ 4; 4 ]) 3 Bool in
+  let whole = Shape.param ~device:cpu ~shape:(ints [ 4; 4 ]) 0 Float32 in
   let refusals =
     [
       ("the broadcast", into (wide row) y, "of shape (4, 4)");
@@ -1216,6 +1218,23 @@ let broadcast_stores =
         into (Ops.index deep [ Ops.int 1 ]) y,
         "of shape (4, 4)" );
       ("one row of it", into (first (wide row)) (first y), "of shape (1, 4)");
+      ( "a mask of it",
+        into (Ops.where mask (wide row) (Shape.const_like y (`Float 0.))) y,
+        "of shape (4, 4)" );
+      ( "a mask of more rows than the storage it selects",
+        into
+          (Ops.where mask
+             (Shape.reshape row (ints [ 1; 4 ]))
+             (Shape.const_like y (`Float 0.)))
+          y,
+        "of shape (4, 4)" );
+      ( "a padding of it with ones",
+        into
+          (Shape.pad ~value:(`Float 1.)
+             (first (wide row))
+             [ Some (Int 1, Int 2); None ])
+          y,
+        "of shape (4, 4)" );
       (* The message prints the size's variable, [n]. *)
       ( "a broadcast to a symbolic size",
         into tall (Shape.const_like tall (`Float 1.)),
@@ -1247,6 +1266,18 @@ let broadcast_stores =
           equal writes
             (List.init 4 (fun j -> (0, j, `Float (float_of_int j))))
             (Tensors.writes ~buffers:[ (1, iota 4) ] u));
+      cases "a store through a selection of storage or a constant is kept"
+        ~id:fst
+        [
+          ("a mask", Ops.where mask whole (Shape.const_like y (`Float 0.)));
+          ( "a padding with ones",
+            Shape.pad ~value:(`Float 1.)
+              (Shape.shrink whole [ Some (Int 0, Int 2); None ])
+              [ Some (Int 0, Int 2); None ] );
+        ]
+        (fun (_, view) ->
+          let sink = Ops.sink [ Ops.after whole [ Ops.store view y ] ] in
+          equal int 1 (List.length (nodes Store (prepare sink))));
       (* It writes nothing: preparing drops it, as any store of no element. *)
       test "a store through an expand that empties an axis is dropped"
         (fun () ->

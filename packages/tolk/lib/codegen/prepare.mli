@@ -92,8 +92,9 @@ val prepare_rangeify :
     parameter: a storage parameter's size, a scalar's shape, or the data type.
     Raises [Invalid_argument] if a store's destination, inline calls inlined, is
     a broadcast: an {!Op.Expand} that stretches an axis of one element to more,
-    a symbolic size included, or a movement, index, bitcast or {!Op.After} of
-    one, even a view of it whose elements share no cell. Raises
+    a symbolic size included, a selection whose mask does, or a movement, index,
+    bitcast, selection or {!Op.After} of one, even a view of it whose elements
+    share no cell. A broadcast of a constant or to no element is none. Raises
     [Invalid_argument] on a store through a bitcast to a type of another size as
     {!Ops.store} says, and as {!sequence} does. *)
 

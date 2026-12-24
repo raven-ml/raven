@@ -7615,14 +7615,14 @@ folded to another value.
   earliest rewrites, after inline calls are inlined).
 - **Differs:** preparing a tensor graph raises `Invalid_argument` where a
   store's destination is an `Op.Expand` that stretches an axis of one
-  element to more, or a movement, index, bitcast or `Op.After` of one,
-  whether the builder wrote it or an inline call bound a parameter its body
-  stores into to such an argument,
+  element to more, a selection whose mask does, or a movement, index,
+  bitcast, selection or `Op.After` of one, whether the builder wrote it or
+  an inline call bound a parameter its body stores into to such an argument,
   since several of the destination's elements are one cell of its storage,
   which the store would write once per element, in no order. A view of the
   broadcast that reaches each cell once, such as one row of it, is refused
-  too; an expand that only adds axes of one, or empties one, is no
-  broadcast. tinygrad stores through it: the kernel of
+  too; an expand that only adds axes of one, or empties one, or one of a
+  constant, is no broadcast. tinygrad stores through it: the kernel of
   `row.reshape(1, 4).expand(4, 4).assign(y)` loops over `y`'s rows into
   `row`.
 - **Reason:** (e): at the pinned commit that kernel keeps `y`'s last row

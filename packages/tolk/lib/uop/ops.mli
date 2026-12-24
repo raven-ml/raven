@@ -946,13 +946,17 @@ val store : ?gate:t -> t -> t -> t
 (** [store p x] is the {!Op.Store} of [x] through [p], guarded by [gate], with
     [x] as it is; {!Shape.store} first broadcasts [x] to [p]'s shape. A tensor
     graph that stores through a broadcast is refused when it is prepared
-    ({!Prepare.prepare_rangeify}). Outside a kernel, {!after} says which state
-    of its storage a store is over. A store through a bitcast to a type of
-    another size writes the bytes it views. Unless that bitcast is the outermost
-    and the only one that resizes, they are one run of the storage's bytes,
-    which begins and ends on whole elements of the storage where a bound
-    variable places either end, or the store is refused when it is prepared
-    ({!Prepare.prepare_rangeify}). *)
+    ({!Prepare.prepare_rangeify}). A store through a pad or a selection writes
+    the elements that lie in storage, or is refused when its kernel is compiled,
+    as one wholly in padding is. A tensor graph's store with a [gate] is refused
+    there too. The positions of an index in [p] must not be [`Invalid]: a view
+    of one element may drop them, and that element is then written. Outside a
+    kernel, {!after} says which state of its storage a store is over. A store
+    through a bitcast to a type of another size writes the bytes it views.
+    Unless that bitcast is the outermost and the only one that resizes, they are
+    one run of the storage's bytes, which begins and ends on whole elements of
+    the storage where a bound variable places either end, or the store is
+    refused when it is prepared ({!Prepare.prepare_rangeify}). *)
 
 val end_ : t -> t list -> t
 (** [end_ u rs] is the {!Op.End} of the ranges [rs] around [u], or [u] if [rs]

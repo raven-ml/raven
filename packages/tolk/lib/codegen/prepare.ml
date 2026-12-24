@@ -251,24 +251,28 @@ let pm_mops_in memo_of =
 
 (* Stores into broadcasts *)
 
-(* Whether [u] views an expand that stretches an axis of one element to more:
+(* Whether [u] views a broadcast that stretches an axis of one element to more:
    several of its elements are then one cell, which a store through [u] would
    write once per element, in no order. In [row[c] = y[4r + c]], [y]'s four rows
-   land on [row]. An expand that only adds axes of one, or empties one,
+   land on [row]. A broadcast that only adds axes of one, or empties one,
    stretches none. An index of a view keeps its axes after those it selects. *)
 let rec broadcast u =
-  match op u with
-  | Op.Expand ->
-      let to_ = shape u and from = shape (nth u 0) in
-      let added = List.length to_ - List.length from in
-      let ones = List.init added (fun _ -> Int 1) in
-      let stretched f t =
-        Sint.equal f (Int 1)
-        && not (Sint.equal t (Int 1) || Sint.equal t (Int 0))
-      in
-      List.exists2 stretched (ones @ from) to_ || broadcast (nth u 0)
-  | Op.Index | Op.Bitcast | Op.After -> broadcast (nth u 0)
-  | _ -> is_movement u && broadcast (nth u 0)
+  let stretches x =
+    let added = ndim u - ndim x in
+    let stretched f t = Sint.equal f (Int 1) && not (Sint.equal t (Int 1)) in
+    let from = List.init added (fun _ -> Int 1) @ shape x in
+    List.exists2 stretched from (shape u)
+    && not (List.exists (Sint.equal (Int 0)) (shape u))
+  in
+  (* A constant is no cell. *)
+  let from x = (not (is_literal (base x))) && (stretches x || broadcast x) in
+  match (op u, src u) with
+  | Op.Expand, x :: _ -> from x
+  (* A selection broadcasts its branches. *)
+  | Op.Where, [ _; x; y ] -> from x || from y
+  | (Op.Index | Op.Bitcast | Op.After), x :: _ -> broadcast x
+  | _, x :: _ -> is_movement u && broadcast x
+  | _, [] -> false
 
 let refuse_broadcast_store dest =
   if broadcast dest then

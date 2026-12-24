@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- In a graph written with `Ops`, a store through a mask or a padding of a
+  broadcast (`Ops.where`, `Shape.pad`) is refused, as one through the broadcast
+  is. It wrote several values to one element, in no order.
 - In a graph written with `Ops`, a store whose positions or mask read the
   storage it writes, as `t[t] = x`, reads them before it overwrites them. It
   could write outside `t`. `Rune.jit`'s scatter already copies such positions
