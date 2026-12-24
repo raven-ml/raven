@@ -76,7 +76,7 @@ and threefry_work () =
 and transcendental_work () =
   spelled_work exp2_ops Shape.symbolic (fun () ->
       let x = param ~device:"CPU" 0 Float32 in
-      ([ x ], Transcendental.xexp2 x))
+      ([ x ], Transcendental.xexp2 ~fused:false x))
 
 let is_free x =
   Option.is_none (device x)

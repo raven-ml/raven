@@ -731,7 +731,8 @@ messages.
     its products fuse too (`fuses` looks under the source's movements, as
     the generator's `fuses` looks under `x.base`);
   - no decomposition makes `a * b + c` a `Mulacc`: every other product and sum
-    keeps the two roundings the graph states;
+    keeps the two roundings the graph states. The polynomial of an `exp2` is
+    written in `Mulacc`s to begin with (D126);
   - a float `Mulacc` that a graph states, as rune's lowering of `Nx.fma` does,
     folds and evaluates rounded once, where `python_alu` rounds twice: at
     float64 on unbounded integers, as OCaml's `Float.fma` rounds a subnormal
@@ -3116,8 +3117,13 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   for a renderer whose `Renderer.seeds` have an `exp2`.
 - **Differs:** `xexp2`, `xlog2` and `xsin` are defined in float32 and float64;
   float16 computes at float32 and rounds once, as bfloat16 and the 8-bit
-  floats did. `xexp2` is unchanged. Each is within 1 ulp of the correctly
-  rounded result.
+  floats did. Each is within 1 ulp of the correctly rounded result.
+  - `xexp2` is tinygrad's, but on a target that has `MULACC`
+    (`Transcendental.patterns`): there each step of its polynomial is one
+    `MULACC`. The product of the remainder and `ln 2` is then not rounded
+    before 1 is added, the larger part of tinygrad's error. On an x86-64
+    processor without FMA, Clang's code calls the process's `fma` for each step,
+    as for the sums that fuse (D178).
   - Both reductions remove quarter turns and return the remainder in two
     floats, the rounded remainder and the rest. Cody-Waite subtracts `q pi/2`
     in four parts whose products by a quotient below `2^15` are exact, and
@@ -3137,8 +3143,14 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     `mufu.ex2`, and `2^-24` times that of `x + 24` where the power is no normal
     number. It is within 2 ulps, where `xexp2` is within 1.
 - **Reason:** rune computes its kinds with nx's sequences (rune's
-  `Lower_real.unary`), reading no tolk `sin`; it reads tolk's `exp2`, which
-  is tinygrad's, and its `log2`. `xsin`: (e), since tinygrad's float32
+  `Lower_real.unary`), reading no tolk `sin`; it reads tolk's `exp2` and its
+  `log2` in attention. `xexp2`: (d), `gated-nv/powers-f64-4194304`
+  (baseline to record), 206 us on an RTX 5000 Ada where it took 316. Against
+  exact values there, 80,000 float64 powers from -60 to 0 are at most 0.78 units
+  off where they were 1.02, and 7% of them are not the nearest where 10% were.
+  A million float32 powers on x86-64 are at most 0.83 off where they were 1.08,
+  and 6% are not the nearest where 10% were.
+  `xsin`: (e), since tinygrad's float32
   `xsin` near a multiple of pi below 30 has no correct bit. Float16 through
   float32: (e), since on `accuracy.golden`'s float16 rows tinygrad's `xsin` is
   29 units off at `0x1.7f4p+15`, its `xexp2` 3 at `-0x1.65cp+4`, where it
@@ -3152,8 +3164,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   either renderer.
 - **Pinned by:** the Transcendental suite
   (`test/codegen/decomp/transcendental`): `accuracy › exp2, log2 and sin are
-  within an ulp of the values their golden states › accuracy.golden`
-  (mpmath's correctly rounded values,
+  within an ulp of the values their golden states › accuracy.golden`,
+  `exp2` with `MULACC` and without (mpmath's correctly rounded values,
   `test/gen/codegen/decomp/transcendental.py`), and `xsin ~fast` below 30,
   within an ulp of them; `exp2_from`, on the host from estimates as wrong as
   `Renderer.seeds` allows, and in the Exact suite on a GPU at every float32

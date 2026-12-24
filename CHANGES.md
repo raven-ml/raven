@@ -242,6 +242,12 @@ covers files.
 
 ### Tolk (new)
 
+- `Ops.exp2` and a float `Ops.pow` are more accurate on a host and in the
+  machine code `tolk` writes for GPUs, by multiply-adds, so results may differ in
+  the last digit. Of a million float32 powers of two on an x86-64 host 6% are not
+  the nearest float where 10% were, and the worst is 0.83 units off where it was
+  1.08. Of 80,000 float64 ones from -60 to 0 on an RTX 5000 Ada the worst is 0.78
+  off where it was 1.02, and 4 million take 206 us where they took 316.
 - Kernels lose masks and narrowing round trips of integers that clear only bits
   that are clear already or that a shift or a cast drops next. In the machine
   code `MACHINE_CODE=1` writes, the router of gpt-oss-20b's prefill takes 0.88

@@ -360,8 +360,11 @@ let cody_waite p d =
 (* Polynomials *)
 
 (* [poly_n x [c0; c1; ...; cn]] is [c0 x^n + c1 x^(n-1) + ... + cn], by Horner's
-   rule. *)
-let poly_n x = function
+   rule, each step a product and a sum, or with [fused] one multiply-add. *)
+let poly_n ?(fused = false) x = function
+  | c :: cs when fused ->
+      let step acc c = alu acc Op.Mulacc [ x; float_like x c ] in
+      List.fold_left step (float_like x c) cs
   | c :: cs ->
       List.fold_left (fun acc c -> O.((acc * x) + float c)) (float c) cs
   | [] -> invalid_arg "a polynomial without coefficients"
@@ -463,7 +466,7 @@ let xsin ?(fast = false) ?(switch_over = 30.0) d =
   let nan = float_like d Dtype.nan in
   lazy_map_numbers d ~inf:nan ~neg_inf:nan ~nan s
 
-let xexp2 d =
+let xexp2 ~fused d =
   let p = precision d in
   let zero = float_like d 0. in
   let x = lazy_map_numbers d ~inf:zero ~neg_inf:zero ~nan:zero d in
@@ -473,7 +476,7 @@ let xexp2 d =
   let u =
     match p with
     | Double ->
-        poly_n s
+        poly_n ~fused s
           [
             0.4434359082926529454e-9;
             0.7073164598085707425e-8;
@@ -489,7 +492,7 @@ let xexp2 d =
             0.1000000000000000000e+1;
           ]
     | Single ->
-        poly_n s
+        poly_n ~fused s
           [
             0.1535920892e-3;
             0.1339262701e-2;
@@ -690,6 +693,7 @@ let patterns ops =
       ]
   in
   let transcendentals =
-    [ (Op.Exp2, xexp2); (Log2, xlog2); (Sin, fun d -> xsin d) ]
+    let fused = Op.Set.mem Op.Mulacc ops in
+    [ (Op.Exp2, xexp2 ~fused); (Log2, xlog2); (Sin, fun d -> xsin d) ]
   in
   Pattern_matcher.v (fun () -> List.concat_map decompose transcendentals @ sqrt)

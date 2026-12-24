@@ -99,7 +99,8 @@
    The products of 22 of the 23 rows of each of 16 matrices of 768 columns and
    the transpose of a [768; 768] matrix of float32 fill two thirds of the rows
    their threads hold. Each of 4 million float32 elements is divided by 8, 32
-   times. Without such a GPU the group is empty.
+   times. Each of 4 million float64 elements is the exponent of a power of two.
+   Without such a GPU the group is empty.
 
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
@@ -791,6 +792,13 @@ let eighths times n =
   let y = List.fold_left eighth x (List.init times Fun.id) in
   Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ (Ops.store (at 0) y) [ i ] ]
 
+(* The powers of two of [n] float64s. *)
+let powers n =
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let at slot = Ops.index (Shape.param ~shape:[ Int n ] slot Float64) [ i ] in
+  let y = Ops.exp2 (Ops.load (at 1) []) in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ (Ops.store (at 0) y) [ i ] ]
+
 (* The sums of the columns of an [m; n] matrix of uint32. *)
 let sums_of_columns m n =
   let param slot size = Shape.param ~shape:[ Int size ] slot Dtype.Uint32 in
@@ -868,6 +876,7 @@ let gated_nv open_device =
       ("centred-8-73536x64", centred 8 73536 64);
       ("matmul-transposed-16x22x768x768", transposed_product 16 ~rows:23 22 768);
       ("eighths-32x4194304", eighths 32 (1 lsl 22));
+      ("powers-f64-4194304", powers (1 lsl 22));
     ]
 
 (* Searches *)

@@ -1544,7 +1544,7 @@ let weighed ?(n = 4) v =
   let w = Shape.expand (Shape.reshape w (ints [ 1; k ])) (ints [ 16; k ]) in
   stores (Shape.rop Ops.O.(w * input ~shape:[ 16; k ] 6) Add [ 1 ])
 
-let spelled () = Transcendental.xexp2 (input ~shape:[ 4 ] 1)
+let spelled () = Transcendental.xexp2 ~fused:false (input ~shape:[ 4 ] 1)
 
 (* A draw: the Threefry hash of a vector's elements, as floats. *)
 let drawn () =
@@ -2717,7 +2717,8 @@ let selections =
 let kept_exponential () =
   routed_staged
     ~opts:{ removable with keep = Broadcast }
-    ~experts:2 Transcendental.xexp2
+    ~experts:2
+    (Transcendental.xexp2 ~fused:false)
 
 (* A store of [s] times [y] at [m] of 2: a read of [s] where it is broadcast
    along [m]. *)

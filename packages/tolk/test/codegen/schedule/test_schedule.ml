@@ -2355,7 +2355,7 @@ let separates setting () =
 let broadcast_exponential () =
   let buffer slot n = Ops.new_buffer ~slot "CPU" n Float32 in
   let o = buffer 0 16 in
-  let e = Transcendental.xexp2 (buffer 1 4) in
+  let e = Transcendental.xexp2 ~fused:false (buffer 1 4) in
   let row = Shape.expand (Shape.reshape e [ Int 1; Int 4 ]) [ Int 4; Int 4 ] in
   let m = Shape.reshape (buffer 2 16) [ Int 4; Int 4 ] in
   Ops.sink
