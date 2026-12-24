@@ -517,11 +517,14 @@ let reduce ?into (ren : Renderer.t) r =
     let last_wide, _ = wide_axes out in
     let width = Helpers.prod (List.drop last_wide out) in
     let wide = width >= least_run in
-    (* A term under a selection gathers the flags it reads. A fused product
-       under none has no flags and converts its narrow floats in the runs' own
-       lanes. Gathered, products of bfloat16 and of float16 for 1024 by 3
-       outputs take 1.03 and 1.04 times as long in machine code on a Core Ultra
-       5 235, and 1.21 and 1.13 by Clang. *)
+    (* A fused product under no selection gathers nothing: its runs convert its
+       narrow floats in their own lanes. This is fitted to products of bfloat16
+       and of float16 for 1024 by 3 outputs, which gathered take 1.03 and 1.04
+       times as long in machine code on a Core Ultra 5 235, and 1.21 and 1.13 by
+       Clang. One under a selection gathers. This is fitted to 65536 sums of 8
+       float32 squares under a mask, whose stored flags are else compared one at
+       a time, with 28 multiply-adds for 7. A selection inside a factor doesn't
+       count. *)
     let plain = Option.is_some factors && is Op.Mul (base inp) in
     let slice =
       slicer ~lanes:wide

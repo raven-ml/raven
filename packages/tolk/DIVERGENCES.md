@@ -11996,9 +11996,10 @@ folded to another value.
 - **Differs:** what D188 has a sum of products do on vectors, any reduction to at
   least 4 lanes does: each step combines a vector of them, along their widest
   axis. Lanes narrower than a register that would gather what they read are
-  computed whole, and each step takes its own from them. The lanes of a running
-  sum, which leave out different elements, are combined one by one, as each goes
-  on from the one before.
+  computed whole, and each step takes its own from them, unless the sum fuses
+  products that no selection holds (D25). The lanes of a running sum, which leave
+  out different elements, are combined one by one, as each goes on from the one
+  before.
 - **Reason:** (d): nothing makes vectors after selection, so each lane was a chain
   of scalars. `x86/invert_permutation` in `bench/bench_tolk.ml` measures it: 5
   times as long lane by lane. That gathered lanes are computed whole is fitted to
@@ -12006,7 +12007,8 @@ folded to another value.
   takes 2.1 times as long on a Core Ultra 5 235. It costs two log densities of
   rows of 8 float64 values, `x86/log_prob_or_inf` and the same with a location
   that is no product: with neither this nor `Unrolled.in_runs` (D141) they take
-  0.64 and 0.68 times as long.
+  0.64 and 0.68 times as long. The exception is fitted to products of `bfloat16`
+  and `float16`.
 - **Pinned by:** the Selection suite, the kernels named `columns of`, `columns
   apart of`, `running rows of` and `windows of`.
 
