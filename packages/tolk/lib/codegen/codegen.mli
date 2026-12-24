@@ -342,15 +342,16 @@ val to_programs :
     {!Renderer.Compiler.compile_all}, so that a compiler that compiles several
     sources in one run of its toolchain ({!Renderer.Compiler.batch}) starts it
     once per worker. A kernel in instructions ({!Renderer.selects}) has no
-    source to compile: the worker that takes it makes it whole. Kernels of
-    several keys can make one compiled text, as two that differ in their names
-    alone: the text is compiled once, by the first worker to reach its compile,
-    and another worker that renders it waits for that compile, and compiles it
-    itself if that compile raised. When a kernel, or a member of a launch, asks
-    for a beam search, whose timings concurrent compiles would disturb, each
-    kernel is made in turn, in order, by {!to_program}. A kernel another domain
-    is making at once may be made twice, and one program is kept: a
-    {!to_program} call holds the kernel's key from when it begins making the
+    source to compile: the worker that takes it makes it whole. The programs
+    that launches in instructions call are made so before any of [kernels].
+    Kernels of several keys can make one compiled text, as two that differ in
+    their names alone: the text is compiled once, by the first worker to reach
+    its compile, and another worker that renders it waits for that compile, and
+    compiles it itself if that compile raised. When a kernel, or a member of a
+    launch, asks for a beam search, whose timings concurrent compiles would
+    disturb, each kernel is made in turn, in order, by {!to_program}. A kernel
+    another domain is making at once may be made twice, and one program is kept:
+    a {!to_program} call holds the kernel's key from when it begins making the
     program, and [to_programs] keeps a program only where no other call holds or
     has kept its key once it has compiled it.
 

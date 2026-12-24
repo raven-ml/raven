@@ -243,7 +243,8 @@ covers files.
 ### Tolk (new)
 
 - In the machine code `tolk` writes, a launch of many different kernels compiles
-  faster.
+  faster, its kernels on up to `PARALLEL` domains: one of 1,600 takes 7.0 s on
+  the 14 cores of an x86-64 host.
 - With `GPU_RENDERERS=NVIDIA` or `AMD`, a float divided by a constant power of
   two is a product, as on the host. On an RTX 5000 Ada, 32 divisions by 8 of
   each of 4 million values take 21.6 us where they took 69.6.

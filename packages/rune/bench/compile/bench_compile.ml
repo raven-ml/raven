@@ -253,6 +253,17 @@ let checked_scan () =
   in
   compile run (input ~n 0. 1.)
 
+(* 256 pieces of [e^x] over 16 values each, put end to end: a launch of 256
+   kernels, no two the same since each adds a number of its own. *)
+let pieces () =
+  let piece x i =
+    Nx.exp
+      (Nx.add_s (Nx.slice [ Nx.R (16 * i, 16 * (i + 1)) ] x) (Float.of_int i))
+  in
+  compile
+    (fun x -> Nx.concatenate ~axis:0 (List.init 256 (piece x)))
+    (input ~n:4096 0. 1.)
+
 (* [shaped 4096] of a 2-element state padded to 3: the pad masks the state's
    axis, which the host upcasts whole, so each operation is of 3 lanes, a
    vector of the state's loads and the pad. *)
@@ -684,6 +695,7 @@ let cases =
     (* The scan at the default [PARALLEL]: its host kernels lowered, rendered
        and compiled together. *)
     ("parallel/checks-48", `Parallel, checked_scan);
+    ("parallel/pieces-256", `Parallel, pieces);
     ("rng/normal-f64", `Cold, normal f64);
     ("rng/normal-f32", `Cold, normal Nx.float32);
     ("rng/binomial-f32", `Cold, binomial);

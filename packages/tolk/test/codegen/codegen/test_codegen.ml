@@ -2026,6 +2026,29 @@ let assembles_among_compiled () =
     (fun (k, ren) -> is_some ~msg:"each is kept" (Codegen.read k ren))
     rens
 
+(* The programs that a host's launch of two kernels calls. The first two renders
+   wait for each other, so each is on a domain of its own, and the launch's
+   comes after them. Where one domain makes both, the wait does not end, and the
+   test's time limit names it. *)
+let members_made_together () =
+  let base = Run.instructions () in
+  let started = Atomic.make 0 in
+  let render uops =
+    Atomic.incr started;
+    while Atomic.get started < 2 do
+      Domain.cpu_relax ()
+    done;
+    base.render uops
+  in
+  let ren = Kernel_opts.rebuilt ~render base in
+  let call k = Ops.call k [ Ops.new_buffer "CPU" 16 Float32 ] in
+  let members = List.init 2 (fun _ -> fresh_kernel ()) in
+  let launch = Ops.body (Shape.launch (List.map call members)) in
+  Setting.context
+    [ B (Setting.parallel, 2); B (Setting.cachelevel, 0) ]
+    (fun () -> Codegen.to_programs [ (launch, ren) ]);
+  equal int ~msg:"programs rendered" 3 (Atomic.get started)
+
 let in_instructions =
   group "instructions"
     [
@@ -2047,6 +2070,8 @@ let in_instructions =
         reads_before_stores;
       test "to_programs assembles kernels among others it compiles"
         assembles_among_compiled;
+      test "to_programs makes the programs a host's launch calls together"
+        members_made_together;
     ]
 
 (* Programs on disk

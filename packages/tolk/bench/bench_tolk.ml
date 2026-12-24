@@ -1063,7 +1063,6 @@ let launch_call big =
 
 (* [n] alike pieces. *)
 let alike n = assembly "CPU" ~n ~width:64 ~k:1
-
 let launch_kernel big = Ops.body (launch_call big)
 
 (* The launches on the host as tolk's own machine code, where tolk writes its

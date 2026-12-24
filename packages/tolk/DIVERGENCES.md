@@ -5634,8 +5634,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `Renderer.Compiler.compile_all`; `Compiler_cpu.clang`'s `compile`, with
   `Compiler_cpu.cc1` and `Compiler_cpu.compile_files`.
 - **Differs:** up to `PARALLEL` workers on `Worker.map` each take the
-  kernels a schedule lacks, those `Codegen.read` does not find, one at a
-  time, to lower and render until none is left, then compile their sources,
+  kernels a schedule lacks, those `Codegen.read` does not find, and before
+  them the programs that its launches in instructions call, one at a time,
+  to lower and render until none is left, then compile their sources,
   each compiler's in one call (`Renderer.Compiler.compile_all`). A text
   two workers render, from kernels of two keys, is compiled by the first to
   reach its compile, and the other waits for its binary, compiling the text

@@ -1676,4 +1676,14 @@ let to_programs ?beam ?(samples = []) ?lowered kernels =
      disturb: kernels then make their programs one at a time, in order. *)
   if List.exists (fun (ast, _) -> searched_width ast > 0) kernels then
     List.iter make kernels
-  else make_together ?lowered kernels
+  else
+    (* The programs that a launch calls are made first, on several domains: the
+       launch would make them in turn. *)
+    let members (ast, ren) =
+      if Shape.is_launch ast && calls_programs ren then
+        List.map (fun c -> (Ops.body c, ren)) (src ast)
+      else []
+    in
+    let members = List.filter is_missing (List.concat_map members kernels) in
+    make_together ?lowered members;
+    make_together ?lowered kernels
