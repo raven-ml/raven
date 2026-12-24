@@ -824,7 +824,8 @@ let stores_of entries =
   let lines = web_of entries in
   let last = List.nth lines (List.length lines - 1) in
   let store u = Ops.ins ~dtype:Void u "store" [] in
-  List.filter (( != ) last) lines @ List.map store (List.tl (Ops.src last))
+  let unread = List.tl (Ops.src_without_body last) in
+  List.filter (( != ) last) lines @ List.map store unread
 
 let by_need =
   let seed = Ops.ins (Ops.int ~dtype:Int32 0) "imm" [] in
