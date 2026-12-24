@@ -1709,14 +1709,12 @@ module Make () : S = struct
     let past = 64 - bits in
     Int64.(equal n (shift_right (shift_left n past) past))
 
-  (* The address [at], a base in registers and a displacement of [bits] at most,
+  (* The address [m], a base in registers and a displacement of [bits] at most,
      which an access has 24 of. A parameter stays itself: it is read from the
      constants where its index is added to it. A shared buffer is a
      displacement, and stays a source of what reads it, by which the list knows
      of it. *)
-  let rec reached ?(bits = 24) places at =
-    let memory = memory_of places at in
-    let m = Selection.address ~pointer:(pointer places) at in
+  let displaced ?(bits = 24) places memory (m : Selection.memory) =
     let base, deps = Ops.with_deps m.base in
     let base, disp =
       if Gpu.is_shared base then
@@ -1730,10 +1728,15 @@ module Make () : S = struct
     let base = ordered base deps in
     if displaces ~bits disp then (base, disp) else (memory.moved base disp, 0L)
 
-  and pointer places at =
-    match reached places at with
-    | base, 0L -> base
-    | base, disp -> (memory_of places at).moved base disp
+  (* The address [at], as {!displaced} gives one. *)
+  let reached ?bits places at =
+    let memory = memory_of places at in
+    let pointer m =
+      match displaced places memory m with
+      | base, 0L -> base
+      | base, disp -> memory.moved base disp
+    in
+    displaced ?bits places memory (Selection.address ~pointer at)
 
   let access ~is_signed b =
     match b with

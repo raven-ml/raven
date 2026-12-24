@@ -982,22 +982,21 @@ module Make () : S = struct
     let index = general (Upper_cleared.extended_index index) in
     ins Dtype.Uint64 add_scaled [ base; index; imm (log2_bytes (8 * scale)) ]
 
-  let rec address at =
-    let m = Selection.address ~pointer at in
-    let base =
-      match (Ops.op m.base, Ops.src m.base) with
-      | Op.Binary, _ -> ins Dtype.Uint64 adr [ m.base ]
-      | Op.After, table :: deps when is Op.Binary table ->
-          ordered (ins Dtype.Uint64 adr [ table ]) deps
-      | _ -> m.base
-    in
-    { m with base }
+  (* The address [m], a table being at the address of its label. *)
+  let placed m =
+    let table, deps = Ops.with_deps m.base in
+    if is Op.Binary table then
+      { m with base = ordered (ins Dtype.Uint64 adr [ table ]) deps }
+    else m
 
-  (* The address [at] in one register. *)
-  and pointer at =
-    let { base; index; scale; disp } = address at in
+  (* The address [m] in one register. *)
+  let in_one m =
+    let { base; index; scale; disp } = placed m in
     let base = Option.fold index ~none:base ~some:(scaled base scale) in
     if Int64.equal disp 0L then base else plus Dtype.Uint64 base disp
+
+  let address at = placed (Selection.address ~pointer:in_one at)
+  let pointer at = in_one (Selection.address ~pointer:in_one at)
 
   (* The operands an access of [b] bits takes the address [m] as: a base and a
      displacement, which is a constant, or an index in a register and its scale.

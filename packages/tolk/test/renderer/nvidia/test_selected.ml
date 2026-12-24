@@ -342,6 +342,83 @@ let copied_ahead ~gated dt n =
     sizes = [ (1, dt, size) ];
   }
 
+(* Each thread of a workgroup leaves a value and its double in a shared buffer
+   each, and adds those of the next thread. *)
+let shared_twice =
+  let threads = 8 in
+  let thread = Ops.range ~axis_type:Local (Int threads) [ 1 ] in
+  let x = Ops.load (at (buffer 1 threads Float32) thread) [] in
+  let left slot x =
+    let shared = Shape.placeholder ~slot ~addrspace:Local [ threads ] Float32 in
+    Ops.after shared [ Ops.store (at shared thread) x ]
+  in
+  let next = Ops.mod_ Ops.O.(thread + int 1) (Ops.int threads) in
+  let read shared = Ops.load (at shared next) [] in
+  let sum = Ops.add (read (left 2 x)) (read (left 3 (Ops.add x x))) in
+  let out = Ops.store (at (buffer 0 threads Float32) thread) sum in
+  {
+    name = "two shared buffers";
+    sink = sink "shared_twice" [ Ops.end_ out [ thread ] ];
+    sizes = [ (1, Float32, threads) ];
+  }
+
+(* The place of a shared buffer is in no register: each access adds it. *)
+let shared_places =
+  test "a load or a store adds its shared buffer's place" (fun () ->
+      let prg = compile (Lazy.force renderer) shared_twice.sink in
+      let added line =
+        let line = List.hd (String.split_on_char ';' line) in
+        match String.split_on_char ',' line with
+        | [ _; _; n ] when contains "lds." line ->
+            int_of_string_opt (String.trim n)
+        | [ _; n; _ ] when contains "sts." line ->
+            int_of_string_opt (String.trim n)
+        | _ -> None
+      in
+      let places = List.filter_map added (lines (listing prg)) in
+      equal (list int) [ 0; 0; 32; 32 ] (List.sort Int.compare places))
+
+(* Each thread of a workgroup leaves [n] elements in each of two shared buffers,
+   the last thread at the first place, and adds those that the next left. A
+   place [last - 4 * thread] is a displacement and a register that is negative.
+   The elements are doubled first or, where [copied], as they were loaded: 8
+   bytes and 16 are then copied asynchronously. *)
+let mirrored ~copied dt n =
+  let threads = 8 in
+  let size = threads * n in
+  let thread = Ops.range ~axis_type:Local (Int threads) [ 1 ] in
+  let run buf from = Ops.v Shrink ~src:[ buf; from; Ops.int n ] in
+  let row t = Ops.O.(t * int n) in
+  let last = Ops.int (4 * (threads - 1)) and back = Ops.int (-4) in
+  let place t = Ops.O.(last + (t * back)) in
+  let next = Ops.mod_ Ops.O.(thread + int 1) (Ops.int threads) in
+  let left slot =
+    let x = Ops.load (run (buffer (slot - 2) size dt) (row thread)) [] in
+    let x = if copied then x else Ops.add x x in
+    let shared = Shape.placeholder ~slot ~addrspace:Local [ 4 * threads ] dt in
+    let stored = Ops.store (run shared (place thread)) x in
+    Ops.load (run (Ops.after shared [ stored ]) (place next)) []
+  in
+  let sum = Ops.add (left 3) (left 4) in
+  let out = Ops.store (run (buffer 0 size dt) (row thread)) sum in
+  {
+    name =
+      Format.asprintf "%d of %a%s from the last place" n Dtype.pp dt
+        (if copied then " copied" else "");
+    sink = sink "mirrored" [ Ops.end_ out [ thread ] ];
+    sizes = [ (1, dt, size); (2, dt, size) ];
+  }
+
+(* Runs of 1, 2, 4, 8 and 16 bytes. *)
+let from_the_last kind =
+  let runs =
+    Dtype.[ (Uint8, 1); (Int16, 1); (Float32, 1); (Float64, 1); (Float32, 4) ]
+  in
+  List.concat_map
+    (fun copied ->
+      List.map (fun (dt, n) -> Vendor.agrees kind (mirrored ~copied dt n)) runs)
+    [ false; true ]
+
 let copies_ahead kind =
   let of_type (dt, n) =
     List.map
@@ -415,7 +492,9 @@ let () =
         copies kind;
         past_a_displacement kind;
         Vendor.agrees kind (scattered 64);
-        group "shared memory" (copies_ahead kind);
+        group "shared memory"
+          ((Vendor.agrees kind shared_twice :: from_the_last kind)
+          @ copies_ahead kind);
         group "tensor cores" (tensor_products kind);
         group "floats of 8 bits" (small_floats kind);
       ]
@@ -435,6 +514,7 @@ let () =
          rare_after_exit;
          products_in_turn;
          groups_admitted;
+         shared_places;
          on "CUDA";
          on "NV";
          group "in NVIDIA's instructions" suite;

@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- In the machine code `tolk` writes for NVIDIA GPUs a load or a store of a
+  workgroup's shared memory adds the buffer's place itself, where a register held
+  the sum. Of 377 recorded kernels 74 are shorter, by 0.4% of all lines, and the
+  54 changed ones of 10 us or more take 0.8% less time.
 - With `MACHINE_CODE=1` on x86-64, chains of instructions run beside each other
   in short kernels as in long ones, where the registers allow. A routing step of
   gpt-oss takes 0.86 times what it did and a `Nx.matmul` of 1024 by 1024 float32

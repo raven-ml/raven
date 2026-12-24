@@ -1953,16 +1953,14 @@ module Make () : S = struct
 
   (* The address [at] in global memory: its base, its index and the bytes past
      it, those that no access takes being in the base. *)
-  let rec address k at =
-    let m = Selection.address ~pointer:(pointer k) at in
+  let address k at =
+    let pointer (m : Selection.memory) =
+      summed k.in_scalar m.base m.scale (Option.map wide m.index) m.disp
+    in
+    let m = Selection.address ~pointer at in
     let index = Option.map wide m.index in
     if is_displacement m.disp then (m.base, index, m.scale, m.disp)
     else (summed k.in_scalar m.base 1 None m.disp, index, m.scale, 0L)
-
-  and pointer k at =
-    let base, index, scale, disp = address k at in
-    if index = None && Int64.equal disp 0L then base
-    else summed k.in_scalar base scale index disp
 
   (* Where a vector access goes: its rows by width, the operands of its address,
      a vector and the scalars it is added to if there are, and a
@@ -1997,13 +1995,12 @@ module Make () : S = struct
         if in_scalar at then reach Based [ Ops.int ~dtype:Dtype.Uint32 0; at ]
         else reach Wide [ at ]
 
-  (* The address [at] in the frame or in shared memory: the terms of 32 bits it
+  (* The address [m] in the frame or in shared memory: the terms of 32 bits it
      sums and the bytes past them. A frame's buffer is the line that gives its
      place. A shared one, whose place is known, stays a source of the sum, by
      which the list knows of it. *)
-  let rec near k at =
+  let near k (m : Selection.memory) =
     let word = Ops.int ~dtype:Dtype.Uint32 in
-    let m = Selection.address ~pointer:(near_pointer k) at in
     let buffer = Ops.without_after m.base in
     let is_shared = Gpu.is_shared buffer in
     let place = if is_shared then k.shared.place buffer else 0 in
@@ -2028,16 +2025,13 @@ module Make () : S = struct
     ( (if is_shared then Ops.after sum [ m.base ] else sum),
       if is_apart then disp else 0 )
 
-  and near_pointer k at =
-    if is Op.Index (Ops.without_after at) || is Op.Shrink (Ops.without_after at)
-    then
-      let place, disp = near k at in
+  let reached_near k at =
+    let pointer m =
+      let place, disp = near k m in
       let disp = Ops.int ~dtype:Dtype.Uint32 disp in
       sum k.in_scalar Dtype.Uint32 place disp
-    else at
-
-  let reached_near k at =
-    let sum, disp = near k at in
+    in
+    let sum, disp = near k (Selection.address ~pointer at) in
     let loads, stores =
       if Ops.addrspace at = Some Dtype.Local then
         ((fun w -> List.assoc w ds_load), fun w -> List.assoc w ds_store)

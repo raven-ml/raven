@@ -58,6 +58,27 @@ let sums_to_its_index (of_, n, plus, k) =
   equal Dtypes.z (Bigint.of_int k)
     (Bigint.signed_extract Bigint.(base + of_int64 c) 0 64)
 
+(* What an element at a place adds to: the buffer itself, read after the effects
+   before it, or in a run of a buffer the address of the run. *)
+let adds_to_storage addrspace =
+  let buffer = Shape.placeholder ~slot:0 ~addrspace [ 16 ] Float32 in
+  let i = range 4 in
+  let filled =
+    Ops.end_
+      (Ops.store (at buffer i) (Ops.const ~dtype:Float32 (`Float 1.)))
+      [ i ]
+  in
+  let after = Ops.after buffer [ filled ] in
+  let run = Ops.v Op.Shrink ~src:[ after; Ops.int 4; Ops.int 8 ] in
+  let in_register = Shape.param ~addrspace:Alu 9 Dtype.Uint64 in
+  let base x =
+    let pointer _ = in_register in
+    (Selection.address ~pointer (at x (Ops.int 1))).base
+  in
+  equal Uops.uop ~msg:"a buffer" buffer (base buffer);
+  equal Uops.uop ~msg:"a buffer after its stores" after (base after);
+  equal Uops.uop ~msg:"a run of a buffer" in_register (base run)
+
 (* Every high half of a float32 is one to round, and up only where the low half
    is more than half of a step, or is that and leaves the high one odd. So these
    low halves, around none, half and a whole step, stand for all. *)
@@ -107,6 +128,11 @@ let () =
        :: prop "an index in its storage is its terms' sum at 64 bits" ~count:400
             (Gen.with_pp pp_place place)
             sums_to_its_index
+       :: cases
+            "an element adds to its buffer, and in a run of one to its address"
+            ~id:(Format.asprintf "%a" Dtype.pp_addr_space)
+            Dtype.[ Global; Local; Private ]
+            adds_to_storage
        :: group "listed for a processor that holds few"
             (Selection_suite.kernels (host few))
        :: Selection_suite.tests (host Run.instructions)))

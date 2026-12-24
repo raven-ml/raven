@@ -303,8 +303,17 @@ let rec address ~pointer at =
   | Op.Index | Op.Shrink ->
       let scale = Dtype.itemsize (dtype at) in
       let index, c, deps = terms at in
-      let base = ordered (pointer (nth at 0)) deps in
-      { base; index; scale; disp = Int64.(mul c (of_int scale)) }
+      let base =
+        match address ~pointer (nth at 0) with
+        | { base; index = None; disp = 0L; _ } -> base
+        | m -> pointer m
+      in
+      {
+        base = ordered base deps;
+        index;
+        scale;
+        disp = Int64.(mul c (of_int scale));
+      }
   | _ -> { base = at; index = None; scale = 1; disp = 0L }
 
 let is_power_of_two n = n land (n - 1) = 0

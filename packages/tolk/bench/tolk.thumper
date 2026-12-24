@@ -230,6 +230,7 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # pending: x86/decode_2_bits, whose time moves by a fifth from one process to the next
 # forced: blessed attention/codegen-fresh conv/codegen-fresh under load 25.4 on 5 cores
 # pending: wall_time of gated-nv/matmul-transposed-16x22x768x768 and gated-nv/eighths-32x4194304, to record on a quiet machine
+# pending: wall_time of gated-nv/matmul-16x383x768x768, whose shared memory is reached by displacements, to record on a quiet machine
 # pending: wall_time of gated-nv/centred-8-73536x64, to record on a quiet machine
 # pending: wall_time of gated-nv/powers-f64-4194304, to record on a quiet machine
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-copies-fresh chains/lower-apart-fresh under load 8.9 on 6 cores

@@ -73,6 +73,19 @@ let combines_vectors k =
     (fun s -> contains "smax    v" s || contains "add     v" s)
     (listing (compile k.sink))
 
+(* An element of a table after a store, its place read after a loop. *)
+let reads_a_table_in_turn () =
+  let zero = Ops.int 0 and j = range 4 in
+  let one = Ops.const ~dtype:Uint8 (`Int Bigint.one) in
+  let loop = Ops.end_ (Ops.store (at (buffer 1 4 Uint8) j) one) [ j ] in
+  let stored = Ops.store (at (buffer 2 1 Uint8) zero) one in
+  let table = Ops.v ~arg:(Bytes "\003\001\004\001") Op.Binary in
+  let i = Ops.load (at (buffer 3 1 Int32) zero) [] in
+  let place = at (Ops.after table [ stored ]) (Ops.after i [ loop ]) in
+  let out = Ops.store (at (buffer 0 1 Uint8) zero) (Ops.load place []) in
+  let s = listing (compile (sink "table" [ out ])) in
+  equal ~msg:s int 1 (List.length (List.filter (contains "adr ") (lines s)))
+
 let is_jump = String.starts_with ~prefix:"b."
 
 let holds_its_tile (height, width) =
@@ -431,6 +444,8 @@ let () =
                            ret
                    |});
            ];
+         test "a table read after a store and a loop is at its label's address"
+           reads_a_table_in_turn;
          test "no kernel is written for an x86-64 processor" (fun () ->
              let arch = "x86_64,x86-64-v3" in
              raises_match (Exn.invalid_arg ~sub:arch) (fun () ->

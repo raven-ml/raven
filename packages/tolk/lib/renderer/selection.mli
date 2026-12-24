@@ -225,10 +225,11 @@ type memory = {
 }
 (** The type for addresses: [base + scale * index + disp]. *)
 
-val address : pointer:(Ops.t -> Ops.t) -> Ops.t -> memory
-(** [address ~pointer at] is the address [at], whose base is [pointer] of the
-    address or the storage that [at] indexes. The effects that [at] runs after
-    are its base's. *)
+val address : pointer:(memory -> Ops.t) -> Ops.t -> memory
+(** [address ~pointer at] is the address [at]. Its base is the storage that [at]
+    indexes or, where [at] indexes a place in that storage, the place as the one
+    value that [pointer] gives. The effects that [at] runs after are its base's.
+*)
 
 val load_parts :
   load:(int -> memory -> Ops.t) ->
