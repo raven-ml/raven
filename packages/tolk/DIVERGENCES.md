@@ -12531,7 +12531,20 @@ folded to another value.
   41 stay level and 768 sums of 65,536 exponentials take 354 us for 331, and 182
   for 190 by NVRTC. Cut in two, as a host's long reduce is, shares of 313 and
   157 terms take 8.9 and 7.2 us, where padded they take 6 and 4: the terms left
-  over take a barrier and a combine of their own.
+  over take a barrier and a combine of their own. Most of the time that the 200
+  save, 8.4 of 8.6 ms by tolk's instructions and 1.2 of 1.2 by NVRTC, is that of
+  two sums over 128 by 32 by 256 values, and loads in flight are only part of
+  its cause. The share written out there is the axis of 32 around the loop that
+  the group splits, so 32 sums take that loop, its barrier and the combine of
+  its partials together, 128 times in place of 4096, and share one of the two
+  loads of a trip. How much each of these saves is not measured. A kernel
+  outside the 200 is slower by NVRTC: the reduction of rune's
+  `Cuda/finite-selects-148-float16`, which tests whether 148 float16 arrays are
+  finite, takes 81.9 us, and 75.8 without the unroll. Its loops test 18 or 19
+  arrays each, and the one of 32 trips is written out, 608 loads. The binary has
+  7629 instructions for 2958, and stores to the thread's stack 287 times where
+  the loops never do. In sums made to tell, lanes began to lose to loops between
+  5000 and 9000 instructions; which of the two costs the time here is not known.
 - **Pinned by:** the rows of the Heuristic suite's `cases.tolk` that name D735,
   and its `a group's thread unrolls a long share by 32, or not at all past its
   registers`, `a group that takes a whole axis leaves none to unroll` and `a
