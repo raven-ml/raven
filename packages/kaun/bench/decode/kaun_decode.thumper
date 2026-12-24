@@ -117,7 +117,6 @@ Quant/metal/routed-product-512-tokens	wall_time	batch=1	n=20	2.974e-02	2.874e-02
 # machine: d5a7e0f0caad05ce
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
-# pending: wall_time of Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens and -64-bfloat16-tokens, to record on a quiet machine
 
 Attention/cuda/prefill-attention-64/8-heads-512-tokens	wall_time	batch=128	n=20	4.574e-05	4.423e-05 4.430e-05 4.441e-05 4.524e-05 4.529e-05 4.545e-05 4.555e-05 4.562e-05 4.566e-05 4.572e-05 4.576e-05 4.589e-05 4.591e-05 4.593e-05 4.602e-05 4.602e-05 4.603e-05 4.616e-05 4.633e-05 4.638e-05
 Attention/cuda/prefill-attention-8/8-heads-2048-tokens	wall_time	batch=64	n=20	8.277e-05	8.069e-05 8.091e-05 8.122e-05 8.256e-05 8.257e-05 8.258e-05 8.259e-05 8.263e-05 8.263e-05 8.273e-05 8.282e-05 8.291e-05 8.316e-05 8.325e-05 8.337e-05 8.360e-05 8.361e-05 8.370e-05 8.391e-05 8.402e-05
@@ -183,10 +182,10 @@ Quant/host/mxfp4-blocks-product-1-token	alloc_words	exact	646
 Quant/host/mxfp4-blocks-product-1-token	wall_time	batch=16	n=20	4.830e-04	4.709e-04 4.709e-04 4.710e-04 4.714e-04 4.715e-04 4.715e-04 4.719e-04 4.824e-04 4.830e-04 4.830e-04 4.831e-04 4.832e-04 4.833e-04 4.840e-04 4.841e-04 4.846e-04 4.902e-04 4.924e-04 5.077e-04 5.248e-04
 Quant/host/mxfp4-product-1-token	alloc_words	exact	646
 Quant/host/mxfp4-product-1-token	wall_time	batch=16	n=20	4.878e-04	4.769e-04 4.777e-04 4.778e-04 4.780e-04 4.838e-04 4.858e-04 4.867e-04 4.877e-04 4.877e-04 4.877e-04 4.879e-04 4.880e-04 4.881e-04 4.882e-04 4.884e-04 4.886e-04 4.887e-04 5.102e-04 5.183e-04 5.268e-04
-Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens	alloc_words	exact	646
-Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens	wall_time	batch=128	n=20	5.892e-05	5.345e-05 5.614e-05 5.715e-05 5.717e-05 5.721e-05 5.722e-05 5.728e-05 5.762e-05 5.794e-05 5.850e-05 5.933e-05 6.007e-05 6.175e-05 6.352e-05 6.478e-05 6.599e-05 6.735e-05 6.757e-05 6.818e-05 7.177e-05
-Quant/host/mxfp4-product-of-1024-64-bfloat16-tokens	alloc_words	exact	646
-Quant/host/mxfp4-product-of-1024-64-bfloat16-tokens	wall_time	batch=32	n=20	1.733e-04	1.727e-04 1.728e-04 1.729e-04 1.729e-04 1.730e-04 1.730e-04 1.731e-04 1.731e-04 1.732e-04 1.732e-04 1.733e-04 1.794e-04 1.831e-04 1.837e-04 2.023e-04 2.030e-04 2.034e-04 2.079e-04 2.202e-04 2.467e-04
+Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens	alloc_words	exact	614
+Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens	wall_time	batch=128	n=20	4.572e-05	4.549e-05 4.551e-05 4.552e-05 4.553e-05 4.555e-05 4.558e-05 4.559e-05 4.562e-05 4.566e-05 4.570e-05 4.574e-05 4.588e-05 4.633e-05 4.724e-05 4.861e-05 5.034e-05 5.044e-05 5.073e-05 5.091e-05 6.003e-05
+Quant/host/mxfp4-product-of-1024-64-bfloat16-tokens	alloc_words	exact	614
+Quant/host/mxfp4-product-of-1024-64-bfloat16-tokens	wall_time	batch=32	n=20	1.432e-04	1.428e-04 1.429e-04 1.429e-04 1.429e-04 1.429e-04 1.430e-04 1.430e-04 1.430e-04 1.431e-04 1.432e-04 1.433e-04 1.440e-04 1.456e-04 1.468e-04 1.481e-04 1.543e-04 1.646e-04 2.196e-04 2.201e-04 2.477e-04
 Quant/host/q4_k-product-1-token	alloc_words	exact	646
 Quant/host/q4_k-product-1-token	wall_time	batch=16	n=20	3.668e-04	3.644e-04 3.645e-04 3.645e-04 3.647e-04 3.648e-04 3.649e-04 3.661e-04 3.665e-04 3.666e-04 3.668e-04 3.668e-04 3.669e-04 3.671e-04 3.671e-04 3.671e-04 3.671e-04 3.681e-04 3.698e-04 3.785e-04 4.107e-04
 Quant/host/q4_k-product-of-4096-64-bfloat16-tokens	alloc_words	exact	646

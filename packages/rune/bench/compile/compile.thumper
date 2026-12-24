@@ -53,14 +53,14 @@ wide/sum-1e6	wall_time	batch=1	n=3	7.285e-01	7.277e-01 7.285e-01 7.349e-01
 # machine: d5a7e0f0caad05ce
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
-# pending: wall_time of cuda/dirichlet-f32-4Kx8, to record on a quiet machine
 
 complex/pow-c128	wall_time	batch=1	n=3	1.607e-01	1.578e-01 1.607e-01 1.615e-01
 cuda/binomial-f32	wall_time	batch=1	n=3	4.188e+00	4.171e+00 4.188e+00 4.195e+00
+cuda/dirichlet-f32-4Kx8	wall_time	batch=1	n=3	8.515e-01	8.086e-01 8.515e-01 8.596e-01
 cuda/sin-nested-8	wall_time	batch=1	n=3	3.852e-01	3.836e-01 3.852e-01 3.864e-01
 devices/dirichlet-f16-2	wall_time	batch=1	n=3	1.276e+00	1.275e+00 1.276e+00 1.276e+00
 devices/dp-step-16	wall_time	batch=1	n=3	7.111e-01	7.100e-01 7.111e-01 7.179e-01
-devices/partials-16	wall_time	batch=1	n=3	3.427e+00	3.420e+00 3.427e+00 3.434e+00
+devices/partials-16	wall_time	batch=1	n=3	2.473e+00	2.466e+00 2.473e+00 2.479e+00
 lanes/held-fp8-36	wall_time	batch=1	n=3	3.553e-01	3.530e-01 3.553e-01 3.555e-01
 linalg/eigh-f64-32x32	wall_time	batch=1	n=3	6.220e-01	6.218e-01 6.220e-01 6.233e-01
 linalg/solve-32	wall_time	batch=1	n=3	3.913e-01	3.897e-01 3.913e-01 3.956e-01
@@ -77,6 +77,7 @@ shaped-4k	wall_time	batch=1	n=3	3.896e-01	3.877e-01 3.896e-01 3.897e-01
 shaped-4k-3-lanes	wall_time	batch=1	n=3	3.006e-01	3.005e-01 3.006e-01 3.035e-01
 special/betainc-chain-f32	wall_time	batch=1	n=3	1.520e+00	1.516e+00 1.520e+00 1.549e+00
 special/betaincinv-constant	wall_time	batch=1	n=3	1.200e-01	1.193e-01 1.200e-01 1.208e-01
+special/betaincinv-grad-f32	wall_time	batch=1	n=3	2.148e+00	2.140e+00 2.148e+00 2.149e+00
 special/betaincinv-grad-f64	wall_time	batch=1	n=3	3.285e+00	3.282e+00 3.285e+00 3.286e+00
 trig/sin	wall_time	batch=1	n=3	1.098e-01	1.077e-01 1.098e-01 1.137e-01
 trig/sin-nested-8	wall_time	batch=1	n=3	3.346e-01	3.340e-01 3.346e-01 3.375e-01

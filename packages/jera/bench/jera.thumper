@@ -517,6 +517,8 @@ quad-adaptive-kronrod7-100/eager	alloc_words	exact	383284
 quad-adaptive-kronrod7-100/eager	wall_time	batch=1	n=20	2.268e-03	2.115e-03 2.118e-03 2.193e-03 2.208e-03 2.211e-03 2.218e-03 2.228e-03 2.262e-03 2.263e-03 2.267e-03 2.270e-03 2.285e-03 2.326e-03 2.326e-03 2.340e-03 2.496e-03 2.502e-03 2.612e-03 2.648e-03 2.660e-03
 quad-adaptive-kronrod7-100/grad	alloc_words	exact	1129
 quad-adaptive-kronrod7-100/grad	wall_time	batch=16	n=20	2.568e-04	2.545e-04 2.550e-04 2.552e-04 2.554e-04 2.559e-04 2.560e-04 2.560e-04 2.563e-04 2.567e-04 2.568e-04 2.569e-04 2.570e-04 2.571e-04 2.571e-04 2.573e-04 2.573e-04 2.575e-04 2.578e-04 2.637e-04 2.644e-04
+quad-cubature-3d-4-budget-2k/compiled	alloc_words	exact	763
+quad-cubature-3d-4-budget-2k/compiled	wall_time	batch=1	n=20	3.908e-02	3.839e-02 3.844e-02 3.878e-02 3.881e-02 3.887e-02 3.895e-02 3.900e-02 3.901e-02 3.908e-02 3.908e-02 3.909e-02 3.915e-02 3.920e-02 3.927e-02 3.938e-02 3.946e-02 3.948e-02 3.963e-02 3.966e-02 3.972e-02
 quad-cubature-3d-4/compiled	alloc_words	exact	1099
 quad-cubature-3d-4/compiled	wall_time	batch=64	n=20	5.708e-05	5.529e-05 5.529e-05 5.530e-05 5.535e-05 5.539e-05 5.541e-05 5.554e-05 5.554e-05 5.560e-05 5.691e-05 5.725e-05 5.738e-05 5.767e-05 5.845e-05 6.389e-05 6.398e-05 6.414e-05 6.429e-05 6.448e-05 6.479e-05
 quad-cubature-3d-4/eager	alloc_words	exact	227629
