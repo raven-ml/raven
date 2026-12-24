@@ -6284,6 +6284,10 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   loses 1.04 to 1.09 past 4096, up to 1.6. `stream_threads` is measured on
   sm_89; Metal's was fitted on an M1 Max and AMD's is not measured, and no
   map is timed on either.
+  A launch's members are counted alone, since a member compiles once for any
+  launch: 64 maps of 4096 outputs in one launch would fill the device with 4
+  lanes each too, and take 12.6 µs without them for 9.5 with them
+  (`launch/cuda/alike-64`).
 
   The host's: rune's host products of few outputs over long sums,
   gpt-oss's decode projections and lorenz_simple's step. On the host an
