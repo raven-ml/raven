@@ -2051,6 +2051,29 @@ let recomputation =
           let v = chain_of (past 8) (Ops.cast s Float32) in
           equal (list int) [ 32 ]
             (new_storage (windows (Ops.stage ~opts:removable v [ s ]))));
+      (* A sum of [n] terms computes [s * n] once an element, and at each term
+         its position, three operations and its addition: 5n + 2 nodes, 7 copies
+         of which are 329 at 9 terms and 364 at 10. *)
+      cases "a sum of positions reduced in windows counts its trips"
+        ~id:(fun (n, _) -> Printf.sprintf "%d terms" n)
+        [ (9, []); (10, [ 32 ]) ]
+        (fun (n, stored) ->
+          let s = Ops.range ~axis_type:Loop (Int 32) [ 0 ]
+          and t = Ops.range ~axis_type:Weak (Int n) [ 20 ] in
+          let term = Ops.cast Ops.O.((s * int n) + t) Float32 in
+          let v = Ops.reduce (Ops.alu term Recip []) Add [ t ] in
+          equal (list int) stored
+            (new_storage (windows (Ops.stage ~opts:removable v [ s ]))));
+      (* Its body runs at the one term whose position is [s / 2]. *)
+      test "a sum that selects one term counts one trip" (fun () ->
+          let s = Ops.range ~axis_type:Loop (Int 32) [ 0 ]
+          and t = Ops.range ~axis_type:Weak (Int 16) [ 20 ] in
+          let term = Ops.alu (Ops.cast t Float32) Recip [] in
+          let zero = Ops.cconst Float32 (`Float 0.) in
+          let at = Ops.eq Ops.O.(s // int 2) t in
+          let v = Ops.reduce (Ops.alu at Where [ term; zero ]) Add [ t ] in
+          equal (list int) []
+            (new_storage (windows (Ops.stage ~opts:removable v [ s ]))));
       (* Each window computes the copied nodes 8 times an element, and the two
          16 times. *)
       test "two windowed reads of a stage add up" (fun () ->

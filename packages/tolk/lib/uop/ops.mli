@@ -549,6 +549,10 @@ module Nodes : sig
   val mem : node -> t -> bool
   (** [mem u s] is [true] iff [u] is in [s]. *)
 
+  val of_list : node list -> t
+  (** [of_list us] is the set of the distinct nodes [us], which join it in
+      order. *)
+
   val to_list : t -> node list
   (** [to_list s] is the nodes of [s] in the order they joined it. *)
 

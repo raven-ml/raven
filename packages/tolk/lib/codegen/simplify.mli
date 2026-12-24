@@ -155,6 +155,11 @@ val pm_reduce_simplify : (unit, Ops.t) Ops.Pattern_matcher.t
 
     Raises [Invalid_argument] as {!pm_reduce_unparented} does. *)
 
+val running_in : Ops.t list -> Ops.t -> Ops.t list
+(** [running_in over x] is the nodes that computing [x] runs again at each point
+    of the ranges [over], each after its sources: those that run in one of
+    [over], or in a range that a reduction among them closes. *)
+
 val hold_around : Ops.t -> Ops.t
 (** [hold_around red] is the sum [red] over one range with each value that what
     runs in it reads from outside it held ({!Ops.hold}), the range's own size

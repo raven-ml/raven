@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- A running sum of values computed from their positions, as the weights of
+  norn's nested sampling, adds the total of each block of 16 once, where each
+  result added it again from its terms. The sum over 199 places takes a tenth of
+  the time it took.
 - With `MACHINE_CODE=1` on x86-64, values are narrowed to 16 or 8 bits in fewer
   instructions. A normalization of bfloat16 rows takes 0.86 times what it did,
   and a cast of float32 to bfloat16 0.79.

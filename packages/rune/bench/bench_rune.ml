@@ -1384,6 +1384,17 @@ let jit_rows () =
     warm "cumsum-scaled-float32-100x400"
       (fun () -> Rune.jit' (fun x -> Nx.cumsum ~axis:1 (Nx.mul_s x 2.)))
       (fun f -> synced (f scaled));
+    (* A running sum of a value of its positions, as nested sampling's
+       shrinkage: each result adds the totals of the blocks of 16 before it,
+       each reduced once when stored, where inlined it reduces them again. *)
+    warm "cumsum-reciprocals-float64-1024"
+      (fun () ->
+        Rune.jit' (fun x ->
+            let left =
+              Nx.rsub_s 1025. (Nx.arange_f_at Nx.Host.on f64 0. 1024. 1.)
+            in
+            Nx.mul x (Nx.cumsum (Nx.recip left))))
+      (fun f -> synced (f level_scale));
     (* A running sum along rows of 50500 terms: chunks of 16, then their
        chunks, a few operations per element. *)
     warm "cumsum-float64-100x50500"

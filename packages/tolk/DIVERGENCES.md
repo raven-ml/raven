@@ -1656,7 +1656,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 - **tolk:** `Rangeify.count_uses`, which stages a value a broadcast reads, and a
   gather's source its gathers read at more positions than it holds, `Broadcast`
   (`Ops.keep`, in place of `removable`); `Fusion.stays_stored`, its `recomputed`
-  and `expands`, with `Fusion.work`, `Fusion.transcendental_work`,
+  and `expands`, with `Fusion.cost`, `Fusion.transcendental_work`,
   `Fusion.selects`, `Fusion.cover` (D163), `Fusion.expansion_copies`,
   `Fusion.expansion_work` and the outputs `Fusion.mark_across` gives;
   `Heuristic.cores`'s `at_once`, whether a device's renderer launches workgroups
@@ -1665,10 +1665,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 - **Differs:** where a broadcast reads a value, its stage is marked, and the
   cost check keeps it if computing it runs `EXP2`, `LOG2`, `SIN` or `POW`, or at
   least the work of tolk's float32 exponential (`Transcendental.xexp2`,
-  simplified, a multiply-add counting as two) in elementwise operations inside
-  the value's ranges, as rune's restatement of nx's exponential, sine and
-  logarithm spells them, a `THREEFRY` counting as its spelled operations (D163),
-  except at a read in a sum that selects one trip, where D163 counts its copies.
+  simplified, a multiply-add counting as two) in elementwise operations that run
+  again at each of its elements, those of a reduction at each of its trips
+  (D163), as rune's restatement of nx's exponential, sine and logarithm spells
+  them, a `THREEFRY` counting as its spelled operations (D163), except at a read
+  in a sum that selects one trip, where D163 counts its copies.
   On a device whose kernels run their points at once, as a GPU's threads, it is
   kept only where a thread would compute an element again in turn: its reads
   compute an element more than once, as a read in a reduction does, each output
@@ -4030,40 +4031,43 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `share` (the copies a read makes of a stage's value) and `place_reads`
   (the reads of each stage), with `Indexing.digit` (a range read through floor
   divisions and remainders); `collapses`, `selected` and `collapsed` (a sum that
-  selects one trip, asked only where the answer changes a stage's decision),
-  through `Simplify.load_collapse`, which `Simplify.pm_load_collapse` applies;
+  selects one trip: a read's is asked only where the answer changes a stage's
+  decision, those of a value wherever it is weighed), through
+  `Simplify.load_collapse`, which `Simplify.pm_load_collapse` applies;
   `on_copies`, `inline_budget`, `weight`, `spelled`, `threefry_work`,
-  `transcendental_work` and `does_work`; for values of one element,
-  `store_broadcast` and `store_shared`, through `stored_once`.
-  `Fusion.is_free` and
-  `Rangeify.simplify_read`.
+  `transcendental_work`, `does_work` and `cost`; for values of one element,
+  `store_broadcast` and `store_shared`, through `stored_once`. `Fusion.is_free`
+  and `Rangeify.simplify_read`.
 - **Differs:**
   - **The budget.** A stage whose reads make `c` copies of its value stays
     stored when `n * (c - 1) > 360`, where `n` counts the nodes of its value,
-    its producers already inlined, that its ranges reach: those an index copies,
-    since the substitution leaves the others shared. `c` sums over the stage's
-    reads, so several windowed reads of one stage add up. A read makes one copy
-    at each distinct index; in a reduction it makes one per trip `w` of the
-    reduction ranges its index runs in, those a reduction of the graph closes,
-    at most its trips per element of the stage, `t / e`, since a trip that
-    computes no element again computes nothing that storing saves. A running
-    sum's windows of `w` count `w`; a sum that reads each element once counts 1;
-    a read whose index runs in no reduction range, as a broadcast through an
-    expand, a reshape or padding, counts 1. Trips in padding count: inlined
-    there, the value's loads are gated and its arithmetic runs. `e` and `t`
-    leave out the axes the value does not vary along, and take a symbolic size
-    at its largest. Inlined copies compound (`k` values each read at two
-    positions are `2^k` copies of the first), and tinygrad has the same
-    exponential behaviour and computes a value read in a window again at every
-    trip. Since every read counts at least once, the code inlining adds is at
-    most the work, 360 nodes. On a device whose points run at once, an
-    expansion (D77) whose reads compute each element at most 64 times counts
-    each read once, whatever its trips: that bound weighs its work, and the
-    budget the code its copies at distinct indices add. A stage read at one
-    index, each element at most once, is inlined whatever its value is, as it
-    adds no work and no copy. What its value reads is counted at that index, in
-    the loops that end up computing it: a search's steps, each read twice by the
-    next, are one chain in one loop.
+    its producers already inlined, that run again at each of its elements: in
+    the stage's ranges, or in a loop that a reduction among them closes
+    (`Simplify.running_in`). The others stay shared. A node that a reduction of
+    the value runs counts at each of its trips, and so does the reduction's own
+    operation; a sum computed at one trip runs its body once, and every node
+    counts once at least. `c` sums over the stage's reads, so several windowed
+    reads of one stage add up. A read makes one copy at each distinct index; in
+    a reduction it makes one per trip `w` of the reduction ranges its index runs
+    in, those a reduction of the graph closes, at most its trips per element of
+    the stage, `t / e`, since a trip that computes no element again computes
+    nothing that storing saves. A running sum's windows of `w` count `w`; a sum
+    that reads each element once counts 1; a read whose index runs in no
+    reduction range, as a broadcast through an expand, a reshape or padding,
+    counts 1. Trips in padding count: inlined there, the value's loads are gated
+    and its arithmetic runs. `e` and `t` leave out the axes the value does not
+    vary along, and take a symbolic size at its largest. Inlined copies compound
+    (`k` values each read at two positions are `2^k` copies of the first), and
+    tinygrad has the same exponential behaviour and computes a value read in a
+    window again at every trip. Since every read counts at least once, the code
+    inlining adds is at most the work, 360 nodes. On a device whose points run
+    at once, an expansion (D77) whose reads compute each element at most 64
+    times counts each read once, whatever its trips: that bound weighs its work,
+    and the budget the code its copies at distinct indices add. A stage read at
+    one index, each element at most once, is inlined whatever its value is, as
+    it adds no work and no copy. What its value reads is counted at that index,
+    in the loops that end up computing it: a search's steps, each read twice by
+    the next, are one chain in one loop.
   - **What is weighed.** A view of storage, a read whose index computes only
     positions, is inlined at any count, as tinygrad inlines it: stored, it would
     copy storage its readers load in place. Positions are weak integers and
@@ -4167,17 +4171,25 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   inlined, apart (so the bound is at least 341), while jera's
   `root-newton-kepler-1k/compiled`, 371 nodes, overlaps in one round of high
   load, so it does not decide, and its median asks for a bound under 371. A
-  `THREEFRY` weighed as one node let rune's log-sum-exp of every second column
-  of a 256 by 256 normal draw compute the draw in each of the sum's kernels in
-  place of storing it once. Dropped digits: counted as copies, they stored every
-  decoded weight a quantised product of many rows reads, and the former
-  `GptOss/prefill-512` (random weights) took 1.18-1.19 s against 0.44-0.45 s.
-  The count is the same on CUDA and AMD; inlined bfloat16 rows run slower on
-  nonnormal's R9700 under the heuristic's kernels (64 rows 8.2-8.8 ms against
-  5.0-5.1 stored), where a search over tolk's optimisations finds the inlined
-  kernels faster on both, so the count stands and the codegen owes its sharing
-  (D230); float32 rows, which no core takes on CUDA, streamed (D230) take
-  4.98-6.68 ms at 64 rows, under the stored decode's 9.6; D89's order by
+  sum's terms weighed once, whatever its trips, let norn's nested sampling
+  (`nested/gaussian5/400`) add the 12 totals of a running sum's blocks of 16
+  again from their terms at each of 199 places: 110 nodes by that count and
+  1,430 by its trips, some 40,000 divisions for 199. Stored, the sum takes 3.0
+  us against 31.5 in tolk's x86-64 instructions, and 1.4 against 14.9 by Clang
+  (one core of mochi). On a GPU, where storing costs a launch, no row tells what
+  it takes: the count by trips changes no kernel of the 156 CUDA rows of the
+  benches, and AMD's weren't run. tinygrad, which has no budget, computes them
+  so. A `THREEFRY` weighed as one node let rune's log-sum-exp of every second
+  column of a 256 by 256 normal draw compute the draw in each of the sum's
+  kernels in place of storing it once. Dropped digits: counted as copies, they
+  stored every decoded weight a quantised product of many rows reads, and the
+  former `GptOss/prefill-512` (random weights) took 1.18-1.19 s against
+  0.44-0.45 s. The count is the same on CUDA and AMD; inlined bfloat16 rows run
+  slower on nonnormal's R9700 under the heuristic's kernels (64 rows 8.2-8.8 ms
+  against 5.0-5.1 stored), where a search over tolk's optimisations finds the
+  inlined kernels faster on both, so the count stands and the codegen owes its
+  sharing (D230); float32 rows, which no core takes on CUDA, streamed (D230)
+  take 4.98-6.68 ms at 64 rows, under the stored decode's 9.6; D89's order by
   multiply-adds per byte takes the bfloat16 products of an MoE layer at 512
   tokens to the tensor cores (4.66-4.68 ms a layer). Values of no device: a
   one-hot gather's `arange`, stored, leaves the sum comparing a load with its
@@ -4193,8 +4205,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   stored, 500 doubles a stage to copy, where each reads one index:
   `ode-delay-tsit5-100-logistic/compiled` takes 39 µs against 46.5 (mochi, to
   re-measure on fudge). The row's wall-clock baseline is pending the scheduled
-  re-record. An expansion's
-  reads counted once: D77's reason.
+  re-record. An expansion's reads counted once: D77's reason.
 - **Pinned by:** the Rangeify suite's `threefry_work`, and `copies of a stage a
   reduction reads › a draw read at the indices its weight allows is inlined` and
   `› a draw read at one index more is stored`; its `a matrix less its mean is
@@ -4220,15 +4231,17 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   stop growing with depth`; the `copies of a stage a reduction reads` group: `a
   value of 1200 nodes reduced once an element is inlined`, `› a cheap value
   reduced in windows is inlined`, `› a value of no storage reduced in windows
-  past the budget is stored`, `› two windowed reads of a stage add up`, `› a
-  value of symbolic size counts at its largest`, `› a value reduced in windows
-  counts no axis it does not vary along`, `› a read counts at most the trips of
-  its reductions`, `› a value reduced through padding counts the padding's
-  trips`, `› a value inlined into a windowed stage counts in its copies`, `› a
-  value broadcast through a reshape is inlined`, `› a value read through padding
-  is inlined`, `› a view of storage read past the budget is inlined`, `› a
-  gather at loaded positions read past the budget is stored` and `› a mask of
-  positions is computed at each of 200 reads`; the Launch suite's
+  past the budget is stored`, `› a sum of positions reduced in windows counts
+  its trips`, `› a sum that selects one term counts one trip`, `› two windowed
+  reads of a stage add up`, `› a value of symbolic size counts at its largest`,
+  `› a value reduced in windows counts no axis it does not vary along`, `› a
+  read counts at most the trips of its reductions`, `› a value reduced through
+  padding counts the padding's trips`, `› a value inlined into a windowed stage
+  counts in its copies`, `› a value broadcast through a reshape is inlined`, `›
+  a value read through padding is inlined`, `› a view of storage read past the
+  budget is inlined`, `› a gather at loaded positions read past the budget is
+  stored` and `› a mask of positions is computed at each of 200 reads`; the
+  Launch suite's
   `create_linear_with_vars › launches › on the host, the stores of one state
   write each piece's values` and `GPUs › CUDA › the stores of one state write
   each piece's values`, up to 101 stores on the host and 512 on each GPU; `an
@@ -4249,8 +4262,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   eager's bits` and `› a value stored or computed again in its readers gives
   eager's bits`; on fudge, the `scan/tridiagonal-100` row of rune's compile
   bench, the `Jit/cumsum-neg-log-uniform-8x1024`,
-  `Jit/experts-mxfp4-16x4of32-256` and `Cuda/sin-read-by-two-float64-1000` rows
-  of its bench, jera's `root-newton-kepler-1k/compiled` and
+  `Jit/cumsum-reciprocals-float64-1024`, `Jit/experts-mxfp4-16x4of32-256` and
+  `Cuda/sin-read-by-two-float64-1000` rows of its bench, jera's
+  `root-newton-kepler-1k/compiled` and
   `root-bracket-kepler-1k/compiled`, gpt-oss's `prefill/512`, and kaun's
   `Quant/cuda/mxfp4-product-of-16384-*-tokens` and
   `Quant/host/mxfp4-product-of-1024-*-tokens`. Across kernels, the Rangeify

@@ -696,22 +696,23 @@ let collapse_rewrite =
 let load_collapse_rewrite =
   Pattern_matcher.append pm_flatten_range pm_reduce_load_collapse
 
-(* The nodes of the sum [red] that run in a range which it, or a reduction among
-   them, closes. *)
-let running_in red =
-  let closes x = if op x = Op.Reduce then List.tl (src x) else [] in
-  let rec grow closed =
-    let runs x = List.exists (fun r -> Nodes.mem r (ranges x)) closed in
-    let running = toposort ~calls:Skip ~gate:runs (nth red 0) in
-    let known = List.concat_map closes (red :: running) in
-    if List.compare_lengths known closed = 0 then running else grow known
+let running_in over x =
+  let closes u = if op u = Op.Reduce then List.tl (src u) else [] in
+  let rec grow known =
+    let runs u = List.exists (fun r -> Nodes.mem r (ranges u)) known in
+    let running = toposort ~calls:Skip ~gate:runs x in
+    let closed = over @ List.concat_map closes running in
+    if List.compare_lengths closed known = 0 then running else grow closed
   in
-  grow (closes red)
+  grow over
+
+(* The nodes of the sum [red] that run in the ranges it closes. *)
+let running_in_sum red = running_in (List.tl (src red)) (nth red 0)
 
 (* The values that what runs in the sum [red] reads from outside it, held.
    Constants and definitions stay themselves. *)
 let hold_outside red =
-  let running = running_in red in
+  let running = running_in_sum red in
   let inside = Tbl.create 64 in
   List.iter (fun x -> Tbl.replace inside x ()) running;
   let itself s =
@@ -737,7 +738,7 @@ let hold_around red = substitute_held red (hold_outside red)
 let collapse_range pm u r =
   let red = reduce u Op.Add [ r ] in
   let blocks x = Op.Set.mem (op x) Op.Set.effectful || op x = Op.Reduce in
-  if List.exists blocks (running_in red) then None
+  if List.exists blocks (running_in_sum red) then None
   else
     let held = hold_outside red in
     let sum =
