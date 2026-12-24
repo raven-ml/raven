@@ -102,6 +102,7 @@
 # pending: wall_time of Cuda/jit-rms-norm-1x2048, Cuda/jit-rms-norm-512x2048, Cuda/jit-rms-norm-2048x2048, Cuda/jit-softmax-1x8, Cuda/jit-softmax-4096x128 and Cuda/jit-layer-norm-4x2880, to record on a quiet machine
 # pending: alloc_words and wall_time of Jit/searchsorted-float32-64K-in-1K, to record on a quiet machine
 # pending: wall_time of Cuda/scatter-add-1048576-into-16 and Cuda/scatter-add-8x287896-into-8x4899, to record on a quiet machine
+# pending: minor_alloc_words of WarmStart/chain-100-fresh, to record
 
 Attention/jit-f32-8x512x64-causal	alloc_words	exact	869
 Attention/jit-f32-decode-8x4096x64	alloc_words	exact	869
