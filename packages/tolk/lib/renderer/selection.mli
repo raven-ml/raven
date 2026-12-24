@@ -92,7 +92,8 @@ module Upper_cleared : sig
   val extended_index : Ops.t -> Ops.t
   (** [extended_index i] is the index [i] as 64 bits: [i] itself where its
       bounds show that its 32 are never negative, and those above are
-      {{!fills_register}cleared}. *)
+      {{!fills_register}cleared}, and else [i] extended, or the integer it was
+      cut from where the cut {{!Ops.uncast_int}kept its value}. *)
 end
 
 val ordered : Ops.t -> Ops.t list -> Ops.t

@@ -495,6 +495,63 @@ let reads_past_the_last m { lanes; copied; table; starts } =
   let want j = table.((starts.(j / lanes) + (j mod lanes)) land 255) in
   equal_stored (Array.init (trips * lanes) want) (List.assoc 0 out)
 
+(* The element of a buffer at each place [k]. Its index, of 64 bits, is [k] and
+   some turns of 2^32, from [least] to [most], and is cut to the 32 bits of
+   [cut], which leaves [k]. Where [cut] holds [least] and [most], the cut keeps
+   every index. *)
+type cut_index = {
+  cut : Dtype.t;
+  least : Bigint.t;
+  most : Bigint.t;
+  turned : (int * int) array;
+}
+
+let elements = 9
+let turn = Bigint.(one lsl 32)
+let index_of (k, turns) = Bigint.(of_int k + (of_int turns * turn))
+let least_of dt = Dtype.Value.to_z (Dtype.min dt)
+let most_of dt = Dtype.Value.to_z (Dtype.max dt)
+
+let cut_index =
+  let open Gen in
+  let last = Bigint.of_int (elements - 1) in
+  let* cut = of_list ~pp:Dtype.pp Dtype.[ Int32; Uint32 ] in
+  let bottom = least_of cut and top = most_of cut in
+  let* least = of_list Bigint.[ zero; bottom; neg turn; least_of Dtype.Int64 ]
+  and+ most = of_list Bigint.[ last; top; turn + last; most_of Dtype.Int64 ] in
+  let is_held x = Bigint.(least <= index_of x && index_of x <= most) in
+  let turned turns = List.init elements (fun k -> (k, turns)) in
+  let held = List.filter is_held (List.concat_map turned [ -1; 0; 1 ]) in
+  let+ turned = array ~size:(int_range 1 9) (of_list held) in
+  { cut; least; most; turned }
+
+let pp_cut_index ppf c =
+  Format.fprintf ppf "%a of %a to %a, cut to %a"
+    (Testable.pp (array (pair int int)))
+    c.turned Bigint.pp_print c.least Bigint.pp_print c.most Dtype.pp c.cut
+
+let reads_at_a_cut_index m { cut; least; most; turned } =
+  let trips = Array.length turned in
+  let i = range trips in
+  let int64 n = Ops.const ~dtype:Int64 (`Int n) in
+  let place =
+    let x = Ops.load (at (buffer 2 trips Int64) i) [] in
+    let x = Ops.where Ops.O.(x < int64 least) (int64 least) x in
+    Ops.cast (Ops.where Ops.O.(int64 most < x) (int64 most) x) cut
+  in
+  let x = Ops.load (at (buffer 1 elements Int32) place) [] in
+  let store = Ops.end_ (Ops.store (at (buffer 0 trips Int32) i) x) [ i ] in
+  let values = Array.init elements (fun k -> of_int Int32 (100 + k)) in
+  let indices = Array.map (fun x -> `Int (index_of x)) turned in
+  let out =
+    m.run (compile m (sink "cut" [ store ])) [ (1, values); (2, indices) ]
+  in
+  cover "the cut keeps every index"
+    Bigint.(least_of cut <= least && most <= most_of cut);
+  cover "an index past 2^31" (Array.exists (fun (_, n) -> n > 0) turned);
+  cover "an index below -2^31" (Array.exists (fun (_, n) -> n < 0) turned);
+  equal_stored (Array.map (fun (k, _) -> values.(k)) turned) (List.assoc 0 out)
+
 (* Loops *)
 
 let counts_while m ((_, dt, _, runs) as c) =
@@ -1018,6 +1075,9 @@ let kernels m =
     prop "a kernel reads at indices of every integer type" ~count:150
       (Gen.with_pp pp_gather gather)
       (gathers_at_indices m);
+    prop "a kernel reads at an index of 64 bits cut to 32" ~count:150
+      (Gen.with_pp pp_cut_index cut_index)
+      (reads_at_a_cut_index m);
     prop "a kernel reads on from the first element where its index wraps"
       (Gen.with_pp pp_wrapped wrapped)
       (reads_past_the_last m);

@@ -108,7 +108,7 @@ module Upper_cleared = struct
   let extended_index i =
     let is_natural = Dtype.Value.(of_int 0 <= vmin i) in
     if bits (dtype i) = 32 && fills_register i && is_natural then i
-    else cast i Dtype.Int64
+    else cast (Option.value (uncast_int i) ~default:i) Dtype.Int64
 end
 
 let ordered x = function [] -> x | deps -> after x deps

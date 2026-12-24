@@ -58,6 +58,38 @@ let sums_to_its_index (of_, n, plus, k) =
   equal Dtypes.z (Bigint.of_int k)
     (Bigint.signed_extract Bigint.(base + of_int64 c) 0 64)
 
+(* An index of 64 bits, from [least] to [most], cut to [cut]: at either end it
+   is the value the cut leaves, and it is read as it was only where [cut] holds
+   both ends. *)
+let cut_ranges =
+  let ranges cut =
+    let bottom = Dtype.Value.to_z (Dtype.min cut) in
+    let top = Dtype.Value.to_z (Dtype.max cut) in
+    [
+      (cut, bottom, top, true);
+      (cut, Bigint.pred bottom, top, false);
+      (cut, bottom, Bigint.succ top, false);
+    ]
+  in
+  List.concat_map ranges Dtype.[ Int32; Uint32 ]
+
+let range_name (cut, least, most, _) =
+  Format.asprintf "%a to %a at %a" Bigint.pp_print least Bigint.pp_print most
+    Dtype.pp cut
+
+let extends_what_it_cut (cut, least, most, is_kept) =
+  let vmin_vmax = (`Int least, `Int most) in
+  let x = Shape.param ~addrspace:Alu ~vmin_vmax 1 Int64 in
+  let index = Selection.Upper_cleared.extended_index (Ops.cast x cut) in
+  let holds_at n =
+    let want = Dtype.truncate cut (`Int n) in
+    match Interpreter.eval ~params:[ (1, `Int n) ] index with
+    | #Dtype.value as v -> equal Dtypes.value want v
+    | `Invalid -> fail "no value"
+  in
+  equal bool ~msg:"read as it was" is_kept (index == x);
+  List.iter holds_at [ least; most ]
+
 (* What an element at a place adds to: the buffer itself, read after the effects
    before it, or in a run of a buffer the address of the run. *)
 let adds_to_storage addrspace =
@@ -141,6 +173,8 @@ let () =
        :: prop "an index in its storage is its terms' sum at 64 bits" ~count:400
             (Gen.with_pp pp_place place)
             sums_to_its_index
+       :: cases "an index cut to 32 bits has the value the cut leaves"
+            ~id:range_name cut_ranges extends_what_it_cut
        :: cases
             "an element adds to its buffer, and in a run of one to its address"
             ~id:(Format.asprintf "%a" Dtype.pp_addr_space)

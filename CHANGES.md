@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- With `MACHINE_CODE=1` on x86-64 and arm64, an index computed in 64 bits and
+  cut to 32 is read as it was, where the cut keeps its value. A search over
+  sorted ranks takes 0.84 times what it did on x86-64.
 - In the machine code `tolk` writes for NVIDIA GPUs a load or a store of a
   workgroup's shared memory adds the buffer's place itself, where a register held
   the sum. Of 377 recorded kernels 74 are shorter, by 0.4% of all lines, and the
