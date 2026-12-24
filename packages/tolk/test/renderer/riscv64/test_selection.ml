@@ -30,7 +30,7 @@ let longest = "riscv64,rv64gc,v,zba,zbb,zfh,zfhmin,zvfh,zvfhmin,zvl512b"
 
 (* An element alone and vectors that fill a register select every row but those
    of [programs_of_longest] and [sum_of_floats]. *)
-let programs = lazy (List.map (compile each) (all [ 1; 16 ]))
+let programs = lazy (List.map (compile each) (all ~bytes:32 [ 1 ]))
 
 (* Each operation on some lanes, and the larger kernels, for processors that
    lack extensions. Without vectors each lane is the same code again, so two

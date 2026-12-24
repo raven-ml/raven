@@ -719,7 +719,8 @@ let meetings =
     [
       test "the threads of each loop and branch that part meet after it"
         (fun () ->
-          let kernels = List.map volatile (Selection_kernels.all [ 1; 4 ]) in
+          let kernels = Selection_kernels.all ~bytes:16 [ 1 ] in
+          let kernels = List.map volatile kernels in
           let listed = List.map lines kernels in
           let found = List.mapi (fun i l -> (i, misplaced l)) listed in
           equal

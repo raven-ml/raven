@@ -3492,11 +3492,17 @@ let uncallable =
     ("no address", calling Address []);
   ]
 
-let all widths =
+let filling bytes (c : computation) =
+  let size (s : source) = Dtype.itemsize s.dt in
+  bytes / List.fold_left (fun widest s -> max widest (size s)) 1 c.sources
+
+let all ~bytes widths =
   List.concat
     [
       [ calls_an_address; calls_programs ];
-      List.concat_map (fun c -> List.map (one c) widths) computations;
+      List.concat_map
+        (fun c -> List.map (one c) (filling bytes c :: widths))
+        computations;
       List.map (fun k -> k.sink) kernels;
       [ reversed_in_frame 375 ];
       List.map gated_read Dtype.[ Int32; Float32 ];

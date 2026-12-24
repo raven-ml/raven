@@ -11,9 +11,9 @@ let target arch =
 let renderer = Checked.renderer (X86.renderer (target "x86_64,x86-64-v3"))
 let compile = Selection_kernels.compile renderer
 
-(* An element alone, and the lanes of each length of vector by each type, select
-   every row. *)
-let programs = lazy (List.map compile (all [ 1; 2; 4; 32 ]))
+(* An element alone, two, and the lanes that fill a register select every
+   row. *)
+let programs = lazy (List.map compile (all ~bytes:32 [ 1; 2 ]))
 
 let computes_vectors k =
   let s = listing (compile k.sink) in

@@ -445,9 +445,10 @@ val uncallable : (string * Ops.t) list
 (** [uncallable] is kernels with a call that no instruction set makes, by what
     is wrong with it. *)
 
-val all : int list -> Ops.t list
-(** [all widths] is {!one} of every computation at each of [widths], {!gathers}
-    of every pattern, {!kernels}, {!runs_of_frame}, {!run_over_itself},
+val all : bytes:int -> int list -> Ops.t list
+(** [all ~bytes widths] is {!one} of every computation at each of [widths] and
+    on as many lanes as [bytes] hold of its widest source, {!gathers} of every
+    pattern, {!kernels}, {!runs_of_frame}, {!run_over_itself},
     {!reversed_in_frame} past the 2047 bytes of riscv64's displacements,
     {!gated_read}, {!halves_of_one}, a {!table}, {!calls_an_address},
     {!calls_programs} and the loops of {!countings}. *)

@@ -17,7 +17,7 @@ let compile_halves = compile halves
 let compile = compile "arm64,generic"
 
 (* An element alone and vectors that fill a register select every row. *)
-let every = lazy (all [ 1; 16 ])
+let every = lazy (all ~bytes:16 [ 1 ])
 let programs = lazy (List.map compile (Lazy.force every))
 
 let programs_of_halves =
