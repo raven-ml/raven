@@ -704,35 +704,43 @@ let store_kept tsink =
     rebuild stored (store_copied ~which:is_kept nodes tsink)
   else tsink
 
-(* [st] storing its value from a stage over the ranges [closed], those the ends
-   of [st] close, if the value reads the destination at another index than the
-   one [st] writes: stored as it is, it would overwrite elements it has yet to
-   read. A stage that no range of [closed] repeats has read its elements before.
-   Storage made here, from the slot [first] on, is written once. *)
+(* [st] with each of the value it stores, the position it writes and the
+   condition it writes under in a stage of its own, over the ranges [closed],
+   those the ends of [st] close, if it reads the destination at another index
+   than the one [st] writes: computed as [st] stores, it would read elements
+   already overwritten. A stage that no range of [closed] repeats has read its
+   elements before. Storage made here, from the slot [first] on, is written
+   once. *)
 let fix_store_hazard ~first fresh ~closed st =
   match src st with
   | [ dst; value ] when op dst = Op.Index ->
-      let buf = buf_uop dst in
+      let buf = buf_uop dst and at u = get_idx (nth u 1) in
       let made =
         match (op buf, arg buf) with
         | Op.Alloc, Param p -> p.slot >= first
         | _ -> false
       in
-      let reads u = op u = Op.Index && buf_uop u == buf in
-      let at u = get_idx (nth u 1) in
+      let elsewhere u = op u = Op.Index && buf_uop u == buf && at u != at dst in
       let repeated u = List.exists (fun r -> Nodes.mem r (ranges u)) closed in
       let gate u =
         not
           (kernel_boundary u || is_removable u
           || (op u = Op.Stage && not (repeated u)))
       in
-      if
-        made
-        || List.for_all
-             (fun u -> at u == at dst)
-             (List.filter reads (toposort ~calls:Skip ~gate value))
-      then st
-      else store dst (stage_apart ?device:(device dst) ~closed fresh value)
+      let early u =
+        if List.exists elsewhere (toposort ~calls:Skip ~gate u) then
+          stage_apart ?device:(device dst) ~closed fresh u
+        else u
+      in
+      if made then st
+      else
+        let place = at dst and holds = get_valid (nth dst 1) in
+        let i = early place and c = early holds in
+        let dst =
+          if i == place && c == holds then dst
+          else index (nth dst 0) [ (if c == bool true then i else valid i c) ]
+        in
+        replace st ~src:[ dst; early value ]
   | _ -> st
 
 (* [x], a store or an end, with the hazards of its stores fixed, through the

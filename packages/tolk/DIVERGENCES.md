@@ -12794,3 +12794,15 @@ folded to another value.
   and the six `group_gpudims` graphs whose `.tolk` names this entry. No golden
   records `flatten_range`, nor the split of an end over an expression or over
   another end.
+
+## D745. A store reads its positions and its mask before it overwrites them
+
+- **tinygrad:** `codegen/rangeify.py` `fix_store_hazard`, which looks for reads
+  of the destination in the stored value alone.
+- **tolk:** `Rangeify.fix_store_hazard`.
+- **Differs:** a position, or a condition on it, that reads the destination at
+  another element than the one written is staged, as such a value is.
+- **Reason:** (e): `t[t[i]] = x[i]` in one kernel reads positions that earlier
+  points have overwritten, and may write outside `t`.
+- **Pinned by:** the Rangeify suite's `a destination that reads its storage at
+  another element is staged`.

@@ -47,11 +47,11 @@
       and device, into storage nothing else reads or writes, and the stage has
       another reader, that storage holds the stage. If the item is several
       disjoint writes ({!Ops.after_disjoint}), or is read itself, the stage's
-      kernel writes both storages. A store whose value reads its destination at
-      another element than the one it writes stores its value first, over the
-      ranges its ends close. A stage under a range it leaves open, as one in a
-      loop of lanes ({!Ops.end_}), stays a stage, in the registers of the kernel
-      that reads it.
+      kernel writes both storages. A store's value, position or condition that
+      reads the destination at another element than the one written is stored
+      first, over the ranges the store's ends close. A stage under a range it
+      leaves open, as one in a loop of lanes ({!Ops.end_}), stays a stage, in
+      the registers of the kernel that reads it.
     + {b Kernels.} Each store becomes a call to a kernel of its own. The
       kernel's parameters name no device and are numbered from [0], the call
       passing at slot [k] its [k]th argument: the storage the kernel reads and

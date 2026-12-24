@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- In a graph written with `Ops`, a store whose positions or mask read the
+  storage it writes, as `t[t] = x`, reads them before it overwrites them. It
+  could write outside `t`. `Rune.jit`'s scatter already copies such positions
+  first.
 - Two nested loops run as many trips as their row says where the inner one's
   length depends on it, as `i + 1`, and nothing reads their counters. Every row
   ran as many as the last.

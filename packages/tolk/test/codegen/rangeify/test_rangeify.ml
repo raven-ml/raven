@@ -3123,6 +3123,41 @@ let read_by_another_store () =
         [ Ops.store (square (flat 4)) Ops.O.(own () * float 3.) ];
     ]
 
+(* Stores of slot 1 into the integers of slot 0 where those say, which are the
+   numbers below 16 out of order. In one kernel, [t[t[i]] = x[i]] would read
+   positions it has already overwritten. *)
+
+let own_ints = Shape.param ~device:cpu ~shape:[ Int 16 ] 0 Int32
+let own_int i = ((i * 5) + 7) mod 16
+let position u = Ops.cast u Weak_int
+
+let stores_ints ?(shape = [ 16 ]) ?(value = Fun.id) dest =
+  let x = Shape.param ~device:cpu ~shape:(ints shape) 1 Int32 in
+  Ops.sink [ Ops.after own_ints [ Ops.store dest (value x) ] ]
+
+let at_own ?value () =
+  stores_ints ?value (Ops.index own_ints [ position own_ints ])
+
+(* Element 12 holds 3, the number of its own row. *)
+let row_of_own_number () =
+  let row = position (Ops.index own_ints [ Ops.int 12 ]) in
+  stores_ints ~shape:[ 4 ] (Ops.index (square own_ints) [ row ])
+
+let where_own view =
+  let zero = Shape.const_like own_ints (`Int Bigint.zero) in
+  stores_ints (Ops.where (Ops.lt (i32 7) (view own_ints)) own_ints zero)
+
+(* What [sink] leaves in slot 0, slot 1 holding 100, 101 and so on. *)
+let left_in_own sink =
+  let number k : Dtype.value = `Int (Bigint.of_int k) in
+  let buffers =
+    [
+      (0, Array.init 16 (fun i -> number (own_int i)));
+      (1, Array.init 16 (fun i -> number (100 + i)));
+    ]
+  in
+  Kernel_graphs.writes ~buffers (schedule sink)
+
 (* Stores through a reshape of a view of their destination that their value
    reads too, each way a view is stored where it is read: every output of a
    product reads a row, at a loaded position or at one [at] gives, and a cube at
@@ -3230,6 +3265,37 @@ let self_reads =
           equal int 1 (kernels_of (five_reading_own ())));
       test "a value that reads its destination at another element is staged"
         (fun () -> equal (list int) [ 16 ] (made (reads_other_element ())));
+      cases "a destination that reads its storage at another element is staged"
+        ~id:(fun (name, _, _, _) -> name)
+        [
+          ( "its positions",
+            at_own (),
+            [ 16 ],
+            List.init 16 (fun i -> (own_int i, 100 + i)) );
+          ( "its positions, as does the value",
+            at_own ~value:(Ops.add own_ints) (),
+            [ 16; 16 ],
+            List.init 16 (fun i -> (own_int i, own_int i + 100 + i)) );
+          ( "the number of its row",
+            row_of_own_number (),
+            [ 4 ],
+            List.init 4 (fun i -> (12 + i, 100 + i)) );
+          ( "its mask",
+            where_own (fun t -> Shape.flip t [ 0 ]),
+            [ 16 ],
+            List.init 16 (fun i -> (i, 100 + i))
+            |> List.filter (fun (i, _) -> own_int (15 - i) > 7) );
+        ]
+        (fun (_, sink, stored, written) ->
+          let own (i, v) : int * int * Dtype.value =
+            (0, i, `Int (Bigint.of_int v))
+          in
+          equal (list int) stored (made sink);
+          equal (list write)
+            (List.map own (List.sort compare written))
+            (left_in_own sink));
+      test "a mask that reads its storage at the element written is one kernel"
+        (fun () -> equal int 1 (kernels_of (where_own Fun.id)));
       (* The row sums read the destination before the store overwrites it. *)
       test "a value that reduces its destination reads the sums first"
         (fun () -> equal (list int) [ 4 ] (made (reduces_own ())));
