@@ -3159,14 +3159,10 @@ let symbolic =
                   Some (cast x (dtype (m "b")))
                 else None);
             rule
-              Upat.(
-                f ~name:"b"
-                  (f ~dtype:int_like ~name:"a" (var ~dtype:int_like "x") Op.Cast)
-                  Op.Cast)
+              Upat.(f ~name:"b" (op Op.Cast ~name:"a") Op.Cast)
               (fun m ->
-                let x = m "x" in
-                if overflows x (dtype (m "a")) then None
-                else Some (ccast x (dtype (m "b"))));
+                let to_b x = ccast x (dtype (m "b")) in
+                Option.map to_b (uncast_int (m "a")));
             (* A binary operation on int64 operands, one of which may be weak,
                whose values fit 32 bits computes in int32; a weak constant
                operand stays weak. *)
