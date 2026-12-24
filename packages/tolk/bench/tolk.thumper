@@ -239,7 +239,7 @@ adam_mlp/codegen	wall_time	batch=1	n=20	5.167e-02	4.860e-02 4.884e-02 4.977e-02 
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=11	1.284e+07	1.281e+07 1.283e+07 1.283e+07 1.284e+07 1.284e+07 1.284e+07 1.285e+07 1.286e+07 1.287e+07 1.287e+07 1.291e+07
 adam_mlp/kernel_graph	wall_time	batch=1	n=20	2.047e-03	1.921e-03 1.924e-03 1.928e-03 1.928e-03 1.932e-03 1.934e-03 1.951e-03 2.017e-03 2.023e-03 2.036e-03 2.058e-03 2.072e-03 2.099e-03 2.117e-03 2.143e-03 2.162e-03 2.169e-03 2.174e-03 2.191e-03 2.365e-03
 adam_mlp/kernel_graph-fresh	alloc_words	exact	439819
-adam_mlp/linearize	alloc_words	exact	347714
+adam_mlp/linearize	alloc_words	exact	347522
 adam_mlp/linearize	wall_time	batch=2	n=20	3.374e-03	3.290e-03 3.306e-03 3.312e-03 3.314e-03 3.316e-03 3.319e-03 3.326e-03 3.329e-03 3.346e-03 3.353e-03 3.395e-03 3.403e-03 3.403e-03 3.417e-03 3.443e-03 3.518e-03 3.545e-03 3.550e-03 3.555e-03 3.572e-03
 adam_mlp/prepare	wall_time	batch=64	n=20	6.035e-05	5.882e-05 5.907e-05 5.909e-05 5.960e-05 5.963e-05 5.978e-05 5.987e-05 5.989e-05 6.025e-05 6.029e-05 6.041e-05 6.046e-05 6.050e-05 6.062e-05 6.065e-05 6.134e-05 6.151e-05 6.174e-05 6.269e-05 6.456e-05
 adam_mlp/prepare-fresh	alloc_words	exact	34427
@@ -253,7 +253,7 @@ attention/codegen	wall_time	batch=1	n=20	1.171e-02	1.103e-02 1.103e-02 1.106e-02
 attention/codegen-fresh	alloc_words	batch=1	n=20	3.184e+06	3.174e+06 3.175e+06 3.179e+06 3.181e+06 3.182e+06 3.183e+06 3.184e+06 3.184e+06 3.184e+06 3.184e+06 3.184e+06 3.185e+06 3.185e+06 3.185e+06 3.185e+06 3.185e+06 3.187e+06 3.188e+06 3.188e+06 3.189e+06
 attention/kernel_graph	wall_time	batch=1	n=20	8.058e-04	7.675e-04 7.717e-04 7.775e-04 7.841e-04 7.910e-04 7.939e-04 7.976e-04 8.026e-04 8.037e-04 8.037e-04 8.079e-04 8.223e-04 8.297e-04 8.367e-04 8.442e-04 8.514e-04 8.696e-04 8.731e-04 9.584e-04 1.067e-03
 attention/kernel_graph-fresh	alloc_words	exact	178716
-attention/linearize	alloc_words	exact	91917
+attention/linearize	alloc_words	exact	91875
 attention/linearize	wall_time	batch=8	n=20	6.676e-04	6.520e-04 6.529e-04 6.555e-04 6.557e-04 6.562e-04 6.577e-04 6.598e-04 6.641e-04 6.663e-04 6.667e-04 6.684e-04 6.700e-04 6.709e-04 6.753e-04 6.778e-04 6.854e-04 6.879e-04 6.896e-04 6.909e-04 7.019e-04
 attention/prepare	wall_time	batch=512	n=20	1.427e-05	1.395e-05 1.406e-05 1.406e-05 1.410e-05 1.412e-05 1.420e-05 1.422e-05 1.422e-05 1.423e-05 1.426e-05 1.428e-05 1.429e-05 1.433e-05 1.435e-05 1.436e-05 1.448e-05 1.449e-05 1.449e-05 1.463e-05 1.467e-05
 attention/prepare-fresh	alloc_words	exact	9144
@@ -266,7 +266,7 @@ attention/warm	wall_time	batch=4	n=20	9.059e-04	8.909e-04 8.925e-04 8.935e-04 8.
 chains/compile-divisions-float64	wall_time	batch=1	n=20	8.524e-02	8.240e-02 8.313e-02 8.339e-02 8.365e-02 8.417e-02 8.465e-02 8.472e-02 8.495e-02 8.495e-02 8.521e-02 8.527e-02 8.609e-02 8.658e-02 8.658e-02 8.681e-02 8.706e-02 8.757e-02 8.811e-02 9.008e-02 9.103e-02
 chains/compile-divisions-float64-fresh	alloc_words	exact	28543581
 chains/linearize	wall_time	batch=1	n=20	4.222e-03	3.290e-03 3.330e-03 3.337e-03 3.339e-03 3.343e-03 3.437e-03 3.725e-03 4.103e-03 4.167e-03 4.200e-03 4.245e-03 4.410e-03 4.422e-03 4.427e-03 4.498e-03 4.501e-03 4.506e-03 4.719e-03 4.908e-03 5.115e-03
-chains/linearize-fresh	alloc_words	exact	835232
+chains/linearize-fresh	alloc_words	exact	835211
 chains/loads-first	wall_time	batch=1	n=20	9.234e-03	7.322e-03 7.542e-03 7.662e-03 8.080e-03 8.404e-03 8.429e-03 8.498e-03 8.528e-03 8.873e-03 9.139e-03 9.330e-03 9.347e-03 9.744e-03 1.006e-02 1.017e-02 1.040e-02 1.093e-02 1.132e-02 1.137e-02 1.140e-02
 chains/loads-first-fresh	alloc_words	exact	1988376
 chains/loads-first-loop	wall_time	batch=1	n=20	3.820e-02	3.427e-02 3.452e-02 3.529e-02 3.563e-02 3.575e-02 3.582e-02 3.644e-02 3.714e-02 3.749e-02 3.774e-02 3.866e-02 3.899e-02 3.938e-02 3.962e-02 4.006e-02 4.067e-02 4.134e-02 4.269e-02 4.646e-02 4.936e-02
@@ -297,7 +297,7 @@ conv/codegen	wall_time	batch=1	n=20	7.901e-03	7.480e-03 7.490e-03 7.499e-03 7.54
 conv/codegen-fresh	alloc_words	exact	1931973
 conv/kernel_graph	wall_time	batch=16	n=20	2.999e-04	2.799e-04 2.836e-04 2.847e-04 2.851e-04 2.894e-04 2.904e-04 2.914e-04 2.951e-04 2.960e-04 2.991e-04 3.007e-04 3.014e-04 3.054e-04 3.094e-04 3.098e-04 3.103e-04 3.119e-04 3.144e-04 3.157e-04 3.370e-04
 conv/kernel_graph-fresh	alloc_words	batch=2	n=11	8.747e+04	8.671e+04 8.691e+04 8.694e+04 8.708e+04 8.740e+04 8.747e+04 8.769e+04 8.775e+04 8.794e+04 8.797e+04 8.822e+04
-conv/linearize	alloc_words	exact	38290
+conv/linearize	alloc_words	exact	38287
 conv/linearize	wall_time	batch=16	n=20	3.674e-04	3.598e-04 3.601e-04 3.605e-04 3.626e-04 3.647e-04 3.657e-04 3.659e-04 3.663e-04 3.669e-04 3.670e-04 3.679e-04 3.683e-04 3.686e-04 3.694e-04 3.698e-04 3.701e-04 3.711e-04 3.813e-04 3.818e-04 3.851e-04
 conv/prepare	wall_time	batch=256	n=20	1.470e-05	1.455e-05 1.456e-05 1.459e-05 1.460e-05 1.461e-05 1.463e-05 1.466e-05 1.467e-05 1.469e-05 1.469e-05 1.471e-05 1.471e-05 1.478e-05 1.482e-05 1.489e-05 1.490e-05 1.508e-05 1.512e-05 1.526e-05 1.530e-05
 conv/prepare-fresh	alloc_words	exact	9940
@@ -311,7 +311,7 @@ cumsum/codegen	wall_time	batch=4	n=20	1.160e-03	1.089e-03 1.092e-03 1.096e-03 1.
 cumsum/codegen-fresh	alloc_words	exact	276051
 cumsum/kernel_graph	wall_time	batch=64	n=20	9.813e-05	9.680e-05 9.691e-05 9.698e-05 9.704e-05 9.719e-05 9.729e-05 9.767e-05 9.769e-05 9.795e-05 9.802e-05 9.824e-05 9.842e-05 9.880e-05 9.898e-05 9.909e-05 9.936e-05 9.968e-05 9.971e-05 9.981e-05 1.070e-04
 cumsum/kernel_graph-fresh	alloc_words	exact	31504
-cumsum/linearize	alloc_words	exact	3294
+cumsum/linearize	alloc_words	exact	3273
 cumsum/linearize	wall_time	batch=512	n=20	9.899e-06	9.759e-06 9.830e-06 9.832e-06 9.855e-06 9.858e-06 9.862e-06 9.867e-06 9.877e-06 9.884e-06 9.888e-06 9.911e-06 1.006e-05 1.010e-05 1.010e-05 1.010e-05 1.017e-05 1.022e-05 1.026e-05 1.031e-05 1.032e-05
 cumsum/prepare	wall_time	batch=1024	n=20	6.733e-06	6.620e-06 6.627e-06 6.654e-06 6.673e-06 6.678e-06 6.683e-06 6.698e-06 6.718e-06 6.719e-06 6.731e-06 6.736e-06 6.741e-06 6.744e-06 6.769e-06 6.780e-06 6.782e-06 6.801e-06 6.825e-06 6.847e-06 6.911e-06
 cumsum/prepare-fresh	alloc_words	exact	4451
@@ -329,7 +329,7 @@ embedding/codegen	wall_time	batch=4	n=20	1.104e-03	1.057e-03 1.061e-03 1.074e-03
 embedding/codegen-fresh	alloc_words	batch=2	n=11	2.791e+05	2.777e+05 2.785e+05 2.787e+05 2.788e+05 2.789e+05 2.791e+05 2.794e+05 2.795e+05 2.795e+05 2.797e+05 2.806e+05
 embedding/kernel_graph	wall_time	batch=32	n=20	2.402e-04	2.278e-04 2.291e-04 2.296e-04 2.299e-04 2.301e-04 2.308e-04 2.312e-04 2.354e-04 2.379e-04 2.400e-04 2.404e-04 2.415e-04 2.443e-04 2.448e-04 2.465e-04 2.471e-04 2.475e-04 2.482e-04 2.489e-04 2.652e-04
 embedding/kernel_graph-fresh	alloc_words	batch=2	n=11	6.766e+04	6.702e+04 6.706e+04 6.713e+04 6.723e+04 6.764e+04 6.766e+04 6.781e+04 6.782e+04 6.785e+04 6.861e+04 6.872e+04
-embedding/linearize	alloc_words	exact	6482
+embedding/linearize	alloc_words	exact	6449
 embedding/linearize	wall_time	batch=256	n=20	2.119e-05	2.074e-05 2.079e-05 2.083e-05 2.090e-05 2.091e-05 2.092e-05 2.096e-05 2.101e-05 2.116e-05 2.119e-05 2.120e-05 2.123e-05 2.127e-05 2.130e-05 2.132e-05 2.138e-05 2.144e-05 2.146e-05 2.150e-05 2.154e-05
 embedding/prepare	wall_time	batch=256	n=20	1.888e-05	1.857e-05 1.860e-05 1.861e-05 1.861e-05 1.864e-05 1.867e-05 1.877e-05 1.879e-05 1.881e-05 1.884e-05 1.893e-05 1.918e-05 1.959e-05 1.967e-05 1.968e-05 2.013e-05 2.020e-05 2.051e-05 2.056e-05 2.057e-05
 embedding/prepare-fresh	alloc_words	batch=2	n=11	1.035e+04	1.020e+04 1.020e+04 1.024e+04 1.027e+04 1.028e+04 1.035e+04 1.035e+04 1.036e+04 1.040e+04 1.042e+04 1.042e+04
@@ -357,7 +357,7 @@ gpt_oss_decode/codegen	wall_time	batch=1	n=20	9.442e-02	8.947e-02 9.005e-02 9.00
 gpt_oss_decode/codegen-fresh	alloc_words	exact	23491737
 gpt_oss_decode/kernel_graph	wall_time	batch=1	n=20	8.032e-03	7.451e-03 7.473e-03 7.575e-03 7.629e-03 7.648e-03 7.673e-03 7.739e-03 7.744e-03 7.940e-03 8.013e-03 8.052e-03 8.062e-03 8.070e-03 8.106e-03 8.347e-03 8.447e-03 8.448e-03 8.557e-03 9.354e-03 1.011e-02
 gpt_oss_decode/kernel_graph-fresh	alloc_words	batch=1	n=11	1.638e+06	1.634e+06 1.635e+06 1.635e+06 1.636e+06 1.637e+06 1.638e+06 1.638e+06 1.639e+06 1.639e+06 1.639e+06 1.643e+06
-gpt_oss_decode/linearize	alloc_words	exact	530020
+gpt_oss_decode/linearize	alloc_words	exact	529714
 gpt_oss_decode/linearize	wall_time	batch=1	n=20	4.926e-03	4.265e-03 4.318e-03 4.383e-03 4.442e-03 4.575e-03 4.619e-03 4.721e-03 4.794e-03 4.905e-03 4.923e-03 4.929e-03 4.974e-03 5.014e-03 5.047e-03 5.052e-03 5.080e-03 5.320e-03 5.354e-03 5.591e-03 5.749e-03
 gpt_oss_decode/prepare	wall_time	batch=16	n=20	2.642e-04	2.464e-04 2.470e-04 2.488e-04 2.500e-04 2.518e-04 2.526e-04 2.562e-04 2.615e-04 2.618e-04 2.640e-04 2.645e-04 2.652e-04 2.654e-04 2.657e-04 2.664e-04 2.671e-04 2.678e-04 2.699e-04 2.744e-04 3.059e-04
 gpt_oss_decode/prepare-fresh	alloc_words	exact	188435
@@ -371,7 +371,7 @@ gpt_oss_prefill/codegen	wall_time	batch=1	n=20	1.308e-01	1.204e-01 1.218e-01 1.2
 gpt_oss_prefill/codegen-fresh	alloc_words	batch=1	n=11	3.102e+07	3.096e+07 3.096e+07 3.097e+07 3.100e+07 3.101e+07 3.102e+07 3.104e+07 3.104e+07 3.104e+07 3.105e+07 3.105e+07
 gpt_oss_prefill/kernel_graph	wall_time	batch=1	n=20	9.656e-03	8.947e-03 8.996e-03 9.083e-03 9.103e-03 9.149e-03 9.215e-03 9.254e-03 9.442e-03 9.535e-03 9.635e-03 9.677e-03 9.699e-03 9.845e-03 9.848e-03 9.874e-03 9.903e-03 1.022e-02 1.027e-02 1.060e-02 1.227e-02
 gpt_oss_prefill/kernel_graph-fresh	alloc_words	batch=1	n=11	1.624e+06	1.620e+06 1.621e+06 1.621e+06 1.623e+06 1.624e+06 1.624e+06 1.624e+06 1.625e+06 1.625e+06 1.625e+06 1.625e+06
-gpt_oss_prefill/linearize	alloc_words	exact	753068
+gpt_oss_prefill/linearize	alloc_words	exact	752621
 gpt_oss_prefill/linearize	wall_time	batch=1	n=20	7.265e-03	6.359e-03 6.464e-03 6.694e-03 6.780e-03 6.946e-03 7.053e-03 7.097e-03 7.126e-03 7.165e-03 7.243e-03 7.286e-03 7.537e-03 7.540e-03 7.554e-03 7.568e-03 7.577e-03 7.680e-03 7.745e-03 7.770e-03 8.134e-03
 gpt_oss_prefill/prepare	wall_time	batch=16	n=20	2.496e-04	2.360e-04 2.360e-04 2.368e-04 2.368e-04 2.369e-04 2.401e-04 2.410e-04 2.473e-04 2.475e-04 2.486e-04 2.505e-04 2.516e-04 2.522e-04 2.528e-04 2.529e-04 2.530e-04 2.543e-04 2.569e-04 2.649e-04 2.734e-04
 gpt_oss_prefill/prepare-fresh	alloc_words	exact	135392
@@ -538,7 +538,7 @@ matmul/codegen	wall_time	batch=1	n=20	2.692e-03	2.546e-03 2.562e-03 2.567e-03 2.
 matmul/codegen-fresh	alloc_words	exact	667585
 matmul/kernel_graph	wall_time	batch=64	n=20	9.127e-05	8.905e-05 8.909e-05 8.919e-05 8.985e-05 8.998e-05 9.018e-05 9.039e-05 9.046e-05 9.121e-05 9.124e-05 9.130e-05 9.184e-05 9.336e-05 9.357e-05 9.659e-05 9.668e-05 9.696e-05 9.707e-05 9.836e-05 9.957e-05
 matmul/kernel_graph-fresh	alloc_words	batch=4	n=11	3.058e+04	3.026e+04 3.048e+04 3.049e+04 3.051e+04 3.057e+04 3.058e+04 3.064e+04 3.071e+04 3.075e+04 3.090e+04 3.113e+04
-matmul/linearize	alloc_words	exact	14709
+matmul/linearize	alloc_words	exact	14688
 matmul/linearize	wall_time	batch=64	n=20	7.519e-05	7.244e-05 7.331e-05 7.333e-05 7.355e-05 7.358e-05 7.369e-05 7.412e-05 7.422e-05 7.468e-05 7.518e-05 7.520e-05 7.558e-05 7.602e-05 7.625e-05 7.658e-05 7.664e-05 7.679e-05 7.694e-05 7.721e-05 7.871e-05
 matmul/prepare	wall_time	batch=1024	n=20	6.652e-06	6.570e-06 6.574e-06 6.616e-06 6.617e-06 6.617e-06 6.627e-06 6.631e-06 6.634e-06 6.647e-06 6.651e-06 6.652e-06 6.668e-06 6.684e-06 6.710e-06 6.730e-06 6.732e-06 6.740e-06 6.754e-06 6.816e-06 6.908e-06
 matmul/prepare-fresh	alloc_words	batch=1	n=11	4.321e+03	4.321e+03 4.321e+03 4.321e+03 4.321e+03 4.321e+03 4.321e+03 4.321e+03 4.321e+03 4.471e+03 4.475e+03 4.477e+03
@@ -565,7 +565,7 @@ softmax/codegen	wall_time	batch=1	n=20	3.175e-03	2.943e-03 2.985e-03 3.002e-03 3
 softmax/codegen-fresh	alloc_words	batch=1	n=11	7.060e+05	7.026e+05 7.036e+05 7.040e+05 7.048e+05 7.051e+05 7.060e+05 7.063e+05 7.068e+05 7.072e+05 7.110e+05 7.120e+05
 softmax/kernel_graph	wall_time	batch=32	n=20	1.969e-04	1.909e-04 1.918e-04 1.925e-04 1.925e-04 1.933e-04 1.937e-04 1.955e-04 1.957e-04 1.958e-04 1.962e-04 1.976e-04 2.021e-04 2.023e-04 2.042e-04 2.051e-04 2.052e-04 2.061e-04 2.082e-04 2.141e-04 2.214e-04
 softmax/kernel_graph-fresh	alloc_words	exact	64029
-softmax/linearize	alloc_words	exact	39225
+softmax/linearize	alloc_words	exact	39171
 softmax/linearize	wall_time	batch=16	n=20	2.774e-04	2.712e-04 2.720e-04 2.726e-04 2.729e-04 2.732e-04 2.738e-04 2.747e-04 2.750e-04 2.750e-04 2.770e-04 2.778e-04 2.807e-04 2.822e-04 2.826e-04 2.853e-04 2.853e-04 2.854e-04 2.862e-04 2.884e-04 2.917e-04
 softmax/prepare	wall_time	batch=1024	n=20	7.200e-06	7.114e-06 7.124e-06 7.127e-06 7.134e-06 7.142e-06 7.155e-06 7.160e-06 7.165e-06 7.191e-06 7.200e-06 7.201e-06 7.205e-06 7.229e-06 7.254e-06 7.264e-06 7.277e-06 7.288e-06 7.306e-06 7.355e-06 7.448e-06
 softmax/prepare-fresh	alloc_words	exact	3109
@@ -579,7 +579,7 @@ sort/codegen	wall_time	batch=1	n=20	5.305e-03	4.993e-03 5.015e-03 5.022e-03 5.04
 sort/codegen-fresh	alloc_words	exact	990560
 sort/kernel_graph	wall_time	batch=1	n=20	2.306e-03	2.167e-03 2.174e-03 2.214e-03 2.216e-03 2.216e-03 2.218e-03 2.223e-03 2.237e-03 2.248e-03 2.279e-03 2.333e-03 2.333e-03 2.399e-03 2.413e-03 2.416e-03 2.422e-03 2.518e-03 2.526e-03 2.547e-03 2.602e-03
 sort/kernel_graph-fresh	alloc_words	batch=1	n=11	3.702e+05	3.684e+05 3.695e+05 3.698e+05 3.699e+05 3.701e+05 3.702e+05 3.707e+05 3.707e+05 3.710e+05 3.739e+05 3.750e+05
-sort/linearize	alloc_words	exact	32031
+sort/linearize	alloc_words	exact	31863
 sort/linearize	wall_time	batch=32	n=20	1.206e-04	1.173e-04 1.179e-04 1.181e-04 1.186e-04 1.187e-04 1.187e-04 1.189e-04 1.192e-04 1.195e-04 1.203e-04 1.209e-04 1.212e-04 1.212e-04 1.215e-04 1.218e-04 1.228e-04 1.229e-04 1.239e-04 1.259e-04 1.281e-04
 sort/prepare	wall_time	batch=32	n=20	1.361e-04	1.229e-04 1.236e-04 1.242e-04 1.250e-04 1.282e-04 1.285e-04 1.303e-04 1.312e-04 1.338e-04 1.356e-04 1.365e-04 1.369e-04 1.375e-04 1.384e-04 1.385e-04 1.419e-04 1.432e-04 1.433e-04 1.443e-04 1.499e-04
 sort/prepare-fresh	alloc_words	batch=1	n=11	3.525e+04	3.495e+04 3.495e+04 3.496e+04 3.497e+04 3.510e+04 3.525e+04 3.525e+04 3.526e+04 3.527e+04 3.568e+04 3.584e+04
@@ -593,7 +593,7 @@ split_sum/codegen	wall_time	batch=4	n=20	1.164e-03	1.107e-03 1.112e-03 1.116e-03
 split_sum/codegen-fresh	alloc_words	exact	304208
 split_sum/kernel_graph	wall_time	batch=64	n=20	6.827e-05	6.717e-05 6.725e-05 6.732e-05 6.736e-05 6.756e-05 6.770e-05 6.772e-05 6.821e-05 6.825e-05 6.826e-05 6.828e-05 6.840e-05 6.840e-05 6.843e-05 6.883e-05 6.926e-05 7.200e-05 7.242e-05 7.397e-05 7.422e-05
 split_sum/kernel_graph-fresh	alloc_words	batch=2	n=11	2.723e+04	2.691e+04 2.692e+04 2.696e+04 2.707e+04 2.722e+04 2.723e+04 2.726e+04 2.726e+04 2.727e+04 2.748e+04 2.768e+04
-split_sum/linearize	alloc_words	exact	9806
+split_sum/linearize	alloc_words	exact	9791
 split_sum/linearize	wall_time	batch=128	n=20	3.450e-05	3.399e-05 3.400e-05 3.414e-05 3.429e-05 3.432e-05 3.438e-05 3.438e-05 3.442e-05 3.443e-05 3.450e-05 3.450e-05 3.453e-05 3.458e-05 3.462e-05 3.472e-05 3.509e-05 3.590e-05 3.597e-05 3.603e-05 3.644e-05
 split_sum/prepare	wall_time	batch=512	n=20	9.286e-06	9.109e-06 9.182e-06 9.193e-06 9.197e-06 9.217e-06 9.235e-06 9.237e-06 9.250e-06 9.264e-06 9.275e-06 9.297e-06 9.387e-06 9.486e-06 9.575e-06 9.623e-06 9.759e-06 9.797e-06 9.885e-06 9.956e-06 1.007e-05
 split_sum/prepare-fresh	alloc_words	batch=8	n=11	5.450e+03	5.370e+03 5.409e+03 5.410e+03 5.418e+03 5.446e+03 5.450e+03 5.450e+03 5.467e+03 5.470e+03 5.506e+03 5.527e+03

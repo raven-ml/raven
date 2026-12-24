@@ -93,11 +93,11 @@ let read_only_by ~stays ~readers nodes is_in =
    others are ordered after stays outside, as a store whose memory is read once
    the kernel is over, and a buffer has its place from the kernel's start. *)
 let run_in nodes =
-  let inside = Tbl.create 16 in
-  let found u = Tbl.listed inside u in
   match List.filter Isa.is_branch nodes with
-  | [] -> found
+  | [] -> Fun.const []
   | branches ->
+      let inside = Tbl.create 16 in
+      let found = Tbl.listed inside in
       let readers = readers nodes and ordered = Tbl.create 16 in
       let order u =
         if is Op.After u then
