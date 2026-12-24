@@ -1,4 +1,4 @@
-# tolk D490 D502 golden=0787b38b0c7da3ac7a847cc9bd492dac
+# tolk D502 golden=0787b38b0c7da3ac7a847cc9bd492dac
 0 Ops.CONST dtypes.weakint [] 289
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 32
@@ -25,19 +25,18 @@
 23 Ops.ADD dtypes.weakint [22, 16]
 24 Ops.WHERE dtypes.weakint [19, 23, 13]
 25 Ops.INDEX dtypes.f32 [18, 24]
-26 Ops.CONST dtypes.weakfloat [] 0.0
-27 Ops.CAST dtypes.f32 [26] dtypes.f32
-28 Ops.WHERE dtypes.f32 [17, 25, 27]
-29 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32)
-30 Ops.MUL dtypes.weakint [16, 4]
-31 Ops.WHERE dtypes.weakint [5, 3, 20]
-32 Ops.ADD dtypes.weakint [30, 31]
-33 Ops.WHERE dtypes.weakint [19, 32, 13]
-34 Ops.INDEX dtypes.f32 [29, 33]
-35 Ops.WHERE dtypes.f32 [17, 34, 27]
-36 Ops.MUL dtypes.f32 [28, 35]
-37 Ops.REDUCE dtypes.f32 [36, 16] (Ops.ADD, 0)
-38 Ops.STORE dtypes.void [15, 37]
-39 Ops.END dtypes.void [38, 6, 3]
-40 Ops.SINK dtypes.void [39] KernelInfo(name="r_32_32_32", applied_opts=(Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.PADTO, axis=1, arg=32), Opt(op=OptOps.PADTO, axis=2, arg=32)), optimized=True)
+26 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32)
+27 Ops.MUL dtypes.weakint [16, 4]
+28 Ops.WHERE dtypes.weakint [5, 3, 20]
+29 Ops.ADD dtypes.weakint [27, 28]
+30 Ops.WHERE dtypes.weakint [19, 29, 13]
+31 Ops.INDEX dtypes.f32 [26, 30]
+32 Ops.MUL dtypes.f32 [25, 31]
+33 Ops.CONST dtypes.weakfloat [] 0.0
+34 Ops.CAST dtypes.f32 [33] dtypes.f32
+35 Ops.WHERE dtypes.f32 [17, 32, 34]
+36 Ops.REDUCE dtypes.f32 [35, 16] (Ops.ADD, 0)
+37 Ops.STORE dtypes.void [15, 36]
+38 Ops.END dtypes.void [37, 6, 3]
+39 Ops.SINK dtypes.void [38] KernelInfo(name="r_32_32_32", applied_opts=(Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.PADTO, axis=1, arg=32), Opt(op=OptOps.PADTO, axis=2, arg=32)), optimized=True)
 

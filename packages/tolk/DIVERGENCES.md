@@ -9761,34 +9761,6 @@ folded to another value.
   whole loop`; `searches.golden`'s host rows, which count a
   host program's workgroups without its blocks.
 
-## D490. A padded sum of products multiplies its factors gated to zero
-
-- **tinygrad:** `codegen/opt/postrange.py` (`PADTO`: a reduce over the padded
-  axis sums `valid.where(src, identity)`), `Scheduler._apply_tc_opt` (a core
-  whose reduce's source is such a `WHERE` gates each of its operands by it).
-- **tolk:** `Postrange.Scheduler.apply_opt`'s `pad_reduce`, `use_wmma`.
-- **Differs:** a sum whose source is a product, or a cast of one, padded
-  along its reduce axis, multiplies its factors each gated to `0` by the
-  padded range's validity, below the lossless widenings it reads them
-  through (`Ops.widens`), where tinygrad selects the product's identity:
-  `where v a 0 * where v b 0` for `where v (a * b) 0`. Any other reduce's
-  padded steps add its identity, as tinygrad's do. A padded step adds
-  `+0 * +0`, which is `+0` whatever the factors' producers give at the
-  padding (`log 0`, a reciprocal's infinity, a bias); the sum computes the bits
-  of the same sum over its factors with zeros appended. A tensor core reads the
-  gated factors as its operands, so `use_wmma` no longer gates them itself: one
-  gate serves both paths, and the staged copy folds it into its zero fill as
-  before (D262).
-- **Reason:** none: D25 fuses a product selected against `+0` as well, so
-  tinygrad's form computes the same bits.
-- **Pinned by:** the Codegen suite's `multiply-adds › a sum of products
-  padded computes the bits of its factors with zeros appended › *` (products
-  of up to two reciprocals padded from 37 terms to 48 and from 513 to 514,
-  against the same sum with zeros appended), the Postrange suite's
-  `apply_opts › optimises each recorded kernel as its golden states ›
-  padto_matmul_2`, `padto_matmul_4`, `padto_upcasted_5`, `padto_then_group`,
-  `padto_group_full_unroll_sum` and `tc_{metal,cuda,amd}_shape_padded`.
-
 ## D491. A tensor core pads its extents by default, within a bound on the work
 
 - **tinygrad:** `helpers.py` (`TC_OPT`, default `0`), `codegen/opt/heuristic.py`
@@ -9818,8 +9790,8 @@ folded to another value.
   stage a product in one order of its factors and leave it on the core's own
   tile in the other. The pads are tried on a copy of the kernel before any
   applies: one refused, or on no axis of the kernel, leaves the core unstaged
-  and no axis padded. Padding computes the padded steps' products of zeros
-  (D490): values stay within `Nx.contract`'s bound, and a kernel's bits move
+  and no axis padded. Padding computes the padded steps' products of zeros:
+  values stay within `Nx.contract`'s bound, and a kernel's bits move
   only where it pads.
 - **Reason:** (d). On fudge's RTX 5000 Ada, against main on PROJ-2's staged
   plans, three interleaved rounds, each case on an empty GPU, minimum over
@@ -10261,9 +10233,9 @@ folded to another value.
   padded steps at the range's last real index, `where (r < n) r (n - 1)`,
   ungated: what it reads reaches only the padded outputs, whose stores keep
   their gate. Tinygrad's gated loads stay where a reduce sums the range, its
-  factors selected under the gate already (D490); where a loop's bound reads
-  it, or an effect is ordered into the load's index, which the substitution
-  would rebuild apart from the kernel's own; for a load of an index a store
+  source selected under the gate already; where a loop's bound reads it, or an
+  effect is ordered into the load's index, which the substitution would
+  rebuild apart from the kernel's own; for a load of an index a store
   writes; and on a GPU.
 - **Reason:** (d): the host renders a gated load as a select of each lane
   in every step of the reduce around it, a third of a padded product's

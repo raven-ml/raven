@@ -863,8 +863,8 @@ module Scheduler = struct
        and a gated load is a select of each lane in every step of the reduce
        around it, about a third of a padded product's time. A load of an index a
        store writes keeps the gate. So does every load where a reduce sums the
-       range, which selects its factors under the gate already, or a loop's
-       bound reads it, and a load whose index an effect is ordered into: the
+       range, which selects its source under the gate already, or a loop's bound
+       reads it, and a load whose index an effect is ordered into: the
        substitution would rebuild the loop or the effect. *)
     let stores =
       List.filter_map
@@ -921,29 +921,14 @@ module Scheduler = struct
                   (Format.asprintf "cannot gate %a in a padded range" Op.pp o))
             else []
     in
-    (* A padded step adds the reduction's identity. A sum of products multiplies
-       its factors gated to [0] instead, each below its widenings, where a
-       tensor core reads its operand. [0 * 0] is [+0] whatever the factors'
-       producers give on the padding. *)
+    (* A padded step adds the reduction's identity. *)
     let pad_reduce r =
       if List.memq rng (List.tl (src r)) then
         let rop = match arg r with Reduce { op; _ } -> op | _ -> Op.Add in
-        let rec gated x =
-          if Ops.widens x then replace x ~src:[ gated (nth x 0) ]
-          else where valid_ x (const ~dtype:(dtype x) (`Int Bigint.zero))
+        let identity =
+          const ~dtype:(dtype r) (identity_element rop (dtype r))
         in
-        let factors m = replace m ~src:(List.map gated (src m)) in
-        let source =
-          let s = nth r 0 in
-          match (rop, op s) with
-          | Op.Add, Op.Mul -> factors s
-          | Op.Add, Op.Cast when op (nth s 0) = Op.Mul ->
-              replace s ~src:[ factors (nth s 0) ]
-          | _ ->
-              where valid_ s
-                (const ~dtype:(dtype r) (identity_element rop (dtype r)))
-        in
-        [ (r, with_first r source) ]
+        [ (r, with_first r (where valid_ (nth r 0) identity)) ]
       else []
     in
     k.ast <-
@@ -982,7 +967,18 @@ module Scheduler = struct
               (strf "%d reductions run over the tensor core's K axis, not one"
                  (List.length rs)))
     in
-    let r0 = nth reduceop 0 in
+    (* Where K is padded, the reduction adds its products under a gate, or 0.
+       The core multiplies its operands under it. [try_core] found a bare
+       product here, so the only selection is the pad's. *)
+    let r0, gated =
+      match (op (nth reduceop 0), src (nth reduceop 0)) with
+      | Op.Where, [ gate; product; _ ] ->
+          let gated x =
+            where gate x (const ~dtype:(dtype x) (`Int Bigint.zero))
+          in
+          (product, gated)
+      | _ -> (nth reduceop 0, Fun.id)
+    in
     let mul = if op r0 = Op.Cast then nth r0 0 else r0 in
     (* An operand read in whole tiles of the other's axis (see [in_tiles]) is
        one value over a tile: its reads of the other's bits, which stay below
@@ -991,7 +987,7 @@ module Scheduler = struct
        since keep each operand's dtype, the only thing [Tc.factor] reads. *)
     let own bit x =
       substitute ~calls:Skip ~pass:Fixed_point
-        (Option.get (Tc.factor tc x))
+        (gated (Option.get (Tc.factor tc x)))
         (List.filter_map
            (fun (c, r) ->
              if bit c then Some (r, const ~dtype:(dtype r) (`Int Bigint.zero))
