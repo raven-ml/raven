@@ -2621,10 +2621,8 @@ module Make () : S = struct
       ~meeting:(Some { enter; leave = set_executing; waits = false })
       ~files ~spill ~fill ~framed ~joins ~asm set
 
-  (* No line computes bfloat16 or floats of 8 bits. A conversion to the latter
-     keeps an infinity that the instructions for it would lose. *)
+  (* No line computes bfloat16 or floats of 8 bits. *)
   let extra_matcher =
-    let emulated = Dtype.Bfloat16 :: Dtype.fp8_ocp in
     (* No line converts 64 bits to a float32: it goes through a float64, and is
        rounded once. *)
     let stepped =
@@ -2638,37 +2636,13 @@ module Make () : S = struct
                 Some (Ops.cast x Dtype.Float32));
           ])
     in
-    (* A negation flips the sign alone, of a NaN too. *)
-    let negated =
-      Ops.Pattern_matcher.v (fun () ->
-          [
-            Ops.Pattern_matcher.rule
-              (Ops.Upat.op ~dtype:emulated ~name:"u" Op.Neg) (fun m ->
-                Some (negate_bits (m "u")));
-          ])
-    in
-    let narrowed =
-      let of_float32 dt =
-        let open Ops in
-        Pattern_matcher.rule
-          (Upat.op ~dtype:[ dt ]
-             ~src:[ Upat.var ~dtype:[ Dtype.Float32 ] "x" ]
-             Op.Cast)
-          (fun m ->
-            let bits = bitcast (m "x") Dtype.Uint32 in
-            Some (bitcast (Decomp_dtype.f2f bits Dtype.Float32 dt) dt))
-      in
-      Ops.Pattern_matcher.v (fun () -> List.map of_float32 Dtype.fp8_ocp)
-    in
     Ops.Pattern_matcher.concat
       [
         Decomp_op.pm_defined_shift;
-        negated;
+        Gpu.pm_held_floats (Dtype.Bfloat16 :: Dtype.fp8_ocp);
         Decomp_dtype.pm_through_float32 [ Dtype.Float16 ];
         stepped;
-        Decomp_dtype.create_non_native_float_pats emulated;
         Decomp_dtype.pm_manual_bf16_cast;
-        narrowed;
         pm_stacked_lanes;
       ]
 

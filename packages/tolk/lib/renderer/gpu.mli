@@ -116,6 +116,16 @@ val words : pair:(int -> 'a -> 'a -> 'a) -> int -> 'a list -> 'a list
 
     Raises [Invalid_argument] on an odd number of lanes below 32 bits. *)
 
+(** {1:held Floats that no instruction computes} *)
+
+val pm_held_floats : Dtype.t list -> (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_held_floats dts] computes in float32 the operations on floats of [dts]
+    ({!Decomp_dtype.create_non_native_float_pats}), but for a negation, which
+    flips the sign alone, of a NaN too. It narrows a float32 to one of [dts] of
+    8 bits by its bits ({!Decomp_dtype.f2f}). Widening one of [dts] to a
+    float32, and narrowing a float32 to a {!Dtype.Bfloat16}, are the target's.
+*)
+
 (** {1:wide Integers of 64 bits}
 
     What a machine whose registers have 32 bits asks of them. *)

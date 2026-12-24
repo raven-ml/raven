@@ -143,6 +143,32 @@ let words ~pair w xs =
     invalid_arg "an odd number of lanes fills no register";
   filled w xs
 
+(* Floats that no instruction computes *)
+
+let pm_held_floats dts =
+  let open Ops in
+  let negated =
+    Pattern_matcher.rule (Upat.op ~dtype:dts ~name:"u" Op.Neg) (fun m ->
+        Some (Selection.negate_bits (m "u")))
+  in
+  (* An infinity stays one where [dt] has it. AMD's instructions for this and
+     NVIDIA's saturate. *)
+  let narrowed dt =
+    Pattern_matcher.rule
+      (Upat.op ~dtype:[ dt ]
+         ~src:[ Upat.var ~dtype:[ Dtype.Float32 ] "x" ]
+         Op.Cast)
+      (fun m ->
+        let bits = bitcast (m "x") Dtype.Uint32 in
+        Some (bitcast (Decomp_dtype.f2f bits Dtype.Float32 dt) dt))
+  in
+  let small = List.filter (fun dt -> Dtype.itemsize dt = 1) dts in
+  Pattern_matcher.concat
+    [
+      Pattern_matcher.v (fun () -> negated :: List.map narrowed small);
+      Decomp_dtype.create_non_native_float_pats dts;
+    ]
+
 (* Integers of 64 bits *)
 
 let narrower x =
