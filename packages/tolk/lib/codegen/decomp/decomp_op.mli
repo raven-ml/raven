@@ -82,7 +82,8 @@ val simplifying_patterns : Op.Set.t -> (unit, Ops.t) Ops.Pattern_matcher.t
 val late_patterns :
   fast_idiv:bool -> Op.Set.t -> (Renderer.t, Ops.t) Ops.Pattern_matcher.t
 (** [late_patterns ~fast_idiv ops] rewrites, for a target with the operations
-    [ops] and rendered by the context:
+    [ops] and rendered by the context, where [fast_idiv] says that nothing after
+    tolk makes a division by a constant cheaper:
     - a bitcast between a {!Dtype.Bool} and an {!Dtype.Int8} or {!Dtype.Uint8}
       to a conversion, since a boolean is whether its byte is not zero;
     - a minimum of a minimum against one value [c], or a maximum of a maximum,
@@ -119,7 +120,9 @@ val late_patterns :
       to comparisons, unless the constant plus or minus one wraps, and
       [c1 < x && x < c2] to [x == c1 + 1] when it is the one integer between;
     - negated {!Op.Cmpeq} to {!Op.Cmpne} if [ops] has it;
-    - if [ops] has {!Op.Fdiv}, reciprocals to a division of [1.0].
+    - if [ops] has {!Op.Fdiv}, reciprocals to a division of [1.0] and, if
+      [fast_idiv], a float divided by a power of two to its product by the
+      reciprocal, where its type holds it: both round one number.
 
     Arguments equal to those of an earlier call give that call's matcher. *)
 
@@ -134,8 +137,6 @@ val uncompiled_patterns : (unit, Ops.t) Ops.Pattern_matcher.t
     - the comparison of a constant with a selection of constants, or with the
       integer of a boolean, to the selection of the comparisons, which fold. An
       equality of integers needs one selected constant;
-    - a float divided by a power of two to its product by the reciprocal, where
-      its type holds it;
     - the conversion of a shift of wider lanes, by a constant below the narrower
       width, to the shift of the narrower lanes, where their low bits are the
       same;

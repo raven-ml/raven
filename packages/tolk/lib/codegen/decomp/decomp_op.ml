@@ -497,6 +497,26 @@ let least a b = where O.(b < a) b a
 
 (* Late patterns *)
 
+(* The constant every lane of [u] is, if it is one. *)
+let constant u =
+  let x = Option.value (Lanes.uniform u) ~default:u in
+  if is_literal x then Some x else None
+
+(* A division by a power of two is the product by its reciprocal, where that is
+   a float of the type: both round one number. *)
+let exact_reciprocal a b =
+  let dt = dtype a in
+  let product c =
+    let x = Dtype.Value.to_float (vmin c) in
+    let r = `Float (1. /. x) in
+    let is_power = Float.abs (fst (Float.frexp x)) = 0.5 in
+    let is_held = Dtype.Value.(Dtype.truncate dt r = r) in
+    if is_power && is_held && Float.is_finite (1. /. x) then
+      Some (mul a (const_like a r))
+    else None
+  in
+  Option.bind (constant b) product
+
 let late_made = Helpers.Memo.create ()
 
 let late_patterns ~fast_idiv:divides ops =
@@ -661,17 +681,22 @@ let late_patterns ~fast_idiv:divides ops =
                 (Upat.reciprocal (var "x"))
                 (fun m -> Some (alu (float 1.0) Fdiv [ m "x" ]));
             ];
+          only
+            (divides && has Fdiv)
+            [
+              rule
+                (Upat.op Fdiv ~name:"u" ~src:[ var "a"; var "b" ])
+                (fun m ->
+                  Option.map
+                    (in_shape_of (m "u"))
+                    (exact_reciprocal (m "a") (m "b")));
+            ];
         ])
 
 (* What a compiler folds
 
    No compiler reads a kernel whose instructions are selected here, so what one
    folds in C is folded before. *)
-
-(* The constant every lane of [u] is, if it is one. *)
-let constant u =
-  let x = Option.value (Lanes.uniform u) ~default:u in
-  if is_literal x then Some x else None
 
 let is_int u = Dtype.mem (dtype u) Dtype.ints
 
@@ -715,21 +740,6 @@ let complemented_twice u =
   match complement u with
   | Some y when y == a && is_int u -> complement a
   | _ -> None
-
-(* A division by a power of two is the product by its reciprocal, where that is
-   a float of the type: both round one number. *)
-let exact_reciprocal a b =
-  let dt = dtype a in
-  let product c =
-    let x = Dtype.Value.to_float (vmin c) in
-    let r = `Float (1. /. x) in
-    let is_power = Float.abs (fst (Float.frexp x)) = 0.5 in
-    let is_held = Dtype.Value.(Dtype.truncate dt r = r) in
-    if is_power && is_held && Float.is_finite (1. /. x) then
-      Some (mul a (const_like a r))
-    else None
-  in
-  Option.bind (constant b) product
 
 (* The low bits of the shift [x] of wider lanes are the shift in lanes of their
    own width, which a register holds more of. [u] converts [x] to them. *)
@@ -884,9 +894,6 @@ let uncompiled_patterns =
           (complement_of (Op.Set.of_list [ Op.Where; Op.Cast ]))
           (fun m -> complemented_twice (m "u"));
         rule (Upat.op Op.Max ~name:"u") (fun m -> repeated_max (m "u"));
-        rule
-          (Upat.op Op.Fdiv ~name:"u" ~src:[ var "a"; var "b" ])
-          (fun m -> exact_reciprocal (m "a") (m "b"));
         rule (Upat.op Op.Cast ~name:"u" ~dtype:Dtype.ints ~src:[ shift ])
           (fun m -> narrow_shift (m "u") (m "x"));
         rule (Upat.v ~op:Op.Set.elementwise ~name:"u" ()) (fun m ->

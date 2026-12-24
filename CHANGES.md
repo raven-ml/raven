@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA` or `AMD`, a float divided by a constant power of
+  two is a product, as on the host. On an RTX 5000 Ada, 32 divisions by 8 of
+  each of 4 million values take 21.6 us where they took 69.6.
 - With `GPU_RENDERERS=NVIDIA`, a kernel starts its loads as early as its
   registers allow. One that loads only from shared memory looked 30 instructions
   ahead. On an RTX 5000 Ada ten large matrix products of the aion app take 0.89

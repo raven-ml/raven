@@ -733,6 +733,23 @@ let prints_its_listing m () =
   in
   Windtrap.contains ~sub:(listing prg) (output ())
 
+(* A float over a power of two has the program of its product by the
+   reciprocal. *)
+let divides_by_products m dt =
+  let binary op c =
+    let x = at (buffer 1 1 dt) (Ops.int 0) in
+    let y = Ops.alu x op [ Ops.float ~dtype:dt c ] in
+    let k = sink "scaled" [ Ops.store (at (buffer 0 1 dt) (Ops.int 0)) y ] in
+    Uops.binary_of (compile m k)
+  in
+  List.iter
+    (fun k ->
+      let msg = Printf.sprintf "by 2^%d" k in
+      equal ~msg string
+        (binary Mul (Float.ldexp 1. (-k)))
+        (binary Fdiv (Float.ldexp 1. k)))
+    [ -3; 1; 6; 14 ]
+
 (* Domains that compile the same kernels at once write the code that one
    writes. *)
 let compiles_on_domains m () =
@@ -878,6 +895,9 @@ let kernels m =
       ]
       (sums_where m);
     test "a value staged in shared memory is read back" (sums_staged_rows m);
+    cases "a division by a power of two is a product" ~id:Dtype.name
+      Dtype.[ Float32; Float64 ]
+      (divides_by_products m);
     test "DEBUG=4 prints the listing" (prints_its_listing m);
     test "domains that compile at once write what one writes"
       (compiles_on_domains m);

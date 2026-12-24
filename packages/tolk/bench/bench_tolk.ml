@@ -96,8 +96,9 @@
    before them. The sums of the 32768 columns of 384 rows of uint32, 4 columns a
    thread, load many rows at once. The products of 22 of the 23 rows of each of
    16 matrices of 768 columns and the transpose of a [768; 768] matrix of
-   float32 fill two thirds of the rows their threads hold. Without such a GPU
-   the group is empty.
+   float32 fill two thirds of the rows their threads hold. Each of 4 million
+   float32 elements is divided by 8, 32 times. Without such a GPU the group is
+   empty.
 
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
@@ -774,6 +775,16 @@ let sum_of_quotients n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.store (Ops.index (param 0 1) [ Ops.int 0 ]) sum ]
 
+(* [times] divisions by 8 of each of [n] elements, each of the sum of the
+   quotient before it and the element. *)
+let eighths times n =
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let at slot = Ops.index (Shape.param ~shape:[ Int n ] slot Float32) [ i ] in
+  let x = Ops.load (at 1) [] in
+  let eighth y _ = Ops.alu (Ops.add y x) Fdiv [ Ops.float ~dtype:Float32 8. ] in
+  let y = List.fold_left eighth x (List.init times Fun.id) in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ (Ops.store (at 0) y) [ i ] ]
+
 (* The sums of the columns of an [m; n] matrix of uint32. *)
 let sums_of_columns m n =
   let param slot size = Shape.param ~shape:[ Int size ] slot Dtype.Uint32 in
@@ -827,6 +838,7 @@ let gated_nv open_device =
       ("sum-of-quotients-16384", sum_of_quotients 16384);
       ("sums-of-columns-u32-384x32768", sums_of_columns 384 32768);
       ("matmul-transposed-16x22x768x768", transposed_product 16 ~rows:23 22 768);
+      ("eighths-32x4194304", eighths 32 (1 lsl 22));
     ]
 
 (* Searches *)

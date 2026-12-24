@@ -11617,13 +11617,17 @@ folded to another value.
 
 - **tinygrad:** `codegen/__init__.py`, which leaves a float's division by a
   constant to the renderer.
-- **tolk:** `Decomp_op.uncompiled_patterns`.
+- **tolk:** `Decomp_op.late_patterns`, by `~fast_idiv`.
 - **Differs:** a float divided by a power of two whose reciprocal the type holds
   is multiplied by that reciprocal. The result is the same, bit for bit.
 - **Reason:** (d): a division takes three to four times a product, and no compiler
   after tolk makes one of the other. `x86/eighths` in `bench/bench_tolk.ml`
-  measures it: 1.4 times as long divided.
-- **Pinned by:** the Selection suite, the operations named `FDIV by 2^…`.
+  measures it: 1.4 times as long divided. A GPU has no division at all, and
+  takes an estimate, some ten more instructions and a branch
+  (`gated-nv/eighths-32x4194304`, on an RTX 5000 Ada: 21.6 us as products, 69.6
+  divided).
+- **Pinned by:** the Selection suite, the operations named `FDIV by 2^…` and `a
+  division by a power of two is a product`.
 
 ## D570. Where instructions are selected, a shift whose low bits are kept is as narrow
 
