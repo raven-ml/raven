@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- With `MACHINE_CODE=1` on x86-64, values are narrowed to 16 or 8 bits in fewer
+  instructions. A normalization of bfloat16 rows takes 0.86 times what it did,
+  and a cast of float32 to bfloat16 0.79.
 - On GPUs, a kernel that computes each output on its own runs one output a
   thread unless it has enough of them to fill the device four times over. On an
   RTX 5000 Ada 296 recorded kernels take 0.9 times what they did in the

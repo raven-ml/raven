@@ -155,13 +155,29 @@ let divides_once (dt, dividing) =
 
 (* The halves of lanes of 64 bits are paired by one instruction, and no lane is
    shifted, in a vector or alone. *)
-let reads_high_halves (from, into) =
-  let code = lines (listing (compile (high_halves (from, into)).sink)) in
+let reads_high_halves pair =
+  let code = lines (listing (compile (high_halves pair).sink)) in
   let shifts l = List.exists (fun s -> contains s l) [ "vpsr"; "shr"; "sar" ] in
   equal ~msg:"shifts" (list string) [] (List.filter shifts code);
-  if Dtype.bitsize from = 64 then
-    greater int ~msg:"halves paired" ~than:0
-      (List.length (List.filter (contains "vshufps") code))
+  greater int ~msg:"halves paired" ~than:0
+    (List.length (List.filter (contains "vshufps") code))
+
+(* Two vectors of wider elements are packed by one instruction, whichever halves
+   of the elements are kept. *)
+let packs_halves (from, into) =
+  let packs name sink =
+    let code = lines (listing (compile sink)) in
+    let having mnemonic = List.filter (contains mnemonic) code in
+    greater int ~msg:(name ^ " halves packed") ~than:0
+      (List.length (having "vpackus"));
+    equal
+      ~msg:(name ^ " halves picked apart")
+      (list string) [] (having "vpshufb")
+  in
+  let name = Format.asprintf "CAST to %a of %a" Dtype.pp into Dtype.pp from in
+  let c = List.find (fun (c : computation) -> c.name = name) computations in
+  packs "low" (one c 16);
+  packs "high" (high_halves (from, into)).sink
 
 (* Lanes of 64 bits shift with their signs in vector registers. *)
 let shifts_in_vectors name =
@@ -284,6 +300,14 @@ let () =
            ~id:(fun k -> k.name)
            [ transposed Float64 ~side:4 5; transposed Int32 ~side:8 3 ]
            joins_second_halves;
+         cases "the halves of two vectors' elements are packed at once"
+           ~id:(fun (from, into) ->
+             Format.asprintf "%a of %a" Dtype.pp into Dtype.pp from)
+           Dtype.
+             [
+               (Uint32, Uint16); (Int32, Int16); (Uint16, Uint8); (Int16, Int8);
+             ]
+           packs_halves;
          cases "the columns of rows of 3 are blended, then permuted"
            ~id:(fun k -> k.name)
            [
@@ -357,9 +381,9 @@ let () =
            ~id:tile
            [ (4, 16); (6, 16) ]
            holds_its_tile;
-         cases "the high halves of lanes are read without a shift"
+         cases "the high halves of 64 bits are read without a shift"
            ~id:(fun pair -> (high_halves pair).name)
-           Dtype.[ (Int64, Int32); (Uint64, Uint32); (Uint32, Uint16) ]
+           Dtype.[ (Int64, Int32); (Uint64, Uint32) ]
            reads_high_halves;
          cases "lanes of 64 bits shift with their signs in vector registers"
            ~id:Fun.id

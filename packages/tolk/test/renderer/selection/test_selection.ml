@@ -58,6 +58,41 @@ let sums_to_its_index (of_, n, plus, k) =
   equal Dtypes.z (Bigint.of_int k)
     (Bigint.signed_extract Bigint.(base + of_int64 c) 0 64)
 
+(* Every high half of a float32 is one to round, and up only where the low half
+   is more than half of a step, or is that and leaves the high one odd. So these
+   low halves, around none, half and a whole step, stand for all. *)
+let rounds_to_bfloat16 () =
+  let low = [| 0; 1; 0x7fff; 0x8000; 0x8001; 0xffff |] in
+  let n = 0x10000 * Array.length low in
+  let given i =
+    ((i / Array.length low) lsl 16) lor low.(i mod Array.length low)
+  in
+  let i = range n in
+  let x = Ops.bitcast (at (buffer 1 n Uint32) i) Float32 in
+  let rounded = Ops.bitcast (Ops.cast x Bfloat16) Uint16 in
+  let store = Ops.store (at (buffer 0 n Uint16) i) rounded in
+  let k = sink ~opts:[ upcast 0 16 ] "rounded" [ Ops.end_ store [ i ] ] in
+  let out =
+    Run.on_host
+      (compile (Run.instructions ()) k)
+      [ (1, Array.init n (fun i -> of_int Uint32 (given i))) ]
+  in
+  let is_nan bits = bits land 0x7fff > 0x7f80 in
+  let wrong i got =
+    let x = given i and got = Dtype.Value.to_int got in
+    let high = x lsr 16 and low = x land 0xffff in
+    let up = low > 0x8000 || (low = 0x8000 && high land 1 = 1) in
+    let want = high + Bool.to_int up in
+    let agrees =
+      if x land 0x7fff_ffff > 0x7f80_0000 then is_nan got else got = want
+    in
+    if agrees then None
+    else Some (Printf.sprintf "%#x gives %#x, not %#x" x got want)
+  in
+  let out = Array.to_seq (List.assoc 0 out) in
+  equal (list string) []
+    (List.of_seq (Seq.take 8 (Seq.filter_map Fun.id (Seq.mapi wrong out))))
+
 let few () = Checked.holding_few (Run.instructions ())
 
 let () =
@@ -67,6 +102,8 @@ let () =
           ~id:(function [] -> "byte by byte" | _ -> "as a vector")
           [ []; [ upcast 0 4 ] ]
           reads_its_table
+       :: test "a float32 is rounded to bfloat16 to nearest, to even at half"
+            rounds_to_bfloat16
        :: prop "an index in its storage is its terms' sum at 64 bits" ~count:400
             (Gen.with_pp pp_place place)
             sums_to_its_index
