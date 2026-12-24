@@ -63,6 +63,9 @@ let wrong error =
     reciprocal_sqrt = seed "1.0/__builtin_sqrt({0})" ~ends:nan;
   }
 
+(* The renderer of the GPU's C, which alone reads the seeds below. *)
+let in_c () = snd (Gpus.in_c "CUDA")
+
 let nvidia =
   let asm name ty suffix reg =
     Printf.sprintf
@@ -116,7 +119,7 @@ let targets =
     {
       name = "CUDA";
       vectors = false;
-      renderer = (fun () -> with_seeds nvidia (Run.renderer (Gpus.gpu "CUDA")));
+      renderer = (fun () -> with_seeds nvidia (in_c ()));
       run = on_cuda;
     };
     instructions "NVIDIA" "CUDA";
@@ -734,7 +737,7 @@ let nvidia_double =
   in
   let within name error =
     cases name ~id:(Printf.sprintf "low half %x") [ 0; 0xffffffff ] (fun low ->
-        let renderer = Run.renderer (Gpus.gpu "CUDA") in
+        let renderer = in_c () in
         let program = Codegen.to_program (kernel error low) renderer in
         let errors = List.assoc 0 (on_cuda program []) in
         let worst = Array.fold_left Dtype.Value.max (`Float 0.) errors in

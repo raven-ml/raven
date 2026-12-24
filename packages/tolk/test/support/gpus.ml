@@ -17,9 +17,23 @@ let without_compiler kind =
   | Error why -> Windtrap.skip ~reason:why ()
   | Ok d -> d
 
-let gpu kind =
+(* [f d] of the GPU [d] of [kind], or a skip without the compiler it asks
+   for. *)
+let compiling kind f =
   let d = without_compiler kind in
-  match Tolk_engine.renderer d with
-  | _ -> d
+  match f d with
+  | made -> made
   | exception Failure why when lacks_compiler why ->
       Windtrap.skip ~reason:why ()
+
+let gpu kind =
+  compiling kind (fun d ->
+      ignore (Tolk_engine.renderer d);
+      d)
+
+let in_c kind =
+  let renderer =
+    match kind with "Metal" -> "METAL" | "AMD" -> "HIP" | _ -> "CUDA"
+  in
+  compiling kind (fun d ->
+      (d, Tolk.Device.renderer { (Tolk_engine.target d) with renderer }))

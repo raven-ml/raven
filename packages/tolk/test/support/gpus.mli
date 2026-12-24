@@ -15,6 +15,12 @@ val gpu : string -> Rig.t
 
     Raises [Not_found] if [kind] is not one of {!kinds}. *)
 
+val in_c : string -> Rig.t * Tolk.Renderer.t
+(** [in_c kind] is the first GPU of [kind] and the renderer of its C, which its
+    vendor's compiler takes: for a test that looks into what a kernel in C
+    holds, or whose kernel calls what only C can. It skips, and raises, as
+    {!gpu} does. *)
+
 val without_compiler : string -> Rig.t
 (** [without_compiler kind] is {!gpu}[ kind], for programs that no compiler of
     the GPU's vendor makes: it skips only without a GPU.

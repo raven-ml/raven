@@ -104,10 +104,8 @@ let float_of = function
 
 (* Renderers *)
 
-(* CUDA's first GPU and its renderer, skipping without them. *)
-let on_cuda () =
-  let d = Gpus.gpu "CUDA" in
-  (d, Run.renderer d)
+(* CUDA's first GPU and the renderer of its C, skipping without them. *)
+let on_cuda () = Gpus.in_c "CUDA"
 
 let rebuilt = Kernel_opts.rebuilt
 let unstaged = Kernel_opts.unstaged

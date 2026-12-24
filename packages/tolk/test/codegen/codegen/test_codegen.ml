@@ -3832,17 +3832,13 @@ let widened_product ?opts_to_apply ?(out = fun dt -> dt) dt (m, k, n) =
     ~kernel:(Ops.kernel_info ?opts_to_apply ())
     [ Ops.end_ store [ i; j ] ]
 
-let cuda = lazy (Rig.open_ (Rig_cuda.gpu 0))
-
-(* CUDA's first GPU and its renderer, skipping without them. A half float's
-   kernel reads CUDA's headers, which CUDA_PATH locates. *)
+(* CUDA's first GPU and its renderer, skipping without them. *)
 let on_cuda () =
-  match Lazy.force cuda with
-  | Error why -> skip ~reason:why ()
-  | Ok d -> (
-      match Tolk_engine.renderer d with
-      | r -> (d, r)
-      | exception Failure why -> skip ~reason:why ())
+  let d = Gpus.gpu "CUDA" in
+  (d, Tolk_engine.renderer d)
+
+(* CUDA's first GPU and the renderer of its C, skipping without them. *)
+let cuda_in_c () = Gpus.in_c "CUDA"
 
 (* CUDA's first GPU and the renderer [renderer] for it, skipping without them:
    ["CUDA"] writes C, which NVRTC compiles, and ["NVIDIA"] instructions. *)
@@ -3872,7 +3868,7 @@ let small_integers seed size =
 let core = [ Opt.Tc { axis = 0; tc_select = -1; tc_opt = 0; use_tc = 1 } ]
 
 let product_on_cuda ?opts_to_apply (dt, (tm, tk, tn), seed) =
-  let d, r = on_cuda () in
+  let d, r = cuda_in_c () in
   let m, k, n = (16 * tm, 16 * tk, 16 * tn) in
   let a = small_integers seed (m * k)
   and b = small_integers (seed + 1) (k * n) in
@@ -3969,7 +3965,7 @@ let shifted_sums rows n =
     ]
 
 let grouped_dependent_on_cuda () =
-  let d, r = on_cuda () in
+  let d, r = cuda_in_c () in
   let rows = 4 and n = 256 in
   let x = small_integers 3 (rows * n) in
   let row i = Array.sub x (i * n) n in
@@ -4121,7 +4117,7 @@ let assembled_bytes dt =
       if signed && v > 127 then v - 256 else v)
 
 let assembles (dt, form, off) =
-  let d, r = on_cuda () in
+  let d, r = cuda_in_c () in
   let a = assembled_bytes dt in
   let exact =
     Array.init 64 (fun i ->
@@ -4183,7 +4179,7 @@ let merged_loads prg =
 let byte_values n = Array.init n (fun j -> ((j * 37) + 11) mod 256)
 
 let copies_words (phase, stride) =
-  let d, r = on_cuda () in
+  let d, r = cuda_in_c () in
   let a = byte_values ((max 1 stride * 64) + 4) in
   let prg = compiled_for r (word_copy ~phase ~stride) in
   (* A thread's bytes [4 t + phase .. 4 t + phase + 3] from the boundary: one
@@ -4220,7 +4216,7 @@ let word_store ~phase =
     [ Ops.end_ (Ops.store (Ops.index c [ i ]) v) [ i ] ]
 
 let stores_words phase =
-  let d, r = on_cuda () in
+  let d, r = cuda_in_c () in
   let a = byte_values 64 in
   let prg = compiled_for r (word_store ~phase) in
   let merged =
@@ -4323,7 +4319,7 @@ let selected_codes dt =
    through CUDA's renderer of [arch]: each output's code is its lane's choice,
    bit for bit. *)
 let selects_codes (dt, arch) =
-  let d, r = if arch = "sm_89" then on_cuda () else older_cuda arch in
+  let d, r = if arch = "sm_89" then cuda_in_c () else older_cuda arch in
   let x = Array.init 64 (fun j -> ((j * 37) + 11) mod 256)
   and y = Array.init 64 (fun j -> ((j * 101) + 3) mod 256)
   and sel = Array.init 64 (fun j -> j * 7 mod 3) in
@@ -4361,7 +4357,7 @@ let words_on_cuda =
         ~id:(Printf.sprintf "phase %d")
         [ 0; 1; 2; 3 ] stores_words;
       test "a gated word of bytes is stored where the gate holds" (fun () ->
-          let d, r = on_cuda () in
+          let d, r = cuda_in_c () in
           let a = byte_values 64 in
           let prg = compiled_for r gated_store in
           let words =
@@ -4380,7 +4376,7 @@ let words_on_cuda =
         [ 0; 1; 2; 3 ] reverses_bytes;
       test "a gated word reads its bytes where the gate holds, zeros elsewhere"
         (fun () ->
-          let d, r = on_cuda () in
+          let d, r = cuda_in_c () in
           let a = byte_values 64 in
           let prg = compiled_for r gated_word in
           equal ~msg:"merged loads" (list int) [ 4 ] (merged_loads prg);
@@ -4632,13 +4628,6 @@ let conv_kernel ?opts_to_apply dt (c, o, w) =
     ~kernel:(Ops.kernel_info ?opts_to_apply ())
     [ Ops.end_ store [ oc; y; xx ] ]
 
-(* The first GPU of [kind] and its renderer, skipping without them. *)
-let on_gpu kind =
-  let d = Gpus.gpu kind in
-  match Tolk_engine.renderer d with
-  | r -> (d, r)
-  | exception Failure why -> skip ~reason:why ()
-
 (* [k]'s program under the hand-coded optimisations [r] chooses for it, which
    must take a core, run on [d] over [inputs]: its first output. *)
 let on_a_core (d, r) k inputs =
@@ -4831,17 +4820,17 @@ let cores_on kind =
         "a convolution of three reduce axes takes a core and is the exact \
          result"
         ~id narrow
-        (conv_on (fun () -> on_gpu kind));
+        (conv_on (fun () -> Gpus.in_c kind));
       cases
         "a projection over heads and their elements takes a core and is the \
          exact result"
         ~id narrow
-        (projection_on (fun () -> on_gpu kind));
+        (projection_on (fun () -> Gpus.in_c kind));
       cases
         "a product by 4-bit codes, the core on their bytes and a byte's two \
          codes unrolled, is the exact result"
         ~id narrow
-        (codes_on (fun () -> on_gpu kind));
+        (codes_on (fun () -> Gpus.in_c kind));
     ]
 
 let tensor_cores_on_cuda =
@@ -5715,7 +5704,9 @@ let gated_run ?block run gate (m, k, n) ~reduced a b fl =
 
 type gated_device = Host | Cuda
 
-let renderer_on = function Host -> Lazy.force host | Cuda -> snd (on_cuda ())
+let renderer_on = function
+  | Host -> Lazy.force host
+  | Cuda -> snd (cuda_in_c ())
 
 (* The rows of a block of a sum of [k] terms on [device]. A GPU's block holds a
    workgroup's rows, so that the gate is the same for its threads. The host has
@@ -5736,7 +5727,7 @@ let gated_runner device k =
   match device with
   | Host -> Run.on_host (Codegen.to_program k (Lazy.force host))
   | Cuda ->
-      let d, r = on_cuda () in
+      let d, r = cuda_in_c () in
       Run.on d (compiled_for r k)
 
 let gated_n = 16
@@ -6054,7 +6045,7 @@ let staged_operands =
      (a, b, reduced Add staged_shape a b))
 
 let staged_on_cuda pattern =
-  let d, r = on_cuda () in
+  let d, r = cuda_in_c () in
   let ((m, _, n) as shape) = staged_shape in
   let blocks = m / staged_block in
   let prg = compiled_for r (staged_product shape) in
@@ -12873,7 +12864,7 @@ let stacks =
 (* [c[t * 64 + l] = a[t * 64 + 63 - l] + 1] on CUDA, as [k ~trips] computes
    it. *)
 let reversed_on_cuda k =
-  let d, r = on_cuda () in
+  let d, r = cuda_in_c () in
   let trips = 2 in
   let a = Array.init (trips * threads) Fun.id in
   let expected =
@@ -14250,7 +14241,7 @@ let pinned_beside_rows () =
 (* The contents of slots 0 and 2 after one run of [k] on CUDA, optimised by the
    heuristic, slot 1 holding [a]. *)
 let counted_on_cuda k a =
-  let d, r = on_cuda () in
+  let d, r = cuda_in_c () in
   let prg = compiled_for r (k ()) in
   let out = Run.on d prg [ (1, a) ] in
   [ List.assoc 0 out; List.assoc 2 out ]
@@ -15051,9 +15042,10 @@ let threads_on_cuda k =
     (fun u -> if Ops.op u = Op.Special then Some (name u) else None)
     (Ops.toposort ~calls:Skip (Codegen.full_rewrite_to_sink (k ()) sm_89))
 
-(* The contents of slot 0 after one run of [k ()] on CUDA with [inputs]. *)
-let on_cuda_out k inputs =
-  let d, r = on_cuda () in
+(* The contents of slot 0 after one run of [k ()] on CUDA with [inputs], by
+   [on]'s renderer. *)
+let on_cuda_out ?(on = on_cuda) k inputs =
+  let d, r = on () in
   List.assoc 0 (Run.on d (compiled_for r (k ())) inputs)
 
 (* [T[t] = t] over local threads [t < 8], ended, then [C[t] = T[7 - t]] from the
@@ -15205,20 +15197,34 @@ let lanes_and_threads =
       cases
         "a range whose steps share storage with the code around it computes \
          its serial values on CUDA"
-        ~id:(fun (n, _, _, _) -> n)
+        ~id:(fun (n, _, _, _, _) -> n)
         [
-          ("G[65535] read after", read_after 65536, iota 65536, [ 65535 ]);
-          ("R[0] read after", (fun () -> live_out ()), iota 8, [ 7 ]);
+          ( "G[65535] read after",
+            on_cuda,
+            read_after 65536,
+            iota 65536,
+            [ 65535 ] );
+          ("R[0] read after", on_cuda, (fun () -> live_out ()), iota 8, [ 7 ]);
           ( "G[0] written before",
+            on_cuda,
             written_before 65536,
             iota 65536,
             List.init 65536 (fun x -> x + 5) );
-          ("G[65535] written by a call", by_call 65536, iota 65536, [ 65535 ]);
-          ("G[65535] written by code", by_code 65536, iota 65536, [ 65535 ]);
+          (* only C calls a kernel or code *)
+          ( "G[65535] written by a call",
+            cuda_in_c,
+            by_call 65536,
+            iota 65536,
+            [ 65535 ] );
+          ( "G[65535] written by code",
+            cuda_in_c,
+            by_code 65536,
+            iota 65536,
+            [ 65535 ] );
         ]
-        (fun (_, k, inputs, expected) ->
+        (fun (_, on, k, inputs, expected) ->
           equal (array Dtypes.value) (int_values expected)
-            (on_cuda_out k inputs));
+            (on_cuda_out ~on k inputs));
       test "a range inside a back edge takes no threads" (fun () ->
           equal (list string) [ "gidx0"; "lidx0" ]
             (threads_on_cuda (fun () -> repeated_row ())));

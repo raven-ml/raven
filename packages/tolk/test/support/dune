@@ -68,6 +68,7 @@
  (wrapped false)
  (libraries
   windtrap
+  tolk
   tolk.engine
   rig
   rig.metal
