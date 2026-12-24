@@ -232,21 +232,15 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # forced: blessed chains/lower-divisions-fresh under load 29.2 on 5 cores
 # pending: x86/decode_2_bits, whose time moves by a fifth from one process to the next
 # forced: blessed attention/codegen-fresh conv/codegen-fresh under load 25.4 on 5 cores
-# pending: wall_time of gated-nv/matmul-16x383x768x768, whose shared memory is reached by displacements, to record on a quiet machine
-# pending: wall_time of gated-nv/last-steps-4x256x1048576 and gated-nv/steps-apart-4x256x1048576, to record on a quiet machine
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-copies-fresh chains/lower-apart-fresh under load 8.9 on 6 cores
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-copies-fresh chains/lower-apart-fresh under load 7.5 on 6 cores
-# forced: blessed gated-nv/matmul-16x383x768x768 gated-nv/greatest-magnitude-f64-16384 gated-nv/greatest-magnitude-f64-10000 gated-nv/sum-of-quotients-16384 under load 3.6 on 6 cores
+# forced: blessed gated-nv/greatest-magnitude-f64-16384 gated-nv/greatest-magnitude-f64-10000 gated-nv/sum-of-quotients-16384 under load 3.6 on 6 cores
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-apart-fresh under load 7.4 on 14 cores
-# pending: search/beam/r_32_3_2_4_3_400, to record on a quiet machine
 # pending: wall_time of launch/instructions/lower-800, timed on E-cores too, to record on P-cores on a quiet machine
 # pending: launch/instructions/render-400 and launch/instructions/render-400-fresh, to record on a quiet machine
 # pending: wall_time of x86/gpt_oss_prefill_router, x86/gather_or_nan, x86/matmul_f64, x86/tanh_4096, x86/polar_angles, x86/binary_search and x86/rank_search, to record on a quiet machine
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-copies-fresh chains/lower-apart-fresh under load 28.0 on 6 cores
-# forced: blessed gated-nv/matmul-bias-4x64x128 gated-nv/matmul-16x383x768x768 under load 31.4 on 6 cores
-# pending: launch/cuda/compile-256, which now times the lowering before the compiler too, to record on a quiet machine
-# pending: contract/f8-2048, contract/tf32-2048 and launch/cuda/instructions/compile-256, to record on a quiet machine
-# pending: chains/lower-selections and chains/lower-selections-fresh, to record on a quiet machine
+# forced: blessed gated-nv/matmul-bias-4x64x128 under load 31.4 on 6 cores
 
 adam_mlp/codegen	wall_time	batch=1	n=20	5.167e-02	4.860e-02 4.884e-02 4.977e-02 4.981e-02 5.027e-02 5.062e-02 5.075e-02 5.085e-02 5.087e-02 5.153e-02 5.181e-02 5.237e-02 5.271e-02 5.303e-02 5.408e-02 5.546e-02 5.603e-02 5.698e-02 6.133e-02 6.993e-02
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=11	1.284e+07	1.281e+07 1.283e+07 1.283e+07 1.284e+07 1.284e+07 1.284e+07 1.285e+07 1.286e+07 1.287e+07 1.287e+07 1.291e+07
@@ -294,6 +288,8 @@ chains/lower-gated-divisions	wall_time	batch=1	n=20	1.757e-01	1.646e-01 1.660e-0
 chains/lower-gated-divisions-amd	wall_time	batch=1	n=20	1.718e-01	1.429e-01 1.475e-01 1.541e-01 1.600e-01 1.617e-01 1.623e-01 1.705e-01 1.708e-01 1.710e-01 1.717e-01 1.718e-01 1.723e-01 1.729e-01 1.733e-01 1.741e-01 1.742e-01 1.744e-01 1.755e-01 1.775e-01 1.804e-01
 chains/lower-gated-divisions-amd-fresh	alloc_words	exact	38072061
 chains/lower-gated-divisions-fresh	alloc_words	batch=1	n=20	4.522e+07	4.469e+07 4.473e+07 4.482e+07 4.485e+07 4.492e+07 4.494e+07 4.495e+07 4.511e+07 4.514e+07 4.518e+07 4.526e+07 4.533e+07 4.535e+07 4.543e+07 4.549e+07 4.553e+07 4.556e+07 4.562e+07 4.562e+07 4.641e+07
+chains/lower-selections	wall_time	batch=1	n=20	1.145e-01	1.121e-01 1.128e-01 1.128e-01 1.129e-01 1.131e-01 1.134e-01 1.134e-01 1.135e-01 1.138e-01 1.145e-01 1.145e-01 1.147e-01 1.148e-01 1.149e-01 1.149e-01 1.151e-01 1.157e-01 1.164e-01 1.167e-01 1.180e-01
+chains/lower-selections-fresh	alloc_words	exact	21811608
 chains/render-sum	alloc_words	exact	21292778
 chains/render-sum	wall_time	batch=1	n=20	8.998e-02	8.558e-02 8.648e-02 8.705e-02 8.777e-02 8.780e-02 8.822e-02 8.843e-02 8.858e-02 8.917e-02 8.945e-02 9.051e-02 9.193e-02 9.193e-02 9.209e-02 9.222e-02 9.275e-02 9.287e-02 9.431e-02 9.444e-02 9.545e-02
 contract/batched-biased-f32	wall_time	batch=8	n=20	7.986e-04	7.951e-04 7.955e-04 7.958e-04 7.959e-04 7.960e-04 7.966e-04 7.968e-04 7.974e-04 7.984e-04 7.986e-04 7.986e-04 7.993e-04 8.001e-04 8.001e-04 8.001e-04 8.004e-04 8.009e-04 8.014e-04 8.022e-04 8.030e-04
@@ -304,8 +300,10 @@ contract/bf16-512x4096x2880	wall_time	batch=64	n=20	1.054e-04	1.053e-04 1.054e-0
 contract/bf16-512x512x2880	wall_time	batch=256	n=20	2.563e-05	2.562e-05 2.562e-05 2.562e-05 2.562e-05 2.562e-05 2.562e-05 2.562e-05 2.562e-05 2.562e-05 2.563e-05 2.563e-05 2.563e-05 2.563e-05 2.563e-05 2.563e-05 2.564e-05 2.565e-05 2.565e-05 2.565e-05 2.572e-05
 contract/bf16-512x5760x2880	wall_time	batch=64	n=20	1.095e-04	1.087e-04 1.087e-04 1.087e-04 1.087e-04 1.087e-04 1.087e-04 1.087e-04 1.087e-04 1.087e-04 1.090e-04 1.099e-04 1.115e-04 1.118e-04 1.118e-04 1.119e-04 1.119e-04 1.119e-04 1.119e-04 1.120e-04 1.126e-04
 contract/f32-2048	wall_time	batch=8	n=20	7.450e-04	7.324e-04 7.334e-04 7.347e-04 7.348e-04 7.359e-04 7.391e-04 7.408e-04 7.418e-04 7.442e-04 7.446e-04 7.455e-04 7.460e-04 7.462e-04 7.463e-04 7.467e-04 7.479e-04 7.480e-04 7.480e-04 7.496e-04 7.521e-04
+contract/f8-2048	wall_time	batch=32	n=20	1.936e-04	1.935e-04 1.935e-04 1.935e-04 1.935e-04 1.935e-04 1.936e-04 1.936e-04 1.936e-04 1.936e-04 1.936e-04 1.937e-04 1.937e-04 1.937e-04 1.937e-04 1.937e-04 1.938e-04 1.938e-04 1.938e-04 1.938e-04 1.940e-04
 contract/qk-f32-2048	wall_time	batch=32	n=20	2.840e-04	2.825e-04 2.826e-04 2.827e-04 2.828e-04 2.828e-04 2.828e-04 2.828e-04 2.828e-04 2.828e-04 2.839e-04 2.840e-04 2.840e-04 2.840e-04 2.842e-04 2.842e-04 2.842e-04 2.842e-04 2.842e-04 2.843e-04 2.843e-04
 contract/scores-masked-f32	wall_time	batch=32	n=20	3.077e-04	3.065e-04 3.065e-04 3.065e-04 3.069e-04 3.069e-04 3.069e-04 3.070e-04 3.072e-04 3.074e-04 3.077e-04 3.078e-04 3.078e-04 3.079e-04 3.080e-04 3.080e-04 3.081e-04 3.082e-04 3.082e-04 3.084e-04 3.085e-04
+contract/tf32-2048	wall_time	batch=32	n=20	2.734e-04	2.685e-04 2.690e-04 2.706e-04 2.706e-04 2.713e-04 2.720e-04 2.731e-04 2.731e-04 2.732e-04 2.733e-04 2.734e-04 2.735e-04 2.735e-04 2.736e-04 2.752e-04 2.758e-04 2.759e-04 2.760e-04 2.764e-04 2.768e-04
 conv/codegen	wall_time	batch=1	n=20	7.901e-03	7.480e-03 7.490e-03 7.499e-03 7.543e-03 7.676e-03 7.750e-03 7.806e-03 7.841e-03 7.881e-03 7.893e-03 7.908e-03 7.924e-03 7.952e-03 8.001e-03 8.093e-03 8.367e-03 9.326e-03 1.010e-02 1.031e-02 1.401e-02
 conv/codegen-fresh	alloc_words	exact	1931973
 conv/kernel_graph	wall_time	batch=16	n=20	2.999e-04	2.799e-04 2.836e-04 2.847e-04 2.851e-04 2.894e-04 2.904e-04 2.914e-04 2.951e-04 2.960e-04 2.991e-04 3.007e-04 3.014e-04 3.054e-04 3.094e-04 3.098e-04 3.103e-04 3.119e-04 3.144e-04 3.157e-04 3.370e-04
@@ -359,10 +357,12 @@ gated-nv/eight-loads-every-other-block-off	wall_time	batch=512	n=20	1.497e-05	1.
 gated-nv/eighths-32x4194304	wall_time	batch=256	n=20	2.141e-05	2.140e-05 2.140e-05 2.140e-05 2.140e-05 2.140e-05 2.141e-05 2.141e-05 2.141e-05 2.141e-05 2.141e-05 2.141e-05 2.142e-05 2.142e-05 2.142e-05 2.142e-05 2.142e-05 2.142e-05 2.143e-05 2.174e-05 2.188e-05
 gated-nv/greatest-magnitude-f64-10000	wall_time	batch=512	n=20	1.758e-05	1.755e-05 1.756e-05 1.756e-05 1.756e-05 1.756e-05 1.757e-05 1.757e-05 1.757e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.759e-05 1.759e-05
 gated-nv/greatest-magnitude-f64-16384	wall_time	batch=256	n=20	2.451e-05	2.445e-05 2.446e-05 2.449e-05 2.449e-05 2.449e-05 2.449e-05 2.450e-05 2.450e-05 2.450e-05 2.450e-05 2.451e-05 2.451e-05 2.451e-05 2.451e-05 2.452e-05 2.452e-05 2.452e-05 2.453e-05 2.453e-05 2.454e-05
-gated-nv/matmul-16x383x768x768	wall_time	batch=32	n=20	2.686e-04	2.496e-04 2.497e-04 2.597e-04 2.602e-04 2.633e-04 2.635e-04 2.657e-04 2.669e-04 2.684e-04 2.686e-04 2.686e-04 2.698e-04 2.699e-04 2.699e-04 2.700e-04 2.700e-04 2.700e-04 2.700e-04 2.713e-04 2.717e-04
+gated-nv/last-steps-4x256x1048576	wall_time	batch=32	n=20	2.038e-04	2.037e-04 2.038e-04 2.038e-04 2.038e-04 2.038e-04 2.038e-04 2.038e-04 2.038e-04 2.038e-04 2.038e-04 2.038e-04 2.038e-04 2.038e-04 2.038e-04 2.038e-04 2.039e-04 2.039e-04 2.039e-04 2.040e-04 2.074e-04
+gated-nv/matmul-16x383x768x768	wall_time	batch=32	n=20	2.692e-04	2.535e-04 2.535e-04 2.585e-04 2.625e-04 2.626e-04 2.690e-04 2.690e-04 2.690e-04 2.692e-04 2.692e-04 2.692e-04 2.692e-04 2.698e-04 2.706e-04 2.709e-04 2.715e-04 2.715e-04 2.724e-04 2.728e-04 2.752e-04
 gated-nv/matmul-bias-4x64x128	wall_time	batch=1024	n=20	7.739e-06	7.713e-06 7.722e-06 7.728e-06 7.729e-06 7.731e-06 7.733e-06 7.734e-06 7.736e-06 7.738e-06 7.738e-06 7.739e-06 7.740e-06 7.750e-06 7.751e-06 7.752e-06 7.752e-06 7.754e-06 7.758e-06 7.768e-06 7.768e-06
 gated-nv/matmul-transposed-16x22x768x768	wall_time	batch=256	n=20	4.207e-05	4.021e-05 4.034e-05 4.055e-05 4.069e-05 4.158e-05 4.175e-05 4.205e-05 4.206e-05 4.206e-05 4.207e-05 4.207e-05 4.207e-05 4.207e-05 4.207e-05 4.207e-05 4.207e-05 4.208e-05 4.208e-05 4.209e-05 4.212e-05
 gated-nv/powers-f64-4194304	wall_time	batch=32	n=20	2.049e-04	2.048e-04 2.048e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.049e-04 2.050e-04
+gated-nv/steps-apart-4x256x1048576	wall_time	batch=32	n=20	2.570e-04	2.569e-04 2.569e-04 2.569e-04 2.569e-04 2.569e-04 2.569e-04 2.570e-04 2.570e-04 2.570e-04 2.570e-04 2.570e-04 2.570e-04 2.571e-04 2.571e-04 2.571e-04 2.571e-04 2.571e-04 2.572e-04 2.573e-04 2.573e-04
 gated-nv/sum-of-quotients-16384	wall_time	batch=128	n=20	4.780e-05	4.778e-05 4.778e-05 4.779e-05 4.779e-05 4.779e-05 4.779e-05 4.779e-05 4.780e-05 4.780e-05 4.780e-05 4.780e-05 4.780e-05 4.780e-05 4.780e-05 4.781e-05 4.781e-05 4.781e-05 4.784e-05 4.785e-05 4.787e-05
 gated-nv/sums-of-columns-u32-384x32768	wall_time	batch=512	n=20	1.789e-05	1.788e-05 1.788e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.790e-05 1.790e-05 1.790e-05 1.790e-05 1.790e-05 1.791e-05
 gated/bf16-2048-5-of-16-blocks-off	wall_time	batch=64	n=20	8.280e-05	8.274e-05 8.276e-05 8.276e-05 8.276e-05 8.277e-05 8.277e-05 8.277e-05 8.277e-05 8.278e-05 8.278e-05 8.281e-05 8.283e-05 8.287e-05 8.287e-05 8.288e-05 8.289e-05 8.291e-05 8.293e-05 8.293e-05 8.303e-05
@@ -521,8 +521,9 @@ host/zeros_10000/heuristic	wall_time	batch=32768	n=20	2.958e-07	2.952e-07 2.953e
 lanes/heun-64	alloc_words	exact	54
 lanes/heun-64	wall_time	batch=128	n=20	5.300e-05	5.278e-05 5.278e-05 5.281e-05 5.281e-05 5.284e-05 5.286e-05 5.286e-05 5.291e-05 5.293e-05 5.299e-05 5.301e-05 5.301e-05 5.302e-05 5.308e-05 5.316e-05 5.328e-05 5.362e-05 5.388e-05 5.545e-05 5.699e-05
 launch/cuda/alike-64	wall_time	batch=512	n=20	1.245e-05	1.243e-05 1.244e-05 1.244e-05 1.244e-05 1.244e-05 1.244e-05 1.244e-05 1.244e-05 1.244e-05 1.245e-05 1.245e-05 1.245e-05 1.245e-05 1.245e-05 1.246e-05 1.246e-05 1.246e-05 1.246e-05 1.247e-05 1.262e-05
-launch/cuda/compile-256	wall_time	batch=1	n=20	1.331e-01	1.312e-01 1.314e-01 1.317e-01 1.317e-01 1.318e-01 1.320e-01 1.322e-01 1.327e-01 1.329e-01 1.331e-01 1.331e-01 1.332e-01 1.336e-01 1.337e-01 1.340e-01 1.341e-01 1.351e-01 1.351e-01 1.358e-01 1.359e-01
+launch/cuda/compile-256	wall_time	batch=1	n=20	1.454e-01	1.432e-01 1.443e-01 1.446e-01 1.447e-01 1.451e-01 1.452e-01 1.452e-01 1.452e-01 1.453e-01 1.453e-01 1.455e-01 1.455e-01 1.459e-01 1.460e-01 1.461e-01 1.462e-01 1.463e-01 1.467e-01 1.474e-01 1.485e-01
 launch/cuda/instructions/alike-64	wall_time	batch=512	n=20	1.237e-05	1.236e-05 1.236e-05 1.236e-05 1.236e-05 1.236e-05 1.236e-05 1.237e-05 1.237e-05 1.237e-05 1.237e-05 1.237e-05 1.238e-05 1.238e-05 1.238e-05 1.238e-05 1.238e-05 1.238e-05 1.238e-05 1.241e-05 1.254e-05
+launch/cuda/instructions/compile-256	wall_time	batch=8	n=20	6.263e-04	5.574e-04 5.697e-04 5.859e-04 6.006e-04 6.053e-04 6.075e-04 6.110e-04 6.198e-04 6.201e-04 6.259e-04 6.268e-04 6.537e-04 6.604e-04 6.683e-04 6.757e-04 6.811e-04 6.877e-04 6.886e-04 7.044e-04 7.181e-04
 launch/cuda/instructions/products-16	wall_time	batch=1024	n=20	8.841e-06	8.833e-06 8.835e-06 8.836e-06 8.837e-06 8.838e-06 8.838e-06 8.838e-06 8.839e-06 8.839e-06 8.840e-06 8.841e-06 8.841e-06 8.843e-06 8.844e-06 8.844e-06 8.846e-06 8.846e-06 8.846e-06 8.848e-06 8.864e-06
 launch/cuda/products-16	wall_time	batch=1024	n=20	8.646e-06	8.628e-06 8.628e-06 8.630e-06 8.632e-06 8.633e-06 8.635e-06 8.635e-06 8.639e-06 8.640e-06 8.645e-06 8.646e-06 8.649e-06 8.649e-06 8.650e-06 8.651e-06 8.654e-06 8.654e-06 8.655e-06 8.659e-06 8.663e-06
 launch/host/alike-64	alloc_words	exact	54
@@ -571,10 +572,10 @@ outputs/order-gradient-500	alloc_words	exact	4445376
 outputs/order-gradient-500	wall_time	batch=1	n=20	9.406e-03	8.816e-03 8.969e-03 9.028e-03 9.131e-03 9.136e-03 9.284e-03 9.296e-03 9.327e-03 9.379e-03 9.380e-03 9.433e-03 9.456e-03 9.534e-03 9.559e-03 9.587e-03 9.594e-03 9.706e-03 9.774e-03 9.785e-03 1.105e-02
 outputs/shared-300	alloc_words	batch=1	n=20	2.827e+07	2.826e+07 2.826e+07 2.826e+07 2.826e+07 2.826e+07 2.826e+07 2.826e+07 2.826e+07 2.827e+07 2.827e+07 2.827e+07 2.827e+07 2.827e+07 2.827e+07 2.828e+07 2.830e+07 2.831e+07 2.832e+07 2.836e+07 2.904e+07
 outputs/shared-300	wall_time	batch=1	n=20	5.404e-02	5.196e-02 5.203e-02 5.224e-02 5.224e-02 5.231e-02 5.239e-02 5.282e-02 5.284e-02 5.285e-02 5.357e-02 5.452e-02 5.535e-02 5.536e-02 5.542e-02 5.545e-02 5.555e-02 5.568e-02 5.573e-02 5.585e-02 5.672e-02
-search/actions/r_128_16_3_4_4_3_3_400_400	wall_time	batch=2	n=20	2.273e-03	2.153e-03 2.165e-03 2.165e-03 2.174e-03 2.182e-03 2.192e-03 2.193e-03 2.206e-03 2.211e-03 2.233e-03 2.312e-03 2.320e-03 2.327e-03 2.329e-03 2.333e-03 2.342e-03 2.354e-03 2.358e-03 2.359e-03 2.574e-03
-search/actions/r_32_256_50_4_4_2_4_4	wall_time	batch=4	n=20	1.236e-03	1.172e-03 1.195e-03 1.196e-03 1.199e-03 1.200e-03 1.202e-03 1.205e-03 1.206e-03 1.233e-03 1.235e-03 1.238e-03 1.266e-03 1.269e-03 1.270e-03 1.271e-03 1.279e-03 1.285e-03 1.301e-03 1.317e-03 1.345e-03
-search/actions/r_32_3_2_4_3_400	wall_time	batch=8	n=20	7.397e-04	7.024e-04 7.037e-04 7.058e-04 7.082e-04 7.119e-04 7.120e-04 7.347e-04 7.361e-04 7.368e-04 7.374e-04 7.419e-04 7.437e-04 7.476e-04 7.487e-04 7.499e-04 7.523e-04 7.598e-04 7.615e-04 7.633e-04 7.693e-04
-search/beam/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.429e-01	2.106e-01 2.113e-01 2.121e-01 2.131e-01 2.196e-01 2.214e-01 2.228e-01 2.283e-01 2.413e-01 2.419e-01 2.440e-01 2.500e-01 2.522e-01 2.573e-01 2.575e-01 2.634e-01 2.657e-01 2.702e-01 2.750e-01 2.938e-01
+search/actions/r_128_16_3_4_4_3_3_400_400	wall_time	batch=8	n=20	1.150e-03	1.071e-03 1.080e-03 1.081e-03 1.087e-03 1.090e-03 1.091e-03 1.102e-03 1.104e-03 1.109e-03 1.149e-03 1.151e-03 1.162e-03 1.162e-03 1.166e-03 1.170e-03 1.173e-03 1.192e-03 1.216e-03 1.236e-03 1.279e-03
+search/actions/r_32_256_50_4_4_2_4_4	wall_time	batch=16	n=20	5.674e-04	5.325e-04 5.331e-04 5.339e-04 5.348e-04 5.377e-04 5.399e-04 5.418e-04 5.423e-04 5.607e-04 5.646e-04 5.702e-04 5.747e-04 5.791e-04 5.796e-04 5.825e-04 5.826e-04 5.887e-04 5.916e-04 5.948e-04 6.030e-04
+search/actions/r_32_3_2_4_3_400	wall_time	batch=16	n=20	3.298e-04	3.097e-04 3.098e-04 3.102e-04 3.107e-04 3.115e-04 3.128e-04 3.162e-04 3.190e-04 3.234e-04 3.286e-04 3.310e-04 3.316e-04 3.322e-04 3.324e-04 3.341e-04 3.342e-04 3.347e-04 3.352e-04 3.385e-04 3.411e-04
+search/beam/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.580e-01	2.281e-01 2.290e-01 2.297e-01 2.299e-01 2.314e-01 2.326e-01 2.356e-01 2.425e-01 2.479e-01 2.576e-01 2.583e-01 2.609e-01 2.616e-01 2.647e-01 2.708e-01 2.833e-01 2.867e-01 2.873e-01 2.883e-01 2.920e-01
 search/linearize/r_128_16_3_4_4_3_3_400_400	wall_time	batch=1	n=20	1.578e-02	1.484e-02 1.493e-02 1.498e-02 1.508e-02 1.525e-02 1.534e-02 1.538e-02 1.556e-02 1.557e-02 1.577e-02 1.579e-02 1.581e-02 1.585e-02 1.604e-02 1.617e-02 1.621e-02 1.649e-02 1.693e-02 1.704e-02 1.847e-02
 search/linearize/r_32_256_50_4_4_2_4_4	wall_time	batch=1	n=20	1.044e-02	9.704e-03 9.722e-03 9.745e-03 9.832e-03 9.890e-03 9.900e-03 9.940e-03 1.020e-02 1.034e-02 1.042e-02 1.047e-02 1.048e-02 1.057e-02 1.066e-02 1.081e-02 1.099e-02 1.118e-02 1.125e-02 1.185e-02 1.197e-02
 search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	8.800e-03	8.287e-03 8.311e-03 8.334e-03 8.357e-03 8.410e-03 8.453e-03 8.485e-03 8.640e-03 8.784e-03 8.785e-03 8.814e-03 8.827e-03 8.911e-03 9.272e-03 9.306e-03 9.429e-03 9.551e-03 9.826e-03 1.005e-02 1.046e-02
