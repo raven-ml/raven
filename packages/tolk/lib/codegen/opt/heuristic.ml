@@ -1230,7 +1230,9 @@ let upcast_more ~packed ~waste ~four_first k =
         (* if we haven't upcasted it, it mods, and buffer has stride 0 on axis
            while having no stride 0 in the upcasted axis already; a fill asks
            for a buffer of stride 0 on the axis that a reduce reads, a load each
-           lane of the axis shares in every iteration of the reduce *)
+           lane of the axis shares in every iteration of the reduce. Lanes pay
+           where they share an address: a load's, read once for all of them, or
+           a store's ([sharers]) *)
         let rng = List.nth (K.rngs k) axis in
         let upcast = ranges_of k [ Upcast ] in
         let bufs = K.bufs k in
