@@ -2567,7 +2567,7 @@ module Make () : S = struct
       }
     in
     let sm = Cuda_plan.capability info.target in
-    Rig_nv_abi.Cubin.of_code ~sm ~name:Compiled_text.symbol entry
+    Rig_nv_abi.Cubin.of_code ~sm ~name:Renderer.symbol entry
       (assemble (settle lines))
 
   (* What takes no fixed time has a typical one: that of global memory, or of
@@ -2606,7 +2606,7 @@ module Make () : S = struct
   let extra_matcher =
     Ops.Pattern_matcher.concat
       [
-        Cstyle.pm_defined_shift;
+        Decomp_op.pm_defined_shift;
         Decomp_dtype.pm_through_float32 Dtype.[ Bfloat16; Float16 ];
         pm_stacked_lanes;
       ]

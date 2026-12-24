@@ -12,7 +12,7 @@
 
 val renderer : Helpers.Target.t -> Renderer.t
 (** [renderer target] selects a kernel's instructions, encodes them as an ELF
-    object of one function, {!Codegen.symbol}, and lists them, in Intel syntax,
+    object of one function, {!Renderer.symbol}, and lists them, in Intel syntax,
     as its source.
 
     The function is the entry of rig's host kernels, by the calling convention

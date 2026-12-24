@@ -124,7 +124,7 @@ val print : line list -> string
 
 val renderer : Helpers.Target.t -> Renderer.t
 (** [renderer target] selects a kernel's instructions, encodes them as an ELF
-    object of one function, {!Codegen.symbol}, and lists them as its source.
+    object of one function, {!Renderer.symbol}, and lists them as its source.
 
     The function is the entry of rig's host kernels, by AAPCS64: the address of
     the arguments' bytes, then the first iteration to run and the one after the

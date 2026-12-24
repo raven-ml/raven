@@ -46,6 +46,16 @@ val threefry2x32 : Ops.t -> Ops.t -> Ops.t
 
 (** {1:patterns Patterns} *)
 
+val pm_defined_shift : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_defined_shift] rewrites a shift by a count whose bounds reach the width,
+    or leave it, into operations that stay within it and compute what
+    {!Ops.exec_alu} does. *)
+
+val pm_defined_div_shift : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_defined_div_shift] is {!pm_defined_shift}, and rewrites a signed
+    division of the least value by -1, where the operands' bounds reach one,
+    into one that stays clear of it and computes what {!Ops.exec_alu} does. *)
+
 val simplifying_patterns : Op.Set.t -> (unit, Ops.t) Ops.Pattern_matcher.t
 (** [simplifying_patterns ops] lowers, for a target with the operations [ops]:
     - a floor division ({!Op.Div}) of an integer by a power of two, read in the

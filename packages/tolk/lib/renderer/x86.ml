@@ -1181,7 +1181,7 @@ module Make () : S = struct
       ~own:
         (Ops.Pattern_matcher.v (fun () ->
              on_ints composed :: on_ints widened :: steps))
-      ~shifts:Cstyle.pm_defined_div_shift
+      ~shifts:Decomp_op.pm_defined_div_shift
       ~split:(in_registers ~in_vector ~joins_masks:true (8 * vector_bytes))
 
   (* Selected instructions *)

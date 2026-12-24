@@ -2604,7 +2604,7 @@ module Make () : S = struct
         args = Gpu.argument_sizes prg;
       }
     in
-    Rig_amd_abi.Code_object.of_code ~processor ~name:Compiled_text.symbol entry
+    Rig_amd_abi.Code_object.of_code ~processor ~name:Renderer.symbol entry
       (assemble (settle lines))
 
   let isa =
@@ -2666,12 +2666,12 @@ module Make () : S = struct
     in
     Ops.Pattern_matcher.concat
       [
-        Cstyle.pm_defined_shift;
+        Decomp_op.pm_defined_shift;
         negated;
         Decomp_dtype.pm_through_float32 [ Dtype.Float16 ];
         stepped;
-        Cstyle.create_non_native_float_pats emulated;
-        Cstyle.pm_manual_bf16_cast;
+        Decomp_dtype.create_non_native_float_pats emulated;
+        Decomp_dtype.pm_manual_bf16_cast;
         narrowed;
         pm_stacked_lanes;
       ]

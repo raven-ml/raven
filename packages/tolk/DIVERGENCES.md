@@ -365,7 +365,7 @@ messages.
   `Dtype.truncate`, the folder, quiets it and, in a float that has infinities,
   keeps its sign and the top of its payload (an `Fp8e4m3` NaN its sign, and an
   fnuz format's is its one NaN, D27); the bfloat16 cast of Clang and HIP
-  (`Cstyle.pm_manual_bf16_cast`) shifts a float32's bits, so a signalling NaN
+  (`Decomp_dtype.pm_manual_bf16_cast`) shifts a float32's bits, so a signalling NaN
   may stay signalling; `f2f` narrows every NaN to its format's quiet NaN of its
   sign, as tinygrad's does. Each gives a NaN, signalling only from a signalling
   one, so a folded NaN and the same NaN computed in a kernel may differ in
@@ -1027,7 +1027,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `void f(const void *params, int64_t first, int64_t end)`, places each
   buffer's address among the parameters, and runs a launch's blocks on
   several cores at once, each call with its own `first` and `end`. `NAME` is
-  `Codegen.symbol` (D485), and on x86_64 Windows the entry is declared
+  `Renderer.symbol` (D485), and on x86_64 Windows the entry is declared
   System V's (D178). The copy is inline because Clang compiles a copy of
   many bytes as a call of the process's `memcpy`, which a remote Windows
   host's object, whose target names no system (D178), would call by System V.
@@ -1512,7 +1512,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 
 - **tinygrad:** `renderer/cstyle.py` `create_non_native_float_pats` (casts a
   source of any type but float32 to a float32, then to the narrow float).
-- **tolk:** the cast rule of `Cstyle.create_non_native_float_pats`, with
+- **tolk:** the cast rule of `Decomp_dtype.create_non_native_float_pats`, with
   `Decomp_dtype.narrow` (D9's).
 - **Differs:** a renderer without arithmetic on a narrow float, Clang's on
   bfloat16 and HIP's on bfloat16 and the 8-bit floats, casts to it through a
@@ -7257,7 +7257,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 ## D342. An integer operation is defined where C leaves it undefined
 
 Two parts of one rule, `Cstyle.pm_wrap_signed` and
-`Cstyle.pm_defined_div_shift`, and a fold that keeps it, in
+`Decomp_op.pm_defined_div_shift`, and a fold that keeps it, in
 `Shape.symbolic_simple`: tolk's integers wrap at their width, `Ops.exec_alu`
 states every value, and no operation is left to C's undefined behaviour or
 folded to another value.
@@ -7305,7 +7305,7 @@ folded to another value.
 
 - **tinygrad:** `renderer/cstyle.py` `code_for_op` (writes `/`, `%`, `<<`
   and `>>` whatever their operands).
-- **tolk:** `Cstyle.pm_defined_div_shift`, in the extra matchers of
+- **tolk:** `Decomp_op.pm_defined_div_shift`, in the extra matchers of
   `Cstyle.clang`, `Cstyle.cuda`, `Cstyle.hip` and `Cstyle.metal`.
 - **Differs:** C leaves undefined a signed division of the least value by
   -1, its quotient's and its remainder's, and a shift by a count at or past
@@ -8478,8 +8478,8 @@ folded to another value.
   gfx950. `cast_float_to_bf16`, which `ClangRenderer`, `MetalRenderer` and
   `OpenCLRenderer` also use, tests the exponent and the low 16 bits, and folds
   the zero-class and rounding cases together.
-- **tolk:** `Cstyle.hip_extra_matcher` holds `Cstyle.pm_manual_bf16_cast` on
-  every HIP target, gfx950 included, and `Cstyle.cast_float_to_bf16` is one
+- **tolk:** `Cstyle.hip_extra_matcher` holds `Decomp_dtype.pm_manual_bf16_cast` on
+  every HIP target, gfx950 included, and `Decomp_dtype.cast_float_to_bf16` is one
   formula for every renderer: `(x != x) ? bits | 0x400000 : bits + ((bits >>
   16) & 1) + 0x7fff`, then the top 16 bits.
 - **Differs:** a conversion between float32 and bfloat16 is written on the
@@ -9563,15 +9563,15 @@ folded to another value.
   source); `runtime/ops_cuda.py` and `engine/realize.py` (`get_runtime`), which
   find the kernel in its binary by `function_name`.
 - **tolk:** `Compiled_text.v`, `Compiled_text.trades` and
-  `Compiled_text.without_display`, `Codegen.symbol`,
+  `Compiled_text.without_display`, `Renderer.symbol`,
   `Cstyle.param_name`; `Tolk_engine.launch`, which runs
-  `Codegen.symbol` and labels the launch with the kernel's name
+  `Renderer.symbol` and labels the launch with the kernel's name
   (`Rig_program.Launch`'s `label`, `Rig.Submission.launch ~label`).
 - **Differs:** the text compiled is the program's source, read as C's and
   C++'s tokens (comments, string, character and raw string literals,
   numbers with digit separators), without its comments and with the
-  kernel's name and `Codegen.symbol` traded wherever either is an
-  identifier, so every binary names its kernel `Codegen.symbol`. A source
+  kernel's name and `Renderer.symbol` traded wherever either is an
+  identifier, so every binary names its kernel `Renderer.symbol`. A source
   holding a line splice or `??`, which no renderer writes, keeps its
   comments and shares no binary. Each parameter's name and `tolk_argN`, `N`
   its slot (`data0_4096` and `tolk_arg0`), trade places the same way,
@@ -11211,7 +11211,7 @@ folded to another value.
   moved as their bits, where tinygrad selects a float16 through float32. A
   float64 becomes a float16 in one rounding, where tinygrad rounds to float32
   first. A division by a possible -1, and a shift by a count past the width, are
-  first made to stay clear of both, as for C (`Cstyle.pm_defined_div_shift`).
+  first made to stay clear of both, as for C (`Decomp_op.pm_defined_div_shift`).
 - **Reason:** (e).
 - **Pinned by:** the Selection suite, `an operation is what the interpreter
   computes`; the C suite, `the host's instructions`.

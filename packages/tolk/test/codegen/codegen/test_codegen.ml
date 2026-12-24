@@ -2397,7 +2397,7 @@ let ten_scalars () =
      integer. *)
   (match Rig.Image.load Rig.host (Uops.binary_of p) with
   | Ok image ->
-      let fn = require_some (Rig.Image.resolve image Codegen.symbol) in
+      let fn = require_some (Rig.Image.resolve image Renderer.symbol) in
       let s =
         Rig.Submission.(
           make Rig.host
@@ -2471,10 +2471,11 @@ let calls_only_its_own n () =
   is_some ~msg:"the program is split" (kernel_info (Ops.nth p 0)).split;
   equal (list string) [] (undefined_calls p)
 
-(* [renamed name src] is [src] with each [name] written [into], [Codegen.symbol]
-   by default, and [uncommented src] with each comment a space: [src] holds
-   [name] as an identifier alone, and no literal holds a comment's marks. *)
-let renamed ?(into = Codegen.symbol) name src =
+(* [renamed name src] is [src] with each [name] written [into],
+   [Renderer.symbol] by default, and [uncommented src] with each comment a
+   space: [src] holds [name] as an identifier alone, and no literal holds a
+   comment's marks. *)
+let renamed ?(into = Renderer.symbol) name src =
   let n = String.length name and b = Buffer.create (String.length src) in
   let rec from i =
     if i >= String.length src then ()

@@ -6,7 +6,7 @@
 
 open Ops
 
-let symbol = "tolk_kernel"
+let symbol = Renderer.symbol
 
 (* Renaming *)
 

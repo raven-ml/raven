@@ -294,6 +294,79 @@ let simplifying_patterns ops =
             ];
         ])
 
+(* Divisions and shifts past what a target defines *)
+
+(* C leaves a signed division of the least value by -1 undefined, and x86 traps
+   on it, on a vector lane of any width too. The least value's quotient by -1
+   wraps to it and its remainder is 0. A division whose operands' bounds reach
+   the least value and -1 computes on magnitudes in the unsigned type and takes
+   its sign after: -2^31 / -1 is 2^31 / 1, negated to -2^31. *)
+let pm_defined_div =
+  let reaches v (lo, hi) = Dtype.Value.(lo <= v && v <= hi) in
+  (* [x] on its operands' magnitudes in the unsigned type, its sign taken after:
+     a quotient's is negative where exactly one operand is, a remainder's where
+     the dividend is. *)
+  let on_magnitudes x =
+    let a = nth x 0 and b = nth x 1 in
+    let negative v = O.(v < int 0) and minus v = alu v Op.Neg [] in
+    let magnitude v =
+      let w = cast v (Dtype.unsigned (dtype x)) in
+      where (negative v) (minus w) w
+    in
+    let r = alu (magnitude a) (op x) [ magnitude b ] in
+    let sign =
+      if Op.equal (op x) Op.Truncdiv then
+        alu (negative a) Op.Cmpne [ negative b ]
+      else negative a
+    in
+    cast (where sign (minus r) r) (dtype x)
+  in
+  let division x =
+    let bounds i = operand_bounds x (nth x i) in
+    if
+      reaches (Dtype.min (dtype x)) (bounds 0)
+      && reaches (Dtype.Value.of_int (-1)) (bounds 1)
+    then Some (on_magnitudes x)
+    else None
+  in
+  let op = Op.Set.of_list Op.[ Truncdiv; Truncmod ] in
+  Pattern_matcher.v (fun () ->
+      [
+        rule (Upat.v ~op ~dtype:Dtype.sints ~name:"x" ()) (fun m ->
+            division (m "x"));
+      ])
+
+(* A shift by a count at or past the width of its operand, or of its lane, is
+   undefined in C, and a machine takes part of the count's bits. It is the exact
+   shift wrapped: 0, or -1 for a negative value shifted right. A shift whose
+   count's bounds leave the width shifts by the count's low bits and selects the
+   result past it. *)
+let pm_defined_shift =
+  let shift x =
+    let a = nth x 0 and k = nth x 1 and dt = dtype x in
+    let w = Dtype.bitsize dt in
+    if Dtype.Value.(of_int 0 <= vmin k && vmax k < of_int w) then None
+    else
+      let last = O.int (w - 1) in
+      let inside = O.(k < int w) and low n = O.(n land last) in
+      if Op.equal (op x) Op.Shr && List.mem dt Dtype.sints then
+        Some (replace x ~src:[ a; low (where inside k last) ])
+      else
+        Some
+          (where inside
+             (replace x ~src:[ a; low k ])
+             (vconst_like x (`Int Bigint.zero)))
+  in
+  let op = Op.Set.of_list Op.[ Shl; Shr ] in
+  Pattern_matcher.v (fun () ->
+      [
+        rule (Upat.v ~op ~dtype:Dtype.ints ~name:"x" ()) (fun m ->
+            shift (m "x"));
+      ])
+
+let pm_defined_div_shift =
+  Pattern_matcher.concat [ pm_defined_div; pm_defined_shift ]
+
 (* Nested extremes *)
 
 (* Answers of {!holds}, a table of nodes per float type. *)

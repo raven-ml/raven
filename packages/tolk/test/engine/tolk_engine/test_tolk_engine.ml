@@ -497,7 +497,7 @@ let sums_fn =
           Codegen.to_program (sums ~opts:[] m k) (Lazy.force renderer)
         in
         let image = Result.get_ok (Rig.Image.load host (Uops.binary_of prg)) in
-        let fn = require_some (Rig.Image.resolve image Codegen.symbol) in
+        let fn = require_some (Rig.Image.resolve image Renderer.symbol) in
         Hashtbl.replace loaded (m, k) fn;
         fn
 

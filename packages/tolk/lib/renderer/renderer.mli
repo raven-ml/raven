@@ -542,6 +542,10 @@ val v :
     - [output] is a compiler that returns its source unchanged and caches
       nothing. *)
 
+val symbol : string
+(** [symbol] is the name of the kernel in every program's binary, by which a
+    launch runs it. *)
+
 val with_compiler : Compiler.t -> t -> t
 (** [with_compiler c r] is [r] with its rendered source compiled by [c]. *)
 

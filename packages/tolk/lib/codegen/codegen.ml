@@ -1463,7 +1463,6 @@ let compile prg ren =
 
 (* Kept programs *)
 
-let symbol = Compiled_text.symbol
 let program_key = Program_key.v
 let program_kernel = Program_key.kernel
 

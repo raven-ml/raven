@@ -923,7 +923,7 @@ module Make () : S = struct
                on ~dtype:Dtype.ints Op.Set.alu composed;
                on (Op.Set.of_list [ Op.Cast ]) (fun u -> steps u (nth u 0));
              ]))
-      ~shifts:Cstyle.pm_defined_shift
+      ~shifts:Decomp_op.pm_defined_shift
       ~split:(in_registers ~in_vector ~joins_masks:true vector_bits)
 
   (* Selected instructions *)

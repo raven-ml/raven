@@ -1005,7 +1005,7 @@ let launch b on call prg d : Rig_program.launch =
   b.kernels <- { device = d; name = kname; call; estimates } :: b.kernels;
   {
     image;
-    name = Codegen.symbol;
+    name = Renderer.symbol;
     label = kname;
     params = Bytes.to_string params;
     scalars = Iarray.of_list !scalars;

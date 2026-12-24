@@ -45,6 +45,7 @@ The modules not named after their file:
 | `codegen/__init__.py` | `lib/codegen/codegen.ml` | `Codegen` |
 | `codegen/decomp/dtype.py` | `lib/codegen/decomp/decomp_dtype.ml` | `Decomp_dtype` (`dtype.py`) |
 | `codegen/decomp/op.py` | `lib/codegen/decomp/decomp_op.ml` | `Decomp_op` (`uop/__init__.py`'s `Op`) |
+| `renderer/cstyle.py`'s `create_non_native_float_pats`, `cast_float_to_bf16` and `pm_manual_bf16_cast` | `lib/codegen/decomp/decomp_dtype.ml` | `Decomp_dtype`: rules of types, which the instruction sets take too |
 | `uop/ops.py`'s pickling of graphs (`UOp.__reduce__`), which tinygrad's disk cache stores | `lib/uop/graph.ml` | `Graph`: graphs as text, the format of the goldens, since OCaml has no pickle |
 | `codegen/opt/__init__.py` | `lib/codegen/opt/opt.ml` | `Opt` |
 | `renderer/__init__.py` | `lib/renderer/renderer.ml` | `Renderer` |

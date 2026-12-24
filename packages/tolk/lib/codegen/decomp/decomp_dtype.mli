@@ -81,6 +81,17 @@ val pm_through_float32 : Dtype.t list -> (unit, Ops.t) Ops.Pattern_matcher.t
     type but {!Dtype.Float32} through a {!Dtype.Float32}, rounding once
     ({!narrow}). *)
 
+val create_non_native_float_pats :
+  ?casting:bool -> Dtype.t list -> (unit, Ops.t) Ops.Pattern_matcher.t
+(** [create_non_native_float_pats ~casting dts] computes each operation but
+    {!Op.Where} on a float of [dts] in float32, rounding its result back, and,
+    if [casting] (the default), each conversion between one and another type but
+    float32 through a float32, rounding once. *)
+
+val pm_manual_bf16_cast : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_manual_bf16_cast] converts between float32 and {!Dtype.Bfloat16} by
+    integer operations on their bits, to the nearest, ties to even. *)
+
 (** {1:passes Passes} *)
 
 val computes : Renderer.t -> Dtype.t list

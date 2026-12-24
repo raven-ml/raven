@@ -427,6 +427,7 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     output;
   }
 
+let symbol = "tolk_kernel"
 let with_compiler compiler r = { r with output = Source compiler }
 let selects r = match r.output with Instructions _ -> true | Source _ -> false
 

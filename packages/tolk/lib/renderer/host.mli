@@ -55,9 +55,9 @@ val extra_matcher :
     [emulated] changes its bits ({!Selection.negate_bits}), and one written so
     of any other is a negation ({!Selection.negation_of_bits}). The host's own
     rewrites [own] come next, then [shifts], which keeps shifts and divisions to
-    what its instructions define ({!Cstyle.pm_defined_shift},
-    {!Cstyle.pm_defined_div_shift}). At last [split u] is the operation [u] in
-    vectors that its registers hold ({!Selection.in_registers}), or [None] if
+    what its instructions define ({!Decomp_op.pm_defined_shift},
+    {!Decomp_op.pm_defined_div_shift}). At last [split u] is the operation [u]
+    in vectors that its registers hold ({!Selection.in_registers}), or [None] if
     they hold [u]. *)
 
 val renderer :

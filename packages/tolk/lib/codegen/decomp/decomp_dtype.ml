@@ -81,6 +81,66 @@ let pm_through_float32 dts =
             else Some (cast (cast (m "y") Float32) (dtype x)));
       ])
 
+(* Floats a target has no arithmetic for *)
+
+let create_non_native_float_pats ?(casting = true) dts =
+  let computing =
+    Pattern_matcher.v (fun () ->
+        (* An operation whose operands meet at an emulated type computes in
+           float32: each operand is committed to that type, a weak constant
+           included, then widened, and the result is cast back to the
+           operation's type. *)
+        [
+          rule
+            (Upat.v
+               ~op:(Op.Set.diff Op.Set.alu (ops [ Op.Where ]))
+               ~name:"x" ())
+            (fun m ->
+              let x = m "x" in
+              let dt = promo_dtype (src x) in
+              if not (Dtype.mem dt dts) then None
+              else
+                let widened s = cast (ccast s dt) Dtype.Float32 in
+                let wide = replace x ~src:(List.map widened (src x)) in
+                Some (cast wide (dtype x)));
+        ])
+  in
+  if casting then Pattern_matcher.concat [ computing; pm_through_float32 dts ]
+  else computing
+
+(* bfloat16 is float32's top 16 bits, so a narrowing rounds the low 16 away, to
+   nearest with ties to even. A carry past the fraction moves the exponent, as
+   it must. A NaN sets its quiet bit first, since the bits that made it a NaN
+   may be among those dropped. *)
+let cast_float_to_bf16 x =
+  let bits = bitcast x Dtype.Uint32 in
+  let rounded =
+    O.(
+      where (x <> x)
+        (bits lor int 0x400000)
+        (bits + ((bits lsr int 16) land int 1) + int 0x7fff))
+  in
+  bitcast (cast O.(rounded lsr int 16) Dtype.Uint16) Dtype.Bfloat16
+
+(* Conversions between float32 and bfloat16 on their bits, which need no
+   compiler intrinsic. *)
+let pm_manual_bf16_cast =
+  Pattern_matcher.v (fun () ->
+      [
+        rule
+          (Upat.op ~dtype:[ Dtype.Float32 ]
+             ~src:[ Upat.var ~dtype:[ Dtype.Bfloat16 ] "x" ]
+             Op.Cast)
+          (fun m ->
+            let bits = cast (bitcast (m "x") Dtype.Uint16) Dtype.Uint32 in
+            Some (bitcast O.(bits lsl int 16) Dtype.Float32));
+        rule
+          (Upat.op ~dtype:[ Dtype.Bfloat16 ]
+             ~src:[ Upat.var ~dtype:[ Dtype.Float32 ] "x" ]
+             Op.Cast)
+          (fun m -> Some (cast_float_to_bf16 (m "x")));
+      ])
+
 (* Long as two ints *)
 
 let l2i_dt : Dtype.t -> Dtype.t = function

@@ -1060,7 +1060,7 @@ module Make () : S = struct
                on [ Op.Where ] (selected_bits cpu);
                on [ Op.Cast ] (fun u -> steps u (nth u 0));
              ]))
-      ~shifts:Cstyle.pm_defined_shift ~split
+      ~shifts:Decomp_op.pm_defined_shift ~split
 
   (* Selected instructions *)
 

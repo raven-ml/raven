@@ -202,16 +202,16 @@ val to_program :
     + an {!Op.Binary} of that source compiled by [ren]'s compiler
       ({!Renderer.Compiler.compile_cached}), without what shows the kernel to a
       reader: its comments, such as a GPU kernel's launch sizes, its name, the
-      kernel being {!symbol} in the binary, and its parameters' names, which
-      show their buffers' sizes, each parameter being [tolk_argN] for its slot
-      [N] unless the kernel's name is one of these names or a parameter's own.
-      Kernels whose sources differ in those alone, as kernels of one operation
-      over two extents or over buffers of two sizes may, take one binary, which
-      each launch runs over its own sizes. On the host, {!symbol} is the entry
-      the host's launches call, [f (p, first, end)], [p] pointing to the
-      kernel's arguments laid out as {!Renderer.Tiny_elf.layout} lays them: a
-      split program's call runs its loop's trips from [first] to [end - 1], up
-      to its last.
+      kernel being {!Renderer.symbol} in the binary, and its parameters' names,
+      which show their buffers' sizes, each parameter being [tolk_argN] for its
+      slot [N] unless the kernel's name is one of these names or a parameter's
+      own. Kernels whose sources differ in those alone, as kernels of one
+      operation over two extents or over buffers of two sizes may, take one
+      binary, which each launch runs over its own sizes. On the host,
+      {!Renderer.symbol} is the entry the host's launches call,
+      [f (p, first, end)], [p] pointing to the kernel's arguments laid out as
+      {!Renderer.Tiny_elf.layout} lays them: a split program's call runs its
+      loop's trips from [first] to [end - 1], up to its last.
 
     Where [ren] has an instruction set ({!Renderer.selects}), the lowered sink
     is rewritten into its instructions once its estimates are taken and its
@@ -356,10 +356,6 @@ val to_programs :
 
     Raises what {!to_program} raises. A call that raises may have kept some of
     the programs, in memory or on disk, and a later call makes the rest. *)
-
-val symbol : string
-(** [symbol] is the name of the kernel in every program's binary
-    ({!to_program}), by which a launch runs it. *)
 
 val program_key : Ops.t -> Renderer.t -> string
 (** [program_key ast ren] is the key under which {!to_program} keeps the program
