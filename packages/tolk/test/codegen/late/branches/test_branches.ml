@@ -945,7 +945,7 @@ let padded_product =
       in
       let isa = Toy.isa { general = 24; vector = 32 } in
       let ren =
-        Renderer.with_isa ~name:"toy" isa (Cstyle.without_compiler target)
+        Renderer.variant ~name:"toy" ~isa (Cstyle.without_compiler target)
       in
       let lines, skipped = products_skipped sink ren in
       let jumps u = Isa.code u = Some "jge" in

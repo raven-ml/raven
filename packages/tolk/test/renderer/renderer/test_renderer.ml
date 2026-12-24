@@ -1495,20 +1495,32 @@ let renderers =
               (List.map expected (fields r))
               (fields r'));
       ];
-    group "with_seeds"
+    group "variant"
       [
-        test "sets the seeds, adds to the name and keeps every other field"
+        test "sets what it is given, adds to the name and keeps the others"
           (fun () ->
-            let expected = function
-              | "name", name -> ("name", name ^ " halved")
-              | "seeds", _ -> ("seeds", seeds_text)
-              | field -> field
-            in
             let r = Renderer.v cpu in
-            equal
-              (list (pair string string))
-              (List.map expected (fields r))
-              (fields (Renderer.with_seeds ~name:"halved" seeds r)));
+            let changes changed r' =
+              let expected (field, value) =
+                ( field,
+                  Option.value (List.assoc_opt field changed) ~default:value )
+              in
+              equal
+                (list (pair string string))
+                (List.map expected (fields r))
+                (fields r')
+            in
+            changes
+              [ ("name", r.name ^ " halved"); ("seeds", seeds_text) ]
+              (Renderer.variant ~name:"halved" ~seeds r);
+            let isa = Toy.isa { general = 4; vector = 4 } in
+            changes
+              [
+                ("name", r.name ^ " toy");
+                ("output", "instructions");
+                ("cachekey", "instructions");
+              ]
+              (Renderer.variant ~name:"toy" ~isa r));
       ];
   ]
 

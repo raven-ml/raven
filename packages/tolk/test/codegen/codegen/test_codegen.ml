@@ -7818,7 +7818,7 @@ let reductions_in_turn =
   let target = Kernel_calls.target_of_string "CUDA:CUDA:sm_89" in
   let isa = Toy.isa { general = 24; vector = 32 } in
   let ren =
-    Renderer.with_isa ~name:"toy" isa (Cstyle.without_compiler target)
+    Renderer.variant ~name:"toy" ~isa (Cstyle.without_compiler target)
   in
   prop "reductions store what their trips combine to in turn, bit for bit"
     ~count:100 (Gen.such_that Reductions.in_order Reductions.drawn) (fun d ->

@@ -27,9 +27,10 @@ let computed { float; double } x =
 
 (* Named by what they compute, so that other seeds make other programs. *)
 let with_seeds { reciprocal = r; reciprocal_sqrt = s } =
-  Renderer.with_seeds
+  Renderer.variant
     ~name:(String.concat " " [ r.float; r.double; s.float; s.double ])
-    { reciprocal = computed r; reciprocal_sqrt = computed s; exp2 = None }
+    ~seeds:
+      { reciprocal = computed r; reciprocal_sqrt = computed s; exp2 = None }
 
 (* The sign of an error. *)
 type error = Low | High

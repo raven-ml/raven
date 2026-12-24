@@ -579,13 +579,9 @@ val fills_vectors : t -> bool
 
 (**/**)
 
-val with_isa : name:string -> Isa.t -> t -> t
-(** [with_isa ~name isa r] is [r] with its kernels written in [isa], whose
-    instructions [r] must list ({!t.render}), and [name] added to its name.
-    Another set needs another [name]: a program is kept under its renderer's
-    name ({!Codegen.program_key}). *)
-
-val with_seeds : name:string -> seeds -> t -> t
-(** [with_seeds ~name s r] is [r] with {!t.seeds} [s] and [name] added to its
-    name. Other seeds need another [name]: a program is kept under its
-    renderer's name ({!Codegen.program_key}). *)
+val variant : name:string -> ?isa:Isa.t -> ?seeds:seeds -> t -> t
+(** [variant ~name ~isa ~seeds r] is [r] with [name] added to its name, its
+    kernels written in [isa], whose instructions [r] must list ({!t.render}),
+    and {!t.seeds} [seeds], each where given. Another variant needs another
+    [name]: a program is kept under its renderer's name
+    ({!Codegen.program_key}). *)

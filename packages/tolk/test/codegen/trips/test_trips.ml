@@ -34,12 +34,12 @@ let machine = { Toy.general = 24; vector = 32 }
 let in_c =
   Cstyle.without_compiler (Kernel_calls.target_of_string "CUDA:CUDA:sm_89")
 
-let one_by_one = Renderer.with_isa ~name:"toy" (Toy.isa machine) in_c
+let one_by_one = Renderer.variant ~name:"toy" ~isa:(Toy.isa machine) in_c
 let waits = Some (Isa.Waits (Fun.const 1))
 
 let gpu =
-  Renderer.with_isa ~name:"waiting toy"
-    { (Toy.isa machine) with pace = waits }
+  Renderer.variant ~name:"waiting toy"
+    ~isa:{ (Toy.isa machine) with pace = waits }
     in_c
 
 (* How many trips run as one *)

@@ -591,7 +591,7 @@ let parting =
   in
   let leave entry = Lines.ins Dtype.Void (named "str") [ entry ] in
   let meeting = Some { Isa.enter; leave; waits = true } in
-  Renderer.with_isa ~name:"meeting" { isa with files; meeting } arm64
+  Renderer.variant ~name:"meeting" ~isa:{ isa with files; meeting } arm64
 
 let enters u = match Isa.regs u with [ r ] -> List.memq r entries | _ -> false
 
@@ -711,7 +711,7 @@ let rewrites_ranges () =
     (Exn.invalid_arg ~sub:"an instruction set has a rule of its own for RANGE")
     (fun () ->
       Codegen.linearize (counts_to (Ops.Int 4))
-        (Renderer.with_isa ~name:"without ranges" isa toy))
+        (Renderer.variant ~name:"without ranges" ~isa toy))
 
 let meetings =
   let lines k = Ops.src (Ops.nth (Codegen.linearize k parting) 1) in

@@ -429,6 +429,12 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
 
 let symbol = "tolk_kernel"
 let with_compiler compiler r = { r with output = Source compiler }
+
+let variant ~name ?isa ?seeds r =
+  let output = Option.fold isa ~none:r.output ~some:(fun i -> Instructions i)
+  and seeds = if Option.is_some seeds then seeds else r.seeds in
+  { r with name = r.name ^ " " ^ name; output; seeds }
+
 let selects r = match r.output with Instructions _ -> true | Source _ -> false
 
 (* The digest of this library, which keys whatever a program's key does, names
@@ -439,9 +445,6 @@ let cachekey r =
   | Instructions _ -> Some "instructions"
 
 let fills_vectors r = selects r && Option.is_some r.registers
-let renamed r name = { r with name = r.name ^ " " ^ name }
-let with_isa ~name isa r = { (renamed r name) with output = Instructions isa }
-let with_seeds ~name s r = { (renamed r name) with seeds = Some s }
 
 let takes_core r (tc : Tc.t) =
   let device = r.target.device in

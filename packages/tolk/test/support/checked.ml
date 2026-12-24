@@ -51,10 +51,10 @@ let renderer (r : Renderer.t) =
     | "AMD" -> (amd_flags, amd_together)
     | name -> invalid_arg ("what sets the flags of " ^ name ^ " is not stated")
   in
-  Renderer.with_isa ~name:"checked"
-    (Allocation.checked ~together ~sets_flags (isa r))
+  Renderer.variant ~name:"checked"
+    ~isa:(Allocation.checked ~together ~sets_flags (isa r))
     r
 
 let holding_few (r : Renderer.t) =
   let pace = Isa.Holds { latency = Fun.const 4; held = 8; starts = 2 } in
-  Renderer.with_isa ~name:"holding few" { (isa r) with pace = Some pace } r
+  Renderer.variant ~name:"holding few" ~isa:{ (isa r) with pace = Some pace } r
