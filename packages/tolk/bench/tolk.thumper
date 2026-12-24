@@ -237,6 +237,8 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # pending: wall_time of the schedule rows, to record on a quiet machine
 # pending: wall_time of launch/instructions/lower-800 and launch/split-1600, timed on E-cores too, to record on P-cores on a quiet machine
 # pending: launch/instructions/render-400 and launch/instructions/render-400-fresh, to record on a quiet machine
+# forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-copies-fresh chains/lower-apart-fresh under load 28.0 on 6 cores
+# forced: blessed gated-nv/matmul-bias-4x64x128 gated-nv/matmul-16x383x768x768 under load 31.4 on 6 cores
 
 adam_mlp/codegen	wall_time	batch=1	n=20	5.167e-02	4.860e-02 4.884e-02 4.977e-02 4.981e-02 5.027e-02 5.062e-02 5.075e-02 5.085e-02 5.087e-02 5.153e-02 5.181e-02 5.237e-02 5.271e-02 5.303e-02 5.408e-02 5.546e-02 5.603e-02 5.698e-02 6.133e-02 6.993e-02
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=11	1.284e+07	1.281e+07 1.283e+07 1.283e+07 1.284e+07 1.284e+07 1.284e+07 1.285e+07 1.286e+07 1.287e+07 1.287e+07 1.291e+07
@@ -275,15 +277,15 @@ chains/loads-first-fresh	alloc_words	exact	1988376
 chains/loads-first-loop	wall_time	batch=1	n=20	3.820e-02	3.427e-02 3.452e-02 3.529e-02 3.563e-02 3.575e-02 3.582e-02 3.644e-02 3.714e-02 3.749e-02 3.774e-02 3.866e-02 3.899e-02 3.938e-02 3.962e-02 4.006e-02 4.067e-02 4.134e-02 4.269e-02 4.646e-02 4.936e-02
 chains/loads-first-loop-fresh	alloc_words	exact	24395513
 chains/lower-apart	wall_time	batch=1	n=20	1.759e-01	1.691e-01 1.734e-01 1.738e-01 1.751e-01 1.755e-01 1.756e-01 1.756e-01 1.757e-01 1.758e-01 1.758e-01 1.761e-01 1.765e-01 1.775e-01 1.794e-01 1.798e-01 1.802e-01 1.808e-01 1.842e-01 1.856e-01 1.858e-01
-chains/lower-apart-fresh	alloc_words	batch=1	n=20	3.974e+07	3.948e+07 3.949e+07 3.959e+07 3.963e+07 3.964e+07 3.966e+07 3.968e+07 3.971e+07 3.973e+07 3.974e+07 3.975e+07 3.975e+07 3.975e+07 3.984e+07 3.988e+07 3.988e+07 3.991e+07 3.994e+07 3.999e+07 4.000e+07
+chains/lower-apart-fresh	alloc_words	exact	43428194
 chains/lower-copies	wall_time	batch=1	n=20	1.199e-01	1.134e-01 1.134e-01 1.135e-01 1.147e-01 1.159e-01 1.163e-01 1.175e-01 1.176e-01 1.192e-01 1.198e-01 1.199e-01 1.218e-01 1.223e-01 1.224e-01 1.226e-01 1.227e-01 1.231e-01 1.240e-01 1.257e-01 1.268e-01
-chains/lower-copies-fresh	alloc_words	exact	20766660
+chains/lower-copies-fresh	alloc_words	batch=1	n=20	2.218e+07	2.207e+07 2.208e+07 2.211e+07 2.211e+07 2.211e+07 2.212e+07 2.212e+07 2.215e+07 2.217e+07 2.217e+07 2.220e+07 2.220e+07 2.221e+07 2.222e+07 2.224e+07 2.224e+07 2.225e+07 2.259e+07 2.259e+07 2.261e+07
 chains/lower-divisions	wall_time	batch=1	n=20	1.510e-01	1.272e-01 1.300e-01 1.337e-01 1.454e-01 1.455e-01 1.458e-01 1.470e-01 1.484e-01 1.499e-01 1.508e-01 1.513e-01 1.515e-01 1.518e-01 1.522e-01 1.531e-01 1.532e-01 1.535e-01 1.548e-01 1.551e-01 1.572e-01
-chains/lower-divisions-fresh	alloc_words	batch=1	n=20	3.436e+07	3.413e+07 3.415e+07 3.416e+07 3.426e+07 3.427e+07 3.427e+07 3.428e+07 3.429e+07 3.431e+07 3.435e+07 3.436e+07 3.436e+07 3.440e+07 3.440e+07 3.449e+07 3.454e+07 3.455e+07 3.458e+07 3.463e+07 3.470e+07
+chains/lower-divisions-fresh	alloc_words	batch=1	n=20	3.929e+07	3.893e+07 3.895e+07 3.918e+07 3.918e+07 3.919e+07 3.923e+07 3.927e+07 3.928e+07 3.928e+07 3.929e+07 3.929e+07 3.929e+07 3.931e+07 3.933e+07 3.933e+07 3.935e+07 3.941e+07 3.954e+07 3.972e+07 3.983e+07
 chains/lower-gated-divisions	wall_time	batch=1	n=20	1.757e-01	1.646e-01 1.660e-01 1.680e-01 1.681e-01 1.695e-01 1.718e-01 1.738e-01 1.740e-01 1.747e-01 1.754e-01 1.759e-01 1.761e-01 1.764e-01 1.765e-01 1.767e-01 1.778e-01 1.791e-01 1.794e-01 1.802e-01 1.809e-01
 chains/lower-gated-divisions-amd	wall_time	batch=1	n=20	1.718e-01	1.429e-01 1.475e-01 1.541e-01 1.600e-01 1.617e-01 1.623e-01 1.705e-01 1.708e-01 1.710e-01 1.717e-01 1.718e-01 1.723e-01 1.729e-01 1.733e-01 1.741e-01 1.742e-01 1.744e-01 1.755e-01 1.775e-01 1.804e-01
 chains/lower-gated-divisions-amd-fresh	alloc_words	exact	38072061
-chains/lower-gated-divisions-fresh	alloc_words	exact	40181459
+chains/lower-gated-divisions-fresh	alloc_words	batch=1	n=20	4.522e+07	4.469e+07 4.473e+07 4.482e+07 4.485e+07 4.492e+07 4.494e+07 4.495e+07 4.511e+07 4.514e+07 4.518e+07 4.526e+07 4.533e+07 4.535e+07 4.543e+07 4.549e+07 4.553e+07 4.556e+07 4.562e+07 4.562e+07 4.641e+07
 chains/render-sum	alloc_words	exact	21292778
 chains/render-sum	wall_time	batch=1	n=20	8.998e-02	8.558e-02 8.648e-02 8.705e-02 8.777e-02 8.780e-02 8.822e-02 8.843e-02 8.858e-02 8.917e-02 8.945e-02 9.051e-02 9.193e-02 9.193e-02 9.209e-02 9.222e-02 9.275e-02 9.287e-02 9.431e-02 9.444e-02 9.545e-02
 contract/batched-biased-f32	wall_time	batch=8	n=20	7.986e-04	7.951e-04 7.955e-04 7.958e-04 7.959e-04 7.960e-04 7.966e-04 7.968e-04 7.974e-04 7.984e-04 7.986e-04 7.986e-04 7.993e-04 8.001e-04 8.001e-04 8.001e-04 8.004e-04 8.009e-04 8.014e-04 8.022e-04 8.030e-04
@@ -347,8 +349,8 @@ folded/identity_16	wall_time	batch=1024	n=20	5.151e-06	5.138e-06 5.139e-06 5.143
 gated-nv/eight-loads-every-other-block-off	wall_time	batch=512	n=20	1.497e-05	1.495e-05 1.496e-05 1.496e-05 1.496e-05 1.496e-05 1.496e-05 1.496e-05 1.496e-05 1.496e-05 1.497e-05 1.497e-05 1.497e-05 1.497e-05 1.497e-05 1.497e-05 1.497e-05 1.497e-05 1.498e-05 1.498e-05 1.499e-05
 gated-nv/greatest-magnitude-f64-10000	wall_time	batch=512	n=20	1.758e-05	1.755e-05 1.756e-05 1.756e-05 1.756e-05 1.756e-05 1.757e-05 1.757e-05 1.757e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.758e-05 1.759e-05 1.759e-05
 gated-nv/greatest-magnitude-f64-16384	wall_time	batch=256	n=20	2.451e-05	2.445e-05 2.446e-05 2.449e-05 2.449e-05 2.449e-05 2.449e-05 2.450e-05 2.450e-05 2.450e-05 2.450e-05 2.451e-05 2.451e-05 2.451e-05 2.451e-05 2.452e-05 2.452e-05 2.452e-05 2.453e-05 2.453e-05 2.454e-05
-gated-nv/matmul-16x383x768x768	wall_time	batch=32	n=20	2.778e-04	2.637e-04 2.639e-04 2.696e-04 2.744e-04 2.775e-04 2.776e-04 2.776e-04 2.776e-04 2.776e-04 2.777e-04 2.779e-04 2.781e-04 2.793e-04 2.793e-04 2.821e-04 2.829e-04 2.838e-04 2.839e-04 2.844e-04 2.849e-04
-gated-nv/matmul-bias-4x64x128	wall_time	batch=1024	n=20	8.836e-06	8.819e-06 8.824e-06 8.824e-06 8.824e-06 8.826e-06 8.828e-06 8.831e-06 8.833e-06 8.834e-06 8.834e-06 8.838e-06 8.845e-06 8.852e-06 8.860e-06 8.860e-06 8.867e-06 8.867e-06 8.869e-06 8.870e-06 8.874e-06
+gated-nv/matmul-16x383x768x768	wall_time	batch=32	n=20	2.686e-04	2.496e-04 2.497e-04 2.597e-04 2.602e-04 2.633e-04 2.635e-04 2.657e-04 2.669e-04 2.684e-04 2.686e-04 2.686e-04 2.698e-04 2.699e-04 2.699e-04 2.700e-04 2.700e-04 2.700e-04 2.700e-04 2.713e-04 2.717e-04
+gated-nv/matmul-bias-4x64x128	wall_time	batch=1024	n=20	7.739e-06	7.713e-06 7.722e-06 7.728e-06 7.729e-06 7.731e-06 7.733e-06 7.734e-06 7.736e-06 7.738e-06 7.738e-06 7.739e-06 7.740e-06 7.750e-06 7.751e-06 7.752e-06 7.752e-06 7.754e-06 7.758e-06 7.768e-06 7.768e-06
 gated-nv/sum-of-quotients-16384	wall_time	batch=128	n=20	4.780e-05	4.778e-05 4.778e-05 4.779e-05 4.779e-05 4.779e-05 4.779e-05 4.779e-05 4.780e-05 4.780e-05 4.780e-05 4.780e-05 4.780e-05 4.780e-05 4.780e-05 4.781e-05 4.781e-05 4.781e-05 4.784e-05 4.785e-05 4.787e-05
 gated-nv/sums-of-columns-u32-384x32768	wall_time	batch=512	n=20	1.789e-05	1.788e-05 1.788e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.789e-05 1.790e-05 1.790e-05 1.790e-05 1.790e-05 1.790e-05 1.791e-05
 gated/bf16-2048-5-of-16-blocks-off	wall_time	batch=64	n=20	8.280e-05	8.274e-05 8.276e-05 8.276e-05 8.276e-05 8.277e-05 8.277e-05 8.277e-05 8.277e-05 8.278e-05 8.278e-05 8.281e-05 8.283e-05 8.287e-05 8.287e-05 8.288e-05 8.289e-05 8.291e-05 8.293e-05 8.293e-05 8.303e-05

@@ -202,6 +202,11 @@ val unread : ('operand, 'code) Listing.row -> Ops.t -> int
     an instruction of it: the registers that [u] defines, but one that it reads
     and writes over. *)
 
+val nodes : ('operand, 'code) Listing.row -> Ops.t -> Ops.t list
+(** [nodes row u] is the nodes that stand for the operands of [row] in [u], an
+    instruction of it, in order: its {!Listing.row.results} first. What [u] is
+    ordered after follows. *)
+
 val arguments :
   ('operand -> Ops.t list -> ('arg * Ops.t list) option) ->
   ('operand, 'code) Listing.row ->
@@ -245,9 +250,8 @@ val listing :
     each branch that {{!Isa.gives_value}gives a value} stand after the other
     lines, which end the kernel, and jump back: such a branch is an exception to
     what the kernel has computed already, so a thread that skips it reads on.
-    [arguments ~label row nodes] is the arguments of [row], given the nodes that
-    stand for its operands and what it waits for, first its
-    {!Listing.row.results}. [label] numbers what a label or a table marks. *)
+    [arguments ~label row nodes] is the arguments of [row], given the {!nodes}
+    of an instruction. [label] numbers what a label or a table marks. *)
 
 (** {1:sets Instruction sets} *)
 

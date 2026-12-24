@@ -236,6 +236,11 @@ let unread (row : _ Listing.row) u =
   let results = results row u in
   if Isa.is_over_first row.writes then Int.max 0 (results - 1) else results
 
+let nodes row u =
+  let results = results row u in
+  let returned = List.init results (Isa.result u) in
+  returned @ List.drop (results - unread row u) (src_without_body u)
+
 let arguments argument (row : _ Listing.row) nodes =
   let next nodes operand =
     match argument operand nodes with
@@ -298,11 +303,7 @@ let rec listed_from first ?aside ~entered ~row_of ~arguments lines =
         Some (Listing.Mark (label (List.hd (src_without_body u))))
     | None -> None
     | Some (row : _ Listing.row) ->
-        let srcs = src_without_body u in
-        let results = results row u in
-        let returned = List.init results (Isa.result u) in
-        let read = List.drop (results - unread row u) srcs in
-        Some (Listing.Ins (row, arguments ~label row (returned @ read)))
+        Some (Listing.Ins (row, arguments ~label row (nodes row u)))
   in
   (* Tables stand after the code, the widest first, each on a multiple of its
      size, so that no vector loaded from one crosses a line of the cache, and a

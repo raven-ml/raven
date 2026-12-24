@@ -2587,6 +2587,40 @@ module Make () : S = struct
       | Finished _ when Option.fold row ~none:false ~some:is_global -> global
       | Finished _ -> nearer
 
+  (* The sources of the words of 32 bits, which keep them for each other
+     ([takes_kept]). A compare is left out: compares in a row fill the few
+     predicates. *)
+  let kept u =
+    let operand { Word.kind; _ } = function
+      | [] -> None
+      | u :: nodes -> Some ((kind, u), nodes)
+    in
+    let source = function
+      | R (_, slot), s when not (Ops.is Op.Buffer s) -> Some (slot, s)
+      | _ -> None
+    in
+    match row_of u with
+    | Some ({ code = { time = Alu | Fma; _ }; _ } as row)
+      when not (Dtype.is_bool (Ops.dtype u)) ->
+        Lines.arguments operand row (Lines.nodes row u)
+        |> List.filter_map source
+    | _ -> []
+
+  (* A quarter of a processor runs up to [most_groups] and has
+     [quarter_registers] for each thread of a group, which takes them by
+     [registers_step]. *)
+  let most_groups = 12
+  let quarter_registers = 512
+  let registers_step = 8
+
+  let groups = function
+    | [ _; _; general ] ->
+        let registers =
+          Helpers.round_up (general + kept_by_processor) registers_step
+        in
+        Int.min most_groups (quarter_registers / registers)
+    | _ -> invalid_arg "held registers are not of the set's three files"
+
   let isa =
     let files threads =
       let most = registers_left ~threads in
@@ -2601,7 +2635,9 @@ module Make () : S = struct
     in
     Lines.isa ~reads_lanes:false ~selection ~guards:true
       ~meeting:(Some { enter; leave; waits = true })
-      ~files ~spill ~fill ~framed ~pace:(Waits latency) ~joins ~asm set
+      ~files ~spill ~fill ~framed
+      ~pace:(Waits { latency; kept; groups })
+      ~joins ~asm set
 
   let extra_matcher =
     Ops.Pattern_matcher.concat

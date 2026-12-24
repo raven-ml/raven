@@ -89,6 +89,10 @@ val by_wait : threads:int -> Isa.t -> Ops.t list -> Ops.t list
     what it reads, the first that would not, and whose registers fit as below,
     comes up in its place.
 
+    Of the lines that could come next, the first that reads a source the line
+    before it {{!Isa.type-pace}kept}, which costs nothing, comes before any
+    other, unless fewer groups of threads would then run than without this.
+
     A line that comes up leaves no {{!Isa.type-file}file} with more registers
     held than before and more than a thread has of it in a workgroup of
     [threads]. A register is held where a line before writes it and one after

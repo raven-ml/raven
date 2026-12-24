@@ -316,10 +316,21 @@ type meeting = {
     can read it. An instruction whose time isn't fixed, as a load, has a typical
     one. *)
 type pace =
-  | Waits of (Ops.t -> int)
-      (** [Waits latency] is a thread's that waits for what a line reads and
-          meanwhile starts nothing else. {!Linearizer.by_wait} moves lines up
-          into the waits. *)
+  | Waits of {
+      latency : Ops.t -> int;
+      kept : Ops.t -> (int * Ops.t) list;
+      groups : int list -> int;
+    }
+      (** A thread's that waits for what a line reads and meanwhile starts
+          nothing else. {!Linearizer.by_wait} moves lines up into the waits.
+
+          [kept line] is sources of [line], each with the place it is read by. A
+          source that is also in what the line right before it kept, with the
+          same place, is read at no cost.
+
+          [groups held] is how many groups of threads in step a processor runs
+          at once if a list holds [held] registers at most, a count for each of
+          the set's {!t.files}, in their order. *)
   | Holds of { latency : Ops.t -> int; held : int; starts : int }
       (** A processor's that holds [held] instructions, at least [1], until what
           they read is there, and meanwhile starts others that come later in the

@@ -12281,10 +12281,12 @@ folded to another value.
   instruction another can read what it returns. Its lines are then ordered once
   more, after `by_need` (D568): where the next would wait, the first that would
   not comes up, if the registers it writes leave no file with more than a thread
-  has. A branch that gives a value is one line of these, as in `by_need`, and
-  its own lines are ordered likewise. NVIDIA's threads wait. A processor that
-  holds instructions (D568) runs others while one waits, and its lines are left
-  as they are.
+  has. Of the lines that could come next, the first that reads at no cost what
+  the line before it kept comes before any other, unless fewer groups of threads
+  would then run than without this. A branch that gives a value is one line of
+  these, as in `by_need`, and its own lines are ordered likewise. NVIDIA's
+  threads wait. A processor that holds instructions (D568) runs others while one
+  waits, and its lines are left as they are.
 - **Reason:** (d): `by_need` lists a load where it is read, so a thread waits
   for each load alone. On an RTX 5000 Ada, 200 recorded kernels took 1.52 times
   as long as NVRTC's code (geometric mean) before the pass and 1.17 with it, and
@@ -12310,10 +12312,20 @@ folded to another value.
   warps than with 3 or 6. Nor is a warp worth any wait: where a line comes up
   only if as many warps fit as in the order of `by_need`, four products of the
   aion app take 1.96 times NVRTC's time, where they take 1.4.
-- **Pinned by:** the group `by_wait` of the linearizer suite; `scattered` of
-  NVIDIA's selection suite; `gated-nv/sum-of-quotients-16384` and
-  `gated-nv/matmul-16x383x768x768` in `bench/bench_tolk.ml`, and
-  `chains/lower-apart` there for the time the pass takes.
+- **Sources kept:** a register is read by one instruction at a time, unless the
+  one before has kept it, so a processor that its warps fill waits for reads. A
+  product of matrices multiplies each value by several of a row. On an RTX 5000
+  Ada, putting those products in turn takes 0.96 to 0.97 of the time of the
+  three programs of the aion app, 0.92 to 0.98 of that of their long products,
+  and 0.986 in the mean of the 41 recorded kernels of 10 us or more whose code
+  moves. Held registers decide between the two orders, which the pass counts:
+  the registers that the code names, known once it is allocated, choose
+  otherwise for 11 of 336 kernels, and gain less.
+- **Pinned by:** the group `by_wait` of the linearizer suite; `scattered` and
+  `products_in_turn` of NVIDIA's selection suite;
+  `gated-nv/sum-of-quotients-16384` and `gated-nv/matmul-16x383x768x768` in
+  `bench/bench_tolk.ml`, and `chains/lower-apart` there for the time the pass
+  takes.
 
 ## D731. The barrier that ends a trip waits for the condition's loads
 

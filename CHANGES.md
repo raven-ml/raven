@@ -252,6 +252,10 @@ covers files.
   registers allow. One that loads only from shared memory looked 30 instructions
   ahead. On an RTX 5000 Ada ten large matrix products of the aion app take 0.89
   to 0.97 times what they did.
+- With `GPU_RENDERERS=NVIDIA`, instructions that read one register follow one
+  another where they can, as the second reads it at no cost. On an RTX 5000 Ada
+  the aion app's three programs take 0.96 to 0.97 times what they did. Lowering
+  a kernel allocates about 7% more.
 - A compiled `Nx.scatter` of integers with `~combine:Max` or `Min` loads the
   element a position names only where the position is in bounds. In the code
   `MACHINE_CODE=1` writes, 22 recorded ones take 0.73 times what they did on one

@@ -481,7 +481,11 @@ type selection = {
 type meeting = { enter : Ops.t -> Ops.t; leave : Ops.t -> Ops.t; waits : bool }
 
 type pace =
-  | Waits of (Ops.t -> int)
+  | Waits of {
+      latency : Ops.t -> int;
+      kept : Ops.t -> (int * Ops.t) list;
+      groups : int list -> int;
+    }
   | Holds of { latency : Ops.t -> int; held : int; starts : int }
 
 type t = {

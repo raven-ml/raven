@@ -141,6 +141,31 @@ let rare_after_exit =
       equal int 1 (List.length (List.filter is_jump before));
       equal int 1 (List.length (List.filter is_jump after)))
 
+(* Each of 20 sums adds the products of 8 values by those of a row of a matrix,
+   as a thread computes several elements of a product. All but the last product
+   by a value can leave it to the next, 152 in all, and as many groups of
+   threads run as where they don't. *)
+let products_in_turn =
+  test "products by one factor follow one another" (fun () ->
+      let rows = 20 and columns = 8 in
+      let load slot n k =
+        Ops.load (at (buffer slot n Dtype.Float32) (Ops.int k)) []
+      in
+      let sum row =
+        let factor k = load 2 (rows * columns) ((columns * row) + k) in
+        List.init columns (fun k -> Ops.mul (load 1 columns k) (factor k))
+        |> List.fold_left Ops.O.( + ) (load 3 rows row)
+      in
+      let store row =
+        Ops.store (at (buffer 0 rows Float32) (Ops.int row)) (sum row)
+      in
+      let k = sink "products" [ Ops.group (List.init rows store) ] in
+      let listed = lines (listing (compile (Lazy.force renderer) k)) in
+      let products = List.filter (contains "fmul") listed in
+      let keeping = List.filter (contains "keep") products in
+      equal int (rows * columns) (List.length products);
+      greater int ~than:120 (List.length keeping))
+
 let machine kind = Vendor.machine kind ~widths:[ 1 ] ~threads:[ 1 ]
 
 (* The element at [from] of a buffer of [values], copied to one place of another
@@ -376,6 +401,7 @@ let () =
          comparisons;
          extrema;
          rare_after_exit;
+         products_in_turn;
          on "CUDA";
          on "NV";
          group "in NVIDIA's instructions" suite;

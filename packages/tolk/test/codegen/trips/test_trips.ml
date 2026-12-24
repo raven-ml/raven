@@ -35,7 +35,9 @@ let in_c =
   Cstyle.without_compiler (Kernel_calls.target_of_string "CUDA:CUDA:sm_89")
 
 let one_by_one = Renderer.variant ~name:"toy" ~isa:(Toy.isa machine) in_c
-let waits = Some (Isa.Waits (Fun.const 1))
+let waits =
+  let kept = Fun.const [] and groups = Fun.const 1 in
+  Some (Isa.Waits { latency = Fun.const 1; kept; groups })
 
 let gpu =
   Renderer.variant ~name:"waiting toy"

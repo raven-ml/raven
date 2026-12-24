@@ -974,6 +974,7 @@ type entry =
   | Two of int (* two results of one operand *)
   | Pick of int * int * int (* two values, and one compared to the first *)
   | Store of int
+  | Each of int * int (* a value, and how many lines read it, each stored *)
   | Set of int * int (* one of the register buffers, a value *)
   | Get of int
   | Few of int (* a value in one of few registers, of one operand *)
@@ -989,6 +990,7 @@ let rec pp_entry ppf = function
   | Two x -> Format.fprintf ppf "two %d" x
   | Pick (a, b, c) -> Format.fprintf ppf "pick %d %d %d" a b c
   | Store x -> Format.fprintf ppf "store %d" x
+  | Each (x, n) -> Format.fprintf ppf "each %d %d" x n
   | Set (k, x) -> Format.fprintf ppf "set %d %d" k x
   | Get k -> Format.fprintf ppf "get %d" k
   | Few x -> Format.fprintf ppf "few %d" x
@@ -1038,10 +1040,22 @@ let waits =
       Format.(pp_print_list ~pp_sep:pp_print_space pp_print_int)
       cycles
   in
-  with_pp pp
-    (let+ entries = entries 2
-     and+ cycles = list ~size:(constant kinds) (of_list [ 1; 2; 7; 40 ]) in
-     { entries; cycles })
+  let any =
+    let+ entries = entries 2
+    and+ cycles = list ~size:(constant kinds) (of_list [ 1; 2; 7; 40 ]) in
+    { entries; cycles }
+  in
+  (* Where no line waits, only kept sources bring lines up, which costs the
+     readers of one value registers and those within a branch none. *)
+  let without_wait =
+    let each = map (fun (x, n) -> Each (x, n)) (pair index (int_range 2 4)) in
+    let arm = map (fun x -> Arm (x, x)) index in
+    let+ each = each
+    and+ arm = arm
+    and+ more = list ~size:(int_range 0 2) (one_of [ each; arm ]) in
+    { entries = each :: arm :: more; cycles = List.init kinds (Fun.const 1) }
+  in
+  with_pp pp (frequency [ (2, any); (1, without_wait) ])
 
 (* The list of [entries], each line after its sources, and all that a register
    buffer holds read before it is written again. *)
@@ -1061,12 +1075,20 @@ let list_of machine entries =
     !count
   in
   let fresh () = Ops.int ~dtype:Int32 (next ()) in
+  (* What tells an instruction from its equals. One listed ahead lets the
+     instruction follow any line. *)
+  let ahead () =
+    let id = fresh () in
+    line id;
+    id
+  in
   let any = Isa.one_of (Toy.general machine) in
-  let made name regs xs =
-    let u = Ops.ins ~regs (fresh ()) name xs in
+  let made ?(id = fresh ()) name regs xs =
+    let u = Ops.ins ~regs id name xs in
     line u;
     u
   in
+  let store ?(id = fresh ()) u = line (Ops.ins ~dtype:Void id "store" [ u ]) in
   let buffer k =
     Shape.placeholder ~slot:(-1 - k) ~addrspace:Reg [ 1 ] Dtype.Int32
   in
@@ -1091,7 +1113,14 @@ let list_of machine entries =
         let flags = Toy.cmp (pick us a) (pick us c) in
         made "m1" [ any ] [ pick us a; pick us b; flags ] :: us
     | Store x ->
-        line (Ops.ins ~dtype:Void (fresh ()) "store" [ pick us x ]);
+        store (pick us x);
+        us
+    | Each (x, n) ->
+        let ids = List.init n (fun _ -> (ahead (), ahead ())) in
+        let read (id, stored) =
+          store ~id:stored (made ~id "m0" [ any ] [ pick us x ])
+        in
+        List.iter read ids;
         us
     | Set (k, x) ->
         set k (pick us x);
@@ -1129,9 +1158,10 @@ let list_of machine entries =
         let r = Ops.replace r ~src:[ past ] in
         line r;
         let within x = Ops.after x [ r ] in
+        let id = ahead () and id' = ahead () in
         let one = made "m1" [ any ] [ within (pick us b) ] in
-        let two = made "m0" [ any ] [ one ] in
-        let three = made "m3" [ any ] [ within (pick us a) ] in
+        let two = made ~id "m0" [ any ] [ one ] in
+        let three = made ~id:id' "m3" [ any ] [ within (pick us a) ] in
         let other = made "m2" [ any ] [ two; three ] in
         let last = Toy.set machine buf (Ops.after other [ start; r ]) in
         line last;
@@ -1195,11 +1225,23 @@ let held (isa : Isa.t) before after =
   let sum file = List.fold_left (fun n d -> n + units_in file d) 0 live in
   List.map sum (isa.files 1)
 
-(* The order that [by_wait]'s documentation states, a row at a time. *)
-let rec by_rule (isa : Isa.t) lines =
+(* The most units of each file held after a row of [lines]. *)
+let most_held (isa : Isa.t) lines =
+  let rec at_most most before = function
+    | [] -> most
+    | u :: after ->
+        let before = u :: before in
+        at_most (List.map2 Int.max most (held isa before after)) before after
+  in
+  let none = List.map (Fun.const 0) (isa.files 1) in
+  at_most none [] (rows ~body:Fun.id lines)
+
+(* The order that [by_wait]'s documentation states where a line keeps what
+   [kept] gives, a row at a time, and [body] orders a branch's lines. *)
+let one_order ~body ~kept (isa : Isa.t) lines =
   let latency =
     match isa.pace with
-    | Some (Waits latency) -> latency
+    | Some (Waits { latency; _ }) -> latency
     | _ -> invalid_arg "no thread waits"
   in
   let sizes =
@@ -1225,7 +1267,7 @@ let rec by_rule (isa : Isa.t) lines =
   let comes_after u v = List.exists (fun u -> List.exists (line_after u) v) u in
   let instructions u = List.length (List.filter (Ops.is Op.Call) u) in
   let starts_block = function [ u ] -> is_bound u | _ -> false in
-  let all = rows ~body:(by_rule isa) lines in
+  let all = rows ~body lines in
   let rec go placed ends clock = function
     | [] -> List.concat (List.rev placed)
     | u :: rest when starts_block u -> go (u :: placed) [] 0 rest
@@ -1242,7 +1284,22 @@ let rec by_rule (isa : Isa.t) lines =
           && (instructions u = 0 || List.for_all is_read ends)
           && (i = 0 || fits u)
         in
-        match List.find_index Fun.id (List.mapi may block) with
+        let keeps_same u =
+          match (ends, u) with
+          | ([ last ], _) :: _, [ u ] ->
+              let is_same (p, s) (p', s') = p = p' && s == s' in
+              let is_kept k = List.exists (is_same k) (kept last) in
+              List.exists is_kept (kept u)
+          | _ -> false
+        in
+        let may = List.mapi may block in
+        let same = List.map2 (fun may u -> may && keeps_same u) may block in
+        let found =
+          match List.find_index Fun.id same with
+          | None -> List.find_index Fun.id may
+          | found -> found
+        in
+        match found with
         | None -> go placed ends (clock + 1) left
         | Some i ->
             let u = List.nth block i in
@@ -1262,6 +1319,25 @@ let rec by_rule (isa : Isa.t) lines =
   in
   go [] [] 0 all
 
+let are_fewer (isa : Isa.t) lines than =
+  match isa.pace with
+  | Some (Waits { groups; _ }) ->
+      groups (most_held isa lines) < groups (most_held isa than)
+  | _ -> invalid_arg "no thread waits"
+
+(* The two orders that the documentation compares, and the one it takes, by
+   which a branch's own lines are ordered in both. *)
+let rec both_orders (isa : Isa.t) lines =
+  match isa.pace with
+  | Some (Waits { kept; _ }) ->
+      let order kept = one_order ~body:(by_rule isa) ~kept isa lines in
+      (order (Fun.const []), order kept)
+  | _ -> invalid_arg "no thread waits"
+
+and by_rule isa lines =
+  let apart, in_turn = both_orders isa lines in
+  if are_fewer isa in_turn apart then apart else in_turn
+
 let by_wait =
   let lines = Testable.(list (make ~equal:( == ) ~pp:Ops.pp)) in
   let machine = { Toy.general = 3; vector = 32 } in
@@ -1272,7 +1348,28 @@ let by_wait =
           List.nth cycles (Char.code name.[1] - Char.code '0')
       | _ -> 1
     in
-    { (Toy.with_others few machine) with pace = Some (Waits latency) }
+    (* An instruction of the kinds keeps each source by its place. *)
+    let kept u =
+      match Isa.code u with
+      | Some name when name.[0] = 'm' ->
+          List.mapi (fun i s -> (i, s)) (Ops.src_without_body u)
+      | _ -> []
+    in
+    let groups held = 12 / List.fold_left Int.max 1 held in
+    let pace = Some (Isa.Waits { latency; kept; groups }) in
+    { (Toy.with_others few machine) with pace }
+  in
+  let count = ref 0 in
+  let fresh () =
+    incr count;
+    Ops.int ~dtype:Int32 !count
+  in
+  let made name xs =
+    Ops.ins ~regs:[ Isa.one_of (Toy.general machine) ] (fresh ()) name xs
+  in
+  let ordered =
+    let isa = isa_of { entries = []; cycles = [ 1; 9; 1; 1 ] } in
+    Linearizer.by_wait ~threads:1 isa
   in
   group "by_wait"
     [
@@ -1283,19 +1380,30 @@ let by_wait =
       (* Three registers: [first] takes the last of them, and [second] then
          frees [x]'s as it takes its own. *)
       test "a line comes up once it is the last to read a register" (fun () ->
-          let any = Isa.one_of (Toy.general machine) in
-          let made n name xs =
-            Ops.ins ~regs:[ any ] (Ops.int ~dtype:Int32 n) name xs
-          in
-          let x = made 0 "m0" [] and slow = made 1 "m1" [] in
-          let waits = made 2 "m0" [ slow ] in
-          let first = made 3 "m0" [ x ] and second = made 4 "m0" [ x ] in
-          let last = made 5 "m0" [ waits; first; second ] in
+          let x = made "m0" [] and slow = made "m1" [] in
+          let waits = made "m0" [ slow ] in
+          let first = made "m0" [ x ] and second = made "m0" [ x ] in
+          let last = made "m0" [ waits; first; second ] in
           equal lines
             [ x; slow; first; second; waits; last ]
-            (Linearizer.by_wait ~threads:1
-               (isa_of { entries = []; cycles = [ 1; 9; 1; 1 ] })
-               [ x; slow; waits; first; second; last ]));
+            (ordered [ x; slow; waits; first; second; last ]));
+      test "a line comes up that takes what the one before it kept" (fun () ->
+          let x = made "m0" [] and y = made "m0" [] in
+          let first = made "m0" [ x ] and other = made "m0" [ y ] in
+          let same = made "m0" [ x ] in
+          let last = made "m0" [ first; other; same ] in
+          equal lines
+            [ x; y; first; same; other; last ]
+            (ordered [ x; y; first; other; same; last ]));
+      (* Of [x]'s three readers, two would hold their values beside it. *)
+      test "none does for its sources where fewer groups would run" (fun () ->
+          let x = made "m0" [] in
+          let stored () =
+            let u = made "m0" [ x ] in
+            [ u; Ops.ins ~dtype:Void (fresh ()) "store" [ u ] ]
+          in
+          let before = x :: List.concat (List.init 3 (fun _ -> stored ())) in
+          equal lines before (ordered before));
       prop "lines come up by the rule it states" ~count:100 waits (fun w ->
           let isa = isa_of w in
           let before = list_of machine w.entries in
@@ -1326,6 +1434,23 @@ let by_wait =
           in
           cover "a line that a file has no room for"
             (not (List.equal ( == ) after (by_rule roomy before)));
+          let apart, in_turn = both_orders isa before in
+          cover "a line that takes what the one before it kept"
+            (not (List.equal ( == ) apart in_turn));
+          let bodies = ref [] in
+          let body lines =
+            bodies := lines :: !bodies;
+            lines
+          in
+          ignore (rows ~body before);
+          let is_in_turn lines =
+            not
+              (List.equal ( == )
+                 (fst (both_orders isa lines))
+                 (by_rule isa lines))
+          in
+          cover "a branch that keeps sources in a list that does not"
+            (are_fewer isa in_turn apart && List.exists is_in_turn !bodies);
           equal lines (by_rule isa before) after);
     ]
 
@@ -1599,7 +1724,10 @@ let workgroup =
             Ops.src (Ops.nth (Codegen.linearize sink (toy pace)) 1)
           in
           let by_need = listed None
-          and by_wait = listed (Some (Waits latency)) in
+          and by_wait =
+            let kept = Fun.const [] and groups = Fun.const 1 in
+            listed (Some (Waits { latency; kept; groups }))
+          in
           let count = List.length entries + 1 in
           let of_store (s : Toy.store) =
             let value =
