@@ -1313,7 +1313,8 @@ let do_linearize (ren : Renderer.t) info sink =
     match ren.output with
     | Source _ -> (last lines, lines)
     | Instructions isa ->
-        let listed = Linearizer.by_need isa lines and threads = threads info in
+        let threads = threads info in
+        let listed = Linearizer.by_need ~threads isa lines in
         let lines =
           Linearizer.by_wait ~threads isa listed
           |> allocate_registers ~threads isa

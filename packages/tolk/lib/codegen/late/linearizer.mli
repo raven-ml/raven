@@ -51,22 +51,23 @@ val linearize : Ops.t -> Ops.t list
     Under {!Setting.debug_linearize}, each node is printed on standard output
     with its position, operation, ranges and priority. *)
 
-val by_need : Isa.t -> Ops.t list -> Ops.t list
-(** [by_need isa lines] is [lines], instructions of [isa], where each node comes
-    after its sources, in an order that holds few values at once. A branch that
-    gives a value ({!Isa.gives_value}) counts as one line, which reads what its
-    lines read of others, and its own lines are put in order by the same rule.
-    Other ranges, the ends of loops and branches and the sink keep their places,
-    and each line stays between the same two of them. There, a line that no
-    other reads comes right after what computes it, in the order of [lines], and
-    of the sources of a line the one whose computation holds the most values is
-    computed first (R. Sethi and J. D. Ullman,
+val by_need : threads:int -> Isa.t -> Ops.t list -> Ops.t list
+(** [by_need ~threads isa lines] is [lines], instructions of [isa], where each
+    node comes after its sources, in an order that holds few values at once. A
+    branch that gives a value ({!Isa.gives_value}) counts as one line, which
+    reads what its lines read of others, and its own lines are put in order by
+    the same rule. Other ranges, the ends of loops and branches and the sink
+    keep their places, and each line stays between the same two of them. There,
+    a line that no other reads comes right after what computes it, in the order
+    of [lines], and of the sources of a line the one whose computation holds the
+    most values is computed first (R. Sethi and J. D. Ullman,
     {e The Generation of Optimal Code for Arithmetic Expressions}, JACM 17(4),
     1970). A buffer comes before the other lines: a register may hold its value
     when the list starts.
 
-    So listed, long chains come one after another, and a processor that starts
-    other instructions while one waits holds only the chain it waits for. Where
+    So listed, chains come one after another. A processor that starts other
+    instructions while one waits holds only the chain it waits for if chains are
+    long, and starts late those of the chains it does hold that come last. Where
     [isa] states that it {{!Isa.type-pace}holds} [held] instructions and starts
     [starts] of them a cycle, chains are listed beside each other. Each line has
     a cycle by which it ends, where every chain runs at its latencies: a line
@@ -76,8 +77,16 @@ val by_need : Isa.t -> Ops.t list -> Ops.t list
     the first are taken until they and what computes them have [held]
     instructions that end in those last cycles, or until all are. What else they
     need, which ends before, is listed first, by the same rule, what must end
-    first before the rest. Then they are listed by need, as are lines with no
-    more than [held] instructions left to list, which the processor holds whole.
+    first before the rest. Then they and what is left of their computation are
+    listed by time, or by need, as above.
+
+    By time, the lines with no cycle to spare come by the cycle by which they
+    end, and any other, or one that can start at once, where it is read. An
+    instruction of type [Void] but a compare comes after those that by need come
+    before it. Lines are listed so where no {{!Isa.type-file}file} then holds
+    more registers at once than by need and more than a thread has of it in a
+    workgroup of [threads]. The registers counted are those that one of these
+    lines writes and another reads.
 
     Raises [Invalid_argument] if a line reads what only a branch that gives a
     value computes. *)

@@ -249,180 +249,8 @@ let folded ~list lines =
   let own u = Option.value (Tbl.find_opt branches u) ~default:[ u ] in
   (lines, own, sources)
 
-(* Places lines beside each other, as many as keep a processor busy that holds
-   [held] instructions of these latencies and starts [starts] a cycle: of the
-   lines it is given, which are of [lines], [place] places those that [is_left],
-   each after its [operands]. *)
-let beside ~latency ~held ~starts ~own ~operands ~with_ ~is_left ~place lines =
-  (* The cycle by which each line ends, where the lines that no other reads end
-     as soon as their longest chains let them, and the others as late as that
-     allows. *)
-  let soonest = Tbl.create 256 and latest = Tbl.create 256 in
-  let instructions u = List.filter (is Op.Call) (own u) in
-  let cycles u =
-    let returns u = dtype u <> Dtype.Void in
-    let add n u = if returns u then n + latency u else n in
-    List.fold_left add 0 (instructions u)
-  in
-  let end_soonest u =
-    let after n s = Int.max n (Tbl.find soonest s) in
-    let start = List.fold_left after 0 (operands u) in
-    Tbl.replace soonest u (start + cycles u)
-  in
-  List.iter end_soonest lines;
-  let ends u =
-    match Tbl.find_opt latest u with Some n -> n | None -> Tbl.find soonest u
-  in
-  let end_before u =
-    let start = ends u - cycles u in
-    let bound s =
-      let n = Option.value (Tbl.find_opt latest s) ~default:start in
-      Tbl.replace latest s (Int.min n start)
-    in
-    List.iter bound (operands u)
-  in
-  List.iter end_before (List.rev lines);
-  (* The cycles in which a processor starts all that it holds. *)
-  let span = held / starts in
-  (* A walk of the lines left to place meets each once, and ends before the next
-     starts. *)
-  let walk = ref 0 and met = Tbl.create 256 in
-  let is_new u = is_left u && Tbl.find_opt met u <> Some !walk in
-  let meet u = Tbl.replace met u !walk in
-  (* Counts the instructions left to place for a line that end after the cycle
-     [since], until they are more than a processor holds. *)
-  let counter () =
-    incr walk;
-    let work = ref 0 in
-    let rec add ~since u =
-      if !work <= held && ends u > since && is_new u then begin
-        meet u;
-        work := !work + List.length (instructions u);
-        List.iter (add ~since) (operands u)
-      end
-    in
-    (work, add)
-  in
-  let is_whole us =
-    let work, add = counter () in
-    List.iter (add ~since:min_int) us;
-    !work <= held
-  in
-  (* The first of [us], as few as have last cycles that keep a processor busy,
-     and one at least. *)
-  let row us =
-    let work, add = counter () in
-    let rec take us =
-      match Seq.uncons us with
-      | None -> []
-      | Some (u, us) ->
-          add ~since:(ends u - span) u;
-          u :: (if !work < held then take us else [])
-    in
-    take us
-  in
-  (* What [u] needs of the lines that end before its last cycles. *)
-  let before u =
-    incr walk;
-    let since = ends u - span in
-    let rec find found u =
-      if not (is_new u) then found
-      else begin
-        meet u;
-        if ends u > since then List.fold_left find found (operands u)
-        else u :: found
-      end
-    in
-    List.rev (List.fold_left find [] (operands u))
-  in
-  let earliest a b = Int.compare (ends a) (ends b) in
-  let rec list = function
-    | [] -> ()
-    | u :: us when not (is_left u) -> list us
-    | u :: _ as us ->
-        let left = Seq.filter is_left (List.to_seq us) in
-        let row = row (Seq.take_while (with_ u) left) in
-        if not (is_whole row) then
-          list
-            (List.concat_map before row
-            |> Helpers.dedup (module Ops)
-            |> List.stable_sort earliest);
-        List.iter place row;
-        list us
-  in
-  list
-
-let rec by_need (isa : Isa.t) lines =
-  let lines, own, sources = folded ~list:(by_need isa) lines in
-  (* The lines between two bounds are a block, and a bound is one by itself. *)
-  let block = Tbl.create 256 and blocks = ref 0 in
-  let number u =
-    if is_bound u then incr blocks;
-    Tbl.replace block u !blocks;
-    if is_bound u then incr blocks
-  in
-  List.iter number lines;
-  let with_ u s = Tbl.find_opt block s = Tbl.find_opt block u in
-  let is_held u = dtype u <> Dtype.Void && not (is_literal u) in
-  let need = Tbl.create 256 and read = Tbl.create 256 in
-  let needed u = Option.value (Tbl.find_opt need u) ~default:0 in
-  let most_first a b = Int.compare (needed b) (needed a) in
-  let operands u =
-    if is_bound u then []
-    else List.stable_sort most_first (List.filter (with_ u) (sources u))
-  in
-  let holds u = if is_held u then 1 else 0 in
-  (* An operand is computed while those before it are held. *)
-  let count u =
-    let add (held, most) s =
-      Tbl.replace read s ();
-      (held + holds s, Int.max most (held + needed s))
-    in
-    let _, most = List.fold_left add (0, 0) (operands u) in
-    Tbl.replace need u (Int.max (holds u) most)
-  in
-  List.iter count lines;
-  let placed = Tbl.create 256 and order = ref [] in
-  let is_left u = not (Tbl.mem placed u) in
-  let rec place u =
-    if is_left u then begin
-      Tbl.replace placed u ();
-      List.iter place (operands u);
-      order := List.rev_append (own u) !order
-    end
-  in
-  (* A register that holds a value before the list starts does from the
-     start. *)
-  List.iter (fun u -> if is Op.Buffer u then place u) lines;
-  let is_last u = is_bound u || not (Tbl.mem read u) in
-  let list =
-    match isa.pace with
-    | Some (Holds { latency; held; starts }) ->
-        beside ~latency ~held ~starts ~own ~operands ~with_ ~is_left ~place
-          lines
-    | Some (Waits _) | None -> List.iter place
-  in
-  list (List.filter is_last lines);
-  List.rev !order
-
-(* Waits
-
-   A pass of its own, after [by_need]. A processor that holds instructions gains
-   by more values than it has registers, as the stack costs it less than the
-   wait. A thread doesn't: a line may come up into its wait only if the
-   registers held there allow, and only a list tells that. *)
-
 (* The register that [r] is, or is a part of. *)
 let whole r = match Isa.part_of r with Some (r, _, _) -> r | None -> r
-
-module Places = Set.Make (Int)
-
-module Times = Set.Make (struct
-  type t = int * int
-
-  let compare (t0, i0) (t1, i1) =
-    match Int.compare t0 t1 with 0 -> Int.compare i0 i1 | c -> c
-end)
 
 (* A register, held while a placed line writes it and [to_read] of [readers],
    the lines that read it, are not placed. *)
@@ -520,6 +348,222 @@ let holding ~files (isa : Isa.t) ~own ~sources lines =
     in
     { freed; fits; hold; most }
 
+(* The instructions of a part of [lines] that are there for their effects, which
+   keep their order: each with the one before it in that part. *)
+let effects ~own lines =
+  (* A compare is listed again before each of its readers. *)
+  let compares = Tbl.create 16 in
+  let find_compare u =
+    if is Op.Call u then
+      Isa.compare_of (src_without_body u)
+      |> Option.iter (fun c -> Tbl.replace compares c ())
+  in
+  List.iter (fun u -> List.iter find_compare (own u)) lines;
+  let is_effect u =
+    is Op.Call u && dtype u = Dtype.Void && not (Tbl.mem compares u)
+  in
+  fun us ->
+    let before = Tbl.create 16 and last = ref None in
+    let find u =
+      if List.exists is_effect (own u) then begin
+        Tbl.replace before u !last;
+        last := Some u
+      end
+    in
+    List.iter find us;
+    before
+
+(* Places lines beside each other, as many as keep a processor busy that holds
+   [held] instructions of these latencies and starts [starts] a cycle: of the
+   lines it is given, which are of [lines], those that [is_left]. [sequence]
+   lists lines, each after its [operands], [place] places a list, and [fits]
+   compares the registers that two take. *)
+let beside ~latency ~held ~starts ~own ~operands ~with_ ~is_left ~sequence ~fits
+    ~place lines =
+  (* The cycle by which each line ends, where the lines that no other reads end
+     as soon as their longest chains let them, and the others as late as that
+     allows. *)
+  let soonest = Tbl.create 256 and latest = Tbl.create 256 in
+  let instructions u = List.filter (is Op.Call) (own u) in
+  let cycles u =
+    let returns u = dtype u <> Dtype.Void in
+    let add n u = if returns u then n + latency u else n in
+    List.fold_left add 0 (instructions u)
+  in
+  let end_soonest u =
+    let after n s = Int.max n (Tbl.find soonest s) in
+    let start = List.fold_left after 0 (operands u) in
+    Tbl.replace soonest u (start + cycles u)
+  in
+  List.iter end_soonest lines;
+  let ends u =
+    match Tbl.find_opt latest u with Some n -> n | None -> Tbl.find soonest u
+  in
+  let end_before u =
+    let start = ends u - cycles u in
+    let bound s =
+      let n = Option.value (Tbl.find_opt latest s) ~default:start in
+      Tbl.replace latest s (Int.min n start)
+    in
+    List.iter bound (operands u)
+  in
+  List.iter end_before (List.rev lines);
+  (* The cycles in which a processor starts all that it holds. *)
+  let span = held / starts in
+  let earliest a b = Int.compare (ends a) (ends b) in
+  (* The first of [us], as few as have last cycles that keep a processor busy,
+     and one at least, and what they need of the lines that end before those
+     cycles, what must end first before the rest. *)
+  let row us =
+    let met = Tbl.create 64 and work = ref 0 and before = ref [] in
+    let rec add ~since u =
+      if is_left u && not (Tbl.mem met u) then
+        if ends u <= since then before := u :: !before
+        else begin
+          Tbl.replace met u ();
+          work := !work + List.length (instructions u);
+          List.iter (add ~since) (operands u)
+        end
+    in
+    let rec take us =
+      match Seq.uncons us with
+      | None -> []
+      | Some (u, us) ->
+          add ~since:(ends u - span) u;
+          u :: (if !work < held then take us else [])
+    in
+    let row = take us in
+    (row, List.stable_sort earliest (List.rev !before))
+  in
+  let effects = effects ~own lines in
+  (* The lines [us], listed by need, by time. One with cycles to spare, or that
+     waits for nothing, as a load, comes where it is read: listed earlier, it
+     would only hold a register. *)
+  let by_time us =
+    let effects = effects us in
+    let operands u =
+      operands u @ Option.to_list (Option.join (Tbl.find_opt effects u))
+    in
+    let is_pressed u =
+      let start = Tbl.find soonest u - cycles u in
+      start > 0 && ends u = start + cycles u
+    in
+    let pressed = List.stable_sort earliest (List.filter is_pressed us) in
+    sequence ~operands (pressed @ us)
+  in
+  (* By need, a row's chains come one after another. By time they come beside
+     each other, which takes registers. *)
+  let place_row row =
+    let needed = sequence ~operands row in
+    let timed = by_time needed in
+    place (if fits timed ~than:needed then timed else needed)
+  in
+  let rec list = function
+    | [] -> ()
+    | u :: us when not (is_left u) -> list us
+    | u :: _ as us ->
+        let left = Seq.filter is_left (List.to_seq us) in
+        let row, before = row (Seq.take_while (with_ u) left) in
+        list before;
+        place_row row;
+        list us
+  in
+  list
+
+let rec by_need ~threads (isa : Isa.t) lines =
+  let lines, own, sources = folded ~list:(by_need ~threads isa) lines in
+  (* The lines between two bounds are a block, and a bound is one by itself. *)
+  let block = Tbl.create 256 and blocks = ref 0 in
+  let number u =
+    if is_bound u then incr blocks;
+    Tbl.replace block u !blocks;
+    if is_bound u then incr blocks
+  in
+  List.iter number lines;
+  let with_ u s = Tbl.find_opt block s = Tbl.find_opt block u in
+  let is_held u = dtype u <> Dtype.Void && not (is_literal u) in
+  let need = Tbl.create 256 and read = Tbl.create 256 in
+  let needed u = Option.value (Tbl.find_opt need u) ~default:0 in
+  let most_first a b = Int.compare (needed b) (needed a) in
+  let operands u =
+    if is_bound u then []
+    else List.stable_sort most_first (List.filter (with_ u) (sources u))
+  in
+  let holds u = if is_held u then 1 else 0 in
+  (* An operand is computed while those before it are held. *)
+  let count u =
+    let add (held, most) s =
+      Tbl.replace read s ();
+      (held + holds s, Int.max most (held + needed s))
+    in
+    let _, most = List.fold_left add (0, 0) (operands u) in
+    Tbl.replace need u (Int.max (holds u) most)
+  in
+  List.iter count lines;
+  let placed = Tbl.create 256 and order = ref [] in
+  let is_left u = not (Tbl.mem placed u) in
+  (* What is left to place for [goals], and they, each after its [operands]. *)
+  let sequence ~operands goals =
+    let met = Tbl.create 64 in
+    let rec add listed u =
+      if Tbl.mem met u || not (is_left u) then listed
+      else begin
+        Tbl.replace met u ();
+        u :: List.fold_left add listed (operands u)
+      end
+    in
+    List.rev (List.fold_left add [] goals)
+  in
+  let place =
+    List.iter (fun u ->
+        Tbl.replace placed u ();
+        order := List.rev_append (own u) !order)
+  in
+  (* Whether the list [us] holds no more registers of a file than there are, or
+     than the list [than] of the same lines. *)
+  let files = isa.files threads in
+  let fits us ~than =
+    let start = holding ~files isa ~own ~sources us in
+    let most us =
+      let held = start () in
+      List.iter (fun u -> ignore (held.hold u : Ops.t list)) us;
+      held.most
+    in
+    let count (file : Isa.file) = List.length file.registers in
+    let size = Array.of_list (List.map count files) in
+    Array.for_all2 ( <= ) (most us) (Array.map2 Int.max size (most than))
+  in
+  (* A register that holds a value before the list starts does from the
+     start. *)
+  place (sequence ~operands (List.filter (is Op.Buffer) lines));
+  let is_last u = is_bound u || not (Tbl.mem read u) in
+  let list =
+    match isa.pace with
+    | Some (Holds { latency; held; starts }) ->
+        beside ~latency ~held ~starts ~own ~operands ~with_ ~is_left ~sequence
+          ~fits ~place lines
+    | Some (Waits _) | None -> fun us -> place (sequence ~operands us)
+  in
+  list (List.filter is_last lines);
+  List.rev !order
+
+(* Waits
+
+   A pass of its own, after [by_need]. That takes as many chains as keep a
+   processor busy that holds instructions, even past its registers, as the stack
+   costs less than the wait. Registers only choose the order of the lines taken.
+   A thread gains nothing past its registers: a line may come up into a wait
+   only if those held there allow, and only a list tells that. *)
+
+module Places = Set.Make (Int)
+
+module Times = Set.Make (struct
+  type t = int * int
+
+  let compare (t0, i0) (t1, i1) =
+    match Int.compare t0 t1 with 0 -> Int.compare i0 i1 | c -> c
+end)
+
 (* The order of [lines], none a bound, for each [kept] and what is held as they
    start. A line is named by its place among them. An instruction moves the
    clock by a cycle. A line goes from [left], the lines it has to follow, to
@@ -528,6 +572,7 @@ let holding ~files (isa : Isa.t) ~own ~sources lines =
    The [first] line not yet placed is always in one of the two and always fits,
    so that waiting for what is coming ends. *)
 let spread ~own ~sources ~latency lines =
+  let effects = effects ~own lines lines in
   let lines = Array.of_list lines in
   let count = Array.length lines in
   let follows = Array.make count 0 in
@@ -536,29 +581,13 @@ let spread ~own ~sources ~latency lines =
     follows.(i) <- follows.(i) + 1;
     followers.(first) <- i :: followers.(first)
   in
-  (* A compare is listed again before each of its readers. *)
-  let compares = Tbl.create 16 in
-  let find_compare u =
-    if is Op.Call u then
-      Isa.compare_of (src_without_body u)
-      |> Option.iter (fun c -> Tbl.replace compares c ())
-  in
-  Array.iter (fun u -> List.iter find_compare (own u)) lines;
-  let is_effect u =
-    is Op.Call u && dtype u = Dtype.Void && not (Tbl.mem compares u)
-  in
-  let is_effect u = List.exists is_effect (own u) in
   let instructions u = List.length (List.filter (is Op.Call) (own u)) in
   let cycles = Array.map instructions lines in
   let place_of = Tbl.create count and writer = Tbl.create 16 in
-  let last_effect = ref None in
   let link i u =
     let follow_source s = Option.iter (follow i) (Tbl.find_opt place_of s) in
     List.iter follow_source (sources u);
-    if is_effect u then begin
-      Option.iter (follow i) !last_effect;
-      last_effect := Some i
-    end;
+    Option.join (Tbl.find_opt effects u) |> Option.iter follow_source;
     let write r =
       let r = whole r in
       let earlier = Tbl.find_opt writer r in
@@ -636,7 +665,7 @@ let spread ~own ~sources ~latency lines =
          readers. *)
       let read_at =
         if not (is Op.Call u) then !clock + cycles.(i) |> Int.max cycle.(i)
-        else if is_effect u then !clock
+        else if Tbl.mem effects u then !clock
         else if dtype u <> Dtype.Void then !clock + latency u
         else cycle.(i)
       in

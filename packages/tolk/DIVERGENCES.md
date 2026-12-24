@@ -11597,8 +11597,11 @@ folded to another value.
   latency of each. Of the lines to list, the first are then taken whose last
   `held / starts` cycles have `held` instructions, or all. What they need from
   before those cycles is listed first, by the same rule, what must end first
-  before the rest, and then they are, by need. What the processor holds whole is
-  listed by need.
+  before the rest. Then they are, in one of two orders: by need, or by time, where
+  lines with no cycle to spare come by the cycle by which they end, any other, or
+  one that can start at once, where it is read, and stores and calls in the order
+  they had by need. By time stands where no file of registers then holds more than
+  by need and more than it has.
 - **Reason:** (d): tinygrad's order lists the loads, then the operations, which a
   compiler orders again. Allocated as it stands, a block held every value it
   loads at once. `x86/sin_nested_8` in `bench/bench_tolk.ml` measures it.
@@ -11607,6 +11610,12 @@ folded to another value.
   of 4 `float64` each, takes 1.2 times as long so listed as with the two beside
   each other. Beside each other, more chains take more registers: no more are
   than keep the processor busy.
+  The order matters among lines that the processor holds whole, too.
+  `x86/gpt_oss_prefill_router`, whose two divisions came 100 lines apart, takes
+  0.86 of the time by time, and rune's `Jit/matmul-f32-1024`, eight sums, 0.91.
+  Stores by time would alternate between buffers. A kernel of jera's
+  `quad-cubature-3d-4-budget-2k` took 1.4 times as long so, and as long with only
+  its stores put so. They keep their order, as in D730.
   Chained, the branches of divisions run those that depend on the fewest others
   first, and no line moves past one. `Nx.betainc` on NVIDIA, 401 divisions and
   roots, then holds 253 registers and stores 491 more, for 146 and none.
@@ -11621,6 +11630,15 @@ folded to another value.
   df3ec533, 2097ecf7 and 117cf4fa. The others keep more values on the stack, as
   more chains hold them. `x86/sin_nested_8` is one, at 1.06: its loop is 6%
   longer, and at 127 KB was past the 64 KB of the instruction cache before.
+  Listed by time where that holds no more, 1,184 of the benches' programs of over
+  1 us take 0.98 of the time that they did by need (geometric mean). 21 take over
+  1.05 times as long, the worst 1.19, and 10 of them store more on the stack.
+  Where both orders hold more than there are registers, the most that they hold at
+  once doesn't tell which stores more: a program of jera's
+  `quad-adaptive-kronrod7-100_grad` is at 1.09 for it. Why the others lose isn't
+  known, `x86/polar_angles` among them, at 1.07. In one of the worst, at 1.17, one
+  loop loses it all, with as many instructions, and stores put back early regain a
+  third.
   Kernels listed so for other processors of x86-64 are untimed.
 
   arm64 and riscv64 state nothing, as neither is timed, and are listed by need.

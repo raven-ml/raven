@@ -239,6 +239,7 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # pending: wall_time of the schedule rows, to record on a quiet machine
 # pending: wall_time of launch/instructions/lower-800 and launch/split-1600, timed on E-cores too, to record on P-cores on a quiet machine
 # pending: launch/instructions/render-400 and launch/instructions/render-400-fresh, to record on a quiet machine
+# pending: wall_time of x86/gpt_oss_prefill_router, x86/gather_or_nan, x86/matmul_f64, x86/tanh_4096, x86/polar_angles and x86/binary_search, to record on a quiet machine
 # forced: blessed chains/lower-divisions-fresh chains/lower-gated-divisions-fresh chains/lower-copies-fresh chains/lower-apart-fresh under load 28.0 on 6 cores
 # forced: blessed gated-nv/matmul-bias-4x64x128 gated-nv/matmul-16x383x768x768 under load 31.4 on 6 cores
 
