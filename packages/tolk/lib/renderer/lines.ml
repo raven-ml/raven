@@ -321,14 +321,16 @@ let rec listed_from first ?aside ~entered ~row_of ~arguments lines =
   let places =
     List.map (fun u -> (u, label u)) (List.filter calls_program lines)
   in
-  let add (first, code) (u, l) =
+  let placed first (u, l) =
     let first, lines =
       listed_from first ?aside ~entered ~row_of ~arguments
         (src (nth (body u) 1))
     in
-    (first, code @ entered u (Listing.Mark l :: lines))
+    (first, entered u (Listing.Mark l :: lines))
   in
-  List.fold_left add (first + Tbl.length labels, code) places
+  let first = first + Tbl.length labels in
+  let first, programs = List.fold_left_map placed first places in
+  (first, List.concat (code :: programs))
 
 let aligned _ lines = Listing.Align Rig_elf.code_align :: lines
 

@@ -117,8 +117,11 @@
    launch of 256 alike pieces up to its C, and [launch/instructions/lower-800]
    that of 800 up to its instructions, which takes 3 times as long where each
    call is looked for in the whole launch: the compile work that grows with the
-   pieces. [launch/split-1600] fits a launch of 1600 to what the host's programs
-   hold, which takes 25 times as long where each piece counts all the arguments
+   pieces. [launch/instructions/render-400] writes the text of the instructions
+   of the product and 400 such pieces, each a program of its own, which takes 9
+   times as long where each program's lines are appended to all before them.
+   [launch/split-1600] fits a launch of 1600 to what the host's programs hold,
+   which takes 25 times as long where each piece counts all the arguments
    again. *)
 
 open Tolk
@@ -1043,13 +1046,12 @@ let product_before within =
     ~setup:(fun () -> within setup)
     (fun run -> run ())
 
-(* The call of the launch of [n] alike pieces, to split and lower for the host:
+(* The call of the launch that [big] schedules, to split and lower for the host:
    its members' work and the launch's own grow with the pieces, the cost of a
    first compile before any compiler. *)
-let launch_call n =
+let launch_call big =
   let linear, _ =
-    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
-      (assembly "CPU" ~n ~width:64 ~k:1)
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false big
   in
   match
     List.find_opt
@@ -1059,7 +1061,10 @@ let launch_call n =
   | Some e -> e
   | None -> failwith "bench: no launch"
 
-let launch_kernel n = Ops.body (launch_call n)
+(* [n] alike pieces. *)
+let alike n = assembly "CPU" ~n ~width:64 ~k:1
+
+let launch_kernel big = Ops.body (launch_call big)
 
 (* The launches on the host as tolk's own machine code, where tolk writes its
    instructions. *)
@@ -1082,9 +1087,17 @@ let launch_instructions () =
         launch_cases
       @ [ product_before in_instructions ]
       @ staged
-          ~setup:(fun () -> (launch_kernel 800, in_instructions written))
+          ~setup:(fun () ->
+            (launch_kernel (alike 800), in_instructions written))
           "lower-800"
           (fun (k, renderer) -> Codegen.linearize k renderer)
+      @ staged
+          ~setup:(fun () ->
+            let renderer = in_instructions written in
+            let ast = launch_kernel (uneven "CPU" ~n:400) in
+            (Ops.src (Ops.nth (Codegen.linearize ast renderer) 1), renderer))
+          "render-400"
+          (fun (uops, renderer) -> renderer.render uops)
 
 (* The source text of [prg], a program. *)
 let source prg =
@@ -1138,11 +1151,11 @@ let launch device =
              ]);
      ]
     @ staged
-        ~setup:(fun () -> launch_kernel 256)
+        ~setup:(fun () -> launch_kernel (alike 256))
         "lower-256"
         (fun k -> Codegen.linearize k renderer)
     @ staged
-        ~setup:(fun () -> launch_call 1600)
+        ~setup:(fun () -> launch_call (alike 1600))
         "split-1600"
         (Compile.split_launch renderer))
 

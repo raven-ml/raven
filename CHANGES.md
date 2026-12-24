@@ -242,6 +242,8 @@ covers files.
 
 ### Tolk (new)
 
+- In the machine code `tolk` writes, a launch of many different kernels compiles
+  faster.
 - With `GPU_RENDERERS=NVIDIA` or `AMD`, a float divided by a constant power of
   two is a product, as on the host. On an RTX 5000 Ada, 32 divisions by 8 of
   each of 4 million values take 21.6 us where they took 69.6.
