@@ -872,7 +872,6 @@ let computed (ren : Renderer.t) sink =
   (* do memory coalescing (late) *)
   let sink =
     Coalesce.memory_coalescing sink ren
-    |> rewrite_down () Shape.symbolic_simple
     (* extra symbolic before decomp. crashes without this? *)
     (* NOTE: also run indexing_simplify here, while the index is still weakint
        and (x+y)*c -> x*c+y*c applies *)
