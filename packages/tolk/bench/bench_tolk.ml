@@ -411,19 +411,20 @@ let host =
 (* Products of float32 and of float64, a sum of narrow rows and one of products
    in pairs: kernels of accumulators in vector registers, and a matrix by a
    vector, whose rows are transposed in registers, and rows of 3, whose columns
-   are gathered. Then a product by a matrix of bfloat16, whose loads are merged.
-   The rest reduce nothing: a selection by a mask, an axis cut into vectors and
-   a rest, scatters of elements and of rows, which skip a position out of
-   bounds, a store where a mask holds, which skips less than a wrong prediction
-   costs, a binary search, which selects by one comparison after another, sines
-   that hold more constants than there are registers, random bits, which rotate
-   and multiply integers, whether any integer is -1, whose lanes are combined
-   last, values gathered or NaN, by a flag that no loop changes, weights decoded
-   from bytes, divisions by a constant, the greatest of values no vector
-   divides, lanes in an order of their own, the least of integers, divisions by
-   a power of two, a block longer than a processor holds at once, signed shifts
-   of 64-bit lanes, a greatest that is stored and compared, and sums of one
-   output a row, whose lanes have running sums of their own. *)
+   are gathered. Then products by matrices of bfloat16, whose loads are merged
+   and whose values lose masks that a shift makes needless. The rest reduce
+   nothing: a selection by a mask, an axis cut into vectors and a rest, scatters
+   of elements and of rows, which skip a position out of bounds, a store where a
+   mask holds, which skips less than a wrong prediction costs, a binary search,
+   which selects by one comparison after another, sines that hold more constants
+   than there are registers, random bits, which rotate and multiply integers,
+   whether any integer is -1, whose lanes are combined last, values gathered or
+   NaN, by a flag that no loop changes, weights decoded from bytes, divisions by
+   a constant, the greatest of values no vector divides, lanes in an order of
+   their own, the least of integers, divisions by a power of two, a block longer
+   than a processor holds at once, signed shifts of 64-bit lanes, a greatest
+   that is stored and compared, and sums of one output a row, whose lanes have
+   running sums of their own. *)
 let instruction_kernels =
   [
     "matmul";
@@ -433,6 +434,7 @@ let instruction_kernels =
     "conv";
     "paired_products";
     "gpt_oss_kv";
+    "gpt_oss_prefill_router";
     "select_mask";
     "multiply_add_1027";
     "scatter_add";

@@ -1417,12 +1417,8 @@ let at dt v =
   if not (convertible dt v) then raise_notrace Not_a_number;
   Dtype.truncate dt (number (Dtype.const dt v))
 
-(* [all_ones x n] is whether [n] is -1 as a constant of [x]'s type, every bit
-   set: an unsigned type wraps it. *)
-let all_ones x n =
-  Dtype.equal_const
-    (Dtype.const (dtype x) (`Int n))
-    (Dtype.const (dtype x) (`Int Bigint.minus_one))
+(* The [n] low bits. *)
+let low_bits n = Bigint.(pred (shift_left one n))
 
 (* The types rules match on. *)
 let boolean = [ Dtype.Bool ]
@@ -2263,6 +2259,61 @@ let lift_value_after x =
     in
     Some (after (replace x ~src:(List.map unwrap (src x))) deps)
 
+(* The number that the integer [u] is, in every lane, by its bounds. *)
+let known u = if Value.(vmin u = vmax u) then Some (vmin u) else None
+
+(* [y] and the bits of it that [u] keeps, where [u] only clears the others: [y
+   land c], or a conversion to fewer bits, unsigned, and back. *)
+let clearing u =
+  let kept c = Value.to_z (at (dtype u) c) in
+  match (op u, src u) with
+  | Op.And, [ a; b ] -> (
+      match (known a, known b) with
+      | _, Some c -> Some (a, kept c)
+      | Some c, None -> Some (b, kept c)
+      | None, None -> None)
+  | Op.Cast, [ n ] when op n = Op.Cast && Dtype.is_unsigned (dtype n) ->
+      let y = nth n 0 in
+      if Dtype.equal (dtype y) (dtype u) then
+        Some (y, low_bits (Dtype.bitsize (dtype n)))
+      else None
+  | _ -> None
+
+(* [u] without the operation that only clears bits, where none of them is set in
+   the operand, by its bounds, and [read] by what reads [u]. *)
+let uncleared ?(read = Bigint.minus_one) u =
+  let settable y =
+    if Value.(vmin y < zero) then Bigint.minus_one
+    else low_bits (Bigint.numbits (Value.to_z (vmax y)))
+  in
+  match clearing u with
+  | Some (y, kept) ->
+      let lost = Bigint.(logand (logand read (settable y)) (lognot kept)) in
+      if Bigint.equal lost Bigint.zero then
+        Some (in_shape_of u (if weak y then ccast y (dtype u) else y))
+      else None
+  | None -> None
+
+(* The bits of its first operand that [u] reads, where it drops some: those a
+   shift by a constant moves out, or those a narrower type lacks. *)
+let bits_read u =
+  let x = nth u 0 in
+  let w = Dtype.bitsize (dtype x) in
+  let by_count f =
+    match known (nth u 1) with
+    | Some k when Value.(zero <= k && k < of_int w) ->
+        Some (f (Bigint.to_int (Value.to_z k)))
+    | _ -> None
+  in
+  match op u with
+  | Op.Shr -> by_count (fun k -> Bigint.lognot (low_bits k))
+  (* A weak integer has no top bits to drop. *)
+  | _ when not (Dtype.mem (dtype x) Dtype.ints) -> None
+  | Op.Shl -> by_count (fun k -> low_bits (w - k))
+  | Op.Cast when Dtype.bitsize (dtype u) < w ->
+      Some (low_bits (Dtype.bitsize (dtype u)))
+  | _ -> None
+
 let symbolic_simple =
   Pattern_matcher.concat
     [
@@ -2393,24 +2444,25 @@ let symbolic_simple =
             rule
               Upat.(var "x" land int 0)
               (fun m -> Some (const_v (m "x") zero));
-            (* [(x land mask) lsr k] is [x lsr k] when [mask] clears only bits
-               below [k], [mask lor (2^k - 1)] being all ones at [x]'s type. *)
+            (* What only clears bits is its operand, where they are clear
+               already or its reader drops them. *)
             rule
-              Upat.((var "x" land cvar "mask") lsr cvar "k")
+              (Upat.v
+                 ~op:(ops [ Op.And; Op.Cast ])
+                 ~dtype:int_like ~name:"u" ())
+              (fun m -> uncleared (m "u"));
+            rule
+              (Upat.v
+                 ~op:(ops [ Op.Shl; Op.Shr; Op.Cast ])
+                 ~dtype:int_like ~name:"u" ())
               (fun m ->
-                let mask = Value.to_z (num (m "mask")) in
-                let k = Value.to_z (num (m "k")) in
-                let width = Dtype.bitsize (dtype (m "x")) in
-                (* Past the width the fill reads the sign the mask may clear. *)
-                if Bigint.sign k < 0 || Bigint.geq k (Bigint.of_int width) then
-                  None
-                else
-                  let k = Bigint.to_int k in
-                  if
-                    all_ones (m "x")
-                      Bigint.(logor mask (pred (shift_left one k)))
-                  then Some (shr (m "x") (lit (`Int (Bigint.of_int k))))
-                  else None);
+                let u = m "u" in
+                let x = nth u 0 in
+                let without read =
+                  let of_operand y = replace u ~src:(y :: List.tl (src u)) in
+                  Option.map of_operand (uncleared ~read x)
+                in
+                Option.bind (bits_read u) without);
             (* [x = x] is true for integers and booleans. *)
             rule
               Upat.(eq (var ~dtype:int_or_bool "x") (var "x"))

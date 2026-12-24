@@ -242,6 +242,10 @@ covers files.
 
 ### Tolk (new)
 
+- Kernels lose masks and narrowing round trips of integers that clear only bits
+  that are clear already or that a shift or a cast drops next. In the machine
+  code `MACHINE_CODE=1` writes, the router of gpt-oss-20b's prefill takes 0.88
+  times what it did on one x86-64 core.
 - In the machine code `tolk` writes, a launch of many different kernels compiles
   faster, its kernels on up to `PARALLEL` domains: one of 1,600 takes 7.0 s on
   the 14 cores of an x86-64 host.

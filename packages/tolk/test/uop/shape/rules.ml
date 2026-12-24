@@ -441,7 +441,6 @@ let recombination =
     ]
 
 let zeros =
-  let u = var ~dtype:Uint32 "u" 0 255 in
   group "zeros"
     [
       test "x < x is false" (fun () -> folds_to Ops.O.(a < a) (Ops.bool false));
@@ -467,16 +466,136 @@ let zeros =
         folds;
       test "a float x * 0. stays" (fun () ->
           folds_to Ops.O.(f * float 0.) Ops.O.(f * float 0.));
-      test "a mask that clears only bits a right shift drops is removed"
-        (fun () ->
-          folds_to Ops.O.((u land int (-4)) lsr int 2) Ops.O.(u lsr int 2));
-      cases "a mask that clears a bit the result keeps stays" ~id:fst
+    ]
+
+(* An operation [clears] that only clears bits of [x], and the operation [reads]
+   that reads its result. [at] holds the bounds of [x] and a value between. *)
+type clearing = {
+  x : Ops.t;
+  at : Bigint.t list;
+  clears : Ops.t -> Ops.t;
+  reads : Ops.t -> Ops.t;
+}
+
+(* A value of any integer type and any count of bits, cleared by a mask or by a
+   narrower type that cuts within those bits or above them, and any reader. *)
+let gen_clearing =
+  let open Gen in
+  let* dt = of_list ~pp:Dtype.pp Dtype.ints in
+  let least, greatest = Dtypes.int_bounds dt in
+  let width = Dtype.bitsize dt in
+  let ones n = Bigint.(pred (shift_left one n)) in
+  let* hi = map (fun n -> Bigint.min greatest (ones n)) (int_range 1 width) in
+  let* lo = of_list ~pp:(Testable.pp Dtypes.z) Bigint.[ zero; one; least ] in
+  let x = Ops.variable ~dtype:dt "x" (`Int lo) (`Int hi) in
+  let count = int_range 0 (width - 1) in
+  let mask m u =
+    let m = (Dtype.truncate dt (`Int m) :> Dtype.const) in
+    Ops.O.(u land Ops.const ~dtype:dt m)
+  in
+  let there_and_back n u = Ops.cast (Ops.cast u n) dt in
+  let pp ppf c = Ops.pp ppf (c.reads (c.clears c.x)) in
+  with_pp pp
+  @@
+  let+ clears =
+    one_of
+      [
+        map (fun n -> mask (ones n)) count;
+        map (fun n -> mask (Bigint.lognot (ones n))) count;
+        map there_and_back (of_list ~pp:Dtype.pp Dtype.uints);
+      ]
+  and+ reads =
+    one_of
+      [
+        of_list [ Fun.id ];
+        map (fun k u -> Ops.O.(u lsl int k)) count;
+        map (fun k u -> Ops.O.(u lsr int k)) count;
+        map (fun n u -> Ops.cast u n) (of_list ~pp:Dtype.pp Dtype.ints);
+      ]
+  in
+  let middle = Bigint.(shift_right (add lo hi) 1) in
+  { x; at = [ lo; middle; hi ]; clears; reads }
+
+let cleared_bits =
+  let u = var ~dtype:Uint32 "u" 0 255 in
+  let any dtype name =
+    Ops.variable ~dtype name (`Int Bigint.zero) (Dtype.max dtype)
+  in
+  let word = any Uint32 "w" and long = any Uint64 "l" in
+  let low = Ops.const ~dtype:Uint64 (`Int (Bigint.of_int 0xFFFFFFFF)) in
+  let through dt x = Ops.cast (Ops.cast x dt) (Ops.dtype x) in
+  let mask m = Ops.const ~dtype:Uint32 (`Int (Bigint.of_int m)) in
+  let pair = raw Stack [ u; var ~dtype:Uint32 "v" 0 255 ] in
+  let weak = var "n" 0 1000 in
+  group "cleared bits"
+    [
+      cases "an operation that clears only bits that are clear is its operand"
+        ~id
         [
-          ("shifted by 2", Ops.O.((u land int (-8)) lsr int 2));
+          ("masked", Ops.O.(u land int 255), u);
+          ( "masked after a shift",
+            Ops.O.((long lsr int 32) land low),
+            Ops.O.(long lsr int 32) );
+          ("through a narrower type", through Uint8 u, u);
+          ( "lanes of one mask",
+            Ops.O.(pair land raw Stack [ mask 255; mask 255 ]),
+            pair );
+        ]
+        folds;
+      cases "an operation that clears only bits its reader drops is its operand"
+        ~id
+        [
+          ( "a mask shifted right",
+            Ops.O.((u land int (-4)) lsr int 2),
+            Ops.O.(u lsr int 2) );
+          ( "a mask shifted left",
+            Ops.O.((long land low) lsl int 32),
+            Ops.O.(long lsl int 32) );
+          ( "a mask converted to the bits it keeps",
+            Ops.cast Ops.O.(long land low) Uint32,
+            Ops.cast long Uint32 );
+          ( "a narrower type shifted left",
+            Ops.O.(through Uint16 word lsl int 16),
+            Ops.O.(word lsl int 16) );
+          ( "a weak integer's mask shifted right",
+            Ops.O.((weak land int (-4)) lsr int 2),
+            Ops.O.(weak lsr int 2) );
+        ]
+        folds;
+      cases "an operation that clears a bit its reader keeps stays" ~id:fst
+        [
+          ("masked", Ops.O.(u land int 127));
+          ("through a narrower type", through Uint16 word);
+          ("shifted right by 2", Ops.O.((u land int (-8)) lsr int 2));
+          ("shifted left by 15", Ops.O.(through Uint16 word lsl int 15));
+          ("a weak integer shifted left", Ops.O.((weak land int (-4)) lsl int 2));
+          ( "lanes of two masks",
+            Ops.O.(pair land raw Stack [ mask 255; mask 15 ]) );
           ("divided by 4", Ops.O.(u land int (-8) // int 4));
           ("divided by 3", Ops.O.(u land int (-4) // int 3));
         ]
         stays;
+      prop "a reader of an operation that clears bits keeps its value"
+        ~count:1000 gen_clearing (fun c ->
+          let e = c.reads (c.clears c.x) in
+          let after = rewrite Shape.symbolic_simple e in
+          let clears u =
+            match (Ops.op u, Ops.src u) with
+            | And, _ -> true
+            | Cast, [ n ] -> Ops.op n = Cast
+            | _ -> false
+          in
+          let is_kept = List.exists clears (Ops.toposort ~calls:Skip after) in
+          cover "the operation goes" (not is_kept);
+          cover "the operation stays" is_kept;
+          List.iter
+            (fun v ->
+              let vars = [ ("x", `Int v) ] in
+              equal
+                ~msg:(Format.asprintf "at %a" (Testable.pp Dtypes.z) v)
+                Dtypes.const (Interpreter.eval ~vars e)
+                (Interpreter.eval ~vars after))
+            c.at);
     ]
 
 (* An arithmetic operation on two constants of one type. *)
@@ -1091,6 +1210,7 @@ let symbolic_simple =
       identities;
       recombination;
       zeros;
+      cleared_bits;
       constants;
       numbers;
       booleans;

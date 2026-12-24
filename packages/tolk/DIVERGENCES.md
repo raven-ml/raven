@@ -12702,3 +12702,22 @@ folded to another value.
   `two values read together lie in two banks`; `values › a list computes the
   same in registers of two banks`; the NVIDIA suite `test_allocated`, whose
   lists hold pairs and overflow, on the card.
+
+## D743. An operation that only clears bits goes where they are clear or unread
+
+- **tinygrad:** `uop/symbolic.py` `symbolic_simple`, which drops a mask before a
+  right shift that drops the same bits, and leaves the others to the compiler
+  after it.
+- **tolk:** `Shape.symbolic_simple` (`uncleared`, `bits_read`).
+- **Differs:** a mask, or a conversion to a narrower unsigned type and back, is
+  its operand where every bit it clears is clear by the operand's bounds, or is
+  dropped by the operation that reads it: a left or a right shift by a constant
+  below the width, or a conversion to a narrower integer. A mask or a count is
+  constant where its bounds are one number. No reader further away is asked.
+- **Reason:** (d): no compiler follows tolk's instructions, and one that does
+  follow doesn't know the bounds of a kernel's loops. The bfloat16 values of
+  gpt-oss's router were masked and packed before a shift that dropped what the
+  mask cleared: `x86/gpt_oss_prefill_router` in `bench/bench_tolk.ml` takes 0.88
+  times as long without, on one core of an x86-64 machine.
+- **Pinned by:** the Shape suite's `cleared bits`, whose law compares values
+  over every integer type.
