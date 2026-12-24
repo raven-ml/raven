@@ -94,11 +94,12 @@
    likewise, each thread loading many of its 512 values at once. Another sums
    16384 quotients of float32, whose loads need not wait for the divisions
    before them. The sums of the 32768 columns of 384 rows of uint32, 4 columns a
-   thread, load many rows at once. The products of 22 of the 23 rows of each of
-   16 matrices of 768 columns and the transpose of a [768; 768] matrix of
-   float32 fill two thirds of the rows their threads hold. Each of 4 million
-   float32 elements is divided by 8, 32 times. Without such a GPU the group is
-   empty.
+   thread, load many rows at once. The 64 values of each of 73536 rows lose
+   their mean 8 times over, each a sum of what the workgroup's threads share.
+   The products of 22 of the 23 rows of each of 16 matrices of 768 columns and
+   the transpose of a [768; 768] matrix of float32 fill two thirds of the rows
+   their threads hold. Each of 4 million float32 elements is divided by 8, 32
+   times. Without such a GPU the group is empty.
 
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
@@ -798,6 +799,28 @@ let sums_of_columns m n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index (param 0 n) [ column ]) sum) [ column ] ]
 
+(* The sums of the squares of each row of an [m; n] matrix of float32, less its
+   mean [times] times over: each time the mean is of what the time before
+   left. *)
+let centred times m n =
+  let param slot size = Shape.param ~shape:[ Int size ] slot Dtype.Float32 in
+  let row = Ops.range ~axis_type:Weak (Int m) [ 0 ] in
+  let x i = Ops.index (param 1 (m * n)) [ Ops.O.((row * int n) + i) ] in
+  let sum axis f =
+    let i = Ops.range ~axis_type:Weak (Int n) [ axis ] in
+    Ops.reduce (f i) Op.Add [ i ]
+  in
+  let size = Ops.float ~dtype:Float32 (Float.of_int n) in
+  let less_mean x k =
+    let mean = Ops.alu (sum (k + 2) x) Fdiv [ size ] in
+    fun i -> Ops.sub (x i) mean
+  in
+  let left = List.fold_left less_mean x (List.init times Fun.id) in
+  let squares = sum 1 (fun i -> Ops.mul (left i) (left i)) in
+  let out = Ops.index (param 0 m) [ row ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store out squares) [ row ] ]
+
 (* The product of the first [m] rows of each matrix of a [b; rows; n] stack and
    the transpose of an [n; n] matrix, of float32. *)
 let transposed_product b ~rows m n =
@@ -840,6 +863,7 @@ let gated_nv open_device =
       ("greatest-magnitude-f64-10000", greatest_magnitude 10000);
       ("sum-of-quotients-16384", sum_of_quotients 16384);
       ("sums-of-columns-u32-384x32768", sums_of_columns 384 32768);
+      ("centred-8-73536x64", centred 8 73536 64);
       ("matmul-transposed-16x22x768x768", transposed_product 16 ~rows:23 22 768);
       ("eighths-32x4194304", eighths 32 (1 lsl 22));
     ]

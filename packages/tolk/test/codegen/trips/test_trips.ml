@@ -143,6 +143,21 @@ let in_threads n =
   let store = Ops.end_ (Ops.store out (sum x r)) [ thread ] in
   (Ops.sink ~kernel:(Ops.kernel_info ()) [ store ], r)
 
+(* A sum of [n] trips, each of [shared] loads from a workgroup's memory and
+   [global] from global memory, in each of [threads] threads. *)
+let from_shared ~threads ~global ~shared n =
+  let thread = Ops.range ~axis_type:Global (Int threads) [ 1 ] in
+  let r = loop n 0 in
+  let group k =
+    Ops.index (Shape.placeholder ~slot:k ~addrspace:Local [ n ] f32) [ r ]
+  in
+  let x =
+    List.init shared group @ List.init global (fun k -> read (k + 1) n r)
+  in
+  let out = Ops.index (buffer 0 threads) [ thread ] in
+  let store = Ops.end_ (Ops.store out (sum (add_all x) r)) [ thread ] in
+  (Ops.sink ~kernel:(Ops.kernel_info ()) [ store ], r)
+
 let around n =
   let sink, i, _ = nested n in
   (sink, i)
@@ -179,6 +194,26 @@ let counts =
     ]
     (fun (_, (sink, r), expected) ->
       equal (option int) expected (trips_left sink r))
+
+(* 65536 threads each keep 8 loads of global memory in flight, and 16384 keep
+   16. *)
+let by_memory =
+  prop "joins 32 loads of shared memory, or those global memory keeps in flight"
+    (let open Gen in
+     quad
+       (of_list [ 16384; 65536 ])
+       (int_range 0 2) (int_range 1 20) (int_range 2 100))
+    (fun (threads, global, shared, n) ->
+      let in_flight = if threads = 16384 then 16 else 8 in
+      let most = if global = 0 then 32 else in_flight in
+      let k = max 1 (min n (most / (global + shared))) in
+      let left = if k = n then None else Some (n / k) in
+      cover "shared memory alone, past what global memory keeps"
+        (global = 0 && k > 1 && k * shared > in_flight);
+      cover "global memory beside it" (global > 0 && k > 1);
+      cover "no two trips" (k = 1);
+      let sink, r = from_shared ~threads ~global ~shared n in
+      equal (option int) left (trips_left sink r))
 
 let left_alone =
   cases "leaves a kernel as it is"
@@ -275,6 +310,7 @@ let () =
   @@ run "Trips"
        [
          counts;
+         by_memory;
          left_alone;
          written_out;
          group "a kernel" [ same_bits; negative_zeros; shares_no_more ];

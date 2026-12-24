@@ -56,7 +56,7 @@ let threads nodes =
 
 (* How many trips of [r], which the nodes [closing] close first, run as one,
    [part] being what runs inside it, where a thread has [registers] and keeps
-   [in_flight] loads in flight. [loops] close the kernel's. *)
+   [in_flight] loads of global memory in flight. [loops] close the kernel's. *)
 let count ~registers ~in_flight ~loops r closing part =
   (* A copy would share the accumulator of a loop, run beside another what acts
      in its turn, or take shared memory of its own for a group's. *)
@@ -83,7 +83,12 @@ let count ~registers ~in_flight ~loops r closing part =
       + sum words (List.filter outside read)
     in
     let trip = held_at_once part words in
-    let most = min (in_flight / loads) ((registers - held) / max 1 trip) in
+    let is_global u = is_element u && addrspace u = Some Dtype.Global in
+    let loaded =
+      if List.exists is_global part then in_flight
+      else Postrange.Scheduler.unroll_max
+    in
+    let most = min (loaded / loads) ((registers - held) / max 1 trip) in
     max 1 (min (extent r) most)
 
 (* The reduces [closing] of the loop [r], [k] of its trips run as one, each

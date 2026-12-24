@@ -25,7 +25,9 @@ val run_together : (unit -> int) -> Renderer.t -> Ops.t -> Ops.t
     [k] is the most for which
 
     - the copies load at most the values that a thread keeps in flight
-      ({!Heuristic.loads_in_flight});
+      ({!Heuristic.loads_in_flight}), or {!Postrange.Scheduler.unroll_max}
+      values in a loop that loads none from global memory, whose bandwidth that
+      count is for;
     - the values the loop holds fit a thread's registers
       ({!Renderer.t.thread_registers}): the accumulators of the loops open in
       it, what it reads from outside, and [k] times what a trip holds.

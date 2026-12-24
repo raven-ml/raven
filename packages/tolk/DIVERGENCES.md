@@ -12618,8 +12618,9 @@ folded to another value.
   runs `k` of its `n` trips as one: `n / k` trips of `k` copies of its body,
   then the `n mod k` trips left, written out. No loop is left where `k` is `n`.
   `k` is the most whose copies load at most the values that the plan has a
-  thread keep in flight (`Heuristic.loads_in_flight`, 8 to 32), and whose values
-  fit a thread's registers with those the loop holds. A loop inside that is
+  thread keep in flight (`Heuristic.loads_in_flight`, 8 to 32), or 32 in a loop
+  that loads nothing from global memory, and whose values fit a thread's
+  registers with those the loop holds. A loop inside that is
   written out counts as its copies. These run as tinygrad's do: a loop that
   loads nothing, one whose trips act beyond the values they reduce, as by a
   store beside a sum, one whose size is no constant, and one around an
@@ -12635,12 +12636,15 @@ folded to another value.
   1.03, and those over 1.25 times it from 45 to 22. The slowest of the 73 goes
   from 817 us to 611, where NVRTC's code takes 690. Of 25,038 recorded kernels
   2,618 change and take 1.47 times their lines; 7 use more of a thread's memory
-  than they did, and none of those is slower. The plan's own unroll (D735)
-  stays: it unrolls axes that hold loops, whose lanes then run together, and
-  NVRTC's text has the same lanes. AMD's instructions state no pace, and take
-  the rule once they do.
+  than they did, and none of those is slower. The count of loads in flight is
+  for the bandwidth of global memory, and bounds nothing in a loop that loads
+  only what a workgroup shares: with 32 there, 23 of 336 kernels change. The
+  plan's own unroll (D735) stays: it unrolls axes that hold loops, whose lanes
+  then run together, and NVRTC's text has the same lanes. AMD's instructions
+  state no pace, and take the rule once they do.
 - **Pinned by:** the Trips suite; tolk's bench row
-  `gated-nv/sums-of-columns-u32-384x32768` (baseline to record).
+  `gated-nv/sums-of-columns-u32-384x32768` and
+  `gated-nv/centred-8-73536x64` (baseline to record).
 
 ## D740. A loop that reduces booleans joins bytes
 
