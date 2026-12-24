@@ -2129,6 +2129,45 @@ let nowhere =
     ~src:[ Upat.wild; invalid_pat ] ~allow_any_len:true ()
   |> Upat.or_casted
 
+(* A store that writes nothing keeps what follows it after the effects before
+   it. Those that made a state it read are kept as that state: listed apart,
+   they would be read as writers of the storage that what follows names. An
+   order after its loads too would leave them in the kernel, past the end of the
+   loops they read. *)
+let idle srcs =
+  let silent = ops [ Op.Range; Op.Noop; Op.Stack; Op.After ] in
+  let is_void u = dtype u = Dtype.Void && op u <> Op.Range in
+  let is_effect u = is_void u && not (Op.Set.mem (op u) silent) in
+  let is_state u =
+    op u = Op.After
+    && addrspace u = Some Dtype.Global
+    && List.for_all is_void (List.tl (src u))
+  in
+  let seen = Tbl.create 16 and found = ref [] in
+  let rec visit u =
+    if not (Tbl.mem seen u) then begin
+      Tbl.replace seen u ();
+      if is_effect u || is_state u then found := u :: !found
+      else List.iter visit (src_without_body u)
+    end
+  in
+  List.iter visit srcs;
+  after (v Op.Noop) (List.rev !found)
+
+(* The end [e] of a no-op after [deps], over the ranges alone that [deps] run
+   in: nothing is ordered relative to another, whose loop does nothing. *)
+let dead_end e deps =
+  let left = after (v Op.Noop) (List.filter (fun s -> op s <> Op.Range) deps) in
+  let closed = closed_ranges e in
+  match List.filter (fun r -> Nodes.mem r (ranges left)) closed with
+  | [] -> Some left
+  | used when List.compare_lengths used closed = 0 -> None
+  | used -> Some (end_ left used)
+
+(* Whether [u] does nothing: a no-op, or the group of no effects. *)
+let is_nothing u =
+  match (op u, src u) with Op.Noop, _ | Op.Stack, [] -> true | _ -> false
+
 let pm_data_invalid =
   pm (fun () ->
       [
@@ -2219,10 +2258,20 @@ let pm_data_invalid =
            and a load from one is its alternative, or 0. *)
         rule
           (Upat.op Op.Store ~name:"x" ~src:[ Upat.wild; invalid_pat ])
-          (fun m -> Some (after (v Op.Noop) (src (m "x"))));
+          (fun m -> Some (idle (src (m "x"))));
         rule
           (Upat.op Op.Store ~name:"x" ~src:[ nowhere; Upat.wild ])
-          (fun m -> Some (after (v Op.Noop) (src (m "x"))));
+          (fun m -> Some (idle (src (m "x"))));
+        (* The end of nothing is nothing, and nothing waits for it. *)
+        rule (Upat.op Op.End ~name:"x") (fun m ->
+            if is_nothing (nth (m "x") 0) then Some (v Op.Noop) else None);
+        rule (Upat.op Op.After ~name:"x") (fun m ->
+            let x = m "x" in
+            let deps = List.tl (src x) in
+            if not (List.exists is_nothing deps) then None
+            else
+              let deps = List.filter (Fun.negate is_nothing) deps in
+              Some (after (nth x 0) deps));
         rule (Upat.op Op.Load ~allow_any_len:true ~name:"x" ~src:[ nowhere ])
           (fun m ->
             let x = m "x" in
@@ -2698,19 +2747,6 @@ let symbolic_simple =
     ]
 
 (* Phase 2: rules that match deeper *)
-
-(* An end can go if it ends only ranges nothing ordered after it uses: the
-   after's first source is a no-op, so nothing is ordered relative to a range
-   among its sources. *)
-let dead_end e a n =
-  let ended = List.tl (src e) and deps = List.tl (src a) in
-  let uses s =
-    List.exists
-      (fun r -> r != s && List.memq r ended)
-      (Nodes.to_list (ranges s))
-  in
-  if List.exists uses deps then None
-  else Some (after n (List.filter (fun s -> op s <> Op.Range) deps))
 
 (* Write [x] as [d * y + p], with [d] the greatest common divisor of the
    coefficients other than 1 and [p] the terms of coefficient 1. Then [x < c] is
@@ -3196,17 +3232,13 @@ let symbolic =
                   ~src:
                     [
                       op Op.After ~name:"a" ~allow_any_len:true
-                        ~src:[ op Op.Noop ~name:"n" ];
+                        ~src:[ op Op.Noop ];
                     ])
-              (fun m -> dead_end (m "e") (m "a") (m "n"));
+              (fun m -> dead_end (m "e") (List.tl (src (m "a"))));
             (* An after or an end of one source is that source. *)
             rule
               (Upat.v ~op:(ops [ Op.After; Op.End ]) ~src:[ Upat.var "s" ] ())
               (fun m -> Some (m "s"));
-            rule
-              (Upat.op Op.End ~allow_any_len:true
-                 ~src:[ Upat.op Op.Noop ~name:"n" ])
-              (fun m -> Some (m "n"));
           ]);
       div_and_mod_symbolic;
       (* The rules above key on bare constants, so a committed constant that

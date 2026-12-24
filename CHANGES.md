@@ -246,6 +246,9 @@ covers files.
   in short kernels as in long ones, where the registers allow. A routing step of
   gpt-oss takes 0.86 times what it did and a `Nx.matmul` of 1024 by 1024 float32
   0.91. In the mean of 1,184 programs it is 0.98; 21 take 1.05 to 1.19.
+- A kernel whose loop may run no trip compiles where a store in it never writes
+  and shares an inner loop that is cut in two. What that store read was kept past
+  the end of the loop, so Clang and `tolk`'s own machine code refused the kernel.
 - `Ops.exp2` and a float `Ops.pow` are more accurate on a host and in the
   machine code `tolk` writes for GPUs, by multiply-adds, so results may differ in
   the last digit. Of a million float32 powers of two on an x86-64 host 6% are not

@@ -16,11 +16,10 @@ val run_together : (unit -> int) -> Renderer.t -> Ops.t -> Ops.t
 (** [run_together slots ren sink] is the kernel [sink], whose loops each have
     ranges of their own ({!Own_ranges.give}) and whose reductions of lanes alone
     are lowered, with trips of its loops run as one. Of [n] trips of a range
-    that is the innermost of those a reduce closes
-    ({!Linearizer.closed_ranges}), [k] run as one: [n / k] trips of [k] copies
-    are left, none where [k] is [n], and the [n mod k] trips after them are
-    written out. Each copy combines in its turn, so that every bit is the
-    loop's. Accumulators are numbered by [slots].
+    that is the innermost of those a reduce closes ({!Ops.closed_ranges}), [k]
+    run as one: [n / k] trips of [k] copies are left, none where [k] is [n], and
+    the [n mod k] trips after them are written out. Each copy combines in its
+    turn, so that every bit is the loop's. Accumulators are numbered by [slots].
 
     [k] is the most for which
 

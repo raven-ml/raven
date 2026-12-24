@@ -11799,20 +11799,24 @@ folded to another value.
 - **tinygrad:** `uop/symbolic.py`, where a store to no place becomes an `AFTER`
   of a `NOOP` that waits on its sources, and an `AFTER` or a `SINK` of that takes
   over the sources; `pm_clean_up_group_sink` in `codegen/__init__.py`'s passes.
-- **tolk:** `Symbolic.pm_idle_stores`, with each `Symbolic.sym` of `Codegen`
-  and `Simplify.optimized`, with `Symbolic.pm_clean_up_group_sink`, and in the
-  last rewrite of a kernel, as the gate of a store can fold once a target's
-  decompositions are made: a C compiler's maximum is a selection by then.
-- **Differs:** a sink, an end or an `AFTER` that follows such a store follows the
-  effects before it alone, and its loads, its address and its loops go. In a
-  schedule, where such a store has read a state, what follows waits on it as in
-  tinygrad.
+- **tolk:** `Shape.idle`, which `Shape.pm_data_invalid` and `Symbolic.sym` make
+  of such a store; `pm_data_invalid`'s rules for the end of nothing, and for an
+  `AFTER` of it.
+- **Differs:** the store becomes a `NOOP` after the effects before it alone, and
+  its loads, its address and its loops go. In a schedule, what follows waits for
+  the states the store read, as in tinygrad, and the storage it names keeps its
+  state. The end of a `NOOP`, or of a group of none, is a `NOOP`, under
+  `symbolic_simple` too.
 - **Reason:** (e): a sink that took over a load or an address of a loop's trip
-  left the loop open, and the kernel was refused.
-- **Pinned by:** the Symbolic suite, `pm_idle_stores`; the Selection suite,
-  the kernels named `… stored outside` and `… kept`; the Codegen suite, `nothing
-  is left of a store that no trip reaches`, and its `conv_clang` and
-  `conv_big_clang`, whose padding's loads go.
+  left the loop open, and the kernel was refused. A group of effects takes them
+  over in any pass that simplifies, so the store never holds them.
+- **Pinned by:** the Shape suite, `a store to an invalid index is a no-op after
+  the states and effects before it` and `the end of nothing is nothing, and
+  nothing waits for it`; the Schedule suite, `names no writer of its storage,
+  whose state after it is`; the Selection suite, the kernels named `… stored
+  outside` and `… kept`; the Codegen suite, `nothing is left of a store that no
+  trip reaches` and `nothing is left of what a store that no trip reaches read`,
+  and its `conv_clang` and `conv_big_clang`, whose padding's loads go.
 
 ## D578. An access at no place is dropped through a shrink too
 

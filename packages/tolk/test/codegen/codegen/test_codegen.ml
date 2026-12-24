@@ -3300,6 +3300,49 @@ let stored_nowhere =
       equal (list Uops.uop) []
         (List.filter left (Ops.toposort ~calls:Skip lowered)))
 
+(* Two stores run in loops of 8 trips, whose remainder by 4 one of them reads:
+   that one stores nowhere, and leaves no load and no loop. *)
+let read_for_no_store =
+  let param slot dt = Shape.param ~shape:[ Int 16 ] slot dt in
+  let load b i = Ops.load (Ops.index b [ i ]) [] in
+  let j = Ops.range ~axis_type:Loop (Int 8) [ 1 ] in
+  let dead ?(before = []) j =
+    let flag = load (param 2 Uint8) j in
+    let never = Ops.lt flag (Shape.const_like flag (`Int Bigint.zero)) in
+    Ops.store
+      (Ops.index (param 4 Int64) [ Shape.valid j never ])
+      (load (Ops.after (param 3 Int64) before) Ops.O.(j % Ops.int 4))
+  in
+  cases "nothing is left of what a store that no trip reaches read" ~id:fst
+    [
+      ( "in a loop of both",
+        fun live -> Ops.(end_ (group [ live; dead j ]) [ j ]) );
+      ( "in a loop of its own",
+        fun live -> Ops.(group [ end_ live [ j ]; end_ (dead j) [ j ] ]) );
+      ( "in a loop after the other's",
+        fun live ->
+          let k = Ops.range ~axis_type:Loop (Int 8) [ 2 ] in
+          Ops.(end_ (dead ~before:[ end_ live [ j ] ] k) [ k ]) );
+    ]
+    (fun (_, looped) ->
+      let i = Ops.range ~axis_type:Loop (Int 2) [ 0 ] in
+      let row = Ops.O.((i * Ops.int 8) + j) in
+      let live =
+        Ops.store (Ops.index (param 0 Int64) [ row ]) (load (param 1 Int64) j)
+      in
+      let kernel = Ops.kernel_info ~name:"dead" ~opts_to_apply:[] () in
+      let sink = Ops.sink ~kernel [ Ops.end_ (looped live) [ i ] ] in
+      let r = Cstyle.clang (target "CPU" "CLANG" "x86_64,x86-64-v3") in
+      let lowered = Codegen.full_rewrite_to_sink sink r in
+      let all o =
+        List.filter (fun u -> Ops.op u = o) (Ops.toposort ~calls:Skip lowered)
+      in
+      let slot u = (Ops.param_arg_of (Ops.buf_uop (Ops.nth u 0))).slot in
+      equal
+        (pair (list int) int)
+        ([ 1 ], 2)
+        (List.map slot (all Load), List.length (all Range)))
+
 (* The specification of the lowered graph *)
 
 (* A renderer whose last rewrite makes a node no program holds. *)
@@ -15548,6 +15591,7 @@ let () =
            divisions;
            range_shrinking;
            stored_nowhere;
+           read_for_no_store;
            specification;
            multiply_adds;
            narrow_multiply_adds;

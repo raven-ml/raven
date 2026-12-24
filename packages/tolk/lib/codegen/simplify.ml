@@ -869,7 +869,6 @@ let optimized sink =
   let pm =
     Pattern_matcher.concat
       [
-        Symbolic.pm_idle_stores;
         Symbolic.sym;
         Symbolic.pm_move_where_on_load;
         pm_flatten_range;

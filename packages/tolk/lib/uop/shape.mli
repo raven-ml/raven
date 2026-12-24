@@ -747,13 +747,22 @@ val invalid_gate : Ops.Upat.t
 (** [invalid_gate] matches [where cond x i] with [i] the constant
     {!Ops.invalid}, naming its sources ["cond"], ["x"] and ["i"]. *)
 
+val idle : Ops.t list -> Ops.t
+(** [idle srcs] is what is left of a store from [srcs] that writes nothing: a
+    no-op after the effects that [srcs] wait for, the last of each chain. Those
+    that made a state of storage that [srcs] read are there as the state, so
+    that an {!Op.After} of other storage that follows is a join
+    ({!Ops.is_join}), not a state that they wrote. The loads of [srcs] and the
+    ranges they read are not in it. *)
+
 val pm_data_invalid : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_data_invalid] keeps each gate outermost: an operation on a gated value
     moves inside its gate, an operation other than a comparison on
     {!Ops.invalid} is invalid, a load through an index or a shrink at an invalid
     place reads its alternative, or 0, and a store through one, or of
-    {!Ops.invalid}, writes nothing. {!symbolic_simple} runs it before its other
-    rules. *)
+    {!Ops.invalid}, is {!idle}. The {!Op.End} of a no-op or of an empty group is
+    a no-op, and an {!Op.After} waits for neither. {!symbolic_simple} runs it
+    before its other rules. *)
 
 val fits : Ops.t -> Dtype.value -> bool
 (** [fits x v] is [true] unless [x] is of a signed integer type that does not

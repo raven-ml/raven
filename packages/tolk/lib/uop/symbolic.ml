@@ -290,60 +290,6 @@ let pm_simplify_valid =
             gated_given_valid (m "cond") (m "x") (m "i"));
       ])
 
-(* The effects that [u] is or waits for, the last of each chain. *)
-let effects u =
-  let silent = Op.Set.of_list [ Op.Range; Op.Noop; Op.Stack; Op.After ] in
-  let seen = Tbl.create 16 and found = ref [] in
-  let rec visit u =
-    if not (Tbl.mem seen u) then begin
-      Tbl.replace seen u ();
-      let is_effect =
-        Dtype.equal (dtype u) Dtype.Void && not (Op.Set.mem (op u) silent)
-      in
-      if is_effect then found := u :: !found
-      else List.iter visit (src_without_body u)
-    end
-  in
-  visit u;
-  List.rev !found
-
-(* Whether [u] does nothing: a no-op, or the group of no effects. *)
-let is_nothing u =
-  match (op u, src u) with Op.Noop, _ | Op.Stack, [] -> true | _ -> false
-
-(* What runs before a store that writes nothing, or else [y]. A group that has
-   an effect is no such store and stays whole, with all it waits for. *)
-let before_idle y =
-  let idle = is_nothing y || (op y = Op.After && is_nothing (nth y 0)) in
-  if not idle then [ y ]
-  else
-    match effects y with
-    | [] -> []
-    | _ when is_group y -> [ y ]
-    | es -> [ group es ]
-
-let pm_idle_stores =
-  let x = Upat.v ~op:(Op.Set.of_list [ Op.Sink; Op.End; Op.After ]) ~name:"x" in
-  pm (fun () ->
-      [
-        rule (x ()) (fun m ->
-            let x = m "x" in
-            let following srcs =
-              if List.equal ( == ) srcs (src x) then None
-              else Some (replace x ~src:srcs)
-            in
-            match (op x, src x) with
-            | Op.After, y :: deps -> (
-                match List.concat_map before_idle deps with
-                | [] -> Some y
-                | deps -> following (y :: deps))
-            | Op.End, e :: counters -> (
-                match before_idle e with
-                | [] -> Some (v Op.Noop)
-                | es -> following (es @ counters))
-            | _, srcs -> following (List.concat_map before_idle srcs));
-      ])
-
 (* A sink takes the sources of these sources in their place. *)
 let sink_like = Op.Set.of_list [ Op.Noop; Op.Stack; Op.Sink; Op.After ]
 
@@ -381,7 +327,7 @@ let sym =
                selection *)
             rule
               (Upat.store indexed [ Upat.load indexed [] ])
-              (fun m -> Some (after (v Op.Noop) [ m "index" ]));
+              (fun m -> Some (idle [ m "index" ]));
             rule
               Upat.(
                 store indexed

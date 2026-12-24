@@ -728,6 +728,12 @@ val compare_range_arg : t -> t -> int
 
     Raises [Invalid_argument] if [r0] or [r1] is not a range. *)
 
+val closed_ranges : t -> t list
+(** [closed_ranges e] is the ranges that [e], an {!Op.End} or a reduce, closes,
+    innermost first: each once, those among its sources after the first and the
+    ranges its other sources after the first run inside ({!val-ranges}), the
+    greatest by argument innermost ({!compare_range_arg}). *)
+
 val range_str : ?color:bool -> t -> string
 (** [range_str ~color r] is [r]'s identity written with underscores, a negative
     part written [m] and its magnitude: [0_1], [m1]. It is in [r]'s axis colour

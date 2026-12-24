@@ -3018,6 +3018,11 @@ let compare_range_arg r0 r1 =
   let c = Axis_type.compare t0 t1 in
   if c <> 0 then c else List.compare Int.compare id0 id1
 
+let closed_ranges e =
+  let closed s = if s.op = Op.Range then [ s ] else Nodes.to_list (ranges s) in
+  dedup_nodes (List.concat_map closed (List.tl e.src))
+  |> List.stable_sort (fun r0 r1 -> compare_range_arg r1 r0)
+
 let multirange_str ?color ?pad rs =
   let s =
     String.concat ","

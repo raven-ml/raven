@@ -815,12 +815,6 @@ let add_control_flow sink =
 
 (* Splitting ends *)
 
-let closed_ranges e =
-  let closed s = if op s = Op.Range then [ s ] else Nodes.to_list (ranges s) in
-  List.concat_map closed (List.tl (src e))
-  |> Helpers.dedup (module Ops)
-  |> List.stable_sort (fun r0 r1 -> compare_range_arg r1 r0)
-
 let do_split_ends e =
   let close ret r = end_ ret [ r ] in
   Some (List.fold_left close (nth e 0) (closed_ranges e))

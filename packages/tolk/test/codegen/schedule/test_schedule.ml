@@ -4498,6 +4498,43 @@ let copies_while f =
 let copied outputs =
   snd (copies_while (fun () -> ignore (keeps_values outputs)))
 
+(* A store into [t] that writes nothing, whose address is loaded from [p] as a
+   kernel leaves it. [t] is as it was, and that kernel is no writer of it: a
+   kernel that reads both is ordered after it, and no copy of [t] is made. *)
+let idle_store_names_no_writer next =
+  let ints = Ops.int ~dtype:Int32 in
+  let p = Ops.new_buffer ~slot:1 cpu 4 Int32 and t = f32 2 in
+  let p1 = assign p Ops.O.(p * ints 2 land ints 3) in
+  let never = Ops.lt (Shape.arange 4) (ints 0) in
+  let idle =
+    Ops.store (Ops.index t [ p1 ]) (Ops.where never (f32 5) Ops.invalid)
+  in
+  let program t1 =
+    Ops.sink [ assign (f32 3) Ops.O.(t + Ops.cast p1 Float32); next t1; p1 ]
+  in
+  let big = program (Ops.after t [ idle ]) and without = program t in
+  let buffers = filled big in
+  let linear, made = copies_while (fun () -> unplanned big) in
+  equal int ~msg:"copies" 0 made;
+  equal int ~msg:"calls"
+    (List.length (Ops.src (unplanned without)))
+    (List.length (Ops.src linear));
+  let into slots = List.filter (fun (s, _, _) -> List.mem s slots) in
+  equal (list write)
+    (into [ 1; 2; 3; 4 ] (Tensors.writes ~buffers without))
+    (into [ 1; 2; 3; 4 ] (Kernel_graphs.linear_writes ~buffers linear))
+
+let idle_stores =
+  group "create_linear_with_vars › a store that writes nothing"
+    [
+      cases "names no writer of its storage, whose state after it is" ~id:fst
+        [
+          ("read", fun t1 -> assign (f32 4) Ops.O.(t1 * fl 3.));
+          ("written", fun t1 -> assign t1 Ops.O.(t1 * fl 3.));
+        ]
+        (fun (_, next) -> idle_store_names_no_writer next);
+    ]
+
 let p4 slot = Shape.param ~shape:[ Int 4 ] ~device:cpu slot Float32
 
 (* A precompiled call storing [f] of its parameter 1 into its parameter 0, given
@@ -7037,6 +7074,7 @@ let () =
          create_linear_with_vars;
          joins;
          views_of_written;
+         idle_stores;
          aliased;
          writes;
          siblings;

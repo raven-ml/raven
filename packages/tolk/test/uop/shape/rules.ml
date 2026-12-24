@@ -289,9 +289,49 @@ let invalid_values =
               Max [ reduce_range ] );
         ]
         folds;
-      test "a store to an invalid index does nothing after its sources"
-        (fun () ->
-          folds_to (Ops.store index f) (Ops.after (raw Noop []) [ index; f ]));
+      cases
+        "a store to an invalid index is a no-op after the states and effects \
+         before it"
+        ~id
+        (let first = Ops.store (Ops.index buf [ a ]) f in
+         let second = Ops.store (Ops.index (Ops.after buf [ first ]) [ b ]) g in
+         let read after =
+           Ops.load (Ops.index (Ops.after buf after) [ r0 ]) []
+         in
+         [
+           ("none", Ops.store index (read []), raw Noop []);
+           ( "one its value reads",
+             Ops.store index (read [ first ]),
+             Ops.after (raw Noop []) [ Ops.after buf [ first ] ] );
+           ( "the last of a chain",
+             Ops.store index (read [ second ]),
+             Ops.after (raw Noop []) [ Ops.after buf [ second ] ] );
+           ( "those a value waits for",
+             Ops.store index (Ops.after (Ops.cast a Float32) [ first; second ]),
+             Ops.after (raw Noop []) [ first; second ] );
+           ( "one before its loop",
+             Ops.store index
+               (Ops.cast
+                  (Ops.range (Sym (Ops.after a [ first ])) [ 1 ])
+                  Float32),
+             Ops.after (raw Noop []) [ first ] );
+         ])
+        folds;
+      cases "the end of nothing is nothing, and nothing waits for it" ~id
+        (let ended srcs = raw End (srcs @ [ r0 ]) in
+         let read = Ops.store index (Ops.load (Ops.index buf [ r0 ]) []) in
+         let st = Ops.store (Ops.index buf [ r0 ]) f in
+         let j = Ops.cast (Ops.range ~dtype:Int32 (Int 4) [ 1 ]) Weak_int in
+         [
+           ("the end of a store", ended [ read ], raw Noop []);
+           ("of a cast counter", raw End [ read; j; r0 ], raw Noop []);
+           ("of a group", ended [ Ops.group [ read; read ] ], raw Noop []);
+           ("a value after it", Ops.after f [ ended [ read ] ], f);
+           ( "a group with an effect",
+             Ops.after f [ Ops.group [ read; st ]; read ],
+             Ops.after f [ raw After [ raw Stack []; st ] ] );
+         ])
+        folds;
       cases "a load from an invalid index is its alternative value, or 0" ~id
         [
           ("no alternative", Ops.load index [], Ops.float ~dtype:Float32 0.);
@@ -1753,6 +1793,18 @@ let ordering =
       test "an end of ranges nothing after it reads is no wait" (fun () ->
           let value = Ops.cast r0 Dtype.Float32 in
           by_symbolic (Ops.after f [ Ops.reduce value Op.Add [ r0 ] ]) f);
+      cases "an end of nothing stays for an effect in a range that it lists"
+        ~id:fst
+        (let st = Ops.store (Ops.index buf [ r0 ]) f in
+         let ended counters =
+           raw End (Ops.after (raw Noop []) [ st ] :: counters)
+         in
+         [
+           ("itself", ended [ r0 ]);
+           ("cast", ended [ Ops.cast r0 Dtype.Int32 ]);
+           ("in two parts", ended Ops.O.[ r0 // int 2; r0 % int 2 ]);
+         ])
+        stays_symbolic;
       test "an after waits on the sources of any other node" (fun () ->
           by_symbolic
             (Ops.after f [ Ops.O.(g + float 1.); store ])

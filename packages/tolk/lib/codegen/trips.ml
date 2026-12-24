@@ -11,7 +11,7 @@ let ranges_closed u = List.tl (src u)
 let is_loop u = (is Op.Reduce u || is Op.End u) && ranges_closed u <> []
 let is_constant r = is Op.Const (nth r 0)
 let extent r = Dtype.Value.to_int (vmax r) + 1
-let innermost u = List.hd (Linearizer.closed_ranges u)
+let innermost u = List.hd (closed_ranges u)
 
 (* Whether [u] reads an element of memory. An index also takes a lane of a
    computed vector. *)
@@ -121,7 +121,7 @@ let as_one ren slots r closing k =
   in
   let lowered u =
     let op, _ = reduce_arg u in
-    let around = List.rev (List.tl (Linearizer.closed_ranges u)) in
+    let around = List.rev (List.tl (closed_ranges u)) in
     if k = n && around = [] && op <> Op.Mul then
       combined u (expand (const (identity_element op (dtype u))) (shape u)) left
     else

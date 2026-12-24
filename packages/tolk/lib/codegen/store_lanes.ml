@@ -95,7 +95,7 @@ let vector_loop ~can_split bytes u =
     | Weak -> not (can_split r)
     | _ -> false
   in
-  match if op u = Op.End then Linearizer.closed_ranges u else [] with
+  match if op u = Op.End then closed_ranges u else [] with
   | r :: around when is_free r -> (
       let body = nth u 0 in
       let stores = effects body in
