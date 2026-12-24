@@ -827,6 +827,43 @@ let stores_of entries =
   let unread = List.tl (Ops.src_without_body last) in
   List.filter (( != ) last) lines @ List.map store unread
 
+let read_only_by =
+  let every = Gen.int_range 1 12 in
+  let lines = Testable.(list (make ~equal:( == ) ~pp:Ops.pp)) in
+  group "work of one reader"
+    [
+      prop "is what is given, and what only its nodes read" ~count:200
+        (Gen.triple web every every) (fun (entries, given, staying) ->
+          let nodes = web_of entries in
+          let nth n =
+            let found = Ops.Tbl.create 16 in
+            List.iteri
+              (fun i u -> if i mod n = n - 1 then Ops.Tbl.replace found u ())
+              nodes;
+            Ops.Tbl.mem found
+          in
+          let is_given = nth given and stays = nth staying in
+          let readers = Linearizer.readers nodes in
+          let found =
+            Linearizer.read_only_by ~stays ~readers (List.filter is_given nodes)
+          in
+          let is_in u = Ops.Nodes.mem u found in
+          let is_read_alone u =
+            readers u <> [] && List.for_all is_in (readers u)
+          in
+          let others = List.filter (Fun.negate is_given) nodes in
+          let is_named_twice u =
+            match readers u with [ v; v' ] -> v == v' | _ -> false
+          in
+          cover "a node that others read alone" (List.exists is_in others);
+          cover "one that its reader names twice"
+            (List.exists (fun u -> is_in u && is_named_twice u) others);
+          cover "one of them that stays"
+            (List.exists (fun u -> is_read_alone u && stays u) others);
+          let expected u = is_given u || (is_read_alone u && not (stays u)) in
+          equal lines (List.filter expected nodes) (List.filter is_in nodes));
+    ]
+
 let by_need =
   let seed = Ops.ins (Ops.int ~dtype:Int32 0) "imm" [] in
   (* every leaf another instruction, with one line that no line of it reads *)
@@ -1808,6 +1845,7 @@ let () =
        [
          loops;
          linearize;
+         read_only_by;
          by_need;
          by_wait;
          workgroup;

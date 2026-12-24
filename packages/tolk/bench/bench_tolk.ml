@@ -40,9 +40,9 @@
    4,000 registers and of 2,000 registers read after one loop, renders a flat
    sum of 8,000 loads, written as several functions, and lowers to NVIDIA's
    instructions a chain of 100 divisions, each a branch, one whose store has a
-   gate, a branch around them all, one block of 500 chains of 16 operations, and
-   a copy of 4,000 elements one by one: their costs grow with the chain, the
-   block or the copy, not its square.
+   gate, a branch around them all, one block of 500 chains of 16 operations, a
+   copy of 4,000 elements one by one, and a store of 500 selections: their costs
+   grow with the chain, the block, the copy or the selections, not its square.
 
    [host] runs, on the host, kernels whose lanes the host's register budget and
    vector width decide, each with the hand-coded optimisations. [x86] runs some
@@ -1354,7 +1354,9 @@ let outputs =
    text for the disk cache, as a first call does. [lower-apart] lowers one block
    of [apart] chains of their own loads, whose lines pass each other where one
    would wait, and [lower-copies] copies [copies] consecutive elements, each by
-   its own load and store, which merge. *)
+   its own load and store, which merge. [lower-selections] lowers a loop whose
+   store sums [selections] selections, each by a flag that no trip changes and
+   that could split the store. *)
 let chain_length = 10_000
 let summed_loads = 8_000
 let registers = 4_000
@@ -1363,6 +1365,7 @@ let divisions = 100
 let wide_divisions = 25
 let apart = 500
 let copies = 4_000
+let selections = 500
 
 let element ?gate ?(dt = Dtype.Float32) slot n i =
   let i = Ops.int ~dtype:Int32 i in
@@ -1436,6 +1439,21 @@ let copied () =
   in
   Ops.sink ~kernel:(Ops.kernel_info ~name:"copies" ()) (List.init copies copy)
 
+let selected () =
+  let open Ops.O in
+  let i = Ops.range ~axis_type:Loop (Int 64) [ 0 ] in
+  let at slot = Ops.index (Shape.param ~shape:[ Int 64 ] slot Float32) [ i ] in
+  let x = Ops.load (at 1) [] in
+  let add sum k =
+    let c = Ops.float ~dtype:Float32 (Float.of_int k) in
+    let flag = Ops.load (element 2 selections k) [] < c in
+    sum + Ops.where flag (x * c) (x + c)
+  in
+  let sum = List.fold_left add x (List.init selections Fun.id) in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~name:"selections" ())
+    [ Ops.end_ (Ops.store (at 0) sum) [ i ] ]
+
 let summed () =
   let n = summed_loads in
   let x i = Ops.load (element 1 n i) [] in
@@ -1473,6 +1491,8 @@ let chains =
           Graph.to_string (Codegen.compile (Codegen.linearize k nvidia) nvidia))
     @ staged ~setup:copied "lower-copies" (fun k -> Codegen.linearize k nvidia)
     @ staged ~setup:chains_apart "lower-apart" (fun k ->
+        Codegen.linearize k nvidia)
+    @ staged ~setup:selected "lower-selections" (fun k ->
         Codegen.linearize k nvidia))
 
 (* These groups compile kernels in their setups. Warm the disk cache in

@@ -76,17 +76,22 @@ let readers nodes =
   List.iter (fun u -> List.iter (read u) (src_without_body u)) nodes;
   Tbl.listed readers
 
-let read_only_by ~stays ~readers nodes is_in =
-  let found = Tbl.create 64 in
-  let visit u =
-    let is_found () =
-      let readers = readers u in
-      readers <> [] && List.for_all (Tbl.mem found) readers && not (stays u)
-    in
-    if is_in u || is_found () then Tbl.replace found u ()
+let read_only_by ~stays ~readers us =
+  let found = Tbl.create 64 and unmet = Tbl.create 64 and order = ref [] in
+  let rec add u =
+    if not (Tbl.mem found u) then begin
+      Tbl.replace found u ();
+      order := u :: !order;
+      List.iter read (src_without_body u)
+    end
+  and read s =
+    let unmet_of s = List.length (readers s) in
+    let n = Option.value (Tbl.find_opt unmet s) ~default:(unmet_of s) - 1 in
+    Tbl.replace unmet s n;
+    if n = 0 && not (stays s) then add s
   in
-  List.iter visit (List.rev nodes);
-  Tbl.mem found
+  List.iter add us;
+  Nodes.of_list (List.rev !order)
 
 (* The branches that each of [nodes] runs in without depending on them: those
    that all its readers run in, where it runs in the loops around them. What

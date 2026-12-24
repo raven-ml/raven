@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- A kernel that stores a value made by many selections compiles faster, for every
+  target. One of 16 stores that select 576 ways takes 0.95 s to write in
+  NVIDIA's instructions, where it took 2.45 s.
 - In the machine code `tolk` writes for GPUs, a store by itself keeps a gate,
   with no branch around it, where the threads of a workgroup may part, and so
   does one to memory they share. On an RTX 5000 Ada, with

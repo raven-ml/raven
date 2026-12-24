@@ -122,12 +122,10 @@ let is_private registers within buf =
    those that take it. What such a node reads then stays with it. *)
 let branch nodes readers registers members clauses =
   let within = ranges (List.hd members) in
-  let run = Tbl.create 16 in
-  let rec add e =
-    Tbl.replace run e ();
-    if is Op.End e then List.iter add (effects (nth e 0))
+  let rec run e =
+    e :: (if is Op.End e then List.concat_map run (effects (nth e 0)) else [])
   in
-  List.iter add members;
+  let run = Nodes.of_list (List.concat_map run members) in
   let privates = Tbl.create 16 in
   let is_private buf =
     match Tbl.find_opt privates buf with
@@ -148,7 +146,7 @@ let branch nodes readers registers members clauses =
     Uniform.is_collective u
     ||
     match op u with
-    | Op.Store when Tbl.mem run u -> false
+    | Op.Store when Nodes.mem u run -> false
     | Op.Store -> (
         match register_at u with
         | Some buf -> not (owned buf && is_private buf)
@@ -158,13 +156,14 @@ let branch nodes readers registers members clauses =
   in
   let rec settle outside =
     let stays u = List.memq u outside in
-    let owned = Linearizer.read_only_by ~stays ~readers nodes (Tbl.mem run) in
+    let alone = Linearizer.read_only_by ~stays ~readers (Nodes.to_list run) in
+    let owned u = Nodes.mem u alone in
     let outlives = outlives owned (lazy (ranges_outside owned)) in
-    match List.filter (fun u -> owned u && outlives u) nodes with
+    match List.filter outlives (Nodes.to_list alone) with
     | [] ->
         let skipped u = owned u && runs_in_all within u in
         Some { members; clauses; owned; skipped }
-    | us when List.exists (Tbl.mem run) us -> None
+    | us when List.exists (Fun.flip Nodes.mem run) us -> None
     | us -> settle (us @ outside)
   in
   settle clauses
@@ -485,47 +484,45 @@ let values_of st =
    each with these clauses, if a store of each side leaves enough work out of
    these stores together. Of several, by those that leave out most. *)
 let splitting readers nodes apart sts =
-  let sts = List.map (fun st -> (st, values_of st)) sts in
   let changes = changes apart in
   let is_fixed c = shape c = [] && (not (is_literal c)) && not (changes c) in
   let fixed u =
     if is Op.Where u then List.filter is_fixed (clauses_of u) else []
   in
   let same = List.equal ( == ) in
-  let skipped clauses =
-    let is_chosen_in u =
-      List.exists (fun (_, values) -> Tbl.mem values u) sts
-    in
-    let selects u = is_chosen_in u && same (fixed u) clauses in
+  let skipped (clauses, choices) =
     (* The clauses are computed for either side, and no branch skips what the
        threads run together. *)
     let stays u = List.memq u clauses || Uniform.is_collective u in
     let readers = Lazy.force readers in
-    let owned = Linearizer.read_only_by ~stays ~readers nodes selects in
-    let is_skipped u =
-      owned u
-      && (is_load u || Op.Set.mem (op u) Op.Set.elementwise)
+    let is_work u =
+      (is_load u || Op.Set.mem (op u) Op.Set.elementwise)
       && List.for_all (runs_in u) apart
     in
-    List.length (List.filter is_skipped nodes)
+    Linearizer.read_only_by ~stays ~readers (List.map snd choices)
+    |> Nodes.to_list |> List.filter is_work |> List.length
   in
-  let choices (_, values) =
+  (* The selections in the value of [st], each with its clauses. *)
+  let choices st =
+    let values = values_of st in
     List.filter (Tbl.mem values) nodes
-    |> List.map fixed
-    |> List.filter (( <> ) [])
+    |> List.map (fun u -> (fixed u, u))
+    |> List.filter (fun (clauses, _) -> clauses <> [])
   in
+  let sts = List.map (fun st -> (st, choices st)) sts in
   let most_first (n, _) (m, _) = Int.compare m n in
   let taken =
-    Helpers.group_by Fun.id same (List.concat_map choices sts)
-    |> List.map (fun (clauses, _) -> (skipped clauses, clauses))
+    Helpers.group_by fst same (List.concat_map snd sts)
+    |> List.map (fun choice -> (skipped choice, fst choice))
     |> List.filter (fun (n, _) -> n >= worthwhile)
     |> List.stable_sort most_first
     |> List.map snd
   in
-  let split ((st, _) as s) =
-    let own = choices s in
-    List.find_opt (fun clauses -> List.exists (same clauses) own) taken
-    |> Option.map (fun clauses -> (st, clauses))
+  let split (st, choices) =
+    let is_own clauses =
+      List.exists (fun (own, _) -> same clauses own) choices
+    in
+    List.find_opt is_own taken |> Option.map (fun clauses -> (st, clauses))
   in
   List.filter_map split sts
 

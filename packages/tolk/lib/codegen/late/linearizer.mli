@@ -135,13 +135,10 @@ val read_only_by :
   stays:(Ops.t -> bool) ->
   readers:(Ops.t -> Ops.t list) ->
   Ops.t list ->
-  (Ops.t -> bool) ->
-  Ops.t ->
-  bool
-(** [read_only_by ~stays ~readers nodes is_in] holds for the nodes [is_in] holds
-    for, and for each other whose readers, of which it has some, it holds for:
-    what computes for them alone. [nodes] is in {!Ops.toposort}'s order, and
-    [readers] is theirs.
+  Ops.Nodes.t
+(** [read_only_by ~stays ~readers us] is [us] and each other node whose
+    {!readers}, of which it has some, are all in the set: what computes for [us]
+    alone.
 
     [stays u] excludes [u], and what [u] computes from with it. Having one
     reader does not make an effect its reader's alone: what a store leaves is

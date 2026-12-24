@@ -26,6 +26,7 @@
 # pending: launch/instructions/render-400 and launch/instructions/render-400-fresh, to record on a quiet machine
 # pending: launch/cuda/compile-256, which now times the lowering before the compiler too, to record on a quiet machine
 # pending: contract/f8-2048, contract/tf32-2048 and launch/cuda/instructions/compile-256, to record on a quiet machine
+# pending: chains/lower-selections and chains/lower-selections-fresh, to record on a quiet machine
 
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=20	1.206e+07	1.199e+07 1.200e+07 1.201e+07 1.201e+07 1.202e+07 1.202e+07 1.203e+07 1.204e+07 1.204e+07 1.205e+07 1.206e+07 1.206e+07 1.207e+07 1.209e+07 1.210e+07 1.210e+07 1.210e+07 1.211e+07 1.212e+07 1.213e+07
 adam_mlp/kernel_graph-fresh	alloc_words	batch=1	n=20	4.370e+05	4.344e+05 4.345e+05 4.353e+05 4.355e+05 4.355e+05 4.360e+05 4.362e+05 4.364e+05 4.366e+05 4.367e+05 4.373e+05 4.378e+05 4.383e+05 4.384e+05 4.385e+05 4.385e+05 4.386e+05 4.390e+05 4.395e+05 4.396e+05
@@ -245,6 +246,7 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # forced: blessed gated-nv/matmul-bias-4x64x128 gated-nv/matmul-16x383x768x768 under load 31.4 on 6 cores
 # pending: launch/cuda/compile-256, which now times the lowering before the compiler too, to record on a quiet machine
 # pending: contract/f8-2048, contract/tf32-2048 and launch/cuda/instructions/compile-256, to record on a quiet machine
+# pending: chains/lower-selections and chains/lower-selections-fresh, to record on a quiet machine
 
 adam_mlp/codegen	wall_time	batch=1	n=20	5.167e-02	4.860e-02 4.884e-02 4.977e-02 4.981e-02 5.027e-02 5.062e-02 5.075e-02 5.085e-02 5.087e-02 5.153e-02 5.181e-02 5.237e-02 5.271e-02 5.303e-02 5.408e-02 5.546e-02 5.603e-02 5.698e-02 6.133e-02 6.993e-02
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=11	1.284e+07	1.281e+07 1.283e+07 1.283e+07 1.284e+07 1.284e+07 1.284e+07 1.285e+07 1.286e+07 1.287e+07 1.287e+07 1.291e+07
