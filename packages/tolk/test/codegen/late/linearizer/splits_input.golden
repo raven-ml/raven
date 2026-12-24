@@ -30,25 +30,13 @@
 29 Ops.STORE dtypes.void [28, 6]
 30 Ops.END dtypes.void [29, 9, 24, 25]
 31 Ops.END dtypes.void [14, 9, 3, 9, 11]
-32 Ops.ADD dtypes.weakint [3, 11]
-33 Ops.END dtypes.void [14, 32, 9]
-34 Ops.CONST dtypes.weakint [] 2
-35 Ops.MUL dtypes.weakint [3, 34]
-36 Ops.END dtypes.void [14, 35, 3, 9, 11]
-37 Ops.CONST dtypes.weakint [] 0
-38 Ops.INDEX dtypes.f32 [1, 37]
-39 Ops.STORE dtypes.void [38, 6]
-40 Ops.CONST dtypes.weakint [] 3
-41 Ops.END dtypes.void [39, 40]
-42 Ops.END dtypes.void [39]
-43 Ops.END dtypes.void [14, 11]
-44 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32)
-45 Ops.ADD dtypes.weakint [9, 11]
-46 Ops.INDEX dtypes.f32 [44, 45]
-47 Ops.STORE dtypes.void [46, 6]
-48 Ops.END dtypes.void [47, 11]
-49 Ops.END dtypes.void [43, 48, 3]
-50 Ops.END dtypes.void [14, 11, 9]
-51 Ops.END dtypes.void [50, 3]
-52 Ops.SINK dtypes.void [8, 15, 16, 23, 30, 31, 33, 36, 41, 42, 49, 51]
+32 Ops.CONST dtypes.weakint [] 0
+33 Ops.INDEX dtypes.f32 [1, 32]
+34 Ops.STORE dtypes.void [33, 6]
+35 Ops.CONST dtypes.weakint [] 3
+36 Ops.END dtypes.void [34, 35]
+37 Ops.END dtypes.void [34]
+38 Ops.END dtypes.void [14, 11, 9]
+39 Ops.END dtypes.void [38, 3]
+40 Ops.SINK dtypes.void [8, 15, 16, 23, 30, 31, 36, 37, 39]
 

@@ -33,7 +33,6 @@ SIMPLIFY = pm_flatten_range + pm_simplify_ranges
 
 def split(u): return graph_rewrite(u, SPLIT, ctx={})
 def simplify(u): return graph_rewrite(u, SIMPLIFY, ctx={})
-def flatten(u): return graph_rewrite(u, pm_flatten_range)
 def unparent(u): return graph_rewrite(u, pm_reduce_unparented)
 def collapse(u): return graph_rewrite(u, pm_reduce_collapse)
 def reduce_simplify(u): return graph_rewrite(u, pm_reduce_simplify)
@@ -139,27 +138,6 @@ def declare_cases(matcher, rewrite, cases):
     table(listed)
     graph(given)
     graph(made)
-
-
-def flatten_cases():
-    r0, r1, r2 = rng(3, 0), rng(4, 1), rng(5, 2)
-    s0, s1 = red(3, 3), red(4, 4)
-    dependent = UOp.range(r0 + 1, 5)
-    value = f32(1.0)
-    return [
-        ("end_of_ranges", store_at(r0 * 4 + r1, value).end(r0, r1)),
-        ("end_of_an_expression", store_at(r0 * 4 + r1, value).end(r0 * 4 + r1)),
-        ("end_of_an_expression_and_a_range", store_at(r0 * 20 + r1 * 5 + r2, value).end(r0 * 4 + r1, r2)),
-        ("end_of_a_repeated_range", store_at(r0, value).end(r0, r0 + 1)),
-        ("end_of_a_dependent_range_first", store_at(r0 * 4 + dependent, value).end(dependent, r0)),
-        ("end_of_nothing", UOp(Ops.END, src=(store_at(UOp.const(0), value),))),
-        ("end_of_a_constant", UOp(Ops.END, src=(store_at(UOp.const(0), value), UOp.const(3)))),
-        ("reduce_of_ranges", (s0 * 4 + s1).cast(dtypes.float).reduce(s0, s1, arg=Ops.ADD)),
-        ("reduce_of_an_expression", (s0 * 4 + s1).cast(dtypes.float).reduce(s0 * 4 + s1, arg=Ops.ADD)),
-        ("reduce_of_a_repeated_range", s0.cast(dtypes.float).reduce(s0, s0, arg=Ops.MAX)),
-        ("reduce_of_nothing", UOp(Ops.REDUCE, src=(value,), arg=(Ops.ADD, 0))),
-        ("reduce_of_an_expression_inside_a_range", (s0 + r0).cast(dtypes.float).reduce(s0 + r0, arg=Ops.ADD)),
-    ]
 
 
 def split_cases():
@@ -350,7 +328,6 @@ def load_collapse_cases():
     ]
 
 
-declare_cases("flatten_range", flatten, flatten_cases())
 declare_cases("split_ranges", split, split_cases())
 declare_cases("simplify_ranges", simplify, simplify_cases())
 declare_cases("reduce_unparented", unparent, unparented_cases())

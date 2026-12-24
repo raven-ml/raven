@@ -231,36 +231,25 @@ let gate ren sink x inside =
    [11]. On the host [b]'s bound is the trips of its block, so that every block
    runs the body of a full one. On a GPU such a bound took up to 1.4 times the
    time (float32 sums of one output a thread, sm_89): [b] runs [d] trips there,
-   those past [x]'s bound gated ({!gate}).
-
-   Where a gate selects [x]'s trips, [o]'s bound selects the blocks, put in once
-   the sums list [o] and [b]: flattened from [o d + b], the ranges of [o]'s
-   bound, which a gate reads, would be summed over too
-   ({!Simplify.pm_flatten_range}). *)
+   those past [x]'s bound gated ({!gate}). *)
 let split_range (ren : Renderer.t) sink (x, n, d) =
   let bound = nth x 0 in
   let blocks t = const_like bound (`Int (Bigint.of_int ((t + d - 1) / d))) in
-  let o = replace x ~src:[ blocks n ] in
+  let count =
+    match counts x with
+    | [ _ ] -> blocks n
+    | ns -> replace bound ~src:(nth bound 0 :: List.map blocks ns)
+  in
+  let o = replace x ~src:[ count ] in
   let full = n / d and left = n mod d in
   let padded = left > 0 && ren.has_local in
   let trips =
     if left = 0 || padded then Int d
     else Sym O.(where (o < int full) (int d) (int left))
   in
-  let at = O.((o * int d) + block_range x trips) in
-  let sink = if padded then gate ren sink x O.(at < bound) else sink in
-  let sink =
-    substitute
-      ~extra_pm:(Pattern_matcher.with_ctx Simplify.pm_flatten_range)
-      ~calls:Skip ~pass:Fixed_point sink
-      [ (x, at) ]
-  in
-  match counts x with
-  | [ _ ] -> sink
-  | ns ->
-      let gated = replace bound ~src:(nth bound 0 :: List.map blocks ns) in
-      substitute ~calls:Skip ~pass:Fixed_point sink
-        [ (o, replace o ~src:[ gated ]) ]
+  let start = O.(o * int d) and b = block_range x trips in
+  let sink = if padded then gate ren sink x O.(start + b < bound) else sink in
+  rerun sink [ split_loop x ~outer:[ o ] ~start b ]
 
 let split ren sink = List.fold_left (split_range ren) sink (splits ren sink)
 

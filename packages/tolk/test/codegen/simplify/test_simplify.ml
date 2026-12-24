@@ -15,48 +15,29 @@ let i n = `Int (Bigint.of_int n)
 let rewrite m u =
   Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u (After_sources m)
 
-let flatten u = rewrite Simplify.pm_flatten_range u
 let unparent u = rewrite Simplify.pm_reduce_unparented u
 let collapse u = rewrite Simplify.pm_reduce_collapse u
-
-(* As a sum is collapsed in pm_reduce_simplify: flattening first drops a range
-   of one trip, which folds to its value 0. *)
-let collapse_flattened u =
-  rewrite (Pm.append Simplify.pm_flatten_range Simplify.pm_reduce_collapse) u
-
 let reduce_simplify u = rewrite Simplify.pm_reduce_simplify u
 let load_collapse u = rewrite Simplify.pm_load_collapse u
 let unpin u = rewrite Simplify.pm_unpin_effects u
 
-(* The range passes read a context, which starts empty; the pipeline flattens
-   the ranges of what they build. *)
+(* The range passes read a context, which starts empty. *)
 let split u =
   Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Ops.Tbl.create 8) u
-    (After_sources
-       (Pm.append Simplify.pm_split_ranges
-          (Pm.with_ctx Simplify.pm_flatten_range)))
+    (After_sources Simplify.pm_split_ranges)
 
 let split_rows u =
   Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Ops.Tbl.create 8) u
     (After_sources
-       (Pm.concat
-          [
-            Simplify.pm_split_row_ranges;
-            Simplify.pm_split_ranges;
-            Pm.with_ctx Simplify.pm_flatten_range;
-          ]))
+       (Pm.concat [ Simplify.pm_split_row_ranges; Simplify.pm_split_ranges ]))
 
 let simplify u =
   Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Ops.Tbl.create 8) u
-    (After_sources
-       (Pm.append
-          (Pm.with_ctx Simplify.pm_flatten_range)
-          Simplify.pm_simplify_ranges))
+    (After_sources Simplify.pm_simplify_ranges)
 
 (* The symbolic pass the pipeline runs before simplifying ranges, which removes
    the guards that hold everywhere. *)
-let initial_symbolic u =
-  rewrite (Pm.append Symbolic.sym Simplify.pm_flatten_range) u
+let initial_symbolic u = rewrite Symbolic.sym u
 
 (* Builders *)
 
@@ -424,23 +405,6 @@ let writes u =
   Interpreter.writes ~buffers:[ (0, [||]); (1, read) ] u
 
 (* Ranges *)
-
-let flattening =
-  let r0 = range 3 0 in
-  group "pm_flatten_range"
-    [
-      test "ranges keep the order they are listed in" (fun () ->
-          let late =
-            Ops.range ~axis_type:Weak (Sym Ops.O.(r0 + Ops.int 1)) [ 4 ]
-          in
-          let u =
-            Ops.end_ (store_at Ops.O.((r0 * Ops.int 4) + late) one) [ late; r0 ]
-          in
-          equal uop u (flatten u));
-      group "flattens each case as its golden states"
-        [ rewrites_as_recorded "flatten_range" flatten ];
-      keeps_case_writes "flatten_range" flatten;
-    ]
 
 let merged_size u = sizes (simplify (kernel [ u ]))
 
@@ -990,14 +954,13 @@ let unparented =
               Reduce
           in
           equal uop u (unparent u));
-      cases "a source that is not a range is refused, as" ~id:fst
-        [
-          ("a constant, a range of one trip folded", Ops.int 0);
-          ("an expression of a range", Ops.O.(r0 + Ops.int 1));
-        ]
-        (fun (_, s) ->
+      test "an expression of a range is refused" (fun () ->
           raises_match (Exn.invalid_arg ?sub:None) (fun () ->
-              unparent (reduce [ x; r0; s ])));
+              unparent (reduce [ x; r0; Ops.O.(r0 + Ops.int 1) ])));
+      test "a constant, a range of one trip folded, is no range" (fun () ->
+          equal uop
+            (unparent (reduce [ x; r0; r1 ]))
+            (unparent (reduce [ x; r0; Ops.int 0; r1 ])));
       cases "a reduction keeps its value over a range that may run no time"
         ~id:pp_reduction reductions_by_size reduces_by_size;
       prop ~count:300 "a reduction keeps its value and type at any sizes"
@@ -1127,17 +1090,15 @@ let collapsing =
             (fun xv ->
               same_value collapse u [] [ (0, `Float xv); (1, `Bool false) ])
             [ -1.; Float.infinity ]);
-      test "a sum over a range of size 1 is refused" (fun () ->
+      test "a sum over a range of one trip is its value" (fun () ->
           let once = range 1 2 in
-          raises_match (Exn.invalid_arg ?sub:None) (fun () ->
-              collapse
-                (sum (Ops.where Ops.O.(once < Ops.int 1) two zero) [ once ])));
+          let u = sum (Ops.where Ops.O.(once < Ops.int 1) two zero) [ once ] in
+          equal Dtypes.const (`Float 2.) (Interpreter.eval (collapse u)));
       group "collapses each case as its golden states"
         [ rewrites_as_recorded "reduce_collapse" collapse ];
       keeps_values "reduce_collapse" collapse;
-      prop ~count:300 "keeps the value of a sum, ranges flattened first"
-        bound_sums
-        (sum_keeps_value collapse_flattened);
+      prop ~count:300 "keeps the value of a sum" bound_sums
+        (sum_keeps_value collapse);
     ]
 
 let reduce_simplifying =
@@ -1518,6 +1479,21 @@ let load_collapsing =
           let u = load_collapse (sum picked [ r ]) in
           equal int 0 (count Reduce u);
           equal (list Dtypes.const) (selected_values table_size) (at_labels u));
+      cases "a sum cut to a piece of one trip keeps its value, by" ~id:fst
+        (let r = range 8 0 in
+         [
+           ("an equality", Ops.eq r (Ops.int 3));
+           ("its first trip", Ops.O.(r < Ops.int 1));
+           ("its last trip", Ops.O.(r < Ops.int 7));
+         ])
+        (fun (_, chosen) ->
+          let r = range 8 0 in
+          let a = Shape.param 0 Float32 and b = Shape.param 1 Float32 in
+          let u = sum (Ops.where chosen a b) [ r ] in
+          let value u =
+            Interpreter.eval ~params:[ (0, `Float 2.); (1, `Float 5.) ] u
+          in
+          equal Dtypes.const (value u) (value (load_collapse u)));
       test "a sum whose index is read at its range adds each trip it selects"
         (fun () ->
           let id = Ops.index (buf ~slot:1 ~size:10 Int32) [ r ] in
@@ -1614,7 +1590,6 @@ let () =
   exit
     (run "Tolk.Simplify"
        [
-         flattening;
          simplifying;
          splitting;
          effects;

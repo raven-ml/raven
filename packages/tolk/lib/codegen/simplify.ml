@@ -11,19 +11,6 @@ module V = Dtype.Value
 
 (* Ranges *)
 
-let flatten_range r =
-  let off = Option.get (range_start (op r)) in
-  let flat = List.concat_map counters (List.drop off (src r)) in
-  Some (replace r ~src:(List.take off (src r) @ dedup_nodes flat))
-
-let pm_flatten_range =
-  Pattern_matcher.v (fun () ->
-      [
-        rule
-          (Upat.v ~op:(Op.Set.of_list [ Op.Reduce; Op.End ]) ~name:"r" ())
-          (fun m -> flatten_range (m "r"));
-      ])
-
 let rec data_ranges roots =
   let seen = Tbl.create 64 in
   let add acc r = if List.memq r acc then acc else r :: acc in
@@ -43,14 +30,6 @@ let rec data_ranges roots =
     end
   in
   List.fold_left go [] roots
-
-let merge_rewrite =
-  Pattern_matcher.concat
-    [
-      pm_substitute;
-      Pattern_matcher.with_ctx Shape.symbolic;
-      Pattern_matcher.with_ctx pm_flatten_range;
-    ]
 
 (* The operations that compute a value and nothing else: merging two ranges
    around them changes nothing but their indices. *)
@@ -147,16 +126,14 @@ let merge_ranges u =
        it never ends: the ranges stay apart. *)
     if n == r0 then None
     else
-      let q = O.(n // s1) and m = O.(n % s1) in
-      let subs = Tbl.create 2 in
-      Tbl.replace subs r0 q;
-      Tbl.replace subs r1 m;
       let ret =
-        graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:subs u
-          (After_sources merge_rewrite)
+        graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
+          (rerun u (join_loops [ r0; r1 ] n))
+          (After_sources Shape.symbolic)
       in
       let left = backward_slice ~calls:Skip ret in
-      if Nodes.mem q left || Nodes.mem m left then None else Some ret
+      let is_left (_, digit) = Nodes.mem digit left in
+      if List.exists is_left (digits [ r0; r1 ] n) then None else Some ret
   in
   List.find_map
     (fun p -> if merges p then merge p else None)
@@ -204,7 +181,7 @@ let mark_gated ctx u =
     (fun r -> if not (Tbl.mem guards r) then whole ctx r)
     (Nodes.to_list (ranges u))
 
-let do_substitute ctx x sub =
+let rewrite_marked ctx x rewrite =
   match arg x with
   (* Only the kernel's root: rewriting a nested sink would leave the binders of
      its enclosing end unchanged. *)
@@ -214,10 +191,9 @@ let do_substitute ctx x sub =
          leaves are not visited again; a range it no longer holds is left. *)
       let within = backward_slice ~calls:Skip x in
       let ret =
-        substitute ~calls:Skip ~pass:Fixed_point x
+        rewrite x
           (Tbl.fold
-             (fun k v acc ->
-               if Nodes.mem k within then (k, sub k v) :: acc else acc)
+             (fun r c acc -> if Nodes.mem r within then (r, c) :: acc else acc)
              ctx [])
       in
       if ret == x then None
@@ -227,6 +203,10 @@ let do_substitute ctx x sub =
         Some
           (graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() ret
              (After_sources Shape.symbolic))
+
+let shrink u sizes =
+  substitute ~calls:Skip ~pass:Fixed_point u
+    (List.map (fun (r, c) -> (r, replace r ~src:[ c ])) sizes)
 
 let pm_simplify_ranges =
   Pattern_matcher.v (fun () ->
@@ -245,7 +225,7 @@ let pm_simplify_ranges =
               (ended_ranges (m "x"));
             None);
         rule_ctx (Upat.op Op.Sink ~name:"x") (fun ctx m ->
-            do_substitute ctx (m "x") (fun r c -> replace r ~src:[ c ]));
+            rewrite_marked ctx (m "x") shrink);
       ])
 
 let mark_range_mod ctx r c =
@@ -259,13 +239,14 @@ let mark_range_mod ctx r c =
       Tbl.replace ctx r c
   | _ -> ()
 
-let split k v =
+let split (k, v) =
   let axis_id = axis_id k and axis_type = axis_type k in
   let part i size =
     replace k ~src:[ size ]
       ~arg:(Range { axis_id = axis_id @ [ i ]; axis_type })
   in
-  O.((part 0 (nth k 0 // v) * v) + part 1 v)
+  let outer = part 0 O.(nth k 0 // v) in
+  split_loop k ~outer:[ outer ] ~start:O.(outer * v) (part 1 v)
 
 let pm_split_ranges =
   Pattern_matcher.v (fun () ->
@@ -276,7 +257,8 @@ let pm_split_ranges =
             mark_range_mod ctx (m "r") (m "c");
             None);
         rule_ctx (Upat.op Op.Sink ~name:"x") (fun ctx m ->
-            do_substitute ctx (m "x") split);
+            rewrite_marked ctx (m "x") (fun u marked ->
+                rerun u (List.map split marked)));
       ])
 
 (* [split_rows ctx red] marks for splitting each range that the reduction [red]
@@ -495,7 +477,9 @@ let check_shared value r =
    and), which are idempotent, is the value. An [After] puts a value in a loop,
    but lanes run at once: they repeat a value that is not computed from them. *)
 let reduce_unparented red =
-  let value = nth red 0 and rngs = List.tl (src red) in
+  let value = nth red 0 in
+  (* a range of one trip is a literal *)
+  let rngs = List.filter (Fun.negate is_literal) (List.tl (src red)) in
   if not (List.for_all (fun x -> op x = Op.Range) rngs) then
     invalid_arg "some reduce srcs aren't ranges";
   match arg red with
@@ -706,14 +690,6 @@ let pm_reduce_load_collapse =
           ]);
     ]
 
-(* A sum's ranges are flattened as it is computed: a range that a source of the
-   sum holds would leave it unresolved. *)
-let collapse_rewrite =
-  Pattern_matcher.append pm_flatten_range pm_reduce_collapse
-
-let load_collapse_rewrite =
-  Pattern_matcher.append pm_flatten_range pm_reduce_load_collapse
-
 let running_in over x =
   let closes u = if op u = Op.Reduce then List.tl (src u) else [] in
   let rec grow known =
@@ -782,7 +758,7 @@ let pm_reduce_simplify =
               (Upat.op Op.Reduce ~name:"red" ~allow_any_len:true
                  ~arg:(Reduce { op = Op.Add; num_axes = 0 })
                  ~src:[ Upat.var "u" ])
-              (fun m -> reduce_collapse collapse_rewrite (m "red") (m "u"));
+              (fun m -> reduce_collapse pm_reduce_collapse (m "red") (m "u"));
           ]);
     ]
 
@@ -790,7 +766,7 @@ let pm_reduce_simplify =
 let load_collapse red =
   match (arg red, src red) with
   | Reduce { op = Op.Add; num_axes = 0 }, [ u; _ ] ->
-      reduce_collapse load_collapse_rewrite red u
+      reduce_collapse pm_reduce_load_collapse red u
   | _ -> None
 
 (* The trips of the range [r] from which a comparison in [u] gives another
@@ -889,7 +865,6 @@ let optimized sink =
       [
         Symbolic.sym;
         Symbolic.pm_move_where_on_load;
-        pm_flatten_range;
         (* A reduce whose source folded to a constant, as [x * 0], has no
            parented ranges: it collapses before the expander. *)
         pm_reduce_unparented;

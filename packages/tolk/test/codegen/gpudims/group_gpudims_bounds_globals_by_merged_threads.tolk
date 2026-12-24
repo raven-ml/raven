@@ -1,4 +1,4 @@
-# tolk D521 golden=e5e7c4516e8ca941c36946aa1a5b8d32
+# tolk D521 D744 golden=e5e7c4516e8ca941c36946aa1a5b8d32
 0 Ops.CONST dtypes.weakint [] 65536
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 256
@@ -41,7 +41,7 @@
 39 Ops.ADD dtypes.weakint [38, 9]
 40 Ops.INDEX dtypes.f32 [1, 39]
 41 Ops.STORE dtypes.void [40, 19]
-42 Ops.END dtypes.void [41, 27, 31, 34, 6, 9]
+42 Ops.END dtypes.void [41, 24, 26, 30, 6, 9]
 43 Ops.SINK dtypes.void [42] KernelInfo()
 44 Ops.SINK dtypes.void [22, 43]
 

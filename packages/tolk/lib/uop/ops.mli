@@ -676,7 +676,9 @@ val range_start : Op.t -> int option
 val ended_ranges : t -> t list
 (** [ended_ranges u] is the ranges that [u] closes: those among its range
     sources, those a {!Op.Barrier} or an {!Op.After}'s effects close, the loop a
-    {!Op.Backedge} repeats. *)
+    {!Op.Backedge} repeats, and those that the places a {!Op.Stage} stores at
+    are computed from, but for a range that only a bound, a divisor or an order
+    reads. *)
 
 val ranges : t -> Nodes.t
 (** [ranges u] is the ranges [u] runs inside: [u] itself if it is a range, then
@@ -728,17 +730,15 @@ val compare_range_arg : t -> t -> int
 
     Raises [Invalid_argument] if [r0] or [r1] is not a range. *)
 
-val counters : t -> t list
-(** [counters s] is the ranges whose counters [s] is computed from, each once:
-    [s] itself if it is a range, both ranges of [(i * 4) + j], the range of a
-    cast counter, the one of [n / s] and [n mod s]. A loop that only the bound
-    of one of them reads, or only the divisor [s], runs around it, and is not
-    among them. *)
-
 val closed_ranges : t -> t list
 (** [closed_ranges e] is the ranges that [e], an {!Op.End} or a reduce, closes,
-    innermost first: each once, the {!counters} of its sources after the first,
-    the greatest by argument innermost ({!compare_range_arg}). *)
+    each once, the greatest by argument first ({!compare_range_arg}), which is
+    the innermost. A source that runs in no range closes none, as the constant
+    that a range of one trip is, and the index of a hardware thread.
+
+    Raises [Invalid_argument] if [e] lists a value computed from a range in the
+    place of the range: who replaces a range says which run instead ({!rerun}).
+*)
 
 val range_str : ?color:bool -> t -> string
 (** [range_str ~color r] is [r]'s identity written with underscores, a negative
@@ -1751,6 +1751,36 @@ val substitute :
     its pair, top-first, rewriting with [extra_pm] as well, which reads the
     substitution, and treating calls and results as {!graph_rewrite} does. Nodes
     paired with themselves are ignored. *)
+
+type rerun
+(** The type for a range that no longer runs: what its readers read instead, and
+    the ranges that run instead. *)
+
+val split_loop : t -> outer:t list -> start:t -> t -> rerun
+(** [split_loop r ~outer ~start inner] runs [r] as the ranges [outer] and in
+    them [inner]: [r] is [start + inner]. [start] is computed from [outer], as
+    [o * 4] for a tile of 4 trips, or [inner]'s bound where tiles differ. *)
+
+val digits : t list -> t -> (t * t) list
+(** [digits rs t] is each of the nested ranges [rs], outermost first, with where
+    it stands at trip [t] of the nest. The outermost takes no remainder: past
+    the nest's last trip, it is past its bound. *)
+
+val join_loops : t list -> t -> rerun list
+(** [join_loops rs n] runs the nested ranges [rs], outermost first, as the one
+    range [n] of as many trips: each is its {!digits} at [n]. *)
+
+val on_threads : t -> t -> rerun
+(** [on_threads r at] runs [r] on a launch's threads, where it stands at [at]:
+    as the thread axes that [at] runs in.
+
+    Raises [Invalid_argument] if [at] runs in a range of another role. *)
+
+val rerun : t -> rerun list -> t
+(** [rerun u rs] is [u] with each range of [rs] run as it says: a reduce or an
+    {!Op.End} that closes the range closes those that run instead, and any other
+    node reads its place. All run at once: a range of [rs] in what another reads
+    or runs instead stays. *)
 
 val assuming : t -> (t * t) list -> t
 (** [assuming u subs] is [u] with each node of [subs] replaced by its pair, as

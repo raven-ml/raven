@@ -4520,25 +4520,18 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   on its data is computed as written`, which ROCm 7.0.0's comgr turns into
   `s_bcnt1` without the option.
 
-## D169. A scheduler reads its kernel's axes once, and keeps a flat kernel
+## D169. A scheduler reads its kernel's axes once
 
-- **tinygrad:** `codegen/opt/postrange.py` `Scheduler.__init__` (rewrites its
-  kernel by `pm_flatten_range`), `Scheduler.rngs` (and `full_shape`, properties
-  computed at each access), `copy` (makes a scheduler of the kernel, rewriting
-  it again), `axes_of` (computes `reduce_ranges` and `rngs`, itself computing
-  `reduce_ranges`) and `reduceops`.
+- **tinygrad:** `codegen/opt/postrange.py` `Scheduler.rngs` (and `full_shape`,
+  properties computed at each access), `axes_of` (computes `reduce_ranges` and
+  `rngs`, itself computing `reduce_ranges`) and `reduceops`.
 - **tolk:** `Postrange.Scheduler.view` (`view_of`), which `slice`, `rngs`,
-  `full_shape`, `reduce_ranges` and `reduceops` read; `Postrange.Scheduler.flat`
-  and `Postrange.Scheduler.v`.
-- **Differs:**
-  - the kernel's slice, its reductions, the ranges they close, its axes and
-    their sizes are computed when first asked after the kernel changes, and kept
-    until it changes. tinygrad computes them at each query;
-  - a kernel whose reductions and ends each close distinct ranges, which the
-    rewrite would leave unchanged, is kept without it; any other is rewritten.
-    tinygrad rewrites every kernel, a copy's included.
-
-  The kernels and the answers are the same.
+  `full_shape`, `reduce_ranges` and `reduceops` read.
+- **Differs:** the kernel's slice, its reductions, the ranges they close, its
+  axes and their sizes are computed when first asked after the kernel changes,
+  and kept until it changes. tinygrad computes them at each query. The answers
+  are the same. A scheduler rewrites no kernel to list its ranges, where
+  tinygrad's `__init__` does, a copy's included: D744.
 - **Reason:** (d): a beam search's rounds and the hand-coded optimisations of
   every kernel. With a range's reduce role read from the reductions, each axis
   query listed the kernel's slice up to five times, and each copy of a scheduler
@@ -4547,10 +4540,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   where it had taken 12% longer.
 - **Pinned by:** `Tolk.Postrange › axes › a scheduler's axes answer as a fresh
   copy's, whatever came before`; `› axes › the axis queries after each recorded
-  case's optimisations answer as its golden states`; `› Scheduler ›` `v's
-  kernel has the ranges its reductions and ends close flattened`, `v's kernel
-  of a recorded kernel is it flattened` and `a copy's kernel after optimising
-  is the kernel flattened`; the tolk bench's `search/actions/*` rows on fudge,
+  case's optimisations answer as its golden states`; the tolk bench's `search/actions/*` rows on fudge,
   and its `*/codegen` rows.
 
 ## D170. A kernel's parameters name no device
@@ -12774,21 +12764,33 @@ folded to another value.
 - **Pinned by:** the Shape suite's `cleared bits`, whose law compares values
   over every integer type.
 
-## D744. An end closes the loops it counts, and none that their bounds read
+## D744. An end lists its loops, and who replaces a loop names those that run
 
-- **tinygrad:** `codegen/simplify.py` `flatten_range`, `uop/ops.py`
-  `UOp._ranges` and the split of an `END`, which close every range that a source
-  other than a `RANGE` runs in.
-- **tolk:** `Ops.counters`, which `Ops.ranges`, `Ops.closed_ranges` and
-  `Simplify.pm_flatten_range` take of such a source.
-- **Differs:** they are the ranges whose counters the source is computed from. A
-  range that only the bound of one of them reads stays open, and so does one
-  that only a divisor reads.
-- **Reason:** (e): an `END` over the cast counter of `j < n[i]` closed the loop
-  over `i` too, and what follows it in the trip of `i` lay outside. So did one
-  over the two parts of a loop of `2 * (i + 1)` trips, which two loops merged
-  to: every row ran the trips of the last.
-- **Pinned by:** the Codegen suite, `two loops in one end run as many trips as
-  their row says`; the Ops suite, `an end of a loop whose length an outer loop
-  reads`; the Shape suite's `the end of nothing is nothing, and nothing waits for
-  it`.
+- **tinygrad:** `codegen/simplify.py` `flatten_range` and `pm_flatten_range`,
+  `uop/ops.py` `UOp._ranges` and the split of an `END`: a pass substitutes an
+  expression for a range, in an `END` or a `REDUCE` too, which then closes every
+  range that the expression runs in.
+- **tolk:** `Ops.rerun`, given by `Ops.split_loop`, `Ops.join_loops` and
+  `Ops.on_threads` what a range's readers read and which ranges run instead;
+  `Ops.closed_ranges` and `Spec.tensor`, which refuse an end or a reduction over
+  anything computed from a range. Nothing flattens a range. To port a change of
+  tinygrad's that substitutes a range, as `gpudims.py` does, give what it
+  substitutes to `rerun`.
+- **Differs:** every op means what it does in tinygrad. An `END` or a `REDUCE`
+  lists ranges in every pass, where tinygrad's may list an index over them from
+  the substitution until its ends are split; the split ends are the same. No
+  pass finds an end's loops in arithmetic: a range that only the bound of a loop
+  reads, or the length that divides a merged one, stays open. A reduction over
+  the constant that a range of one trip folds to closes none, where
+  `reduce_unparented` asserts ranges. A `STAGE` lists the places it stores at,
+  and closes the ranges they count.
+- **Reason:** (e): an `END` over the counter of `j < n[i]` closed the loop over
+  `i` too, and what follows it in the trip of `i` lay outside. So did one over
+  the two parts of a loop of `2 * (i + 1)` trips, which two loops merged to:
+  every row ran the trips of the last.
+- **Pinned by:** the Ops suite, `rerun`; the Codegen suite, `two loops in one
+  end run as many trips as their row says`; the Shape suite's `the end of
+  nothing is nothing, and nothing waits for it`; `range_to_special_splits_its_ends`
+  and the six `group_gpudims` graphs whose `.tolk` names this entry. No golden
+  records `flatten_range`, nor the split of an end over an expression or over
+  another end.

@@ -129,18 +129,6 @@ let bounds ~names slot dt n =
   in
   (bound slot "block_lo", bound (slot + 1) "block_hi")
 
-(* Ends of [r] end [r'] instead. *)
-let pm_end r r' =
-  let ended x = if x == r then r' else x in
-  Pattern_matcher.v (fun () ->
-      [
-        Pattern_matcher.rule (Upat.op ~name:"e" Op.End) (fun m ->
-            let e = m "e" in
-            if List.memq r (src e) then
-              Some (replace e ~src:(List.map ended (src e)))
-            else None);
-      ])
-
 (* The loop runs [lo + r'] for [r'] below [hi - lo]. The passes before kept its
    own bounds, so this is done once the kernel is final. Its parameters take the
    first slots past those already taken, which the numbering of the kernel's
@@ -155,10 +143,7 @@ let split sink =
         bounds ~names:(List.filter_map name all) slot (dtype r) (vmax n)
       in
       let r' = replace r ~src:[ alu hi Op.Sub [ lo ] ] in
-      let sink =
-        substitute ~extra_pm:(pm_end r r') ~calls:Skip ~pass:Fixed_point sink
-          [ (r, alu lo Op.Add [ r' ]) ]
-      in
+      let sink = rerun sink [ split_loop r ~outer:[] ~start:lo r' ] in
       let split = { iterations = ssimplify n; lo = slot; hi = slot + 1 } in
       replace sink ~arg:(Kernel { k with split = Some split })
   | _ -> sink

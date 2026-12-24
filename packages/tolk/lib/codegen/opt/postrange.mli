@@ -39,9 +39,8 @@ module Scheduler : sig
 
   val v : Ops.t -> Renderer.t -> t
   (** [v ast ren] schedules the kernel [ast], the sink of a kernel
-      ({!Ops.type-kernel_info}), for [ren], with the ranges its reductions and
-      ends close flattened ({!Simplify.pm_flatten_range}). A sink without a
-      kernel's argument takes the default one ({!Ops.val-kernel_info}). *)
+      ({!Ops.type-kernel_info}), for [ren]. A sink without a kernel's argument
+      takes the default one ({!Ops.val-kernel_info}). *)
 
   val copy : t -> t
   (** [copy k] is a scheduler of [k]'s kernel and optimisations, which applying
@@ -204,7 +203,7 @@ module Scheduler : sig
       axis [r], [[r'; s]]: [r'] of [r]'s size divided by the amount, and [s], of
       the amount's size and the target's role, numbered after every range of
       [k]'s kernel. [r] becomes [r' * amount + s], or [s * size r' + r'] from
-      the top. The ranges reductions and ends close stay flat.
+      the top. A reduction or an end that closes [r] closes both.
 
       A group, a local split of a reduce axis whose reductions no reduce axis
       encloses, also splits by its amount, into the same new axis, an axis of

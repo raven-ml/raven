@@ -115,10 +115,6 @@ let refuses_as error f =
 let split ?(top = false) axis amount target =
   Opt.Split { axis; amount; target; top }
 
-let flattened ast =
-  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() ast
-    (After_sources Simplify.pm_flatten_range)
-
 (* Writes
 
    What a kernel writes is a function of its stores: the sink's argument, which
@@ -192,37 +188,6 @@ let position r k =
 
 (* Schedulers *)
 
-(* Kernels over [a[r0 * 8 + r1]] whose reduction, or end, closes [closes r0
-   r1]. *)
-let closing ~by_end closes =
-  let r0 = Ops.range ~axis_type:Weak (Int 4) [ 0 ]
-  and r1 = Ops.range ~axis_type:Weak (Int 8) [ 1 ] in
-  let out = Shape.param ~shape:[ Int 32 ] 0 Float32
-  and a = Shape.param ~shape:[ Int 32 ] 1 Float32 in
-  let i = Ops.O.((r0 * Ops.int 8) + r1) in
-  let x = Ops.index a [ i ] in
-  let closer =
-    if by_end then Ops.end_ (Ops.store (Ops.index out [ i ]) x) (closes r0 r1)
-    else
-      Ops.store
-        (Ops.index out [ Ops.int 0 ])
-        (Ops.reduce x Op.Add (closes r0 r1))
-  in
-  Ops.sink ~kernel:(Ops.kernel_info ()) [ closer ]
-
-let closings =
-  List.concat_map
-    (fun (what, closes) ->
-      [
-        ("a reduction closing " ^ what, closing ~by_end:false closes);
-        ("an end closing " ^ what, closing ~by_end:true closes);
-      ])
-    [
-      ("distinct ranges", fun r0 r1 -> [ r0; r1 ]);
-      ("an expression of ranges", fun r0 r1 -> [ Ops.O.((r0 * Ops.int 8) + r1) ]);
-      ("a range twice", fun r0 r1 -> [ r0; r1; r0 ]);
-    ]
-
 let copies =
   cases "a copy of an optimised scheduler holds its kernel"
     ~id:(fun c -> c.name)
@@ -236,13 +201,6 @@ let copies =
 let schedulers =
   group "Scheduler"
     [
-      cases "v's kernel has the ranges its reductions and ends close flattened"
-        ~id:fst closings (fun (_, ast) ->
-          equal Uops.uop (flattened ast) (K.ast (K.v ast (renderer "cpu"))));
-      cases "v's kernel of a recorded kernel is it flattened" ~id:Fun.id
-        recorded_kernels (fun name ->
-          let ast = kernel name in
-          equal Uops.uop (flattened ast) (K.ast (K.v ast (renderer "cpu"))));
       test "v reads the optimisations its kernel's argument lists" (fun () ->
           let k = K.v (Golden.sink "matmul_0.golden") (renderer "metal") in
           equal (list Kernel_opts.opt) [ split 1 32 Local ] (K.applied_opts k));
@@ -934,15 +892,15 @@ let refusals =
     refused
     (fun (c, n) -> leaves_as_it_was c n)
 
-let stays_flat =
-  cases "the ranges reductions and ends close stay flat"
+let stays_valid =
+  cases "an optimised kernel's ends and reductions list ranges, each once"
     ~id:(fun c -> c.name)
     accepted
     (fun c ->
       recorded ~settings:c.settings (fun () ->
           let k = scheduler c in
           List.iter (fun o -> ignore (apply k o)) c.opts;
-          equal Uops.uop (flattened (K.ast k)) (K.ast k)))
+          Spec.type_verify ~calls:Skip Spec.tensor (K.ast k)))
 
 (* [out[i] = i] over 3 [i] of type [dt]. *)
 let typed_rows dt =
@@ -1600,7 +1558,7 @@ let applying =
       range_types;
       padding;
       workgroups;
-      stays_flat;
+      stays_valid;
       keeps_kernel_writes;
       fuzzer;
     ]

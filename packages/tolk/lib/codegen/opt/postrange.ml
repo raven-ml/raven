@@ -233,33 +233,7 @@ module Scheduler = struct
     mutable view : view option;
   }
 
-  (* Whether the ranges each reduction and end of [ast] closes are distinct
-     ranges, which {!Simplify.pm_flatten_range} leaves as they are: checking
-     costs a copy less than rewriting its kernel. *)
-  let flat ast =
-    let rec distinct = function
-      | [] -> true
-      | r :: rest ->
-          op r = Op.Range && (not (List.memq r rest)) && distinct rest
-    in
-    let closes_ranges u =
-      match op u with
-      | Op.Reduce | Op.End ->
-          distinct (List.drop (Option.get (range_start (op u))) (src u))
-      | _ -> true
-    in
-    Nodes.fold
-      (fun u ok -> ok && closes_ranges u)
-      (backward_slice ~calls:Skip ast)
-      true
-
   let v ast ren =
-    let ast =
-      if flat ast then ast
-      else
-        graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() ast
-          (After_sources Simplify.pm_flatten_range)
-    in
     let ast = replace ast ~arg:(Kernel (info ast)) in
     let ids =
       List.filter_map
@@ -281,8 +255,7 @@ module Scheduler = struct
   let view_of ast =
     let slice = Nodes.to_list (backward_slice ~calls:Skip ast) in
     let reduceops = List.filter (fun u -> op u = Op.Reduce) slice in
-    (* The ranges the reductions close: their sources, which the scheduler keeps
-       flat. *)
+    (* The ranges the reductions close: their sources. *)
     let red =
       Helpers.dedup
         (module Ops)
@@ -682,8 +655,6 @@ module Scheduler = struct
                (Render.render (nth rng 0))
                (colored shape)))
 
-  let flatten = Pattern_matcher.with_ctx Simplify.pm_flatten_range
-
   (* [split ~top ~new_rng k rng amount target] splits the axis [rng] into
      [(quotient, made)]: [rng] becomes [quotient * amount + made], or [made *
      size quotient + quotient] if [top], where [made], of [target]'s role, is
@@ -696,13 +667,13 @@ module Scheduler = struct
       | None -> new_range k amount (dtype rng) target
     in
     let replaced_rng = replace rng ~src:[ old_sz ] in
-    let sub_axis =
-      if top then O.((new_rng * old_sz) + replaced_rng)
-      else O.((replaced_rng * z amount) + new_rng)
+    let outer, step, inner =
+      if top then (new_rng, old_sz, replaced_rng)
+      else (replaced_rng, z amount, new_rng)
     in
     k.ast <-
-      substitute ~extra_pm:flatten ~calls:Skip ~pass:Fixed_point k.ast
-        [ (rng, sub_axis) ];
+      rerun k.ast
+        [ split_loop rng ~outer:[ outer ] ~start:O.(outer * step) inner ];
     (replaced_rng, new_rng)
 
   (* A launch splits one loop among its threads, so the axis stays one: it runs
@@ -1176,17 +1147,22 @@ module Scheduler = struct
           List.map
             (fun c ->
               let d = match c with Tc.N _ -> 0 | M _ -> 1 | K _ -> 2 in
-              let replaced, r =
-                match List.find_index (Tc.equal_bit c) tc.frag_c.lanes with
-                | Some j ->
-                    split k axes.(d) (Bigint.of_int 2) Local
-                      ~new_rng:
-                        (let p = 1 lsl j in
-                         O.(warp // int p % int 2))
-                | None -> split k axes.(d) (Bigint.of_int 2) Upcast
-              in
-              axes.(d) <- replaced;
-              (c, r))
+              let two = Bigint.of_int 2 in
+              match List.find_index (Tc.equal_bit c) tc.frag_c.lanes with
+              | None ->
+                  let replaced, r = split k axes.(d) two Upcast in
+                  axes.(d) <- replaced;
+                  (c, r)
+              | Some j ->
+                  (* A loop of two trips, which bit [j] of the warp's thread
+                     runs. *)
+                  let bit = range ~axis_type:Local (Int 2) [ -1; j ] in
+                  let replaced, _ = split k axes.(d) two Local ~new_rng:bit in
+                  let p = 1 lsl j in
+                  let at = O.(warp // int p % int 2) in
+                  k.ast <- rerun k.ast [ on_threads bit at ];
+                  axes.(d) <- replaced;
+                  (c, at))
             (Tc.axis_coords tc)
         in
         match shape () with

@@ -2925,6 +2925,15 @@ let range_start = function
   | Op.Linear -> Some 0
   | _ -> None
 
+(* The ranges whose counters the place [i] is computed from: one that only a
+   bound, a divisor or an order reads runs around them. *)
+let rec counted i =
+  match i.op with
+  | Op.Range -> [ i ]
+  | Op.After | Op.Div | Op.Mod | Op.Truncdiv | Op.Truncmod ->
+      counted (List.hd i.src)
+  | _ -> List.concat_map counted i.src
+
 let rec ended_ranges u =
   let l = u.memos.ended_ranges_memo in
   if l != unset_ranges then l
@@ -2934,6 +2943,7 @@ let rec ended_ranges u =
       | Op.End, _ -> List.filter (fun r -> r.op = Op.Range) (List.drop 1 u.src)
       | Op.Backedge, _ -> (
           match u.src with _ :: loop :: _ -> [ loop ] | _ -> [])
+      | Op.Stage, _ -> dedup_nodes (List.concat_map counted (List.drop 1 u.src))
       | _, Some i -> List.drop i u.src
       | Op.After, _ -> List.concat_map ended_ranges (List.drop 1 u.src)
       | Op.Barrier, _ -> List.concat_map ended_ranges u.src
@@ -2954,35 +2964,10 @@ and compute_ranges u =
   let all =
     dedup_nodes (List.concat_map (fun s -> Nodes.to_list (ranges s)) u.src)
   in
-  let inner =
-    List.fold_left
-      (fun acc er ->
-        let gone = counters er in
-        List.filter (fun r -> not (List.memq r gone)) acc)
-      all (ended_ranges u)
-  in
+  let ended = ended_ranges u in
+  let inner = List.filter (fun r -> not (List.memq r ended)) all in
   Nodes.of_list
     (if u.op = Op.Range then u :: List.filter (fun r -> r != u) inner else inner)
-
-and counters s =
-  let open_ranges = ranges s in
-  let seen = Tbl.create 8 and found = ref [] in
-  let rec visit u =
-    if not (Tbl.mem seen u) then begin
-      Tbl.replace seen u ();
-      match u.op with
-      | Op.Range -> if Nodes.mem u open_ranges then found := u :: !found
-      (* Two loops run as one count [n / length] and [n mod length]. *)
-      | Op.After | Op.Div | Op.Mod | Op.Truncdiv | Op.Truncmod ->
-          visit (List.hd u.src)
-      | _ -> List.iter visit u.src
-    end
-  in
-  if s.op = Op.Range then [ s ]
-  else begin
-    visit s;
-    List.rev !found
-  end
 
 let range_arg u =
   match (u.op, u.arg) with
@@ -3037,7 +3022,15 @@ let compare_range_arg r0 r1 =
   if c <> 0 then c else List.compare Int.compare id0 id1
 
 let closed_ranges e =
-  dedup_nodes (List.concat_map counters (List.tl e.src))
+  let is_loop r =
+    (* a loop of one trip is a constant, and a hardware index runs none *)
+    let runs = Nodes.cardinal (ranges r) > 0 in
+    if runs && r.op <> Op.Range then
+      invalid_argf "an end or a reduction closes ranges, not a %s"
+        (Op.name r.op);
+    runs
+  in
+  dedup_nodes (List.filter is_loop (List.tl e.src))
   |> List.stable_sort (fun r0 r1 -> compare_range_arg r1 r0)
 
 let multirange_str ?color ?pad rs =
@@ -5209,6 +5202,62 @@ let substitute ?extra_pm ~calls ~pass u subs =
       | None -> pm_substitute
     in
     graph_rewrite ~calls ~pass ~ctx:tbl u (Before_sources pm)
+
+(* Loops run as others *)
+
+type rerun = { range : t; at : t; loops : t list }
+
+let split_loop range ~outer ~start inner =
+  { range; at = O.(start + inner); loops = outer @ [ inner ] }
+
+let on_threads range at =
+  let loops = Nodes.to_list (ranges at) in
+  let is_thread r = List.mem (axis_type r) Axis_type.[ Global; Local; Warp ] in
+  match List.find_opt (Fun.negate is_thread) loops with
+  | None -> { range; at; loops }
+  | Some r -> invalid_argf "a thread's index reads the loop %s" (range_str r)
+
+let digits rs t =
+  let digit r (stride, digits) =
+    let size = nth r 0 in
+    let q = match stride with None -> t | Some s -> O.(t // s) in
+    let stride = match stride with None -> size | Some s -> O.(size * s) in
+    let at = if r == List.hd rs then q else O.(q % size) in
+    (Some stride, (r, at) :: digits)
+  in
+  snd (List.fold_right digit rs (None, []))
+
+let join_loops rs n =
+  List.map (fun (range, at) -> { range; at; loops = [ n ] }) (digits rs n)
+
+(* An end takes the places of its ranges as any reader does, which then name the
+   loops that run instead. *)
+let apply_reruns u reruns =
+  let at = Tbl.create 4 and loops = Tbl.create 4 in
+  let add l =
+    Tbl.replace at l.range l.at;
+    Tbl.replace loops l.at l.loops
+  in
+  List.iter add reruns;
+  let closed r = Option.value (Tbl.find_opt loops r) ~default:[ r ] in
+  let close x =
+    let closed = dedup_nodes (List.concat_map closed (List.tl x.src)) in
+    Some (replace x ~src:(List.hd x.src :: closed))
+  in
+  let pm_close =
+    Pattern_matcher.(
+      v (fun () ->
+          [
+            rule
+              (Upat.v ~op:(Op.Set.of_list [ Op.Reduce; Op.End ]) ~name:"x" ())
+              (fun m -> close (m "x"));
+          ]))
+  in
+  graph_rewrite ~calls:Skip ~pass:Once ~ctx:at u
+    (Around_sources
+       { before = pm_substitute; after = Pattern_matcher.with_ctx pm_close })
+
+let rerun u = function [] -> u | reruns -> apply_reruns u reruns
 
 (* A range is a loop, whatever the values it computes with: assuming a fact
    inside one's bound would make another loop of the same identity, which runs

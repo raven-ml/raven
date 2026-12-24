@@ -282,18 +282,17 @@ let group (r : Renderer.t) s s_topo =
           (fun x -> if op x = Op.Store then mask_store axes x else None)
           s_topo
       in
-      let subs =
+      let runs =
         List.filter_map
           (fun x ->
             if op x <> Op.Range then None
-            else
-              Option.map (fun idx -> (x, idx)) (Hashtbl.find_opt idx_of (arg x)))
+            else Option.map (on_threads x) (Hashtbl.find_opt idx_of (arg x)))
           s_topo
       in
       (* A hardware index may be the same node as a loop: replace every loop at
          once, those in the masks included. *)
       let masked = substitute ~calls:Skip ~pass:Fixed_point s masks in
-      Some (substitute ~calls:Skip ~pass:Once masked subs)
+      Some (rerun masked runs)
 
 let group_gpudims r s =
   match arg s with

@@ -12,15 +12,11 @@ let closes u =
   | Op.End | Op.Reduce | Op.Stage | Op.Backedge -> ended_ranges u <> []
   | _ -> false
 
-let closed u =
-  let of_source s = if is Op.Range s then [ s ] else Nodes.to_list (ranges s) in
-  dedup_nodes (List.concat_map of_source (ended_ranges u))
-
-(* The ranges among [closed u] that are loops. Threads are the kernel's own, and
-   the same ones wherever a node closes them. *)
+(* The ranges [u] closes that are loops. Threads are the kernel's own, and the
+   same ones wherever a node closes them. *)
 let looped u =
   let is_thread r = List.mem (axis_type r) Axis_type.[ Global; Local; Warp ] in
-  List.filter (Fun.negate is_thread) (closed u)
+  List.filter (Fun.negate is_thread) (dedup_nodes (ended_ranges u))
 
 let same_nodes us xs =
   List.compare_lengths us xs = 0 && List.for_all (fun u -> List.memq u xs) us
@@ -33,7 +29,7 @@ let read nodes =
   let read = Tbl.create 256 in
   let add u =
     let below = dedup_nodes (List.concat_map (Tbl.listed read) (src u)) in
-    let own = if closes u then closed u else [] in
+    let own = if closes u then ended_ranges u else [] in
     let left = List.filter (fun r -> not (List.memq r own)) below in
     let left = if is Op.Range u then u :: left else left in
     if left <> [] then Tbl.replace read u left

@@ -2010,36 +2010,111 @@ let launches =
           rejects (fun () -> Ops.known_at_launch u));
     ]
 
-(* A loop of as many trips as [x] holds at the trip of an outer one, and what an
-   end may list for it. *)
-let closing =
-  let i = weak_range 0 and k = weak_range 1 in
-  let x = Shape.param ~shape:[ Int 4 ] 0 Int32 in
-  let held = Ops.load (Ops.index x [ i ]) [] in
-  let j = Ops.range ~dtype:Int32 (Sym held) [ 2 ] in
-  let value = Ops.O.(Ops.cast j Weak_int + i) in
-  let counters = Ops.cast j Weak_int in
-  group "an end of a loop whose length an outer loop reads"
+(* A loop [j] of as many trips as its row [i] says, and an end and a reduction
+   that close it alone. *)
+let reruns =
+  let i = weak_range 0 and outer = weak_range 1 in
+  let j = Ops.range (Sym Ops.O.(i + Ops.int 1)) [ 2 ] in
+  let inner = Ops.range (Int 2) [ 3 ] in
+  let x = Shape.param ~shape:[ Int 64 ] 0 Int32 in
+  let store v = Ops.store (Ops.index x [ v ]) (Ops.cast v Int32) in
+  let ended v rs = Ops.end_ (store v) rs in
+  let summed v rs = Ops.reduce v Add rs in
+  let uop = Uops.uop in
+  let closes u l = Ops.rerun u l in
+  let is_run u l expected = equal uop expected (closes u l) in
+  let at = Ops.O.((outer * Ops.int 2) + inner) in
+  let split =
+    Ops.split_loop j ~outer:[ outer ] ~start:Ops.O.(outer * Ops.int 2) inner
+  in
+  group "rerun"
     [
-      cases "closes the loop alone, by" ~id:fst
-        [ ("its range", j); ("its counter cast", counters) ]
-        (fun (_, listed) ->
-          let reduce = Ops.reduce value Add [ listed ] in
-          let e =
-            Ops.v End ~src:[ Ops.store (Ops.index x [ value ]) held; listed ]
-          in
-          equal (list Uops.uop) [ j ] (Ops.counters listed);
-          equal (list Uops.uop) [ j ] (Ops.closed_ranges e);
-          equal (list Uops.uop) [ i ] (Ops.Nodes.to_list (Ops.ranges reduce)));
-      test "closes both ranges that one counter is made of" (fun () ->
-          let merged = Ops.O.((i * Ops.int 4) + k) in
-          equal (list Uops.uop) [ i; k ] (Ops.counters merged));
-      test "closes the one that two counters are the parts of" (fun () ->
-          let length = Ops.O.(i + Ops.int 1) in
-          let n = Ops.range (Sym Ops.O.(Ops.int 2 * length)) [ 3 ] in
-          equal (list Uops.uop) [ n ] (Ops.counters Ops.O.(n // length));
-          equal (list Uops.uop) [ n ] (Ops.counters Ops.O.(n % length)));
+      test "an end of a split loop closes its parts" (fun () ->
+          is_run (ended j [ j ]) [ split ] (ended at [ outer; inner ]));
+      test "a sum over a split loop runs over its parts" (fun () ->
+          is_run (summed j [ j ]) [ split ] (summed at [ outer; inner ]));
+      test "the other loops of an end stay where they are listed" (fun () ->
+          is_run
+            (ended Ops.O.(i + j) [ i; j ])
+            [ split ]
+            (ended Ops.O.(i + at) [ i; outer; inner ]));
+      test "a loop that a bound or a start reads stays open" (fun () ->
+          let part = Ops.range (Sym Ops.O.(i + Ops.int 1)) [ 4 ] in
+          let from = Ops.split_loop j ~outer:[] ~start:i part in
+          let u = closes (ended j [ j ]) [ from ] in
+          equal (list uop) [ part ] (Ops.ended_ranges u);
+          equal (list uop) [ i ] (Ops.Nodes.to_list (Ops.ranges u)));
+      test "the end of two joined loops closes the one, and no row" (fun () ->
+          let trips = Ops.O.(Ops.int 2 * (i + Ops.int 1)) in
+          let n = Ops.range (Sym trips) [ 5 ] in
+          let u = ended Ops.O.(inner + j) [ inner; j ] in
+          let u = closes u (Ops.join_loops [ inner; j ] n) in
+          equal (list uop) [ n ] (Ops.ended_ranges u);
+          equal (list uop) [ i ] (Ops.Nodes.to_list (Ops.ranges u)));
+      test "an end of a loop on threads closes the thread axes it stands on"
+        (fun () ->
+          let warp = Ops.range ~axis_type:Warp (Int 32) [ -1 ] in
+          let bit = Ops.O.(warp // Ops.int 4 % Ops.int 2) in
+          is_run (ended inner [ inner ])
+            [ Ops.on_threads inner bit ]
+            (ended bit [ warp ]));
+      test "no thread's index reads a loop" (fun () ->
+          rejects (fun () -> Ops.on_threads inner i));
+      test "loops run at once, so that two may take each other's place"
+        (fun () ->
+          let thread id = Ops.range ~axis_type:Local (Int 4) [ id ] in
+          let a = thread 7 and b = thread 8 in
+          let at a b = Ops.O.((a * Ops.int 4) + b) in
+          is_run
+            (ended (at a b) [ a; b ])
+            [ Ops.on_threads a b; Ops.on_threads b a ]
+            (ended (at b a) [ b; a ]));
+      cases "closed_ranges leaves out what runs no loop:" ~id:fst
+        [
+          ("a range of one trip", Ops.int 0);
+          ("a hardware index", Ops.special (Int 4) "gidx0");
+        ]
+        (fun (_, s) ->
+          let e = Ops.v End ~src:[ store j; s; j ] in
+          equal (list uop) [ j ] (Ops.closed_ranges e));
+      cases "closed_ranges refuses what is computed from a loop:" ~id:fst
+        [
+          ( "a cast counter",
+            Ops.cast (Ops.range ~dtype:Int32 (Int 4) [ 6 ]) Weak_int );
+          ("a tile's trip", at);
+        ]
+        (fun (_, s) ->
+          let e = Ops.v End ~src:[ store j; s ] in
+          rejects (fun () -> Ops.closed_ranges e));
+      test "a stage closes the ranges its places count" (fun () ->
+          let place = Ops.O.((outer * Ops.int 2) + j) in
+          equal (list uop) [ outer; j ]
+            (Ops.ended_ranges (Ops.stage at [ place ]));
+          let row = Ops.O.(outer // (i + Ops.int 1)) in
+          equal (list uop) [ outer ] (Ops.ended_ranges (Ops.stage at [ row ])));
     ]
+
+(* The digits of each trip of a nest are the trips of its loops. *)
+let digits =
+  prop "digits count a nest's trips, the innermost first to move"
+    Gen.(list ~size:(int_range 1 3) (int_range 1 4))
+    (fun sizes ->
+      let rs = List.mapi (fun k n -> Ops.range (Int n) [ k ]) sizes in
+      let trips =
+        List.fold_right
+          (fun n nest ->
+            List.concat_map
+              (fun d -> List.map (List.cons d) nest)
+              (List.init n Fun.id))
+          sizes [ [] ]
+      in
+      let at t =
+        List.map
+          (fun (_, d) ->
+            Bigint.to_int (Dtype.Value.to_z (Ops.vmin (Shape.simplify d))))
+          (Ops.digits rs (Ops.int t))
+      in
+      equal (list (list int)) trips (List.mapi (fun t _ -> at t) trips))
 
 (* A range's argument: its axis type and a short identity, so that drawn
    arguments often share a type, an identity or a prefix. *)
@@ -2255,7 +2330,8 @@ let groups =
     axis_types_of;
     loads;
     launches;
-    closing;
+    reruns;
+    digits;
     range_args;
     copied_ranges;
     range_strs;

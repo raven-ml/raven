@@ -187,6 +187,11 @@ let expand_range ctx r =
            (fun i -> Int (if i = axis then n else 1))
            (upto (Hashtbl.length ctx))))
 
+(* A store of lanes ends no loop over them. *)
+let end_loops e =
+  let runs r = Nodes.cardinal (ranges r) > 0 in
+  Some (replace e ~src:(nth e 0 :: List.filter runs (srcs e)))
+
 let expander =
   pm (fun () ->
       [
@@ -194,10 +199,10 @@ let expander =
         rule (Upat.op Op.Reduce ~name:"r") (fun m -> expand_reduce (m "r"));
         rule_ctx (Upat.op Op.Range ~name:"r") (fun ctx m ->
             expand_range ctx (m "r"));
+        rule (Upat.op Op.End ~name:"e") (fun m -> end_loops (m "e"));
         rule_ctx (Upat.op Op.Wmma ~name:"u") (fun ctx m ->
             expand_wmma ctx (m "u"));
       ])
-  ++ lift Simplify.pm_flatten_range
   ++ lift Shape.mop_cleanup
 
 (* Broadcasting and devectorizing *)
@@ -534,7 +539,9 @@ let add_local_buffer slots x =
       (List.map extent locals @ List.map (fun n -> Int n) (max_shape x))
       (dtype x)
   in
-  let stored = end_ (store (index buf (locals @ srcs x)) (nth x 0)) (srcs x) in
+  let stored =
+    end_ (store (index buf (locals @ srcs x)) (nth x 0)) (ended_ranges x)
+  in
   Some (index (after buf [ stored ]) locals)
 
 let pm_add_local_buffers =
@@ -729,13 +736,11 @@ let simplified sink =
   sink
   (* collapse loads reduce (indexing by a tensor) *)
   |> rewrite () Simplify.pm_load_collapse
-  |> rewrite (Tbl.create 8)
-       (rows ++ Simplify.pm_split_ranges ++ lift Simplify.pm_flatten_range)
+  |> rewrite (Tbl.create 8) (rows ++ Simplify.pm_split_ranges)
   (* symbolic (NOTE: this is a requirement for pm_simplify_ranges to be
      correct) *)
-  |> rewrite () (Symbolic.sym ++ Simplify.pm_flatten_range)
-  |> rewrite (Tbl.create 8)
-       (lift Simplify.pm_flatten_range ++ Simplify.pm_simplify_ranges)
+  |> rewrite () Symbolic.sym
+  |> rewrite (Tbl.create 8) Simplify.pm_simplify_ranges
 
 (* [ast] with its movements and value bitcasts lowered, its effects pinned: they
    keep their ranges until the expander. *)
@@ -956,9 +961,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
     |> Own_ranges.give
     |> Trips.run_together slots ren
     |> rewrite (slots, ren) (lift Shape.mop_cleanup ++ pm_reduce_local)
-    (* a split range leaves a buffer's end an expression of its parts, which
-       only ends them once flattened *)
-    |> rewrite slots (pm_add_local_buffers ++ lift Simplify.pm_flatten_range)
+    |> rewrite slots pm_add_local_buffers
     (* group GPU dimensions early so their index arithmetic goes through normal
        lowering *)
     |> rewrite_once ren Gpudims.pm_group_gpudims

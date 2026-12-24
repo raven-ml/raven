@@ -350,26 +350,6 @@ let trip ls =
       in
       (t, int n)
 
-(* Each loop of the nest [ls] at its trip [t], counted outermost first: [t]'s
-   digits in the loops' extents. The outermost takes no remainder, so that the
-   trip past the last one reads past the outermost loop's bound, where the
-   copy's gate fails, rather than wrapping. *)
-let digits ls t =
-  match ls with
-  | [ l ] -> [ (l, t) ]
-  | _ ->
-      let strides =
-        fst
-          (List.fold_right
-             (fun l (acc, s) -> (s :: acc, s * extent l))
-             ls ([], 1))
-      in
-      List.mapi
-        (fun i (l, s) ->
-          let q = O.(t // int s) in
-          (l, if i = 0 then q else O.(q % int (extent l))))
-        (List.combine ls strides)
-
 (* The place of the lowest bit of the range [r] that the atom [t] holds: [d]
    where [t] is [r], [r / d], [r mod b] or [(r / d) mod b]. *)
 let place r t =
@@ -1212,10 +1192,7 @@ let deepen (ren : Renderer.t) sink =
         range ~axis_type:(axis_type x) ~dtype:(dtype x) (Int s)
           (axis_id x @ [ step ])
       in
-      substitute
-        ~extra_pm:(Pattern_matcher.with_ctx Simplify.pm_flatten_range)
-        ~calls:Skip ~pass:Fixed_point sink
-        [ (x, O.((o * int s) + b)) ])
+      rerun sink [ split_loop x ~outer:[ o ] ~start:O.(o * int s) b ])
     sink splits
 
 let operands (ren : Renderer.t) sink =
@@ -1980,7 +1957,8 @@ let grouped sink ~outer ~rows staged =
   let size = tiles / groups and longer = tiles mod groups in
   let id = last_axis (toposort ~calls:Skip sink) in
   let c = range ~axis_type:Weak (Int (columns * groups)) [ id + 1 ] in
-  let g = O.(c % int groups) in
+  let tile = range (Int tiles) [ id + 3 ]
+  and g = range (Int groups) [ id + 4 ] in
   let trips, first =
     if longer = 0 then (Int size, O.(g * int size))
     else
@@ -1988,10 +1966,9 @@ let grouped sink ~outer ~rows staged =
         O.((g * int size) + minimum g (int longer)) )
   in
   let i = range ~axis_type:Loop trips [ id + 2 ] in
-  substitute
-    ~extra_pm:(Pattern_matcher.with_ctx Simplify.pm_flatten_range)
-    ~calls:Skip ~pass:Fixed_point sink
-    (digits outer O.(c // int groups) @ digits rows O.(first + i))
+  rerun sink (join_loops rows tile)
+  |> Fun.flip rerun [ split_loop tile ~outer:[ g ] ~start:first i ]
+  |> Fun.flip rerun (join_loops (outer @ [ g ]) c)
 
 (* [kernel], its output loops {!grouped}, with its sum [sum] run over its blocks
    outside the row tiles of a group. The group clears the totals of its row

@@ -225,11 +225,8 @@ def splits():
         ("axis_types", store_in(0, g, lp, rd).end(rd, g, lp)),
         ("identities_of_parts", store_in(0, a, b, c).end(c, a, b)),
         ("repeated_range", u.end(r1, r0, r1, r2)),
-        ("ranges_of_a_source", UOp(Ops.END, src=(u, r0 + r2, r1))),
-        ("source_and_its_range", UOp(Ops.END, src=(u, r0 * 2, r0, r1, r2))),
         ("source_without_ranges", UOp(Ops.END, src=(store_in(0), UOp.const(3)))),
         ("no_range", UOp(Ops.END, src=(store_in(0),))),
-        ("closed_ranges_of_a_source", UOp(Ops.END, src=(u.end(r2), store_in(1, r1, r2).end(r2), r0))),
         ("ended_twice", u.end(r2, r1).end(r0)),
     ]
 

@@ -37,5 +37,5 @@
 36 Ops.CONST dtypes.weakint [] 0
 37 Ops.INDEX dtypes.f32 [1, 36]
 38 Ops.STORE dtypes.void [37, 6]
-39 Ops.SINK dtypes.void [8, 17, 17, 26, 35, 17, 17, 17, 38, 38, 17, 17]
+39 Ops.SINK dtypes.void [8, 17, 17, 26, 35, 17, 38, 38, 17]
 

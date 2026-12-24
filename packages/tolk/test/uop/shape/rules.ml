@@ -325,20 +325,20 @@ let invalid_values =
         (let ended srcs = raw End (srcs @ [ r0 ]) in
          let read = Ops.store index (Ops.load (Ops.index buf [ r0 ]) []) in
          let st = Ops.store (Ops.index buf [ r0 ]) f in
-         let j = Ops.cast (Ops.range ~dtype:Int32 (Int 4) [ 1 ]) Weak_int in
+         let j = Ops.range ~dtype:Int32 (Int 4) [ 1 ] in
          let r1 = Ops.range (Int 4) [ 3 ] and nothing = Ops.store index f in
          let within =
            let held = Ops.cast (Ops.load (Ops.index buf [ r0 ]) []) Int32 in
-           Ops.cast (Ops.range ~dtype:Int32 (Sym held) [ 4 ]) Weak_int
+           Ops.range ~dtype:Int32 (Sym held) [ 4 ]
          in
          let both = Ops.load (Ops.index buf [ Ops.O.(r0 + r1) ]) [] in
          [
            ("the end of a store", ended [ read ], raw Noop []);
-           ("of a cast counter", raw End [ read; j; r0 ], raw Noop []);
+           ("of two loops", raw End [ read; j; r0 ], raw Noop []);
            ( "of an inner loop",
              raw End [ Ops.store index both; r1 ],
              Ops.after (raw Noop []) [ r0 ] );
-           ( "of a cast counter, as many trips as an outer loop reads",
+           ( "of a loop of as many trips as an outer loop reads",
              raw End [ Ops.store index both; r1; within ],
              Ops.after (raw Noop []) [ r0 ] );
            ("of a group", ended [ Ops.group [ read; read ] ], raw Noop []);
@@ -1812,18 +1812,10 @@ let ordering =
       test "an end of ranges nothing after it reads is no wait" (fun () ->
           let value = Ops.cast r0 Dtype.Float32 in
           by_symbolic (Ops.after f [ Ops.reduce value Op.Add [ r0 ] ]) f);
-      cases "an end of nothing stays for an effect in a range that it lists"
-        ~id:fst
-        (let st = Ops.store (Ops.index buf [ r0 ]) f in
-         let ended counters =
-           raw End (Ops.after (raw Noop []) [ st ] :: counters)
-         in
-         [
-           ("itself", ended [ r0 ]);
-           ("cast", ended [ Ops.cast r0 Dtype.Int32 ]);
-           ("in two parts", ended Ops.O.[ r0 // int 2; r0 % int 2 ]);
-         ])
-        stays_symbolic;
+      test "an end of nothing stays for an effect in a range that it lists"
+        (fun () ->
+          let st = Ops.store (Ops.index buf [ r0 ]) f in
+          stays_under_symbolic (raw End [ Ops.after (raw Noop []) [ st ]; r0 ]));
       test "an after waits on the sources of any other node" (fun () ->
           by_symbolic
             (Ops.after f [ Ops.O.(g + float 1.); store ])

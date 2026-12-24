@@ -8,17 +8,11 @@
 (** Range and reduction simplification.
 
     Rewrites of a kernel's loops ({!Op.Range}) and of the reductions and ends
-    that close them: listing the ranges a reduction or end closes, merging and
-    splitting ranges when that simplifies their indices, shrinking ranges to the
-    bound the stores inside them guard them with, and computing reductions whose
-    value has a closed form. *)
+    that close them: merging and splitting ranges when that simplifies their
+    indices, shrinking ranges to the bound the stores inside them guard them
+    with, and computing reductions whose value has a closed form. *)
 
 (** {1:ranges Ranges} *)
-
-val pm_flatten_range : (unit, Ops.t) Ops.Pattern_matcher.t
-(** [pm_flatten_range] replaces the sources of an {!Op.Reduce} or {!Op.End}
-    after its value by the ranges they are or run inside, in order, each once.
-*)
 
 val data_ranges : Ops.t list -> Ops.t list
 (** [data_ranges us] are the ranges that the values [us] are computed from,
@@ -45,10 +39,9 @@ val pm_simplify_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
       rewrite;
     - a range [r] that a store's index guards with [r < c] for a constant [c],
       inside which every effect is a {!Op.Store} whose index so guards it, and
-      that no reduction or {!Op.Stage} closes, as a range or within an
-      expression among the ranges it closes, nor reads in the size of a range it
-      closes, is shrunk to the least of its size and the greatest such [c] when
-      the kernel's {!Op.Sink} is reached. Reads take no part.
+      that no reduction or {!Op.Stage} closes, nor reads in the size of a range
+      it closes, is shrunk to the least of its size and the greatest such [c]
+      when the kernel's {!Op.Sink} is reached. Reads take no part.
 
     Only a sink carrying kernel information is shrunk, and then simplified. That
     is a pass over a whole graph: it rewrites with {!Shape.val-symbolic}, the
@@ -132,10 +125,12 @@ val pm_reduce_unparented : (unit, Ops.t) Ops.Pattern_matcher.t
     number may round to an even one, and the power of a negative value lose its
     sign.
 
-    Raises [Invalid_argument] if a source of the reduction after its value is
-    not a range, or if the value is not computed from a range in lanes but
-    waits, through an {!Op.After}, for a store of a register that is: the lanes
-    share the register. *)
+    A constant, as a range of one trip folds to, is no range and closes nothing.
+
+    Raises [Invalid_argument] if any other source of the reduction after its
+    value is not a range, or if the value is not computed from a range in lanes
+    but waits, through an {!Op.After}, for a store of a register that is: the
+    lanes share the register. *)
 
 val pm_reduce_collapse : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_reduce_collapse] is the rewrites that compute a sum over a range in
@@ -150,9 +145,7 @@ val pm_reduce_collapse : (unit, Ops.t) Ops.Pattern_matcher.t
     {!Shape.val-symbolic}. A float sum so computed is its terms added in another
     order, which rounds differently.
 
-    Raises [Invalid_argument] as {!pm_reduce_unparented} does. A sum over a
-    range of size [1] raises it, since {!Shape.val-symbolic} folds the range to
-    [0]. *)
+    Raises [Invalid_argument] as {!pm_reduce_unparented} does. *)
 
 val pm_reduce_simplify : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_reduce_simplify] is {!pm_reduce_unparented}, and replaces a sum over
@@ -203,7 +196,7 @@ val pm_load_collapse : (unit, Ops.t) Ops.Pattern_matcher.t
 val optimized : Ops.t -> Ops.t
 (** [optimized sink] is the kernel [sink], whose optimisations are applied,
     simplified before its axes expand: {!Symbolic.sym}, gates moved onto the
-    loads they select ({!Symbolic.pm_move_where_on_load}), {!pm_flatten_range},
+    loads they select ({!Symbolic.pm_move_where_on_load}),
     {!pm_reduce_unparented} and {!pm_unpin_effects}.
 
     Raises [Invalid_argument] as {!pm_reduce_unparented} does. *)

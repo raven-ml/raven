@@ -52,8 +52,8 @@ val shared : t
       boolean and comparisons compare operands of one type; a shift's count may
       also be [uint32]; bitwise operations take no floats, and divisions and
       remainders only integers;
-    - casts, ranges, indexes with integer indexes, ends of bounded loops, and
-      loop back-edges on a scalar boolean condition;
+    - casts, ranges, indexes with integer indexes, ends of ranges, each listed
+      once, and loop back-edges on a scalar boolean condition;
     - parameters, local and register buffers, binaries, groups of effects
       ({!Ops.group}), orderings of storage and of scalars after effects, native
       code ({!Op.Native}) of at most one source, calls of opaque bodies whose
@@ -70,11 +70,11 @@ val tensor : t
     a buffer ({!Op.Alloc}); storage and variables from outside a function
     ({!Op.Extern}), no value bound to them; variables without a device;
     unlowered {!Op.Special}s; movement, the shape of a reshape or an expand
-    being integers; reductions over loops, none over a parameter; copies to a
-    device other than a disk; {!Op.Stage}; programs as compilation fills them
-    in: a sink, then its linear form, its source and its binary; and calls of
-    opaque bodies wherever their arguments start, since scheduling decides what
-    each becomes. *)
+    being integers; reductions over ranges, each listed once; copies to a device
+    other than a disk; {!Op.Stage}; programs as compilation fills them in: a
+    sink, then its linear form, its source and its binary; and calls of opaque
+    bodies wherever their arguments start, since scheduling decides what each
+    becomes. *)
 
 val program : t
 (** [program] is {!shared} as programs restrict it: every width is stated, so a

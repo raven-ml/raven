@@ -1104,7 +1104,6 @@ let simplify_copy_kernel call ast dst src =
               [
                 with_ctx Symbolic.sym;
                 with_ctx Prepare.pm_mops;
-                with_ctx Simplify.pm_flatten_range;
                 Simplify.pm_simplify_ranges;
               ]))
     in

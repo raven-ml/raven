@@ -167,6 +167,12 @@ let type_verify ~calls spec ast =
 
 (* Specifications *)
 
+(* An end or a reduction lists the ranges it closes, each once. *)
+let closes_ranges x =
+  let closed = List.tl (src x) in
+  List.for_all (fun r -> op r = Op.Range) closed
+  && List.compare_lengths (dedup_nodes closed) closed = 0
+
 let shared : t =
   Pattern_matcher.fold (fun () ->
       [
@@ -238,10 +244,8 @@ let shared : t =
              ~allow_any_len:true ~name:"x")
           "x"
           (fun x ->
-            no_arg x
-            && List.for_all
-                 (fun u -> op u = Op.Range && Dtype.is_int (dtype u))
-                 (List.tl (src x)));
+            no_arg x && closes_ranges x
+            && List.for_all (fun r -> Dtype.is_int (dtype r)) (List.tl (src x)));
         check
           (pat [ Op.Backedge ] ~dtype:[ Dtype.Void ] ~name:"x"
              ~src:
@@ -468,10 +472,9 @@ let tensor : t =
                match arg x with
                | Reduce { op = reduce; _ } ->
                    Op.Set.mem reduce Op.Set.reduce
+                   && closes_ranges x
                    && List.for_all
-                        (fun y ->
-                          Dtype.mem (dtype y) Dtype.[ Weak_int; Int32 ]
-                          && op y <> Op.Param)
+                        (fun r -> Dtype.mem (dtype r) Dtype.[ Weak_int; Int32 ])
                         (List.tl (src x))
                | _ -> false);
            check

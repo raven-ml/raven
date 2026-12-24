@@ -289,6 +289,21 @@ let starts spec =
     (fun (align, stride, fits) ->
       equal verdict (Some fits) (judge spec (call_on_rows ~align stride)))
 
+(* Two loops, and what [spec] says of a node over both, an end or a sum, that
+   [closing] makes of a list of what it closes. *)
+let i0 = Ops.range ~axis_type:Loop (Int 3) [ 0 ]
+let i1 = Ops.range ~axis_type:Loop (Int 4) [ 1 ]
+
+let closed_lists spec closing =
+  cases "a loop is closed by its range, listed once:" ~id:fst
+    [
+      ("two ranges", ([ i0; i1 ], true));
+      ("a range twice", ([ i0; i1; i0 ], false));
+      ("an index over both", (Ops.O.[ (i0 * int 4) + i1 ], false));
+    ]
+    (fun (_, (closed, valid)) ->
+      equal verdict (Some valid) (judge spec (closing closed)))
+
 let prints_unproved_index () =
   let idx = var "i" (-1) 2 and gate = flag "g" in
   let u = Ops.load (Ops.index (buffer 4) [ idx ]) [ alt; gate ] in
@@ -327,6 +342,9 @@ let prints_unproved_shrink () =
 let shared =
   group "shared"
     [
+      closed_lists Spec.shared (fun closed ->
+          let place = Ops.O.((i0 * int 4) + i1) in
+          Ops.end_ (Ops.store (Ops.index (buffer 12) [ place ]) alt) closed);
       group
         "without check_oob, accepts each recorded access as its golden states"
         [
@@ -368,6 +386,7 @@ let shared =
 let tensor =
   group "tensor"
     [
+      closed_lists Spec.tensor (Ops.reduce Ops.O.(i0 + i1) Op.Add);
       test "accepts a call whatever its arguments' starts" (fun () ->
           equal verdict (Some true)
             (judge Spec.tensor (call_on_rows ~align:16 5)));
