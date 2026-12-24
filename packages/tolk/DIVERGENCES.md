@@ -11783,7 +11783,9 @@ folded to another value.
   trips that stores consecutive elements, of one buffer or of several, computed
   from elements loaded the same way, from buffers it does not store or the place
   it writes, takes a register's lanes a trip, and the trips left over a loop of
-  their own.
+  their own, which reads and writes its storage after the loop of vectors:
+  where a trip updates what it stores, each of the two loads what the other
+  stores, and `Order.loads_first` has no order for them.
 - **Reason:** (d): nothing makes vectors after selection. An attention that fills and
   copies its 64 outputs so took 8.5 times Clang's time, and a loop of lanes copies
   its carries so each trip. A solver's step over lanes that stop apart is several

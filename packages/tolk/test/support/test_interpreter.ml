@@ -1232,6 +1232,33 @@ let writes =
         (fun () -> rejects writes (Ops.v ~src:[ out; seven ] Store));
     ]
 
+(* Effects in order *)
+
+let ordered =
+  let cells = Shape.param ~shape:[ Int 4 ] 0 Dtype.Int32 in
+  let one = Ops.int ~dtype:Dtype.Int32 1 in
+  let r = Ops.range (Int 4) [ 0 ] in
+  let add storage i =
+    let at = Ops.index storage [ i ] in
+    Ops.store at (Ops.add (Ops.load at []) one)
+  in
+  let loop = Ops.end_ (add cells r) [ r ] in
+  let later = add (Ops.after cells [ loop ]) (Ops.int 2) in
+  let run effects =
+    Interpreter.run ~buffers:[ (0, Array.make 4 (int 0)) ] (Ops.sink effects)
+  in
+  group "run"
+    [
+      test "an effect that a store waits for runs once" (fun () ->
+          equal
+            (list (pair Windtrap.int (array value)))
+            [ (0, [| int 1; int 1; int 2; int 1 |]) ]
+            (run [ loop; later ]));
+      test "a store before an effect it waits for is refused" (fun () ->
+          rejects run [ later; loop ];
+          rejects run [ later ]);
+    ]
+
 let () =
   exit
     (run "Interpreter"
@@ -1251,4 +1278,5 @@ let () =
          eval_over;
          overflows;
          writes;
+         ordered;
        ])

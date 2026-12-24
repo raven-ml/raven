@@ -1,4 +1,4 @@
 (test
  (name test_store_lanes)
  (package tolk)
- (libraries windtrap tolk tolk_test))
+ (libraries windtrap tolk tolk_test tolk_run))

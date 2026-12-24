@@ -159,7 +159,9 @@ val run :
     ({!Tolk.Ops.val-ranges}). A read that names no range of a loop runs before
     the loop, once, as a program's does, unless an {!Tolk.Op.After} orders it.
     Lanes ({!Tolk.Ops.Axis_type.Upcast}) are one trip: each store reads for all
-    of them, then writes them.
+    of them, then writes them. What a store waits for ({!Tolk.Op.After}) runs in
+    its own turn.
 
     Raises [Invalid_argument] as {!writes} does, or if [u] holds an effect other
-    than those, or a loop whose end reads storage or a range. *)
+    than those, a loop whose end reads storage or a range, or a store whose turn
+    comes before that of an effect it waits for. *)

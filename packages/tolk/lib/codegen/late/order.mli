@@ -54,7 +54,8 @@ val loads_first : Ops.t -> Ops.t
 
     A load and a store are left alone where they are shown to be apart: they
     start at two constants from one base. Where they are apart for another
-    reason, the store waits though it need not.
+    reason, the store waits though it need not, and two loops that each load
+    what the other stores are refused, unless one depends on the other.
 
     A load whose {!Op.After} of a store was lost is taken for one that comes
     before it, and reads the old value: nothing here tells the two apart.

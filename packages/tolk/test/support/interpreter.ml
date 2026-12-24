@@ -836,9 +836,31 @@ let run ~buffers u =
     in
     replace u (List.filter_map value nodes)
   in
+  let ran = Ops.Tbl.create 16 in
+  (* What [u] waits for, itself or by what it reads. *)
+  let rec awaited u =
+    match Ops.op u with
+    | Op.After ->
+        let x, deps = Ops.with_deps u in
+        deps @ awaited x
+    | _ -> List.concat_map awaited (Ops.src u)
+  in
+  (* [u] without the effects it waits for, which ran in their own turn. *)
+  let alone u =
+    let has_run d = Ops.op d = Op.Range || Ops.Tbl.mem ran d in
+    if not (List.for_all has_run (awaited u)) then
+      invalid_arg "a store runs before an effect it waits for";
+    let bare u =
+      if Ops.op u = Op.After then Some (u, Ops.without_after u) else None
+    in
+    replace u (List.filter_map bare (Ops.toposort ~calls:Skip u))
+  in
   let rec perform u =
+    run_effect u;
+    Ops.Tbl.replace ran u ()
+  and run_effect u =
     match (Ops.op u, Ops.src u) with
-    | Store, _ -> List.iter write (writes ~buffers:memory u)
+    | Store, _ -> List.iter write (writes ~buffers:memory (alone u))
     | Sink, effects -> List.iter perform effects
     | After, _ :: effects when Ops.is_group u -> List.iter perform effects
     | End, body :: ranges ->

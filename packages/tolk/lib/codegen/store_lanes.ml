@@ -121,18 +121,27 @@ let in_vectors { body; r; around; trips; lanes } =
   let axis ?(axis_type = axis_type r) k n =
     range ~axis_type ~dtype:(dtype r) (Int n) (axis_id r @ [ lanes; k ])
   in
-  let loop at ranges =
-    end_ (substitute ~calls:Skip ~pass:Fixed_point body [ (r, at) ]) ranges
-  in
+  let body_at i = substitute ~calls:Skip ~pass:Fixed_point body [ (r, i) ] in
   let vector = axis 0 (trips / lanes) in
   let lane = axis ~axis_type:Axis_type.Upcast 1 lanes in
-  let whole = loop O.((vector * int lanes) + lane) [ lane; vector ] in
+  let whole = end_ (body_at O.((vector * int lanes) + lane)) [ lane; vector ] in
   let left = trips mod lanes in
   let both =
     if left = 0 then whole
     else
       let rest = axis 2 left and kept = trips - left in
-      group [ whole; loop O.(int kept + rest) [ rest ] ]
+      let body = body_at O.(int kept + rest) in
+      (* Where the loop updates what it writes, each of the two reads storage
+         that the other writes, and nothing else says which runs first. *)
+      let after_whole st =
+        let at = nth st 0 in
+        (at, at_storage (fun s -> after s [ whole ]) at)
+      in
+      let body =
+        substitute ~calls:Skip ~pass:Once body
+          (List.map after_whole (effects body))
+      in
+      group [ whole; end_ body [ rest ] ]
   in
   if around = [] then both else end_ both around
 

@@ -112,9 +112,11 @@ let kernel =
   in
   let stored =
     let+ over = over
-    and+ terms = list ~size:(int_range 0 2) read
+    and+ own = of_list [ []; [ false ]; [ false; true ] ]
+    and+ others = list ~size:(int_range 0 2) read
     and+ adds = int_range 0 5
     and+ gated = frequency [ (9, constant false); (1, constant true) ] in
+    let terms = List.map (fun fixed -> { over with fixed }) own @ others in
     { over; terms; adds; gated }
   in
   let* family = of_list families in
@@ -165,6 +167,33 @@ let filled k =
 
 let contents = list (pair int (array Dtypes.value))
 
+(* Whether [k] can be lowered: no trip stores a cell that another stores or that
+   another reads at its own place, and no store has a gate of its own, which
+   only lowering makes. *)
+let is_lowered k =
+  let written = List.map (fun st -> st.over.slot) k.stores in
+  let is_free st =
+    let reads t = t = st.over || t.fixed || not (List.mem t.slot written) in
+    (not st.gated) && List.for_all reads st.terms
+  in
+  List.length (List.sort_uniq Int.compare written) = List.length written
+  && List.for_all is_free k.stores
+
+(* Lowers [k] for each host, and is what the buffers hold once this machine's
+   instructions have run. *)
+let run_lowered k =
+  let sink = sink_of k in
+  List.iter (fun (_, host) -> ignore (Codegen.linearize sink host)) hosts;
+  let host = Run.instructions () in
+  let program = Codegen.compile (Codegen.linearize sink host) host in
+  let buffers = filled k in
+  let ran = Run.on_host program buffers in
+  (* The program takes only the buffers it reads or writes. *)
+  List.map
+    (fun (slot, held) ->
+      (slot, Option.value (List.assoc_opt slot ran) ~default:held))
+    buffers
+
 let changes_no_value k =
   let sink = sink_of k and buffers = filled k in
   let want = Interpreter.run ~buffers sink in
@@ -177,13 +206,54 @@ let changes_no_value k =
     vectors != sink
   in
   let taken = List.exists Fun.id (List.map taken hosts) in
+  if is_lowered k then equal contents ~msg:"lowered" want (run_lowered k);
   let two = List.length k.stores = 2 in
+  let updates { over; terms; _ } = List.mem over terms in
   cover "in vectors" taken;
   cover "two stores in vectors" (taken && two);
   cover "one end of two ranges, in vectors"
     (taken && Option.is_some k.rows && not k.apart);
   cover "the kernel's own range, in vectors" (taken && k.axis = Weak);
+  cover "a row updated in vectors"
+    (taken && is_lowered k && List.exists updates k.stores);
+  let is_read_once { over; terms; _ } =
+    List.exists (fun t -> t.fixed && t.slot = over.slot) terms
+  in
+  cover "a cell of the row stored, read once before it, in vectors"
+    (taken && is_lowered k && List.exists is_read_once k.stores);
   cover "one trip after another" (not taken)
+
+(* A row that each trip updates, or two of them. The vectors and the trips they
+   leave load what the other stores, whatever number of trips is left. Where
+   [read_once], each trip adds the first cell too, as it was before the loop. *)
+let updates ~trips ~rows ~read_once dt =
+  let stored slot =
+    let over = { slot; off = 0; fixed = false } in
+    let once = if read_once then [ { over with fixed = true } ] else [] in
+    { over; terms = over :: once; adds = 1; gated = false }
+  in
+  {
+    types = List.init slots (Fun.const dt);
+    rows = None;
+    trips;
+    axis = Loop;
+    row_inside = false;
+    apart = true;
+    beside = false;
+    stores = List.init rows stored;
+  }
+
+let updates_rows (_, rows, read_once) =
+  let check trips dt =
+    let k = updates ~trips ~rows ~read_once dt in
+    equal contents
+      ~msg:(Format.asprintf "%a" pp k)
+      (Interpreter.run ~buffers:(filled k) (sink_of k))
+      (run_lowered k)
+  in
+  for trips = 1 to 40 do
+    List.iter (check trips) (List.concat families)
+  done
 
 (* What is left alone *)
 
@@ -245,6 +315,14 @@ let () =
          prop "vectors change no value" ~count:400
            (Gen.with_pp pp (Gen.such_that is_ordered kernel))
            changes_no_value;
+         cases "a loop updates its rows, whatever its trips"
+           ~id:(fun (name, _, _) -> name)
+           [
+             ("one", 1, false);
+             ("two", 2, false);
+             ("one, and a cell read before it", 1, true);
+           ]
+           updates_rows;
          cases "NOOPT leaves each loop its trips" ~id:fst axes honours_noopt;
          test "the loops left whole" leaves_whole;
          cases "a loop in vectors keeps its type" ~id:fst axes keeps_the_type;
