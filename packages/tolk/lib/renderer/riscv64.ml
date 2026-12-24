@@ -1144,7 +1144,7 @@ module Make () : S = struct
 
   (* [base + scale * index], in one register. *)
   let scaled cpu base scale index =
-    let dt = Dtype.Uint64 and index = general (Ops.cast index Dtype.Int64) in
+    let dt = Dtype.Uint64 and index = general (extended index) in
     if scale > 1 && cpu.zba then ins dt (of_width scale shadd) [ index; base ]
     else
       let by = imm (log2_bytes (8 * scale)) in

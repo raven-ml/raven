@@ -93,6 +93,8 @@ let wide x =
     let dt' = if signed dt then Dtype.Int32 else Uint32 in
     if is_literal x then cconst dt' (value x) else cast x dt'
 
+let extended i = cast (Option.value (uncast_int i) ~default:i) Dtype.Int64
+
 (* Machines that clear the upper half *)
 
 module Upper_cleared = struct
@@ -108,7 +110,7 @@ module Upper_cleared = struct
   let extended_index i =
     let is_natural = Dtype.Value.(of_int 0 <= vmin i) in
     if bits (dtype i) = 32 && fills_register i && is_natural then i
-    else cast (Option.value (uncast_int i) ~default:i) Dtype.Int64
+    else extended i
 end
 
 let ordered x = function [] -> x | deps -> after x deps

@@ -70,6 +70,10 @@ val wide : Ops.t -> Ops.t
 (** [wide x] is the integer [x] in 32 bits at least, those above its own as its
     value has them. *)
 
+val extended : Ops.t -> Ops.t
+(** [extended i] is the integer [i] in 64 bits: the one it was cut from, where
+    the cut {{!Ops.uncast_int}kept its value}, and else [i] extended. *)
+
 (** {2:upper_cleared Machines that clear the upper half}
 
     An instruction of x86-64 or arm64 on 32 bits clears the 32 bits above them
@@ -86,8 +90,7 @@ module Upper_cleared : sig
   val extended_index : Ops.t -> Ops.t
   (** [extended_index i] is the index [i] as 64 bits: [i] itself where its
       bounds show that its 32 are never negative, and those above are
-      {{!fills_register}cleared}, and else [i] extended, or the integer it was
-      cut from where the cut {{!Ops.uncast_int}kept its value}. *)
+      {{!fills_register}cleared}, and else {!extended}[ i]. *)
 end
 
 val ordered : Ops.t -> Ops.t list -> Ops.t
