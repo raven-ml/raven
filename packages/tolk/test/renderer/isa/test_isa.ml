@@ -841,6 +841,27 @@ let functions kernels (_, renderer) =
   in
   equal (list string) [] (List.filter taken names)
 
+(* The setting that a set names for what only C can call. *)
+let as_c name =
+  match name with
+  | "NVIDIA" -> "GPU_RENDERERS=CUDA"
+  | "AMD" -> "GPU_RENDERERS=HIP"
+  | _ -> "MACHINE_CODE=0"
+
+let set_of target = List.nth (String.split_on_char ':' target) 1
+
+let calls_c (target, renderer) =
+  let k =
+    Ops.sink ~kernel:(Ops.kernel_info ())
+      [ Ops.call (Ops.native (Format "")) [] ]
+  in
+  let set = set_of target in
+  raises
+    (Invalid_argument
+       (Printf.sprintf "a kernel in %s instructions can't call C code: %s %s"
+          set (as_c set) "compiles the kernel as C"))
+    (fun () -> Codegen.linearize k renderer)
+
 let operations =
   let kernels =
     List.filter_map
@@ -849,7 +870,11 @@ let operations =
   in
   let op = Testable.make ~pp:Op.pp ~equal:Op.equal in
   let refused (name, renderer) =
-    let calls = (Op.Native, name ^ " has no instruction for CALL of dtypes.void")
+    let calls =
+      ( Op.Native,
+        Printf.sprintf
+          "a kernel in %s instructions can't make this call of an address" name
+      )
     and tables =
       ( Op.Binary,
         name ^ "'s kernels hold no table: pass its bytes as an argument" )
@@ -878,7 +903,7 @@ let operations =
             (List.map fst (List.filter (fun k -> not (holds k)) kernels)));
       cases "every set compiles each, or refuses it by name" ~id:fst sets
         (fun (target, renderer) ->
-          let name = List.nth (String.split_on_char ':' target) 1 in
+          let name = set_of target in
           let refusal (op, k) =
             match Selection_kernels.compile renderer k with
             | (_ : Ops.t) -> None
@@ -890,6 +915,8 @@ let operations =
             (List.filter_map refusal kernels));
       cases "a function named as an instruction is refused" ~id:fst sets
         (functions (List.map snd kernels));
+      cases "a call of C code names the setting that compiles it" ~id:fst sets
+        calls_c;
     ]
 
 let () =

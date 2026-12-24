@@ -246,6 +246,9 @@ covers files.
   function by a name that is also an instruction's, such as `exp2` on NVIDIA
   GPUs or `copy` on any device, is refused. It ran the instruction, and gave its
   value.
+- Where tolk writes a kernel's instructions itself, the `Invalid_argument` of a
+  kernel that calls C code, or a kernel compiled on its own, names the setting
+  that compiles it, such as `GPU_RENDERERS=CUDA`.
 - A `float32` or `float64` sum of products adds each product rounded once also
   where the sum is padded or a mask selects its products against 0, as
   `Codegen` states. The last bits of such sums change: on GPUs, of products

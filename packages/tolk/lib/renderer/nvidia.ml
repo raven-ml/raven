@@ -2380,6 +2380,7 @@ module Make () : S = struct
     in
     {
       Lines.name = "NVIDIA";
+      as_c = "GPU_RENDERERS=CUDA";
       rows = by_name;
       loaded = loaded places;
       stored = stored places;

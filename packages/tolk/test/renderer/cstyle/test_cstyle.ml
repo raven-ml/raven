@@ -2396,9 +2396,6 @@ let instructions_group =
         (List.map
            (fun (name, f) -> test name (f in_instructions))
            claims_of_instructions);
-      test "refuses custom code" (fun () ->
-          raises_match (Exn.invalid_arg ~sub:" has no instruction for")
-            (fun () -> loaded in_instructions "clang_custom"));
       group "every kernel the interpreter runs writes what it computes"
         (List.map
            (writes_as_instructions draw_inputs)

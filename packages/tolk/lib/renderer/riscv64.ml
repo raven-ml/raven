@@ -1886,6 +1886,7 @@ module Make () : S = struct
   let selection cpu =
     {
       Lines.name = "RISCV64";
+      as_c = Host.as_c;
       rows = by_name;
       loaded = loaded cpu;
       stored = stored cpu;

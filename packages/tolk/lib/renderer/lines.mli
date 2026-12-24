@@ -70,6 +70,9 @@ val latency :
 
 type ('operand, 'code) selection = {
   name : string;  (** The set's name, for what it refuses. *)
+  as_c : string;
+      (** The setting under which kernels of a target that names no renderer are
+          compiled as C, for a kernel that calls what only C can. *)
   rows : ('operand, 'code) table;  (** Every row an instruction may be of. *)
   loaded : Ops.t -> Ops.t;
       (** An {!Op.Load}. In a set with {!Isa.t.guards} it may have two sources
@@ -117,7 +120,8 @@ val isel_matcher :
     Raises [Invalid_argument], naming the set, the operation and its type, on
     one that no instruction computes: a scalar operation that [computed] lacks,
     or one that [own] does. Of a table ({!Op.Binary}) that [own] lacks, it says
-    to pass the bytes as an argument. *)
+    to pass the bytes as an argument. Of a call it says what is called, and
+    names [as_c] where that is C code or a kernel compiled on its own. *)
 
 (** {1:allocation Around allocation} *)
 

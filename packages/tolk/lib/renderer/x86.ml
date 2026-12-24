@@ -2309,6 +2309,7 @@ module Make () : S = struct
     in
     {
       Lines.name = "X86";
+      as_c = Host.as_c;
       rows = by_name;
       loaded;
       stored;

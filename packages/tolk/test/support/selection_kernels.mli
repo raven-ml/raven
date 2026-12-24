@@ -441,9 +441,9 @@ val calls_programs : Ops.t
 (** [calls_programs] is a launch of two calls of one kernel, which instructions
     make calls of its program. *)
 
-val uncallable : (string * Ops.t) list
+val uncallable : (string * Ops.t * string) list
 (** [uncallable] is kernels with a call that no instruction set makes, by what
-    is wrong with it. *)
+    is wrong with it, and what a set says that it can't do. *)
 
 val all : bytes:int -> int list -> Ops.t list
 (** [all ~bytes widths] is {!one} of every computation at each of [widths] and

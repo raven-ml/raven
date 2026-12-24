@@ -61,6 +61,7 @@ let latency ~row_of cycles ~others =
 
 type ('operand, 'code) selection = {
   name : string;
+  as_c : string;
   rows : ('operand, 'code) table;
   loaded : Ops.t -> Ops.t;
   stored : Ops.t -> Ops.t;
@@ -77,13 +78,25 @@ let store_register buf choices x =
   Isa.copy ~reg (after x [ buf ])
 
 let refuse s u =
-  if is Op.Binary u then
-    invalid_argf "%s's kernels hold no table: pass its bytes as an argument"
-      s.name
-  else
-    invalid_argf "%s has no instruction for %s of %s" s.name
-      (Op.name (op u))
-      (Format.asprintf "%a" Dtype.pp (dtype u))
+  match op u with
+  | Op.Binary ->
+      invalid_argf "%s's kernels hold no table: pass its bytes as an argument"
+        s.name
+  | Op.Call ->
+      let by_c callee =
+        Printf.sprintf "call %s: %s compiles the kernel as C" callee s.as_c
+      in
+      invalid_argf "a kernel in %s instructions can't %s" s.name
+        (match arg (body u) with
+        | Native { code = Format _; _ } -> by_c "C code"
+        | String kernel -> by_c ("the kernel " ^ kernel)
+        | Native { code = Symbol f; _ } -> "call the function " ^ f
+        | Native { code = Instruction i; _ } -> "hold the instruction " ^ i
+        | Native { code = Address; _ } -> "make this call of an address"
+        | _ -> "call a program")
+  | o ->
+      invalid_argf "%s has no instruction for %s of %s" s.name (Op.name o)
+        (Format.asprintf "%a" Dtype.pp (dtype u))
 
 (* [u] by the rows, or else lane by lane. *)
 let computed s u =

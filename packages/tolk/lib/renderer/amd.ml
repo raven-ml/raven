@@ -2409,6 +2409,7 @@ module Make () : S = struct
     in
     {
       Lines.name = "AMD";
+      as_c = "GPU_RENDERERS=HIP";
       rows = by_name;
       loaded = loaded k;
       stored = stored k;

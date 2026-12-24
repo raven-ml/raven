@@ -1273,19 +1273,6 @@ let pack_calls sink =
       let block = Shape.placeholder ~slot:0 ~addrspace:Private [ n ] Uint64 in
       rewrite_once block pm_pack_calls sink
 
-(* [sink] in [isa]'s instructions. A body it calls would keep the nodes of its
-   own list, which no instruction set encodes. *)
-let select_instructions (isa : Isa.t) sink =
-  let refuse_body u =
-    match (op u, src u) with
-    | Op.Call, body :: _ when is Op.Linear body ->
-        invalid_argf "a kernel in instructions calls the body %s"
-          (match arg body with String name -> name | _ -> assert false)
-    | _ -> ()
-  in
-  List.iter refuse_body (toposort ~calls:Skip sink);
-  Isa.select isa sink
-
 (* An order or a part that stayed a line would keep, in the program, the
    instructions as they were before allocation. After it, a [Noop] stands for
    each copy and constant that left the list. *)
@@ -1454,7 +1441,7 @@ let linearized ?beam ?samples ?optimize ?lowered ~program ast (ren : Renderer.t)
   in
   do_linearize ren info
     (match ren.output with
-    | Instructions isa -> select_instructions isa low
+    | Instructions isa -> Isa.select isa low
     | Source _ -> low)
 
 let compile prg ren =

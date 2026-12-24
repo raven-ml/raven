@@ -1044,9 +1044,8 @@ let numbers_its_threads m () =
   let number k = of_int Int32 (if k < count then k + 1 else 0) in
   equal (array Dtypes.value) (Array.init room number) (List.assoc 0 out)
 
-let refuses_to_call m (_, k) =
-  raises_match (Exn.invalid_arg ~sub:" has no instruction for") (fun () ->
-      compile m k)
+let refuses_to_call m (_, k, why) =
+  raises_match (Exn.invalid_arg ~sub:("can't " ^ why)) (fun () -> compile m k)
 
 let kernels m =
   [
@@ -1152,8 +1151,9 @@ let kernels m =
     test "DEBUG=4 prints the listing" (prints_its_listing m);
     test "domains that compile at once write what one writes"
       (compiles_on_domains m);
-    cases "raises Invalid_argument on a call with" ~id:fst uncallable
-      (refuses_to_call m);
+    cases "raises Invalid_argument on a call with"
+      ~id:(fun (wrong, _, _) -> wrong)
+      uncallable (refuses_to_call m);
   ]
   @
   if List.for_all (( = ) 1) m.threads then []

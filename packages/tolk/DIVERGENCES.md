@@ -11076,18 +11076,19 @@ folded to another value.
   graph's text, and its binary at once, and `pm_to_program`, which renders
   where a line is no call of native code.
 - **tolk:** `Isa.t` and `Renderer.t.output`; `Codegen.do_render`,
-  `Codegen.do_compile`, `Codegen.select_instructions`.
+  `Codegen.do_compile`, `Lines.refuse`.
 - **Differs:** a renderer outputs source for a compiler, or an instruction set.
   `do_render` writes the listing as any source, by `Renderer.t.render`, and
   `do_compile` encodes a program of the latter. A renderer with an instruction
   set compiles no program, whatever its lines. A kernel that calls a body is
-  refused before selection, which sees no node of the body.
+  refused where selection meets the call, before any node of the body.
 - **Reason:** (a): `Renderer.t` is a record, and each instruction set makes one.
   (c): programs are kept on disk up to their source, so one function encodes a
   program made and one read back.
 - **Pinned by:** the Codegen suite's `instructions` (every test), `programs are
-  kept on disk › a program in instructions is read back by the next process` and
-  `a kernel in instructions that calls a body is refused`.
+  kept on disk › a program in instructions is read back by the next process`, and
+  each selection suite's `raises Invalid_argument on a call with › a kernel
+  compiled on its own`.
 
 ## D529. An index past a shaped index's axes selects its element first
 

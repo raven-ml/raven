@@ -511,7 +511,9 @@ val select : t -> Ops.t -> Ops.t
 (** [select isa sink] is the lowered kernel [sink] in [isa]'s instructions:
     {!ready}, then rewritten by its {!t.selection}. Each store and call stays in
     the loops and the branches it runs in, whatever the selection folds of what
-    it reads ({!Simplify.pinned}). *)
+    it reads ({!Simplify.pinned}). The selection refuses what it has no
+    instruction for, a call of a body among it: a body's own nodes are not
+    selected. *)
 
 val before_allocation : t -> lines
 (** [before_allocation isa] is the rewrites that make the list of a selected

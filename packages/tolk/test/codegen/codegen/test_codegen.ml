@@ -12920,10 +12920,6 @@ let calls =
         (runs_on_host call_unordered
            [ (1, int_values [ 3; 5; 7; 9 ]) ]
            [ 3; 5; 7; 9 ]);
-      test "a kernel in instructions that calls a body is refused" (fun () ->
-          let toy = instructing (fresh_table ()) in
-          raises_match (Exn.invalid_arg ~sub:"the body add") (fun () ->
-              ignore (Codegen.to_program (call_scalar ()) toy)));
       test "a call passes a scalar argument to its body"
         (runs_on_host call_scalar
            [ (1, int_values [ 1; 2; 3; 4 ]) ]

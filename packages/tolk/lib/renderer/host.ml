@@ -44,6 +44,8 @@ let called c ~general ~pointer u =
   | Program _, args -> call c.call_code (Lines.code_of u) args
   | _ -> None
 
+let as_c = "MACHINE_CODE=0"
+
 let own c ~general ~pointer u =
   match op u with
   | Op.Param ->

@@ -15,6 +15,7 @@ let bare =
   let unasked _ = fail "selection asks for more" in
   {
     Lines.name = "Bare";
+    as_c = "BARE=0";
     rows = Lines.by_name [];
     loaded = unasked;
     stored = unasked;

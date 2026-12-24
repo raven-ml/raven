@@ -25,6 +25,9 @@ type ('operand, 'code) calls = {
 }
 (** The type for how a machine's functions are called. *)
 
+val as_c : string
+(** [as_c] is {!Lines.selection.as_c} for a host. *)
+
 val own :
   ('operand, 'code) calls ->
   general:(Ops.t -> Ops.t) ->

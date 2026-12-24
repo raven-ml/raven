@@ -1668,6 +1668,7 @@ module Make () : S = struct
   let selection sink =
     {
       Lines.name = "ARM64";
+      as_c = Host.as_c;
       rows = by_name;
       loaded;
       stored;

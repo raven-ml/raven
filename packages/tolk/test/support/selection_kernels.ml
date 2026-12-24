@@ -3484,12 +3484,24 @@ let uncallable =
   let returned =
     Ops.call (Ops.native ~returns:(Ops.Scalar Int32) Address) [ entry ]
   in
+  let put = sink "put" [ Ops.store (first_of Int32) (i32 1) ] in
+  let by_address = "make this call of an address" in
   [
-    ("a symbol", calling (Symbol "f") [ first_of Int32 ]);
-    ("a returned value", sink "call" [ Ops.store (first_of Int32) returned ]);
-    ("a float", calling Address [ entry; Ops.load (first_of Float32) [] ]);
-    ("a ninth argument", calling Address (entry :: List.init 9 Ops.int));
-    ("no address", calling Address []);
+    ( "a kernel compiled on its own",
+      sink "call" [ Ops.call put [ first_of Int32 ] ],
+      "call the kernel put: " );
+    ("C code", calling (Format "") [], "call C code: ");
+    ("a symbol", calling (Symbol "f") [ first_of Int32 ], "call the function f");
+    ( "a returned value",
+      sink "call" [ Ops.store (first_of Int32) returned ],
+      by_address );
+    ( "a float",
+      calling Address [ entry; Ops.load (first_of Float32) [] ],
+      by_address );
+    ( "a ninth argument",
+      calling Address (entry :: List.init 9 Ops.int),
+      by_address );
+    ("no address", calling Address [], by_address);
   ]
 
 let filling bytes (c : computation) =
