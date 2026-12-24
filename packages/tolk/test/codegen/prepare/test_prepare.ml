@@ -530,14 +530,7 @@ let resizes =
       (Int64, Int32);
     ]
 
-let word = function
-  | 1 -> Dtype.Uint8
-  | 2 -> Dtype.Uint16
-  | 4 -> Dtype.Uint32
-  | _ -> Dtype.Uint64
-
-let bits dtype (v : Dtype.value) =
-  Dtype.bitcast dtype (word (Dtype.itemsize dtype)) v
+let bits dtype (v : Dtype.value) = Dtype.bitcast dtype (Dtype.unsigned dtype) v
 
 (* A value of [dtype] drawn as its bytes, half of them 0x00, 0xFF, 0x7F or 0x80:
    a float is then often a NaN with a payload, quiet or signalling, an infinity
@@ -553,7 +546,7 @@ let drawn_bits dtype : Dtype.value Gen.t =
       (fun acc b -> Bigint.(shift_left acc 8 + of_int b))
       Bigint.zero bytes
   in
-  Dtype.bitcast (word (Dtype.itemsize dtype)) dtype (`Int n)
+  Dtype.bitcast (Dtype.unsigned dtype) dtype (`Int n)
 
 (* A pair of [resizes], a shape whose last axis holds whole elements of the
    result, empty ones included, and the operand's elements. *)

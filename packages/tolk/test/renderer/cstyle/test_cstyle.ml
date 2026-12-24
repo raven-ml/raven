@@ -1661,13 +1661,6 @@ let operand_kernel (types, (operand, (reader, (z, (zero_first, value_first)))))
     =
   operand_select types operand z ~reader ~zero_first ~value_first
 
-(* The unsigned integer type of [dt]'s width, which holds its bits. *)
-let bits_of dt =
-  match Dtype.itemsize dt with
-  | 2 -> Dtype.Uint16
-  | 4 -> Dtype.Uint32
-  | _ -> Dtype.Uint64
-
 (* [out[i] = x[i] < c ? x[i] : c], or [c < x[i] ? x[i] : c] where [max], over
    rows of four elements of [dt], [i] the row's [r] and the lane's [l], through
    the whole lowering: [c] is the weak literal 80, or [80 + l] where [lanes].
@@ -1748,7 +1741,7 @@ let selects =
    there; elsewhere it picks by the comparison. Values pass as their bits, which
    {!Dtype.bitcast} keeps, a signalling NaN's included. *)
 let clamps_as_selected (dt, max, lanes, split) =
-  let bits = bits_of dt in
+  let bits = Dtype.unsigned dt in
   let as_bits = function
     | `Float f -> (
         match Dtype.bitcast dt bits (`Float f) with

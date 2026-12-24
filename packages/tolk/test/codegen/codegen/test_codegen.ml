@@ -743,15 +743,8 @@ let buffer_dtypes uops =
 (* A buffer of a type the target emulates is stored as the bits of its values,
    little-endian, in the type that emulates it: a float8 as a byte, a long as
    two ints. *)
-let unsigned dt =
-  match Dtype.itemsize dt with
-  | 1 -> Dtype.Uint8
-  | 2 -> Uint16
-  | 4 -> Uint32
-  | _ -> Uint64
-
 let bits dt v =
-  match Dtype.bitcast dt (unsigned dt) (Dtype.truncate dt v) with
+  match Dtype.bitcast dt (Dtype.unsigned dt) (Dtype.truncate dt v) with
   | `Int z -> z
   | _ -> invalid_arg "bits are an integer"
 
@@ -761,7 +754,7 @@ let words ~dt ~st v =
     (Dtype.itemsize dt / Dtype.itemsize st)
     (fun i ->
       let word = Bigint.extract z (i * width) width in
-      Dtype.bitcast (unsigned st) st (`Int word))
+      Dtype.bitcast (Dtype.unsigned st) st (`Int word))
 
 let of_words ~dt ~st ws =
   let width = Dtype.bitsize st in
@@ -772,7 +765,7 @@ let of_words ~dt ~st ws =
       (Bigint.zero, 0) ws
     |> fst
   in
-  Dtype.bitcast (unsigned dt) dt (`Int z)
+  Dtype.bitcast (Dtype.unsigned dt) dt (`Int z)
 
 (* A buffer the lowering left unread, as a load that folded away, is not
    bound. *)

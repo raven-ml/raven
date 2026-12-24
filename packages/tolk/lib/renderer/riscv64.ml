@@ -1006,7 +1006,7 @@ module Make () : S = struct
   let converted_bits u =
     let x = nth u 0 in
     let convert from into =
-      Decomp_dtype.f2f (Ops.bitcast x (uint_of (bits from))) from into
+      Decomp_dtype.f2f (Ops.bitcast x (Dtype.unsigned from)) from into
     in
     match (dtype x, dtype u) with
     | Float16, Float32 -> Some (convert Float16 Float32)
@@ -1025,7 +1025,7 @@ module Make () : S = struct
     then None
     else
       let as_bits x =
-        let x = cast x dt and uint = uint_of (bits dt) in
+        let x = cast x dt and uint = Dtype.unsigned dt in
         match if Ops.is_literal x then Ops.value x else `Invalid with
         | #Dtype.value as v -> Ops.cconst uint (`Int (Dtype.to_bits dt v))
         | `Invalid -> Ops.bitcast x uint
@@ -1122,7 +1122,7 @@ module Make () : S = struct
   let in_general cpu x =
     let dt = dtype x in
     if is_fixed x || not (is_float_alone cpu dt) then general x
-    else ins (uint_of (bits dt)) (of_width (bits dt) x_of_fmv) [ x ]
+    else ins (Dtype.unsigned dt) (of_width (bits dt) x_of_fmv) [ x ]
 
   (* The integer [x] with the bits above its own as its value has them, where an
      instruction reads them. *)

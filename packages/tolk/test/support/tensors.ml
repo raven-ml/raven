@@ -182,18 +182,10 @@ let stack u ts =
 (* Bit reinterpretation between types of different sizes: the bytes of each row
    of the last axis, little-endian, read as the other type. *)
 
-let unsigned dt =
-  match Dtype.itemsize dt with
-  | 1 -> Dtype.Uint8
-  | 2 -> Uint16
-  | 4 -> Uint32
-  | 8 -> Uint64
-  | n -> fail "no unsigned type of %d bytes" n
-
 let bits dt : Dtype.const -> Bigint.t option = function
   | `Invalid -> None
   | #Dtype.value as v -> (
-      match Dtype.bitcast dt (unsigned dt) v with
+      match Dtype.bitcast dt (Dtype.unsigned dt) v with
       | `Int z -> Some z
       | _ -> fail "the bits of a %a" Dtype.pp dt)
 
@@ -230,7 +222,7 @@ let rebytes u t =
     in
     let value : Dtype.const =
       match gather 0 Bigint.zero with
-      | Some z -> (Dtype.bitcast (unsigned dt) dt (`Int z) :> Dtype.const)
+      | Some z -> (Dtype.bitcast (Dtype.unsigned dt) dt (`Int z) :> Dtype.const)
       | None -> `Invalid
     in
     let viewed i =
@@ -337,7 +329,8 @@ let store m dt dst value =
       in
       let v : Dtype.const =
         match join 0 Bigint.zero with
-        | Some z -> (Dtype.bitcast (unsigned sdt) sdt (`Int z) :> Dtype.const)
+        | Some z ->
+            (Dtype.bitcast (Dtype.unsigned sdt) sdt (`Int z) :> Dtype.const)
         | None -> `Invalid
       in
       m.written <- Written.add (key at) v m.written)
@@ -361,7 +354,7 @@ let reread m written dt t =
         | None -> None
     in
     match go 0 Bigint.zero with
-    | Some z -> (Dtype.bitcast (unsigned dt) dt (`Int z) :> Dtype.const)
+    | Some z -> (Dtype.bitcast (Dtype.unsigned dt) dt (`Int z) :> Dtype.const)
     | None -> `Invalid
   in
   let cell c =
