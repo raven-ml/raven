@@ -3408,7 +3408,9 @@ type nest = {
   is_counted : bool;  (** Over that many cells, and otherwise over 3. *)
   before : [ `Nothing | `A_row | `A_cell ];  (** An effect, and where. *)
   store : [ `Live | `Nowhere | `No_value | `Never ];
-  at_once : bool;  (** One end closes both loops. *)
+  ended : [ `At_once | `One_by_one | `Before_another ];
+      (** One end closes both loops, or each has its own, the inner maybe before
+          an effect of the row, which reads what the store left. *)
 }
 
 let nest_columns = 4
@@ -3428,7 +3430,10 @@ let pp_nest ppf n =
     | `Nowhere -> "to nowhere"
     | `No_value -> "of no value"
     | `Never -> "at no trip")
-    (if n.at_once then "at once" else "one by one")
+    (match n.ended with
+    | `At_once -> "at once"
+    | `One_by_one -> "one by one"
+    | `Before_another -> "before an effect of the row")
 
 let nests =
   let open Gen in
@@ -3438,8 +3443,8 @@ let nests =
      and+ is_counted = bool
      and+ before = of_list [ `Nothing; `A_row; `A_cell ]
      and+ store = of_list [ `Live; `Nowhere; `No_value; `Never ]
-     and+ at_once = bool in
-     { counter; given; is_counted; before; store; at_once })
+     and+ ended = of_list [ `At_once; `One_by_one; `Before_another ] in
+     { counter; given; is_counted; before; store; ended })
 
 let nest_kernel n =
   let rows = Array.length n.given in
@@ -3477,8 +3482,13 @@ let nest_kernel n =
     | `Never -> Ops.store (at (Shape.valid cell Ops.O.(j < Ops.int 0))) v
   in
   let ended =
-    if n.at_once then Ops.end_ st [ j; i ]
-    else Ops.end_ (Ops.end_ st [ j ]) [ i ]
+    match n.ended with
+    | `At_once -> Ops.end_ st [ j; i ]
+    | `One_by_one -> Ops.end_ (Ops.end_ st [ j ]) [ i ]
+    | `Before_another ->
+        let left = Ops.after (cells 1) [ Ops.end_ st [ j ] ] in
+        let read = Ops.load (Ops.index left [ row ]) [] in
+        Ops.end_ (Ops.store (Ops.index (buffer 4 rows) [ i ]) read) [ i ]
   in
   Ops.sink ~kernel:(Ops.kernel_info ~name:"nest" ()) [ ended ]
 
@@ -3487,7 +3497,7 @@ let nest_leaves n =
   let rows = Array.length n.given in
   let count = Array.make rows (-1) in
   let out = Array.make (rows * nest_columns) (-1) in
-  let effects = Array.copy out in
+  let effects = Array.copy out and another = Array.copy count in
   let row i trips =
     if n.is_counted then count.(i) <- trips;
     if n.before = `A_row then effects.(i * nest_columns) <- 7;
@@ -3495,40 +3505,41 @@ let nest_leaves n =
       let cell = (i * nest_columns) + j in
       if n.before = `A_cell then effects.(cell) <- j + 9;
       if n.store = `Live then out.(cell) <- j + 1
-    done
+    done;
+    if n.ended = `Before_another then another.(i) <- out.(i * nest_columns)
   in
   Array.iteri row n.given;
-  [ count; out; effects ]
+  [ (0, count); (1, out); (2, effects); (4, another) ]
 
 let nests_store name renderer =
   prop ~count:150 ("a nest of loops stores what its trips do, by " ^ name) nests
     (fun n ->
       let is_dead = n.store <> `Live in
       cover "an effect in both loops of a store that writes nothing"
-        (is_dead && n.at_once && n.before = `A_cell);
+        (is_dead && n.ended = `At_once && n.before = `A_cell);
+      cover "an effect after a loop of as many trips as its row says"
+        (n.is_counted && n.counter = Weak_int && n.ended = `Before_another);
       cover "a count that only a loop of no effect waits for"
         (is_dead && n.is_counted && n.before = `Nothing);
       cover "a weak counter of an effect's loop"
         (is_dead && n.before = `A_cell && n.counter = Weak_int);
       cover "a row of no trip" (n.is_counted && Array.mem 0 n.given);
       let value v = `Int (Bigint.of_int v) in
-      let full = Array.map (fun a -> Array.map (fun _ -> value (-1)) a) in
-      let before = full (Array.of_list (nest_leaves n)) in
-      let inputs = (3, Array.map value n.given) in
-      let buffers =
-        inputs :: List.mapi (fun s a -> (s, a)) (Array.to_list before)
-      in
+      let leaves = nest_leaves n in
+      let before (slot, a) = (slot, Array.map (fun _ -> value (-1)) a) in
+      let buffers = (3, Array.map value n.given) :: List.map before leaves in
       let left =
         Run.on_host (Codegen.to_program (nest_kernel n) (renderer ())) buffers
       in
       (* A buffer that no store writes is no parameter. *)
-      let held slot =
-        Option.value (List.assoc_opt slot left) ~default:before.(slot)
+      let held (slot, _) =
+        let before = List.assoc slot buffers in
+        Option.value (List.assoc_opt slot left) ~default:before
       in
       equal
         (list (array Dtypes.value))
-        (List.map (Array.map value) (nest_leaves n))
-        (List.init 3 held))
+        (List.map (fun (_, a) -> Array.map value a) leaves)
+        (List.map held leaves))
 
 (* The specification of the lowered graph *)
 

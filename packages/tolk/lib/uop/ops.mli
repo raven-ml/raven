@@ -728,11 +728,16 @@ val compare_range_arg : t -> t -> int
 
     Raises [Invalid_argument] if [r0] or [r1] is not a range. *)
 
+val counters : t -> t list
+(** [counters s] is the ranges whose counters [s] is computed from, each once:
+    [s] itself if it is a range, both ranges of [(i * 4) + j], the range of a
+    cast counter. A loop that only the bound of one of them reads runs around
+    it, and is not among them. *)
+
 val closed_ranges : t -> t list
 (** [closed_ranges e] is the ranges that [e], an {!Op.End} or a reduce, closes,
-    innermost first: each once, those among its sources after the first and the
-    ranges its other sources after the first run inside ({!val-ranges}), the
-    greatest by argument innermost ({!compare_range_arg}). *)
+    innermost first: each once, the {!counters} of its sources after the first,
+    the greatest by argument innermost ({!compare_range_arg}). *)
 
 val range_str : ?color:bool -> t -> string
 (** [range_str ~color r] is [r]'s identity written with underscores, a negative

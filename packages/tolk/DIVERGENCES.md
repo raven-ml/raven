@@ -12768,3 +12768,18 @@ folded to another value.
   times as long without, on one core of an x86-64 machine.
 - **Pinned by:** the Shape suite's `cleared bits`, whose law compares values
   over every integer type.
+
+## D744. An end closes the loops it counts, and none that their bounds read
+
+- **tinygrad:** `codegen/simplify.py` `flatten_range`, `uop/ops.py`
+  `UOp._ranges` and the split of an `END`, which close every range that a source
+  other than a `RANGE` runs in.
+- **tolk:** `Ops.counters`, which `Ops.ranges`, `Ops.closed_ranges` and
+  `Simplify.pm_flatten_range` take of such a source.
+- **Differs:** they are the ranges whose counters the source is computed from. A
+  range that only the bound of one of them reads stays open.
+- **Reason:** (e): an `END` over the cast counter of `j < n[i]` closed the loop
+  over `i` too, and what follows it in the trip of `i` lay outside.
+- **Pinned by:** the Ops suite, `an end of a loop whose length an outer loop
+  reads`; the Shape suite's `the end of nothing is nothing, and nothing waits for
+  it`.

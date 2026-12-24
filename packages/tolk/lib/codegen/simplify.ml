@@ -13,11 +13,7 @@ module V = Dtype.Value
 
 let flatten_range r =
   let off = Option.get (range_start (op r)) in
-  let flat =
-    List.concat_map
-      (fun s -> if op s = Op.Range then [ s ] else Nodes.to_list (ranges s))
-      (List.drop off (src r))
-  in
+  let flat = List.concat_map counters (List.drop off (src r)) in
   Some (replace r ~src:(List.take off (src r) @ dedup_nodes flat))
 
 let pm_flatten_range =

@@ -2010,6 +2010,32 @@ let launches =
           rejects (fun () -> Ops.known_at_launch u));
     ]
 
+(* A loop of as many trips as [x] holds at the trip of an outer one, and what an
+   end may list for it. *)
+let closing =
+  let i = weak_range 0 and k = weak_range 1 in
+  let x = Shape.param ~shape:[ Int 4 ] 0 Int32 in
+  let held = Ops.load (Ops.index x [ i ]) [] in
+  let j = Ops.range ~dtype:Int32 (Sym held) [ 2 ] in
+  let value = Ops.O.(Ops.cast j Weak_int + i) in
+  let counters = Ops.cast j Weak_int in
+  group "an end of a loop whose length an outer loop reads"
+    [
+      cases "closes the loop alone, by" ~id:fst
+        [ ("its range", j); ("its counter cast", counters) ]
+        (fun (_, listed) ->
+          let reduce = Ops.reduce value Add [ listed ] in
+          let e =
+            Ops.v End ~src:[ Ops.store (Ops.index x [ value ]) held; listed ]
+          in
+          equal (list Uops.uop) [ j ] (Ops.counters listed);
+          equal (list Uops.uop) [ j ] (Ops.closed_ranges e);
+          equal (list Uops.uop) [ i ] (Ops.Nodes.to_list (Ops.ranges reduce)));
+      test "closes both ranges that one counter is made of" (fun () ->
+          let merged = Ops.O.((i * Ops.int 4) + k) in
+          equal (list Uops.uop) [ i; k ] (Ops.counters merged));
+    ]
+
 (* A range's argument: its axis type and a short identity, so that drawn
    arguments often share a type, an identity or a prefix. *)
 let gen_range_arg =
@@ -2224,6 +2250,7 @@ let groups =
     axis_types_of;
     loads;
     launches;
+    closing;
     range_args;
     copied_ranges;
     range_strs;

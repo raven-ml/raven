@@ -2957,14 +2957,29 @@ and compute_ranges u =
   let inner =
     List.fold_left
       (fun acc er ->
-        if er.op = Op.Range then List.filter (fun r -> r != er) acc
-        else
-          let gone = ranges er in
-          List.filter (fun r -> not (Nodes.mem r gone)) acc)
+        let gone = counters er in
+        List.filter (fun r -> not (List.memq r gone)) acc)
       all (ended_ranges u)
   in
   Nodes.of_list
     (if u.op = Op.Range then u :: List.filter (fun r -> r != u) inner else inner)
+
+and counters s =
+  let open_ranges = ranges s in
+  let seen = Tbl.create 8 and found = ref [] in
+  let rec visit u =
+    if not (Tbl.mem seen u) then begin
+      Tbl.replace seen u ();
+      if u.op = Op.After then visit (List.hd u.src)
+      else if u.op <> Op.Range then List.iter visit u.src
+      else if Nodes.mem u open_ranges then found := u :: !found
+    end
+  in
+  if s.op = Op.Range then [ s ]
+  else begin
+    visit s;
+    List.rev !found
+  end
 
 let range_arg u =
   match (u.op, u.arg) with
@@ -3019,8 +3034,7 @@ let compare_range_arg r0 r1 =
   if c <> 0 then c else List.compare Int.compare id0 id1
 
 let closed_ranges e =
-  let closed s = if s.op = Op.Range then [ s ] else Nodes.to_list (ranges s) in
-  dedup_nodes (List.concat_map closed (List.tl e.src))
+  dedup_nodes (List.concat_map counters (List.tl e.src))
   |> List.stable_sort (fun r0 r1 -> compare_range_arg r1 r0)
 
 let multirange_str ?color ?pad rs =
