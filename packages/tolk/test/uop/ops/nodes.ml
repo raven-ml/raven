@@ -1573,6 +1573,19 @@ let toposorts =
             nodes);
     ]
 
+let arrays =
+  group "to_array"
+    [
+      test "is a long list of new nodes, for which it collects nothing"
+        (fun () ->
+          Gc.minor ();
+          let nodes = List.init 1000 (fun i -> Ops.int (1_000_000 + i)) in
+          let before = (Gc.quick_stat ()).minor_collections in
+          let a = Ops.to_array nodes in
+          equal int before (Gc.quick_stat ()).minor_collections;
+          equal uops nodes (Array.to_list a));
+    ]
+
 let topovisits =
   group "topovisit"
     [
@@ -2314,6 +2327,7 @@ let groups =
     identities;
     walk_errors;
     toposorts;
+    arrays;
     topovisits;
     slices;
     slices_with_self;

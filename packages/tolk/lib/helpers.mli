@@ -77,6 +77,13 @@ val all_same : ('a -> 'a -> bool) -> 'a list -> bool
 (** [all_same equal l] is [true] iff every element of [l] is [equal] to the
     first. It is [true] on [[]]. *)
 
+val init_array : int -> fill:'a -> (int -> 'a) -> 'a array
+(** [init_array n ~fill f] is [Array.init n f]. [Array.init], as [Array.map] and
+    [Array.of_list], starts a long array from its first element, and where that
+    is newly allocated the runtime first collects the minor heap of every
+    domain, which all wait. [init_array] starts from [fill], which is best an
+    immediate value or one made once. *)
+
 val ceildiv : int -> int -> int
 (** [ceildiv num amt] is [num / amt] rounded up.
 

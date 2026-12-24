@@ -36,7 +36,7 @@ let words u =
 (* The most registers that the nodes [body], listed in their order, hold at
    once, each [weight] of it from its place to its last reader's. *)
 let held_at_once body weight =
-  let nodes = Array.of_list body in
+  let nodes = to_array body in
   let last = Tbl.create 64 in
   let read i u = List.iter (fun s -> Tbl.replace last s i) (src u) in
   Array.iteri read nodes;

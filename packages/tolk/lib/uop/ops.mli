@@ -611,6 +611,10 @@ val toposort : ?gate:(t -> bool) -> calls:calls -> t -> t list
     them. The walk enters only the nodes [gate] accepts (default all), and
     treats calls as [calls] says. *)
 
+val to_array : t list -> t array
+(** [to_array us] is [Array.of_list us], which it fills as {!Helpers.init_array}
+    does. *)
+
 val topovisit : t -> (t -> 'a) -> 'a Tbl.t -> 'a
 (** [topovisit u f cache] is [f u], after [f] has been applied to each node [u]
     reaches, each after its sources, and stored in [cache]. A node already in

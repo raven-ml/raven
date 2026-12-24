@@ -85,6 +85,23 @@ and choices = {
   member : bool array;
 }
 
+(* A unit put in the physical unit [into] from its home. Where that is a unit of
+   a later file, [from] is the physical one it is in, once that file has it. *)
+type fill = { unit : register; into : int; from : int }
+
+(* What the files allocated so far leave of a line for those after them and for
+   [rewrite], with the homes of its units and the units they became one with. *)
+type placed = {
+  mutable read : (register * int) list;
+      (* the physical unit of each unit that the node reads *)
+  mutable from_memory : (register * int) option;
+      (* the one that it reads from its home, and which operand it is *)
+  mutable fills : fill list; (* before the line, in order *)
+  mutable written : (register * int) list;
+      (* the physical unit of each unit that the node writes, and of each home
+         that is a unit after what it keeps, in the order they are stored *)
+}
+
 type line = {
   node : t;
   operands : register list list;
@@ -98,7 +115,26 @@ type line = {
   loop : loop option;
       (* the innermost around it, a range being outside its own *)
   opens : loop option; (* the loop a range or an If starts *)
+  placed : placed; (* one for the line, whichever file sees it *)
 }
+
+let unplaced () = { read = []; from_memory = None; fills = []; written = [] }
+
+(* What stands for a line that left its list. *)
+let gone = v Op.Noop
+
+let no_line =
+  {
+    node = gone;
+    operands = [];
+    results = [];
+    loads = [];
+    stores = [];
+    is_constant = true;
+    loop = None;
+    opens = None;
+    placed = unplaced ();
+  }
 
 (* The units that a line reads, and those that it writes. *)
 let uses l = l.loads @ List.concat l.operands
@@ -150,8 +186,8 @@ let loops nodes =
       else if not (Isa.is_label u) then List.iter (read i) (src u))
     nodes;
   let current = ref None in
-  Array.mapi
-    (fun first u ->
+  Helpers.init_array n ~fill:(None, None) (fun first ->
+      let u = nodes.(first) in
       let outer = !current in
       (match outer with
       | Some l when l.last = first -> current := l.outer
@@ -163,7 +199,6 @@ let loops nodes =
         current := Some { first; last; outer; is_branch = is Op.If u };
         (outer, !current)
       end)
-    nodes
 
 let is_of file = function r :: _ -> r.run.choices.file = file | [] -> false
 
@@ -248,7 +283,10 @@ let read_lines (isa : Isa.t) new_units nodes =
         List.concat (List.filter_map (Tbl.find_opt named) (units_of name))
     | None -> Option.value (Tbl.find_opt named name) ~default:[]
   in
-  let defined = Array.map (Isa.defined isa) nodes in
+  let count = Array.length nodes in
+  let defined =
+    Helpers.init_array count ~fill:[] (fun i -> Isa.defined isa nodes.(i))
+  in
   Array.iteri (fun i -> List.iter (define i)) defined;
   let read i s =
     match Isa.vdef s with
@@ -260,7 +298,8 @@ let read_lines (isa : Isa.t) new_units nodes =
         units
   in
   let loops = loops nodes in
-  let line i node =
+  let line i =
+    let node = nodes.(i) in
     let operands =
       if is Op.Call node then List.map (read i) (src_without_body node) else []
     in
@@ -268,16 +307,16 @@ let read_lines (isa : Isa.t) new_units nodes =
     let results = List.map write defined.(i) in
     let is_constant = List.for_all (( = ) []) operands in
     let loop, opens = loops.(i) in
-    let loads = [] and stores = [] in
+    let placed = unplaced () in
     let l =
-      { node; operands; results; loads; stores; is_constant; loop; opens }
+      { no_line with node; operands; results; is_constant; loop; opens; placed }
     in
     let is_in_file r = r.run.choices.file >= 0 in
     if ends_loop i l && List.exists is_in_file (uses l @ defs l) then
       refuse i "ends a loop and has registers";
     l
   in
-  Array.mapi line nodes
+  Helpers.init_array count ~fill:no_line line
 
 (* Lives
 
@@ -452,7 +491,7 @@ let most_taken lines =
   let most, widest = Array.fold_left count (1, 1) lines in
   (most - 1) * widest
 
-(* The lines with their copies merged, and whether any copy is gone. *)
+(* Merges the copies of [lines], and is whether any is gone. *)
 let merge_copies (isa : Isa.t) lines lives =
   let webs = Hashtbl.create 16
   and is_any = ref (Array.exists is_merged lines) in
@@ -597,7 +636,8 @@ let merge_copies (isa : Isa.t) lines lives =
       let results = List.map (List.map root) l.results in
       { l with operands; results }
   in
-  if !is_any then (Array.map merged lines, true) else (lines, false)
+  if !is_any then Array.map_inplace merged lines;
+  !is_any
 
 (* The scan *)
 
@@ -630,23 +670,6 @@ let count_mentions lines lives =
   let mentioned i l = defs l @ uses l @ lives.read_first.(i) in
   lines_of (Array.length lives.live) lines mentioned
 
-(* A unit put in the physical unit [into] from its home. Where that is a unit of
-   a later file, [from] is the physical one it is in, once that file has it. *)
-type fill = { unit : register; into : int; from : int }
-
-(* What the files allocated so far leave of a line for those after them and for
-   [rewrite], with the homes of its units and the units they became one with. *)
-type placed = {
-  mutable read : (register * int) list;
-      (* the physical unit of each unit that the node reads *)
-  mutable from_memory : (register * int) option;
-      (* the one that it reads from its home, and which operand it is *)
-  mutable fills : fill list; (* before the line, in order *)
-  mutable written : (register * int) list;
-      (* the physical unit of each unit that the node writes, and of each home
-         that is a unit after what it keeps, in the order they are stored *)
-}
-
 (* The instruction that puts what [home] holds in the physical register [p]. *)
 let fill_of (isa : Isa.t) home ~from p =
   match home with
@@ -670,10 +693,10 @@ let rec by_run = function
       own :: by_run others
 
 (* Gives the units of [file] that the lines name physical ones, of [size], in
-   [placed]. Some units then have homes: [new_home ~restoring i p] is one for
-   what the physical unit [p] holds at the line [i], which ends a loop and puts
-   registers back if [restoring]. *)
-let scan (isa : Isa.t) ~file ~size ~banks ~new_home placed lines lives =
+   what is [placed] of each. Some units then have homes: [new_home ~restoring i
+   p] is one for what the physical unit [p] holds at the line [i], which ends a
+   loop and puts registers back if [restoring]. *)
+let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
   let n = Array.length lines and count = Array.length lives.live in
   (* The physical unit that holds each unit, the unit in each physical one, and
      whether each physical one has held any. *)
@@ -892,7 +915,8 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home placed lines lives =
       give_home r (p + r.at);
       { unit = r; into = p + r.at; from = -1 }
     in
-    placed.(i).fills <- placed.(i).fills @ List.map filled absent
+    let now = lines.(i).placed in
+    now.fills <- now.fills @ List.map filled absent
   in
   let is_absent r = real.(r.id) < 0 in
   let places units = List.map (fun r -> real.(r.id)) units in
@@ -911,13 +935,14 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home placed lines lives =
       real.(r.id)
     in
     let from = Option.fold (home_in file f.unit) ~none:f.from ~some:load in
-    placed.(i).fills <- placed.(i).fills @ [ { f with from } ]
+    let now = lines.(i).placed in
+    now.fills <- now.fills @ [ { f with from } ]
   in
 
   (* The operands that may take the fewest units come first, so that each leaves
      the next what it needs. *)
   let read i l =
-    let now = placed.(i) and taken = ref [] in
+    let now = l.placed and taken = ref [] in
     let before = now.fills in
     now.fills <- [];
     List.iter (take_turn i) before;
@@ -966,7 +991,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home placed lines lives =
      each a run. The stores of the files before then run in turn, and a home
      that is a unit of this file is stored in its own before the next. *)
   let write i l =
-    let now = placed.(i) and own = ref [] in
+    let now = l.placed and own = ref [] in
     let first, others =
       match l.operands with
       | [ s ] when Isa.is_copy l.node -> (s, [])
@@ -1067,11 +1092,12 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home placed lines lives =
 
 (* Rewriting *)
 
-(* What the allocation of [file] sees of a line that the files before left [now]
-   of: the file's own, of the units it names and of those that the moves beside
-   it do. *)
-let seen_by file now l =
+(* What the allocation of [file] sees of a line, after the files before: the
+   file's own, of the units it names and of those that the moves beside it
+   do. *)
+let seen_by file l =
   let own units = if is_of file units then units else [] in
+  let now = l.placed in
   {
     l with
     operands = List.map own l.operands;
@@ -1080,8 +1106,8 @@ let seen_by file now l =
     stores = List.filter_map (fun (r, _) -> home_in file r) now.written;
   }
 
-(* The list on the registers that the files gave its lines, in [placed]. *)
-let rewrite (isa : Isa.t) lines placed =
+(* The list on the registers that the files gave its lines. *)
+let rewrite (isa : Isa.t) lines =
   let replaced = Tbl.create (Array.length lines) in
   (* What a line reads for its source [u], but for a register. A part, an order,
      a cast or a place that names a line that was replaced is of the new
@@ -1128,11 +1154,10 @@ let rewrite (isa : Isa.t) lines placed =
         ins ~dtype:(dtype u) ~regs first (Option.get (Isa.code u)) rest
     | _, srcs -> replace u ~src:(body u :: srcs)
   in
-  let gone = v Op.Noop in
   (* What the readers of the line [i] take for it, and the lines in its
      place. *)
   let line i l =
-    let u = l.node and now = placed.(i) in
+    let u = l.node and now = l.placed in
     let real = given now.read and put = given now.written in
     let fill { unit; into; from } =
       fill_of isa (Option.get unit.home) ~from (Isa.reg into)
@@ -1179,20 +1204,17 @@ let allocate ~threads (isa : Isa.t) ctx nodes =
            and its file overflows nowhere"
     | Refused -> refuse i "needs more registers than its file has"
   in
-  let lines = read_lines isa new_units (Array.of_list nodes) in
-  let unplaced _ =
-    { read = []; from_memory = None; fills = []; written = [] }
-  in
-  let placed = Array.map unplaced lines in
+  let lines = read_lines isa new_units (to_array nodes) in
   let allocate_file index file =
-    let lines = Array.map2 (seen_by index) placed lines and count = !count in
+    let seen i = seen_by index lines.(i) and count = !count in
+    let lines = Helpers.init_array (Array.length lines) ~fill:no_line seen in
     let lives = find_lives lines count in
-    let lines, is_merged = merge_copies isa lines lives in
+    let is_merged = merge_copies isa lines lives in
     (* A copy that is gone reads nothing. *)
     let lives = if is_merged then find_lives lines count else lives in
     let new_home = new_home file in
-    scan isa ~file:index ~size:(size file) ~banks:file.banks ~new_home placed
-      lines lives
+    scan isa ~file:index ~size:(size file) ~banks:file.banks ~new_home lines
+      lives
   in
   List.iteri allocate_file files;
-  rewrite isa lines placed
+  rewrite isa lines

@@ -50,7 +50,8 @@ let apart a b =
 (* The loads and stores of [nodes] that may reach one element and neither of
    which depends on the other, each as the load and the store. *)
 let unordered nodes =
-  let nodes = Array.of_list nodes in
+  let nodes = to_array nodes in
+  let count = Array.length nodes in
   let is_load i = is Op.Load nodes.(i) in
   let storage u = buf_uop (nth u 0) in
   let places = Tbl.create 64 in
@@ -62,9 +63,20 @@ let unordered nodes =
   in
   Array.iteri visit nodes;
   let place = Tbl.find places in
-  let srcs = Array.map (fun u -> List.map place (src_without_body u)) nodes in
-  let accesses = Array.map (fun u -> lazy (access u)) nodes in
-  let apart i j = apart (Lazy.force accesses.(i)) (Lazy.force accesses.(j)) in
+  let srcs =
+    Helpers.init_array count ~fill:[] (fun i ->
+        List.map place (src_without_body nodes.(i)))
+  in
+  let accesses = Array.make count None in
+  let access_at i =
+    match accesses.(i) with
+    | Some a -> a
+    | None ->
+        let a = access nodes.(i) in
+        accesses.(i) <- Some a;
+        a
+  in
+  let apart i j = apart (access_at i) (access_at j) in
   (* The stores of what the load at [i] reads, or the loads of what the store
      there writes, the last first. *)
   let others i =
@@ -75,7 +87,7 @@ let unordered nodes =
     && match others i with [] -> false | last :: _ -> last > i
   in
   (* Which of the accesses [asked] each node is or depends on, a bit each. *)
-  let before = Array.make (Array.length nodes) 0 in
+  let before = Array.make count 0 in
   (* The pairs of the accesses [asked], in their order, with those after them,
      which depend on them only through the nodes between. *)
   let pairs_of asked =
@@ -113,8 +125,8 @@ let unordered nodes =
   let last_first (i, j) (i', j') =
     match Int.compare j' j with 0 -> Int.compare i i' | c -> c
   in
-  List.init (Array.length nodes) Fun.id
-  |> List.filter is_asked |> ask |> List.sort last_first |> List.map node
+  List.init count Fun.id |> List.filter is_asked |> ask |> List.sort last_first
+  |> List.map node
 
 (* Loops *)
 

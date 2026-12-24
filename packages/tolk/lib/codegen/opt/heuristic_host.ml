@@ -408,7 +408,7 @@ type values = {
 }
 
 let values sink =
-  let order = Array.of_list (Linearizer.linearize sink) in
+  let order = to_array (Linearizer.linearize sink) in
   let n = Array.length order in
   let position = Tbl.create n in
   Array.iteri (fun i u -> Tbl.replace position u i) order;

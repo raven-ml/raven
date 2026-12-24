@@ -139,7 +139,7 @@ let run_in nodes =
 
 let linearize sink =
   let nodes = toposort ~calls:Skip sink in
-  let lst = Array.of_list nodes and run_in = run_in nodes in
+  let lst = to_array nodes and run_in = run_in nodes in
   let sources u = run_in u @ src_without_body u in
   let n = Array.length lst in
   let index = Tbl.create n in
@@ -153,7 +153,10 @@ let linearize sink =
         count rest
   in
   Array.iter (fun u -> count (sources u)) lst;
-  let priorities = Array.map (fun u -> priority ~branches:(run_in u) u) lst in
+  let priorities =
+    Helpers.init_array n ~fill:{ depth = 0; kind = 0; slot = None } (fun i ->
+        priority ~branches:(run_in lst.(i)) lst.(i))
+  in
   (* Number the nodes in the ideal order. *)
   let structure =
     if Setting.value Setting.tuple_order then structure_ranks sink lst
@@ -578,7 +581,7 @@ end)
    so that waiting for what is coming ends. *)
 let spread ~own ~sources ~latency lines =
   let effects = effects ~own lines lines in
-  let lines = Array.of_list lines in
+  let lines = to_array lines in
   let count = Array.length lines in
   let follows = Array.make count 0 in
   let followers = Array.make count [] in
@@ -623,7 +626,10 @@ let spread ~own ~sources ~latency lines =
           Tbl.replace keeping s ((place, ready) :: places);
           ready
     in
-    let keep_same = Array.map (fun u -> List.map that_keep (kept u)) lines in
+    let keep_same =
+      Helpers.init_array count ~fill:[] (fun i ->
+          List.map that_keep (kept lines.(i)))
+    in
     let groups = Array.make count [] in
     let leave i =
       List.iter (fun group -> group := Places.remove i !group) groups.(i);

@@ -125,6 +125,13 @@ let fdiv x y =
   let q = x / y in
   if x mod y <> 0 && x < 0 <> (y < 0) then q - 1 else q
 
+let init_array n ~fill f =
+  let a = Array.make n fill in
+  for i = 0 to n - 1 do
+    a.(i) <- f i
+  done;
+  a
+
 (* Rounded down, plus one when inexact: negating [amt], or adding [amt - 1] to
    [num], would wrap near the ends of [int] where the result fits. *)
 let ceildiv num amt =

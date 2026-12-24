@@ -309,6 +309,20 @@ let integers =
           ([ 1; 1; 2 ], false);
         ]
         (fun (l, same) -> equal bool same (all_same Int.equal l));
+      prop "init_array is Array.init" ~examples:[ 0; 1; 257 ]
+        (Gen.int_range 0 600) (fun n ->
+          let f i = Some (i * i) in
+          equal
+            (array (option int))
+            (Array.init n f)
+            (init_array n ~fill:None f));
+      test "init_array collects nothing for a long array of new values"
+        (fun () ->
+          Gc.minor ();
+          let before = (Gc.quick_stat ()).minor_collections in
+          let a = init_array 1000 ~fill:None Option.some in
+          equal int before (Gc.quick_stat ()).minor_collections;
+          equal int 1000 (Array.length a));
       group "ceildiv rounds num / amt up, as its golden states"
         [ division_golden "ceildiv" ceildiv ];
       prop "ceildiv is num / amt rounded up, where that fits an int"

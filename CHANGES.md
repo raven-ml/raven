@@ -245,6 +245,10 @@ covers files.
 - A kernel that stores a value made by many selections compiles faster, for every
   target. One of 16 stores that select 576 ways takes 0.95 s to write in
   NVIDIA's instructions, where it took 2.45 s.
+- `tolk` compiles many kernels at once faster on many cores: under
+  `MACHINE_CODE=1`, 1,600 host kernels take 4.6 s where they took 5.0 on 14
+  cores, and a seventh less processor time. The domains no longer stop each
+  other each time one makes a long array.
 - In the machine code `tolk` writes for GPUs, a store by itself keeps a gate,
   with no branch around it, where the threads of a workgroup may part, and so
   does one to memory they share. On an RTX 5000 Ada, with

@@ -1074,6 +1074,11 @@ let value_srcs ~calls u =
 let placeholder = node Op.Noop [] No_arg Dtype.Void (-2)
 let unset = node Op.Noop [] No_arg Dtype.Void (-3)
 
+let to_array us =
+  let a = Array.make (List.length us) unset in
+  List.iteri (fun i u -> a.(i) <- u) us;
+  a
+
 (* The arrays of walks, which each domain keeps for its later walks, by size: a
    pass over a program of 50,000 nodes fills arrays of 2^16 words, which the
    major heap would otherwise allocate, mark and sweep anew for each of the
@@ -1680,13 +1685,13 @@ module Order = struct
     y
 end
 
-(* The classes of nodes equal by structure, each an element of an [Order],
-   are also kept in a treap ordered by structure, under [Order]'s arrays:
-   [left], [right] and [rep], an element's children and the first node of its
-   class. Element 0, the order's head, is no class and stands for no child.
-   The nodes enter sources first, so that a node's sources compare by their
-   labels: a node joins the class of an equal one, or makes a new one after
-   the greatest smaller one. A treap's shape is that of the tree its
+(* The classes of nodes equal by structure, each an element of an [Order], are
+   also kept in a treap ordered by structure, under [Order]'s arrays: [left],
+   [right] and [rep], an element's children and the number in [met] of the first
+   node of its class. Element 0, the order's head, is no class and stands for no
+   child. The nodes enter sources first, so that a node's sources compare by
+   their labels: a node joins the class of an equal one, or makes a new one
+   after the greatest smaller one. A treap's shape is that of the tree its
    elements would make inserted by decreasing [priority], so its depth stays
    logarithmic, whatever the order of the insertions. *)
 let structure_ranks u ranked =
@@ -1694,7 +1699,7 @@ let structure_ranks u ranked =
   let n = List.length nodes in
   let order = Order.create n in
   let left = Array.make (n + 1) 0 and right = Array.make (n + 1) 0 in
-  let rep = Array.make (n + 1) u in
+  let rep = Array.make (n + 1) 0 in
   (* Each node met, its int its class. *)
   let met = Local.create ~size:n (Pool.lease ()) ~width:1 ~iwidth:1 in
   let label x = order.label.(Local.iget met (Local.find met x) 0) in
@@ -1715,24 +1720,29 @@ let structure_ranks u ranked =
     left.(r) <- e;
     r
   in
-  let joins x e = Local.iset met (Local.add met x) 0 e in
+  let first e = Local.node met rep.(e) in
+  let joins x e =
+    let l = Local.add met x in
+    Local.iset met l 0 e;
+    l
+  in
   (* Under [e], the class of [x], made after [after] if no class there is
      equal to [x], and the root of the subtree. *)
   let rec join e after x =
     if e = 0 then begin
       let y = Order.insert_after order after in
-      rep.(y) <- x;
-      joins x y;
+      rep.(y) <- joins x y;
       y
     end
     else
       match
-        match compare_fields x rep.(e) with
-        | 0 -> compare_srcs by_label x.src rep.(e).src
+        let first = first e in
+        match compare_fields x first with
+        | 0 -> compare_srcs by_label x.src first.src
         | c -> c
       with
       | 0 ->
-          joins x e;
+          ignore (joins x e : int);
           e
       | c when c < 0 ->
           let l = join left.(e) after x in
