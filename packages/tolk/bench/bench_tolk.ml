@@ -91,8 +91,10 @@
    16384 float64 likewise, each thread loading many of its 512 values at once.
    Another sums 16384 quotients of float32, whose loads need not wait for the
    divisions before them. The sums of the 32768 columns of 384 rows of uint32, 4
-   columns a thread, load many rows at once. Without such a GPU the group is
-   empty.
+   columns a thread, load many rows at once. The products of 22 of the 23 rows
+   of each of 16 matrices of 768 columns and the transpose of a [768; 768]
+   matrix of float32 fill two thirds of the rows their threads hold. Without
+   such a GPU the group is empty.
 
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
@@ -763,6 +765,24 @@ let sums_of_columns m n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index (param 0 n) [ column ]) sum) [ column ] ]
 
+(* The product of the first [m] rows of each matrix of a [b; rows; n] stack and
+   the transpose of an [n; n] matrix, of float32. *)
+let transposed_product b ~rows m n =
+  let open Ops.O in
+  let param slot size = Shape.param ~shape:[ Int size ] slot Float32 in
+  let j = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let matrix = Ops.range ~axis_type:Weak (Int b) [ 1 ] in
+  let row = Ops.range ~axis_type:Weak (Int m) [ 2 ] in
+  let column = Ops.range ~axis_type:Weak (Int n) [ 3 ] in
+  let size = Stdlib.(b * rows * n) in
+  let at c = (matrix * int Stdlib.(rows * n)) + (row * int n) + c in
+  let x = Ops.index (param 1 size) [ at j ] in
+  let y = Ops.index (param 2 Stdlib.(n * n)) [ (column * int n) + j ] in
+  let sum = Ops.reduce (x * y) Op.Add [ j ] in
+  let place = Ops.index (param 0 size) [ at column ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store place sum) [ matrix; row; column ] ]
+
 let gated_nv open_device =
   let every_other d n =
     Run.buffer d Int32 (Array.init n (fun b -> `Int (Bigint.of_int (b mod 2))))
@@ -786,6 +806,7 @@ let gated_nv open_device =
       ("greatest-magnitude-f64-10000", greatest_magnitude 10000);
       ("sum-of-quotients-16384", sum_of_quotients 16384);
       ("sums-of-columns-u32-384x32768", sums_of_columns 384 32768);
+      ("matmul-transposed-16x22x768x768", transposed_product 16 ~rows:23 22 768);
     ]
 
 (* Searches *)

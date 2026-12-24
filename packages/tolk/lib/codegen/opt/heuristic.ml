@@ -1881,23 +1881,24 @@ let staged_product blocking k =
       | Some a, Some b when along_reduce k r -> (
           let n, m = if axis_of k a > axis_of k b then (a, b) else (b, a) in
           let size x = Bigint.to_int (size_at k (axis_of k x)) in
-          match Stage.product_tile (K.ren k) ~itemsize ~k:(size r) ~short with
+          let sizes = (size m, size n, size r) in
+          match Stage.product_tile (K.ren k) ~itemsize ~sizes ~short with
           | None -> None
-          | Some { Stage.threads = tm, tn; outputs = u; run } ->
+          | Some { Stage.threads = tm, tn; outputs = um, un; run } ->
               (* Several products of the kernel hold their accumulators in one
                  thread's registers: N's outputs halve until a thread holds 64
                  of them in all, the blocked tile's of one product. Products
                  that read the same rows, as a SwiGLU's two projections of one
                  input, stage them once (Stage.staging), so the tile takes what
                  one product's does. *)
-              let un =
+              let fitted =
                 let p =
                   List.length (List.filter sums_product (K.reduceops k))
                 in
                 let rec fit un =
-                  if un > 1 && u * un * p > 64 then fit (un / 2) else un
+                  if un > 1 && um * un * p > 64 then fit (un / 2) else un
                 in
-                fit u
+                fit un
               in
               (* Staging reads the operands' tiles off the kernel the splits
                  leave, so whether it takes them is known only once they are
@@ -1922,9 +1923,9 @@ let staged_product blocking k =
                       Opt.Split { axis; amount; target; top = false })
                 in
                 pad n (tn * un)
-                && pad m (tm * u)
+                && pad m (tm * um)
                 && split n tn Opt.Local && split m tm Opt.Local
-                && split n un Opt.Upcast && split m u Opt.Upcast
+                && split n un Opt.Upcast && split m um Opt.Upcast
                 && split r run Opt.Upcast
                 && check (K.ren k) (K.ast k)
               in
@@ -1935,9 +1936,9 @@ let staged_product blocking k =
                  staged. Otherwise the kernel keeps one product's tile, as
                  staging takes it. *)
               let halved = K.copy k in
-              if un < u && take halved un Stage.stages_every_product then
-                Some halved
-              else if take k u Stage.stages_product then Some k
+              if fitted < un && take halved fitted Stage.stages_every_product
+              then Some halved
+              else if take k un Stage.stages_product then Some k
               else None)
       | _ -> None)
   | _ -> None

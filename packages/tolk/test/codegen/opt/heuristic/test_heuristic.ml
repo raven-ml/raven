@@ -5358,6 +5358,26 @@ let batched_heads_merge batch rows heads width cols =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index out [ at ]) sum) [ b; i; o ] ]
 
+(* The products of the first [rows] of the [rows + 1] rows of each of [batch]
+   matrices and the transpose of one of [cols] rows, over [depth] terms: the
+   batch and the rows are two axes that no index merges. *)
+let first_rows_product batch rows cols depth =
+  let open Ops.O in
+  let param slot size =
+    Shape.param ~shape:[ Ops.Int size ] slot Dtype.Float32
+  in
+  let stored = Stdlib.(batch * (rows + 1)) in
+  let b = Ops.range ~axis_type:Weak (Ops.Int batch) [ 1 ]
+  and i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 2 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int cols) [ 3 ]
+  and k = Ops.range ~axis_type:Weak (Ops.Int depth) [ 0 ] in
+  let at size c = (b * int Stdlib.((rows + 1) * size)) + (i * int size) + c in
+  let x = Ops.index (param 1 Stdlib.(stored * depth)) [ at depth k ]
+  and w = Ops.index (param 2 Stdlib.(cols * depth)) [ (j * int depth) + k ] in
+  let out = Ops.index (param 0 Stdlib.(stored * cols)) [ at cols j ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store out (Ops.reduce (x * w) Add [ k ])) [ b; i; j ] ]
+
 (* AION-1's projections into 12 heads of 64 over 768, and their merges, at a
    batch of 16 (8 at 581) objects whose tokens no padding-free layout blocks:
    4 divides neither 858 nor 581 nor 383, and 580 leaves 145 runs of 4, odd,
@@ -5462,6 +5482,32 @@ let staged_products =
           let ren = Lazy.force ren in
           let o = optimised ren (Lazy.force sink) in
           lacks "staged" (fun o -> Stage.stages_product ren (K.ast o)) o);
+      (* 16 threads along the rows take the least power of two of them that
+         holds every row, at most 4 in the short tile and 8 in the blocked one,
+         which products of more outputs take. *)
+      cases "holds no more outputs a thread than hold an axis"
+        ~id:(fun (batch, rows, cols, _) ->
+          Printf.sprintf "%d of %d by %d" batch rows cols)
+        [
+          (16, 16, 768, None);
+          (16, 17, 768, Some (2 * 4));
+          (16, 22, 768, Some (2 * 4));
+          (16, 32, 768, Some (2 * 4));
+          (16, 33, 768, Some (4 * 4));
+          (16, 64, 768, Some (4 * 4));
+          (64, 48, 768, Some (4 * 8));
+          (64, 64, 768, Some (4 * 8));
+          (128, 22, 768, Some (2 * 8));
+        ]
+        (fun (batch, rows, cols, outputs) ->
+          let ren = Lazy.force sm_89 in
+          let o = optimised ren (first_rows_product batch rows cols 768) in
+          let staged o = Stage.stages_product ren (K.ast o) in
+          match outputs with
+          | None -> lacks "staged" staged o
+          | Some n ->
+              shows "staged" staged o;
+              equal int n (lane_outputs_of o));
     ]
 
 (* A contraction on a GPU whose upcast loop finds no axis that 3 or 4

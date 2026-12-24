@@ -2519,12 +2519,20 @@ let shared_input () =
 
 (* Product tiles *)
 
-type tile_case = { async : bool; itemsize : int; tk : int; short : bool }
+type tile_case = {
+  async : bool;
+  itemsize : int;
+  tm : int;
+  tn : int;
+  tk : int;
+  short : bool;
+}
 
 (* [stage.mli]'s tile: on a target that copies in two stages, 16 threads along M
-   by 8 along N, 8 by 8 outputs a thread or 4 by 4 where [short], and a run of
-   16 bytes where those values divide K at least twice, else of 8 bytes where
-   they divide K and K holds at least 256 bytes. *)
+   by 8 along N, 8 by 8 outputs a thread or 4 by 4 where [short], fewer along an
+   axis that the threads hold with a lesser power of two, no tile where they
+   hold it with one, and a run of 16 bytes where those values divide K at least
+   twice, else of 8 bytes where they divide K and K holds at least 256 bytes. *)
 let expected_tile c =
   let run bytes =
     if bytes mod c.itemsize <> 0 then None
@@ -2535,19 +2543,25 @@ let expected_tile c =
       in
       if c.tk mod run = 0 && enough then Some run else None
   in
-  if not c.async then None
+  let along threads n =
+    let counts = if c.short then [ 1; 2; 4 ] else [ 1; 2; 4; 8 ] in
+    match List.find_opt (fun u -> threads * u >= n) counts with
+    | Some u -> u
+    | None -> List.fold_left max 1 counts
+  in
+  let um = along 16 c.tm and un = along 8 c.tn in
+  if (not c.async) || um = 1 || un = 1 then None
   else
     match (run 16, run 8) with
     | Some run, _ | None, Some run ->
-        Some
-          { Stage.threads = (16, 8); outputs = (if c.short then 4 else 8); run }
+        Some { Stage.threads = (16, 8); outputs = (um, un); run }
     | None, None -> None
 
 let product_tile_t =
   Testable.make
-    ~pp:(fun ppf { Stage.threads = tm, tn; outputs; run } ->
-      Format.fprintf ppf "%d by %d threads, %d outputs, runs of %d" tm tn
-        outputs run)
+    ~pp:(fun ppf { Stage.threads = tm, tn; outputs = um, un; run } ->
+      Format.fprintf ppf "%d by %d threads, %d by %d outputs, runs of %d" tm tn
+        um un run)
     ~equal:( = )
 
 let tile_law =
@@ -2555,12 +2569,15 @@ let tile_law =
     let open Gen in
     let+ async = bool
     and+ itemsize = of_list [ 1; 2; 4; 8; 16 ]
+    and+ tm = of_list [ 1; 16; 17; 32; 33; 64; 65; 128; 129; 4096 ]
+    and+ tn = of_list [ 1; 8; 9; 16; 17; 32; 33; 64; 65; 4096 ]
     and+ tk = of_list [ 1; 2; 4; 8; 16; 24; 32; 36; 64; 110; 128; 440 ]
     and+ short = bool in
-    { async; itemsize; tk; short }
+    { async; itemsize; tm; tn; tk; short }
   in
-  let case ?(async = true) ?(short = false) itemsize tk =
-    { async; itemsize; tk; short }
+  let case ?(async = true) ?(short = false) ?(tm = 4096) ?(tn = 4096) itemsize
+      tk =
+    { async; itemsize; tm; tn; tk; short }
   in
   prop ~count:200
     ~examples:
@@ -2572,12 +2589,18 @@ let tile_law =
         case 2 24;
         case ~short:true 2 64;
         case ~async:false 4 64;
+        case ~short:true ~tm:22 4 768;
+        case ~tm:16 4 768;
+        case ~tm:17 ~tn:9 4 768;
+        case ~tm:64 ~tn:32 4 768;
+        case ~tn:8 4 768;
       ]
-    "a staged product's tile copies runs of 16 bytes, or of 8 where they do \
-     not divide K"
+    "a staged product's tile holds no more outputs a thread than hold an axis, \
+     and copies runs of 16 bytes, or of 8 where they do not divide K"
     (Gen.with_pp
        (fun ppf c ->
-         Format.fprintf ppf "%d values of %d bytes%s%s" c.tk c.itemsize
+         Format.fprintf ppf "%d by %d over %d values of %d bytes%s%s" c.tm c.tn
+           c.tk c.itemsize
            (if c.async then "" else ", copies that wait")
            (if c.short then ", short" else ""))
        gen)
@@ -2587,14 +2610,21 @@ let tile_law =
         Option.map (fun (t : Stage.product_tile) -> t.run * c.itemsize) expected
       in
       cover "none where copies wait" (not c.async);
-      cover "none where K is short or undivided" (c.async && expected = None);
+      cover "none where K is short or undivided"
+        (c.async && c.tm > 16 && c.tn > 8 && expected = None);
+      cover "none where one output a thread holds an axis"
+        (c.async && (c.tm <= 16 || c.tn <= 8));
+      cover "fewer outputs along one axis"
+        (match expected with
+        | Some { outputs = um, un; _ } -> um <> un
+        | None -> false);
       cover "runs of 16 bytes" (run_bytes = Some 16);
       cover "runs of 8 bytes" (run_bytes = Some 8);
       cover "short" (c.short && expected <> None);
       equal (option product_tile_t) expected
         (Stage.product_tile
            (sm89 ~sync:(not c.async) ())
-           ~itemsize:c.itemsize ~k:c.tk ~short:c.short))
+           ~itemsize:c.itemsize ~sizes:(c.tm, c.tn, c.tk) ~short:c.short))
 
 (* Steps
 

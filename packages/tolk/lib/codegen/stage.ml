@@ -1665,11 +1665,18 @@ let stages_every_product ren sink = stages_product ren (deepen ren sink)
    over 110 by 440 took 94 us so against 147 split across threads, but a
    bfloat16 one over 36, 72 bytes, 18.4 us against 14.3-15.2, and one of 163840
    rows over 10 float32 values 578-581 us against 584. *)
-type product_tile = { threads : int * int; outputs : int; run : int }
+type product_tile = { threads : int * int; outputs : int * int; run : int }
 
 let narrow_copies = 16
 
-let product_tile (ren : Renderer.t) ~itemsize ~k ~short =
+(* The outputs a thread holds along an axis of [n]: [most], or the least power
+   of two with which its [threads] hold the whole axis. More would leave each of
+   them sums that no output takes. *)
+let outputs_along ~threads ~most n =
+  let rec from u = if u < most && threads * u < n then from (2 * u) else u in
+  from 1
+
+let product_tile (ren : Renderer.t) ~itemsize ~sizes:(m, n, k) ~short =
   let runs =
     List.filter_map
       (fun b -> if b mod itemsize = 0 then Some (b / itemsize) else None)
@@ -1683,7 +1690,11 @@ let product_tile (ren : Renderer.t) ~itemsize ~k ~short =
   in
   match List.find_opt takes runs with
   | Some run when depth ren [ copy ] = 2 ->
-      Some { threads = (16, 8); outputs = (if short then 4 else 8); run }
+      let tm, tn = (16, 8) and most = if short then 4 else 8 in
+      let um = outputs_along ~threads:tm ~most m
+      and un = outputs_along ~threads:tn ~most n in
+      if um = 1 || un = 1 then None
+      else Some { threads = (tm, tn); outputs = (um, un); run }
   | _ -> None
 
 (* Panels on the host *)

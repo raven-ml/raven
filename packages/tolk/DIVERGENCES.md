@@ -10020,10 +10020,12 @@ folded to another value.
     with `w` stored `[outputs; inputs]` and every input gradient `dY · Wᵀ`,
     takes 16 threads along M and 8 along N, the threads splitting each axis
     first so that adjacent threads hold adjacent rows, 8 by 8 outputs a
-    thread (4 by 4 short of the units), each axis padded to the tile, and its
-    reduce unrolled by a copy of 16 bytes, 4 float32 values, or where 16
-    bytes do not divide the sum and it holds at least 16 copies of them, of
-    8 bytes, where D212 unrolls by 4 and splits the reduce into threads.
+    thread (4 by 4 short of the units), or along an axis the least power of
+    two with which the threads hold all of it, where that is fewer, each axis
+    padded to the tile, and its reduce unrolled by a copy of 16 bytes, 4
+    float32 values, or where 16 bytes do not divide the sum and it holds at
+    least 16 copies of them, of 8 bytes, where D212 unrolls by 4 and splits
+    the reduce into threads.
   - **Staging.** A sum of products in registers (a `Mul` a `Reduce` of `Add`
     sums) is staged as D262 stages a core's operands, where each staged
     tile's innermost dimension is the sum's lanes and every other dimension
@@ -10069,10 +10071,16 @@ folded to another value.
   (x·W3ᵀ)` in one kernel, of 16 × 383 rows from 768 to 2048, 2.28-2.32 to
   1.32 ms, where one product into 4096 columns takes 1.29; aion's
   `cuda/generate/base/16` 920-946 to 778-781 ms.
+  Fewer outputs, on an RTX 5000 Ada: aion's products of 22 rows, padded to 32
+  where 64 left half of each thread's sums to no output, 36-39 us against 53-57
+  in `Nvidia`'s instructions, and 35-38 either way by NVRTC, which drops such
+  sums itself (tolk's bench row `gated-nv/matmul-transposed-16x22x768x768`); 128
+  matrices of 22 rows, at 2 by 8 outputs a thread where the pad to 128 rows left
+  them at 4 by 4, 241-246 against 387 us, and by NVRTC 226-231 against 260.
 - **Pinned by:** `Tolk.Heuristic`'s `a product laid out along its reduce`
   (`is staged where the renderer copies asynchronously`, `is not staged
-  laid out along its columns, or on sm_75`) and `a contraction laid out
-  along its reduce` on sm_75; the Stage suite's `stages_product ›
+  laid out along its columns, or on sm_75`, `holds no more outputs a thread
+  than hold an axis`) and `a contraction laid out along its reduce` on sm_75; the Stage suite's `stages_product ›
   products in registers in trips of several steps …` (over 110 in
   copies of 8 bytes too) and `a product summed over heads of 110 copies
   runs of 8 bytes …`, and their race checks, and `a load two products read
