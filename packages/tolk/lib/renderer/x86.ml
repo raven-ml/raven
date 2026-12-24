@@ -1224,38 +1224,25 @@ module Make () : S = struct
   (* What an address without an index has in its place. *)
   let none = zero
 
-  (* The operands an instruction takes the address [m] as. *)
-  let operands m =
-    let index = Option.value m.index ~default:none in
-    [ m.base; index; imm m.scale; imm64 m.disp ]
+  (* The operands an instruction takes the address [m] as. A displacement of
+     more than 32 bits is added to the base. *)
+  let rec operands ({ base; index; scale; disp } as m) =
+    if fits_int32 disp then
+      let extended i = general (Upper_cleared.extended_index i) in
+      [ base; Option.fold index ~none ~some:extended; imm scale; imm64 disp ]
+    else
+      let far m = [ m.base; general (imm64 disp); imm 1; imm 0 ] in
+      let base = on_bare (fun m -> ins Dtype.Uint64 lea (far m)) m in
+      operands { m with base; disp = 0L }
 
-  let rec address at =
-    match Ops.op at with
-    | Op.Bitcast -> address (nth at 0)
-    | Op.After ->
-        let m = address (nth at 0) in
-        { m with base = ordered m.base (List.tl (Ops.src at)) }
-    | Op.Index | Op.Shrink ->
-        let scale = Dtype.itemsize (dtype at) in
-        let i, c, deps = terms at in
-        let disp = Int64.(mul c (of_int scale)) in
-        let base = ordered (pointer (nth at 0)) deps in
-        let index i = general (Upper_cleared.extended_index i) in
-        if fits_int32 disp then
-          { base; index = Option.map index i; scale; disp }
-        else
-          let i = Ops.without_after (nth at 1) in
-          { base; index = Some (index i); scale; disp = 0L }
-    | Op.Binary ->
-        let base = ins Dtype.Uint64 lea [ at ] in
-        { base; index = None; scale = 1; disp = 0L }
-    | _ -> { base = at; index = None; scale = 1; disp = 0L }
-
-  (* The address [at] in one register. *)
-  and pointer at =
-    match address at with
+  (* The address [m] in one register. *)
+  let in_one = function
+    | { base; _ } when is Op.Binary base -> ins Dtype.Uint64 lea [ base ]
     | { base; index = None; disp = 0L; _ } -> base
     | m -> ins Dtype.Uint64 lea (operands m)
+
+  let address = Selection.address ~pointer:in_one
+  let pointer at = in_one (address at)
 
   (* Lanes *)
 

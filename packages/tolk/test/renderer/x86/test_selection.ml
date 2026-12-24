@@ -554,14 +554,14 @@ let () =
                            mov     r8d, 0
                            mov     r9, qword ptr [rdi]
                            mov     r10d, 2147483648
-                           movabs  r11, 4294967296
+                           lea     r9, [r9 + r10]
+                           movabs  r10, 4294967296
                    .L0:
-                           mov     rsi, r8
-                           shl     rsi, 1
-                           add     rsi, r10
-                           mov     byte ptr [r9 + rsi], 1
+                           mov     r11, r8
+                           shl     r11, 1
+                           mov     byte ptr [r9 + r11], 1
                            add     r8, 1
-                           cmp     r8, r11
+                           cmp     r8, r10
                            jl      .L0
                            ret
                    |});

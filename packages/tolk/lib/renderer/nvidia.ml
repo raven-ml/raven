@@ -1679,9 +1679,8 @@ module Make () : S = struct
         else ins Dtype.Uint64 (wide (Second Imm)) [ i; imm scale; base ]
     in
     let moved base n =
-      let base, deps = Ops.with_deps base in
       let n = Ops.cconst Dtype.Uint64 (`Int (Bigint.of_int64 n)) in
-      ordered (sum (paired places base) n) deps
+      sum (paired places base) n
     in
     { loads = ldg; stores = stg; scaled; moved }
 
@@ -1725,8 +1724,10 @@ module Make () : S = struct
     let base =
       match m.index with Some i -> memory.scaled base m.scale i | None -> base
     in
-    let base = ordered base deps in
-    if displaces ~bits disp then (base, disp) else (memory.moved base disp, 0L)
+    let base, disp =
+      if displaces ~bits disp then (base, disp) else (memory.moved base disp, 0L)
+    in
+    (ordered base deps, disp)
 
   (* The address [at], as {!displaced} gives one. *)
   let reached ?bits places at =

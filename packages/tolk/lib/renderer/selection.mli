@@ -66,12 +66,6 @@ val fits_signed : int -> Ops.t -> bool
 val in_memory : Ops.t -> bool
 (** [in_memory u] is [true] iff [u] is memory or an address there. *)
 
-val terms : Ops.t -> Ops.t option * int64 * Ops.t list
-(** [terms at] is [(x, c, deps)] where the index of [at], an {!Op.Index} or an
-    {!Op.Shrink}, is [x + c], an [x] of [None] being zero, read after [deps].
-    Where the index is in the storage of [at], [c] added to the value of [x] at
-    64 bits gives it too. *)
-
 val wide : Ops.t -> Ops.t
 (** [wide x] is the integer [x] in 32 bits at least, those above its own as its
     value has them. *)
@@ -224,13 +218,20 @@ type memory = {
   scale : int;
   disp : int64;  (** In bytes. *)
 }
-(** The type for addresses: [base + scale * index + disp]. *)
+(** The type for addresses: [base + scale * index + disp], added at 64 bits. An
+    [index] of [None] is zero. *)
+
+val on_bare : (memory -> Ops.t) -> memory -> Ops.t
+(** [on_bare f m] is [f m'] after the effects that the base of [m] runs after,
+    where [m'] is [m] without them. An effect orders an access and not its
+    address: what [f] computes stays out of a loop that it reads nothing of. *)
 
 val address : pointer:(memory -> Ops.t) -> Ops.t -> memory
-(** [address ~pointer at] is the address [at]. Its base is the storage that [at]
-    indexes or, where [at] indexes a place in that storage, the place as the one
-    value that [pointer] gives. The effects that [at] runs after are its base's.
-*)
+(** [address ~pointer at] is the address [at] where that is in its storage, and
+    otherwise any. Its base is that storage. For a constant table
+    ({!Op.Binary}), or where [at] indexes a place in its storage, it is the one
+    value that [pointer] gives for the table or the place, whose base there runs
+    after no effect. The effects that [at] runs after are its base's. *)
 
 val load_parts :
   load:(int -> memory -> Ops.t) ->

@@ -294,6 +294,12 @@ let rec paired w = function
 
 type memory = { base : t; index : t option; scale : int; disp : int64 }
 
+let whole base = { base; index = None; scale = 1; disp = 0L }
+
+let on_bare f m =
+  let base, deps = with_deps m.base in
+  ordered (f { m with base }) deps
+
 let rec address ~pointer at =
   match op at with
   | Op.Bitcast -> address ~pointer (nth at 0)
@@ -306,7 +312,7 @@ let rec address ~pointer at =
       let base =
         match address ~pointer (nth at 0) with
         | { base; index = None; disp = 0L; _ } -> base
-        | m -> pointer m
+        | m -> on_bare pointer m
       in
       {
         base = ordered base deps;
@@ -314,7 +320,8 @@ let rec address ~pointer at =
         scale;
         disp = Int64.(mul c (of_int scale));
       }
-  | _ -> { base = at; index = None; scale = 1; disp = 0L }
+  | Op.Binary -> whole (pointer (whole at))
+  | _ -> whole at
 
 let is_power_of_two n = n land (n - 1) = 0
 let past m b = { m with disp = Int64.(add m.disp (of_int (b / 8))) }

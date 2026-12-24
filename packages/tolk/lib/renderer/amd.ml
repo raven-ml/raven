@@ -1960,7 +1960,9 @@ module Make () : S = struct
     let m = Selection.address ~pointer at in
     let index = Option.map wide m.index in
     if is_displacement m.disp then (m.base, index, m.scale, m.disp)
-    else (summed k.in_scalar m.base 1 None m.disp, index, m.scale, 0L)
+    else
+      let base = Selection.on_bare pointer { m with index = None } in
+      (base, index, m.scale, 0L)
 
   (* Where a vector access goes: its rows by width, the operands of its address,
      a vector and the scalars it is added to if there are, and a

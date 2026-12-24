@@ -1153,36 +1153,23 @@ module Make () : S = struct
       in
       ins dt (of_width 64 add) [ base; index ]
 
-  (* The address [at] as a base and a displacement. *)
-  let rec based cpu at =
-    match Ops.op at with
-    | Op.Bitcast -> based cpu (nth at 0)
-    | Op.After ->
-        let base, disp = based cpu (nth at 0) in
-        (ordered base (List.tl (Ops.src at)), disp)
-    | Op.Index | Op.Shrink ->
-        let scale = Dtype.itemsize (dtype at) in
-        let index, c, deps = terms at in
-        let base = ordered (pointer cpu (nth at 0)) deps in
-        ( Option.fold index ~none:base ~some:(scaled cpu base scale),
-          Int64.(mul c (of_int scale)) )
-    | Op.Binary -> (ins Dtype.Uint64 lla [ at ], 0L)
-    | _ -> (at, 0L)
+  (* The address [m] in one register. *)
+  let in_one cpu { base; index; scale; disp } =
+    if is Op.Binary base then ins Dtype.Uint64 lla [ base ]
+    else
+      let base = Option.fold index ~none:base ~some:(scaled cpu base scale) in
+      plus Dtype.Uint64 base disp
 
-  (* The address [at] in one register. *)
-  and pointer cpu at =
-    let base, disp = based cpu at in
-    plus Dtype.Uint64 base disp
+  let address cpu = Selection.address ~pointer:(in_one cpu)
+  let pointer cpu at = in_one cpu (address cpu at)
 
   (* The operands an access takes the address [at] as. Accesses beyond a
      displacement's reach share the register of the multiple of 4096 near
      them. *)
   let operands cpu at =
-    let base, disp = based cpu at in
-    if is_near disp then [ base; imm64 disp ]
-    else
-      let low = Int64.(shift_right (shift_left disp 52) 52) in
-      [ plus Dtype.Uint64 base (Int64.sub disp low); imm64 low ]
+    let m = address cpu at in
+    let low = Int64.(shift_right (shift_left m.disp 52) 52) in
+    [ in_one cpu { m with disp = Int64.sub m.disp low }; imm64 low ]
 
   (* Lanes
 

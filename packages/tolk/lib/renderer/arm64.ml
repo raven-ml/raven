@@ -982,21 +982,15 @@ module Make () : S = struct
     let index = general (Upper_cleared.extended_index index) in
     ins Dtype.Uint64 add_scaled [ base; index; imm (log2_bytes (8 * scale)) ]
 
-  (* The address [m], a table being at the address of its label. *)
-  let placed m =
-    let table, deps = Ops.with_deps m.base in
-    if is Op.Binary table then
-      { m with base = ordered (ins Dtype.Uint64 adr [ table ]) deps }
-    else m
-
   (* The address [m] in one register. *)
-  let in_one m =
-    let { base; index; scale; disp } = placed m in
-    let base = Option.fold index ~none:base ~some:(scaled base scale) in
-    if Int64.equal disp 0L then base else plus Dtype.Uint64 base disp
+  let in_one { base; index; scale; disp } =
+    if is Op.Binary base then ins Dtype.Uint64 adr [ base ]
+    else
+      let base = Option.fold index ~none:base ~some:(scaled base scale) in
+      if Int64.equal disp 0L then base else plus Dtype.Uint64 base disp
 
-  let address at = placed (Selection.address ~pointer:in_one at)
-  let pointer at = in_one (Selection.address ~pointer:in_one at)
+  let address = Selection.address ~pointer:in_one
+  let pointer at = in_one (address at)
 
   (* The operands an access of [b] bits takes the address [m] as: a base and a
      displacement, which is a constant, or an index in a register and its scale.
@@ -1014,12 +1008,12 @@ module Make () : S = struct
     | { index = Some i; _ } ->
         operands b { m with base = scaled m.base m.scale i; index = None }
     | { base; disp; _ } when is_field disp -> [ base; imm64 disp ]
-    | { base; disp; _ } ->
+    | { disp; _ } ->
         let low = Int64.logand disp 4095L in
         let high = Int64.sub disp low in
-        if Int64.equal high 0L then [ plus Dtype.Uint64 base low; imm 0 ]
-        else
-          operands b { m with base = plus Dtype.Uint64 base high; disp = low }
+        let add n = on_bare (fun m -> plus Dtype.Uint64 m.base n) m in
+        if Int64.equal high 0L then [ add low; imm 0 ]
+        else operands b { m with base = add high; disp = low }
 
   (* Lanes *)
 

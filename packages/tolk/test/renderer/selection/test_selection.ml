@@ -39,24 +39,27 @@ let pp_place ppf (of_, n, plus, k) =
 let sums_to_its_index (of_, n, plus, k) =
   let x = Shape.param ~addrspace:Alu 1 of_ in
   let i = Ops.add x (Ops.const ~dtype:of_ (plus :> Dtype.const)) in
-  let base, c, deps = Selection.terms (at (buffer 0 n Uint8) i) in
+  let storage = buffer 0 n Uint8 in
+  let pointer _ = fail "no place in a place" in
+  let m = Selection.address ~pointer (at storage i) in
   let before = Dtype.truncate of_ Dtype.Value.(of_int k + -plus) in
   let value u =
     match Interpreter.eval ~params:[ (1, before) ] u with
     | #Dtype.value as v -> Dtype.Value.to_z v
     | `Invalid -> fail "no value"
   in
-  let base = Option.fold base ~none:Bigint.zero ~some:value in
-  let is_apart = not (Int64.equal c 0L) in
+  let index = Option.fold m.index ~none:Bigint.zero ~some:value in
+  let is_apart = not (Int64.equal m.disp 0L) in
   let is_zero = Bigint.equal (Dtype.Value.to_z plus) Bigint.zero in
   cover "a constant apart" is_apart;
   cover "a constant apart, of more elements than the type counts"
     (is_apart && of_ = Int8 && n > 128);
   cover "none apart from a signed sum"
     ((not is_apart) && (not is_zero) && Dtype.mem of_ Dtype.sints);
-  equal int ~msg:"effects before it" 0 (List.length deps);
+  equal Uops.uop ~msg:"its base" storage m.base;
+  equal int ~msg:"its scale" 1 m.scale;
   equal Dtypes.z (Bigint.of_int k)
-    (Bigint.signed_extract Bigint.(base + of_int64 c) 0 64)
+    (Bigint.signed_extract Bigint.(index + of_int64 m.disp) 0 64)
 
 (* An index of 64 bits, from [least] to [most], cut to [cut]: at either end it
    is the value the cut leaves, and it is read as it was only where [cut] holds
@@ -90,8 +93,9 @@ let extends_what_it_cut (cut, least, most, is_kept) =
   equal bool ~msg:"read as it was" is_kept (index == x);
   List.iter holds_at [ least; most ]
 
-(* What an element at a place adds to: the buffer itself, read after the effects
-   before it, or in a run of a buffer the address of the run. *)
+(* What an element at a place adds to: the buffer itself, or the address of a
+   run of it or of a constant table. The effects before it order this and not
+   what the address is computed from. *)
 let adds_to_storage addrspace =
   let buffer = Shape.placeholder ~slot:0 ~addrspace [ 16 ] Float32 in
   let i = range 4 in
@@ -104,12 +108,20 @@ let adds_to_storage addrspace =
   let run = Ops.v Op.Shrink ~src:[ after; Ops.int 4; Ops.int 8 ] in
   let in_register = Shape.param ~addrspace:Alu 9 Dtype.Uint64 in
   let base x =
-    let pointer _ = in_register in
+    let pointer (m : Selection.memory) =
+      equal Uops.uop ~msg:"no effect in a pointer" (Ops.without_after m.base)
+        m.base;
+      in_register
+    in
     (Selection.address ~pointer (at x (Ops.int 1))).base
   in
   equal Uops.uop ~msg:"a buffer" buffer (base buffer);
   equal Uops.uop ~msg:"a buffer after its stores" after (base after);
-  equal Uops.uop ~msg:"a run of a buffer" in_register (base run)
+  equal Uops.uop ~msg:"a run of a buffer after its stores"
+    (Ops.after in_register [ filled ])
+    (base run);
+  let table = Ops.v ~arg:(Bytes "table") Op.Binary in
+  equal Uops.uop ~msg:"a constant table" in_register (base table)
 
 (* Every high half of a float32 is one to round, and up only where the low half
    is more than half of a step, or is that and leaves the high one odd. So these
