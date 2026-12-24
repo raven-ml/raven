@@ -316,18 +316,12 @@ let reducing_write =
     bound = false;
   }
 
-(* Skips the test where a launch of [name] holds one kernel. *)
-let needs_members name =
-  if (Run.renderer (device name)).launch_members = 1 then
-    skip ~reason:"a launch holds one kernel" ()
-
 (* A member that reduces shares a launch of [name]'s target only with members
    whose workgroups have as many threads, so that each launch lowers without
    refusal ({!Uniform.check}); where a launch's members declare no workgroup
    memory ({!Renderer.t.launch_locals}), as on Metal, with none; on a target
    without workgroups, with every member. *)
 let reducing_members name p =
-  needs_members name;
   reject_unsupported name p.dtype;
   cover "reducing pieces of two kernels"
     (List.length (List.sort_uniq compare (List.filter reduces p.pieces)) > 1);
@@ -1209,7 +1203,6 @@ let bytes_of_alike name n =
   | ps -> failf "%d programs" (List.length ps)
 
 let shared_code name () =
-  needs_members name;
   let alone = bytes_of_alike name 1 and sixteen = bytes_of_alike name 16 in
   less int ~msg:"what sixteen more add" ~than:(4 * alone)
     (bytes_of_alike name 32 - sixteen)
@@ -1233,7 +1226,6 @@ let limit_listed kind () =
 (* Sixteen products of [16; 16] half matrices, on tensor cores on CUDA: one
    kernel's members, which reduce, and so join only each other. *)
 let products name () =
-  needs_members name;
   if not (launch_locals name) then skip ~reason:"no workgroup memory" ();
   let linear = same_as_apart name (sixteen Matmul Float16) in
   equal int ~msg:"launches" 1 (compiled_launches name linear)
@@ -1248,7 +1240,6 @@ let products_apart name () =
 (* On the host, a launch whose cost the engine splits into blocks of [2^18]
    operations, whose bounds fall inside members of unequal iterations. *)
 let blocks () =
-  needs_members "CPU";
   let p = pieces Float32 [ 100; 300; 37 ] in
   let linear = same_as_apart "CPU" p in
   let ops =
@@ -1405,9 +1396,6 @@ let radeon =
       renderer = "AMD";
       arch = "gfx1201";
     }
-
-(* A host in C, whose programs hold any number of kernels. *)
-let host = renderer_of "CPU" "CLANG" "x86_64,x86-64-v3"
 
 (* The threads of the kernel of each member of each launch that the launch of
    [ks] splits into for [ren]. *)
@@ -2188,7 +2176,7 @@ let () =
                  equal
                    (list (list int))
                    [ [ 64; 128; 128 ] ]
-                   (split_threads host
+                   (split_threads Kernel_calls.host
                       [
                         ([ 128 ], 128, 2); ([ 32; 4 ], 128, 3); ([ 64 ], 64, 5);
                       ]));

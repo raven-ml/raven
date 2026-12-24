@@ -298,20 +298,9 @@ let beam =
           ignore (Compile.lower_and_compile ~search ~targets (linear calls));
           equal (list int) [ 2; 3; 4; 5 ] (widths ());
           equal int ~msg:"searches at once" 1 (peak ()));
-      cases
+      test
         "searches each launch's members with the widths they ask for, in \
-         order, one at a time, where a program holds"
-        ~id:fst
-        [
-          ("one kernel", fun () -> host.target);
-          ( "any number",
-            fun () ->
-              let clang = target_of_string "CPU:CLANG:x86_64,x86-64-v3" in
-              Clang.here clang.arch;
-              clang );
-        ]
-        (fun (_, target) ->
-          let target = target () in
+         order, one at a time" (fun () ->
           let search, widths, peak = recording_search () in
           let calls =
             List.map
@@ -322,8 +311,7 @@ let beam =
             Shape.launch [ List.nth calls i; List.nth calls (i + 1) ]
           in
           ignore
-            (Compile.lower_and_compile ~search
-               ~targets:(fun _ -> target)
+            (Compile.lower_and_compile ~search ~targets
                (linear [ launch 0; launch 2 ]));
           equal (list int) [ 2; 3; 4; 5 ] (widths ());
           equal int ~msg:"searches at once" 1 (peak ()));
