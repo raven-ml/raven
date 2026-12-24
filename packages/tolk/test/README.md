@@ -248,8 +248,7 @@ about 330,000 graphs, and refused none.
 
 | Op | Arg |
 |---|---|
-| the ALU ops other than `ADD`, `INDEX`, `SHRINK`, `STACK`, `RESHAPE`, `EXPAND`, `PAD`, `GROUP`, `END`, `BARRIER`, `IF`, `ENDIF`, `BACKEDGE`, `DETACH`, `CONTIGUOUS_BACKWARD` | none |
-| `ADD` | none, or tolk's own string `"fusable"`: the products of its sum fuse into it (D25) |
+| the ALU ops, `INDEX`, `SHRINK`, `STACK`, `RESHAPE`, `EXPAND`, `PAD`, `GROUP`, `END`, `BARRIER`, `IF`, `ENDIF`, `BACKEDGE`, `DETACH`, `CONTIGUOUS_BACKWARD` | none |
 | `AFTER` | none, or tolk's own `True`: its stores write disjoint elements (D405) |
 | `LOAD`, `STORE` | none, or a string: a flag of the access, such as `"nontemporal"` |
 | `CONST` | an integer, a boolean, a float or `Invalid`; its dtype follows from the kind: `dtypes.weakint`, `dtypes.bool`, `dtypes.weakfloat` and `dtypes.bool` |

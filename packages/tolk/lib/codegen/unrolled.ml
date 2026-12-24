@@ -342,7 +342,7 @@ let in_vectors (ren : Renderer.t) r =
     List.equal ( == ) (at 0) (at (width - 1))
   in
   ren.vector_lanes > 1
-  && (Mulacc.fuses ren r
+  && (Option.is_some (Mulacc.factors ren r)
      || (Renderer.fills_vectors ren && width >= least_run && alike ()))
 
 (* A reduce in runs has them along its widest lane axis, the last of them on a
@@ -454,26 +454,55 @@ let by_lanes ren r =
     in
     Some (reshape sum (shape r))
 
+(* A term of a reduce: its value, and it combined into a running value. *)
+type term = { alone : Ops.t; onto : Ops.t -> Ops.t }
+
 let reduce ?into (ren : Renderer.t) r =
   let op, num_axes = reduce_arg r and inp = nth r 0 in
   let dims = max_shape inp in
   let lanes = Lanes.positions (List.take num_axes dims) in
-  let fused = Mulacc.fuses ren r in
-  let alu x y = alu x op [ y ] in
-  let add x y = if fused then Mulacc.mark (alu x y) else alu x y in
+  let alu x y = Ops.alu x op [ y ] in
+  let factors = Mulacc.factors ren r in
+  (* A term that [lane] takes of the source: of a sum of products, the product
+     of the lanes of its factors, which is added as one multiply-add. *)
+  let term =
+    match factors with
+    | None ->
+        fun lane ->
+          let x = lane inp in
+          { alone = x; onto = (fun acc -> alu acc x) }
+    | Some (a, b) ->
+        let full x =
+          if shape x = [] || equal_shape (shape x) (shape inp) then x
+          else expand x (shape inp)
+        in
+        let a = full a and b = full b in
+        fun lane ->
+          let lane x = if shape x = [] then x else lane x in
+          let a = lane a and b = lane b in
+          {
+            alone = Ops.alu a Op.Mul [ b ];
+            onto = (fun acc -> Ops.alu a Op.Mulacc [ b; acc ]);
+          }
+  in
   (* A float sum adds its lanes in blocks, each from its first lane, then the
      blocks' sums in order. *)
   let combined terms =
+    let block = function
+      | t :: rest -> List.fold_left (fun acc t -> t.onto acc) t.alone rest
+      | [] -> assert false
+    in
     if Op.equal op Op.Add && Dtype.is_float (dtype r) then
-      combine alu (List.map (combine add) (blocks Chains.chain terms))
-    else combine add terms
+      combine alu (List.map block (blocks Chains.chain terms))
+    else block terms
   in
-  (* A running sum adds its lanes' sum, or, with none unrolled, its one term as
-     a multiply-add. *)
-  let onto acc x =
-    match acc with
-    | None -> x
-    | Some acc -> if num_axes = 0 then add acc x else alu acc x
+  (* The running value combined with the terms of a trip: with none unrolled,
+     its one term, else the lanes' value. *)
+  let onto acc terms =
+    match (acc, terms) with
+    | None, _ -> combined terms
+    | Some acc, [ t ] when num_axes = 0 -> t.onto acc
+    | Some acc, _ -> alu acc (combined terms)
   in
   (* A sum of products on a renderer that computes on vectors sums each run of
      its last wide axis, the widest ([widest]), with the axes of one lane after
@@ -488,29 +517,37 @@ let reduce ?into (ren : Renderer.t) r =
     let last_wide, _ = wide_axes out in
     let width = Helpers.prod (List.drop last_wide out) in
     let wide = width >= least_run in
+    (* A term under a selection gathers the flags it reads. A fused product
+       under none has no flags and converts its narrow floats in the runs' own
+       lanes. Gathered, products of bfloat16 and of float16 for 1024 by 3
+       outputs take 1.03 and 1.04 times as long in machine code on a Core Ultra
+       5 235, and 1.21 and 1.13 by Clang. *)
+    let plain = Option.is_some factors && is Op.Mul (base inp) in
     let slice =
       slicer ~lanes:wide
-        ~narrow:(wide && (not fused) && width < register_lanes ren (dtype r))
+        ~narrow:(wide && (not plain) && width < register_lanes ren (dtype r))
         ~bitcasts:(fun u -> wide && in_runs ren ~width (dtype r) u)
     in
-    let run j = combined (List.map (fun k -> slice inp (k @ j)) lanes) in
+    let run acc j =
+      onto acc (List.map (fun k -> term (fun x -> slice x (k @ j))) lanes)
+    in
     let stacked f runs =
       reshape (stack (List.map f runs)) (List.drop num_axes (shape inp))
     in
     match Lanes.positions (List.take last_wide out) with
-    | [ [] ] -> onto into (run [])
-    | ([] | [ _ ]) as runs -> onto into (stacked run runs)
+    | [ [] ] -> run into []
     | runs ->
         let held j = Option.map (fun acc -> slice acc j) into in
-        stacked (fun j -> onto (held j) (run j)) runs
+        stacked (fun j -> run (held j) j) runs
   in
   match through_cores ?into ~lanes r with
   | Some x -> x
   | None when halves ren r ->
-      onto into (halved alu ~outputs:1 (List.map (Lanes.at inp) lanes))
+      let x = halved alu ~outputs:1 (List.map (Lanes.at inp) lanes) in
+      Option.fold ~none:x ~some:(fun acc -> alu acc x) into
   | None when in_vectors ren r -> by_runs ()
-  | None when num_axes = 0 -> onto into inp
-  | None -> onto into (combined (List.map (Lanes.at inp) lanes))
+  | None when num_axes = 0 -> onto into [ term Fun.id ]
+  | None -> onto into (List.map (fun k -> term (fun x -> Lanes.at x k)) lanes)
 
 let accumulated ~slot r combined =
   let inp = nth r 0 and op, _ = reduce_arg r in

@@ -923,10 +923,8 @@ module Scheduler = struct
     in
     (* A padded step adds the reduction's identity. A sum of products multiplies
        its factors gated to [0] instead, each below its widenings, where a
-       tensor core reads its operand: [0 * 0] is [+0] whatever the factors'
-       producers give on the padding, and the step keeps its multiply-add, so a
-       padded sum computes the bits of the sum of its factors with zeros
-       appended. *)
+       tensor core reads its operand. [0 * 0] is [+0] whatever the factors'
+       producers give on the padding. *)
     let pad_reduce r =
       if List.memq rng (List.tl (src r)) then
         let rop = match arg r with Reduce { op; _ } -> op | _ -> Op.Add in

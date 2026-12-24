@@ -23,11 +23,11 @@ val reduce : ?into:Ops.t -> Renderer.t -> Ops.t -> Ops.t
       up to it, where every lane is a core's, its accumulator zero.
     - A scalar of integers or booleans, where tolk fills [ren]'s vector
       registers ({!Renderer.fills_vectors}), combines its lanes by halves.
-    - A sum that fuses ({!Mulacc.fuses}) on a renderer that computes on vectors
-      adds each run of its output's last wide axis as one vector, which the
-      running value holds so too. So does any reduce of at least 4 such lanes
-      where tolk fills vector registers, unless its lanes leave out different
-      elements, as a running sum's do. *)
+    - A sum that fuses ({!Mulacc.factors}) on a renderer that computes on
+      vectors adds each run of its output's last wide axis as one vector, which
+      the running value holds so too. So does any reduce of at least 4 such
+      lanes where tolk fills vector registers, unless its lanes leave out
+      different elements, as a running sum's do. *)
 
 val accumulated : slot:int -> Ops.t -> (Ops.t -> Ops.t -> Ops.t) -> Ops.t
 (** [accumulated ~slot r combined] is the value of the reduce [r] read from an

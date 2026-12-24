@@ -794,14 +794,6 @@ let argument : Op.t -> Ops.arg codec =
         | true -> Disjoint
         | false -> fail "an after's argument states its stores are disjoint")
       (function Disjoint -> Some true | _ -> None)
-  and fusable =
-    arg str
-      (function
-        | "fusable" as s -> String s
-        | _ ->
-            fail
-              "an addition's argument marks a sum whose products fuse into it")
-      (function String ("fusable" as s) -> Some s | _ -> None)
   and none =
     let untaken _ = raise_notrace Untaken in
     { write = untaken; read = untaken }
@@ -822,7 +814,6 @@ let argument : Op.t -> Ops.arg codec =
   | Call -> call
   | Wmma -> wmma
   | After -> disjoint
-  | Add -> fusable
   | _ -> none
 
 let arg_value u =

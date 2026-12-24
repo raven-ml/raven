@@ -357,8 +357,7 @@ type arg =
   | Device of device  (** {!Op.Copy}: the target. *)
   | String of string
       (** {!Op.Special}, {!Op.Linear}: a name; {!Op.Source}: the source text;
-          {!Op.Load}, {!Op.Store}: a flag of the access; {!Op.Add}: ["fusable"],
-          a sum whose products fuse into it. *)
+          {!Op.Load}, {!Op.Store}: a flag of the access. *)
   | Bytes of string  (** {!Op.Binary}: the bytes. *)
   | Stage of stage_opts  (** {!Op.Stage}. *)
   | Kernel of kernel_info  (** {!Op.Sink}: the root of a kernel. *)

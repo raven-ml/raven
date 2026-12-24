@@ -130,12 +130,11 @@
 129 Ops.PARAM dtypes.f16 [55] ParamArg(slot=18, dtype=dtypes.f16)
 130 Ops.WMMA dtypes.f16 [127, 128, 129] ((8, 16, 16), dtypes.f16, 32, None)
 131 Ops.WMMA dtypes.f16 [127, 128, 129] ((8, 16, 16), dtypes.f16, 32, ((((AxisType.UPCAST, 1), 2),), (((AxisType.UPCAST, 2), 2), ((AxisType.UPCAST, 3), 2)), ()))
-132 Ops.ADD dtypes.weakint [66, 86] "fusable"
-133 Ops.INDEX dtypes.f32 [96, 46]
-134 Ops.STORE dtypes.void [133, 92]
-135 Ops.AFTER dtypes.f32 [96, 134] True
-136 Ops.STACK dtypes.weakint [82, 84]
-137 Ops.STACK dtypes.weakint [66, 84]
-138 Ops.ADD dtypes.weakint [66, 136]
-139 Ops.SINK dtypes.void [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 16, 18, 19, 20, 22, 24, 25, 27, 28, 30, 30, 20, 31, 32, 33, 35, 36, 37, 38, 40, 42, 44, 47, 49, 50, 52, 54, 56, 57, 58, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 83, 85, 88, 95, 100, 101, 105, 106, 107, 108, 113, 114, 115, 116, 118, 119, 120, 121, 124, 125, 126, 130, 131, 132, 135, 136, 59, 137, 138]
+132 Ops.INDEX dtypes.f32 [96, 46]
+133 Ops.STORE dtypes.void [132, 92]
+134 Ops.AFTER dtypes.f32 [96, 133] True
+135 Ops.STACK dtypes.weakint [82, 84]
+136 Ops.STACK dtypes.weakint [66, 84]
+137 Ops.ADD dtypes.weakint [66, 135]
+138 Ops.SINK dtypes.void [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 16, 18, 19, 20, 22, 24, 25, 27, 28, 30, 30, 20, 31, 32, 33, 35, 36, 37, 38, 40, 42, 44, 47, 49, 50, 52, 54, 56, 57, 58, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 83, 85, 88, 95, 100, 101, 105, 106, 107, 108, 113, 114, 115, 116, 118, 119, 120, 121, 124, 125, 126, 130, 131, 134, 135, 59, 136, 137]
 

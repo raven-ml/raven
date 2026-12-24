@@ -56,10 +56,12 @@
     adds the second's partials in order. Where the renderer writes a
     multiply-add of float32 or float64 values, a product is added into its
     running sum, or into its unrolled lanes' partial, as one multiply-add,
-    rounded once, the first lane's product of a partial rounded alone. A term of
-    a sum of [n] terms so passes at most [⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉]
-    roundings, a core's step counting [5/4] a product, and [s - 1] more where
-    the schedule splits the sum into [s] partials.
+    rounded once, the first lane's product of a partial rounded alone. So is a
+    product that a selection takes against [+0.], as a mask or a padded trip's
+    gate, which adds [+0.] where it is not taken ({!Mulacc}). A term of a sum of
+    [n] terms so passes at most [⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉] roundings, a
+    core's step counting [5/4] a product, and [s - 1] more where the schedule
+    splits the sum into [s] partials.
 
     An integer division or remainder whose divisor's bounds reach 0 divides by 1
     where the divisor is 0, and selects its value there: a quotient by 0 is 0,

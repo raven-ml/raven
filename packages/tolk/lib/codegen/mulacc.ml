@@ -7,92 +7,45 @@
 open Ops
 open Shape
 
-let rule = Pattern_matcher.rule
 let rule_ctx = Pattern_matcher.rule_ctx
 let pm = Pattern_matcher.v
 let ops = Op.Set.of_list
 
-(* A sum adds each product of its source into its running sum as one
-   multiply-add, rounded once, where the renderer [ren] writes one for its type,
-   in the order it adds them unfused. [fuses ren r] is [true] iff the reduce [r]
-   adds products that way. Its additions are marked by the argument [fusable]
-   while the products are indexed down to their operands, and [pm_fuse] fuses
-   them. A reduce of unrolled lanes beside upcast ones sums a view of the
-   products, a permute that brings the unrolled axes first, so the product is
-   looked for under its source's movements. *)
-let fuses (ren : Renderer.t) r =
+(* The factors of the product that [x] is. A view of a product is the product of
+   its factors viewed alike, and a selection between a product and [+0.] that of
+   its factors selected alike: where the selection takes the zero, both factors
+   are [+0.], and so is their product. Factors broadcast as [x]'s own do. *)
+let rec factors_of x =
+  let zero z =
+    let z = base z in
+    is_literal z && Dtype.is_pos_zero (dtype z) (value z)
+  in
+  let each f = Option.map (fun (a, b) -> (f a, f b)) in
+  match (op x, src x) with
+  | Op.Mul, [ a; b ] -> Some (a, b)
+  | Op.Where, [ g; p; z ] when zero z ->
+      each (fun a -> where g a z) (factors_of p)
+  | Op.Where, [ g; z; p ] when zero z ->
+      each (fun a -> where g z a) (factors_of p)
+  | _, p :: _ when is_movement x ->
+      let viewed a =
+        if shape a = [] then a
+        else
+          let full = shape p in
+          mop (if equal_shape (shape a) full then a else expand a full) (marg x)
+      in
+      each viewed (factors_of p)
+  | _ -> None
+
+let factors (ren : Renderer.t) r =
   let op, _ = reduce_arg r and dt = dtype r in
-  Op.equal op Op.Add
-  && is Op.Mul (base (nth r 0))
-  && Op.Set.mem Op.Mulacc ren.operations
-  && Dtype.mem dt Dtype.[ Float32; Float64 ]
-  && ren.native dt
-
-let fusable = String "fusable"
-let mark u = replace u ~arg:fusable
-
-(* The operands of the product [p] is, if it is one: a product, a lane of a
-   product of vectors, or a vector of lanes of one product, its operands
-   gathered as the lanes are. *)
-let product_operands p =
-  let lane l =
-    match src l with
-    | [ m; k ] when is Op.Index l && is Op.Mul m && shape m <> [] -> Some (m, k)
-    | _ -> None
-  in
-  (* Lane [k] of [x]: a stack's element, through reshapes, at a constant
-     lane. *)
-  let rec elements x = if is Op.Reshape x then elements (nth x 0) else x in
-  let lane_of x k =
-    let e = elements x in
-    if
-      is Op.Stack e && is_literal k
-      && List.for_all (fun l -> shape l = []) (src e)
-    then nth e (Dtype.Value.to_int (vmax k))
-    else index x [ k ]
-  in
-  let at ks x = if shape x = [] then x else stack (List.map (lane_of x) ks) in
-  if is Op.Mul p then Some (nth p 0, nth p 1)
-  else
-    match (lane p, List.filter_map lane (src p)) with
-    | Some (m, k), _ ->
-        let at x = if shape x = [] then x else lane_of x k in
-        Some (at (nth m 0), at (nth m 1))
-    | None, ((m, _) :: _ as lanes)
-      when is Op.Stack p
-           && List.compare_lengths lanes (src p) = 0
-           && List.for_all (fun (m', _) -> m' == m) lanes ->
-        let ks = List.map snd lanes in
-        Some (at ks (nth m 0), at ks (nth m 1))
-    | _ -> None
-
-(* The first term [s] of a sum of a product's lanes, when it is one lane, as the
-   product of its operands' lanes: every other lane fuses into a multiply-add,
-   so the product of vectors is then read by no lane. *)
-let first_lane s =
-  if not (is Op.Index s && shape s = []) then s
-  else
-    match product_operands s with
-    | Some (a, b) -> alu a Op.Mul [ b ]
-    | None -> s
-
-(* A sum's addition of a product is one multiply-add: the product is the second
-   operand, the running sum the first. An addition that adds no product keeps
-   its two roundings. *)
-let pm_fuse =
-  pm (fun () ->
-      [
-        rule (Upat.op ~name:"s" Op.Add) (fun m ->
-            let s = m "s" in
-            if not (equal_arg (arg s) fusable) then None
-            else
-              match src s with
-              | [ sum; p ] -> (
-                  match product_operands p with
-                  | Some (a, b) -> Some (alu a Op.Mulacc [ b; first_lane sum ])
-                  | None -> Some (replace s ~arg:No_arg))
-              | _ -> Some (replace s ~arg:No_arg));
-      ])
+  if
+    Op.equal op Op.Add
+    && Op.Set.mem Op.Mulacc ren.operations
+    && Dtype.mem dt Dtype.[ Float32; Float64 ]
+    && ren.native dt
+  then factors_of (nth r 0)
+  else None
 
 (* A multiply-add of a float narrower than a float32, rounded once, where the
    renderer's does not round once ({!Renderer.t.fma}). Targets compute such a

@@ -128,7 +128,6 @@ def arguments():
         UOp(Ops.WMMA, src=tuple(mats), arg=((8, 16, 16), dtypes.half, 32, None)),
         UOp(Ops.WMMA, src=tuple(mats), arg=((8, 16, 16), dtypes.half, 32,
             ((((AxisType.UPCAST, 1), 2),), (((AxisType.UPCAST, 2), 2), ((AxisType.UPCAST, 3), 2)), ()))),
-        UOp(Ops.ADD, src=(a, n), arg="fusable"),
         UOp(Ops.AFTER, src=(buf, buf.index(UOp.const(0)).store(1.0)), arg=True),
         UOp.stack(UOp.const(1), UOp.const(2)), UOp(Ops.STACK, src=()), UOp.stack(a, UOp.const(2)),
         a + UOp.stack(UOp.const(1), UOp.const(2)),

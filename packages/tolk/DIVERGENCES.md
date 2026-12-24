@@ -707,7 +707,7 @@ messages.
   (`-ffp-contract=off`), `Compiler_cuda` (`--fmad=false`), `Compiler_metal`
   (`#pragma METAL fp contract(off)` before the source);
   `Helpers.Diskcache.version` 2, since a cached binary compiled with
-  contraction answers the same key; `Mulacc.fuses`,
+  contraction answers the same key; `Mulacc.factors`,
   `Unrolled.reduce`; `Decomp_op.late_patterns`, which has no such rule;
   `Cstyle.fma` (`fma` in C-style and Metal, `__builtin_fmaf` and
   `__builtin_fma` in Clang and HIP, `__fmaf_rn` and `__fma_rn` in CUDA, and
@@ -728,8 +728,12 @@ messages.
     and a horizontal reduce's `a0*b0 + a1*b1 + ...` is `fma(a1, b1, a0*b0)`
     and so on, which the accumulator then adds. A horizontal reduce of
     unrolled lanes beside upcast ones sums a permuted view of the products;
-    its products fuse too (`fuses` looks under the source's movements, as
-    the generator's `fuses` looks under `x.base`);
+    its products fuse too. A product selected against `+0.`, as a padded trip's
+    or one that a graph masks, fuses as the product of its factors selected
+    alike, whatever views and further such selections lie around it. `fma(0, 0,
+    acc)` is `acc + 0`. `Mulacc.factors` finds the factors when the sum is
+    lowered, and the graph holds the multiply-adds from then on, so no later
+    rewrite of a product separates it from its sum;
   - no decomposition makes `a * b + c` a `Mulacc`: every other product and sum
     keeps the two roundings the graph states. The polynomial of an `exp2` is
     written in `Mulacc`s to begin with (D126);
@@ -775,11 +779,14 @@ messages.
   hardware checks. `Tolk.Codegen › multiply-adds › a sum of products adds each
   into its running sum rounded once, of` 2 and `› of 64` and `› a sum of
   products unrolled beside upcast lanes adds each into its running sum rounded
-  once` and `› a product and a sum outside a reduction are not fused`; the
-  Codegen and C-style goldens, with tolk's output naming D25 in `.tolk` files
-  beside them. `Tolk.Ops › exec_alu › a float multiply-add folds rounded once`
-  (its float32 case past a double's rounding ties to the wrong float32 when the
-  sum is not rounded to odd); `Tolk.Shape › symbolic_simple › invalid values ›
+  once` and `› a product and a sum outside a reduction are not fused`, `› a sum
+  fuses › *`, `› a product under a mask, in any tile, has the bits of its factors
+  with zeros where the mask fails › *` and `› a sum of products adds its terms in
+  the order stated › *`, for any length, tile and unroll, on the host, by Clang
+  and by both of CUDA's renderers; the Codegen and C-style goldens, with tolk's
+  output naming D25 in `.tolk` files beside them. `Tolk.Ops › exec_alu › a float
+  multiply-add folds rounded once` (its float32 case past a double's rounding
+  ties to the wrong float32 when the sum is not rounded to odd); `Tolk.Shape › symbolic_simple › invalid values ›
   an operation on a gated value moves inside the gate` (its multiply-add rows)
   and `› an operation on invalid is invalid` (row `a multiply-add`). In rune,
   `Lower_arith › exact kinds of two and three operands give eager's bits` and
@@ -3465,7 +3472,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `Codegen.selected_lane` (a vector's lane at a masked index is 0, as a
   STACK's is), `Codegen.pm_byte_access` (tinygrad's rules of boolean storage,
   applied before lanes split, a load of a view as the view of a load),
-  `Mulacc.product_operands`, `Mulacc.first_lane`, `Unrolled.slicer`,
+  `Unrolled.slicer`,
   `Unrolled.widest`, `Unrolled.reduce` and `Vectors.transposes`;
   `Coalesce.memory_coalescing`; `Cstyle.mask_widths`, `Cstyle.clang_lanes`,
   `Cstyle.clang_vectors` and `Cstyle.clang_kernel`; `Decomp_dtype.emulates`;
@@ -9429,8 +9436,9 @@ folded to another value.
   or within its buffer › a sum whose last block is short, reading`, over a
   parameter, a tile held in shared memory on sm_89 and a panel in registers;
   its `multiply-adds › an output of a product has the same bits in any tile of
-  outputs that fills a register` and `› in any tile of outputs, on CUDA`, over any
-  length; its `reduces under a
+  outputs that fills a register` and `› an output of a product has the same bits
+  in any tile of outputs › *`, and its `› a sum of products adds its terms in the
+  order stated › *`, over any length; its `reduces under a
   uniform gate › a sum of 2880 terms a row runs in blocks, the gate bounding
   their loop`, `› a sum of 2900 terms, its last block short, reads within its
   buffers` and `› on the host` and `› on CUDA, equal the reference for any
@@ -9765,23 +9773,17 @@ folded to another value.
   `where v a 0 * where v b 0` for `where v (a * b) 0`. Any other reduce's
   padded steps add its identity, as tinygrad's do. A padded step adds
   `+0 * +0`, which is `+0` whatever the factors' producers give at the
-  padding (`log 0`, a reciprocal's infinity, a bias), so the sum keeps its
-  multiply-add, rounded once (D25), where a selected product rounds alone and
-  adds; the sum then computes the bits of the same sum over its factors with
-  zeros appended. A tensor core reads the gated factors as its operands, so
-  `use_wmma` no longer gates them itself: one gate serves both paths, and the
-  staged copy folds it into its zero fill as before (D262).
-- **Reason:** (b): D25's sum of products, each product added into its
-  running sum rounded once, holds through a pad only with the gate on the
-  factors, and the tensor cores D491 pads by default would otherwise sum
-  their padded and unpadded twins of one kernel (a padded K, and its
-  operands with zeros appended) to different bits wherever a padded kernel
-  falls to the SIMT path. tinygrad's form computes a value within
-  `Nx.contract`'s bound, rounding each padded sum's products twice.
+  padding (`log 0`, a reciprocal's infinity, a bias); the sum computes the bits
+  of the same sum over its factors with zeros appended. A tensor core reads the
+  gated factors as its operands, so `use_wmma` no longer gates them itself: one
+  gate serves both paths, and the staged copy folds it into its zero fill as
+  before (D262).
+- **Reason:** none: D25 fuses a product selected against `+0` as well, so
+  tinygrad's form computes the same bits.
 - **Pinned by:** the Codegen suite's `multiply-adds › a sum of products
-  padded computes the bits of its factors with zeros appended` (a
-  reciprocal's product padded from 37 terms to 48 on the host, against the
-  same sum over 48 with zeros appended), the Postrange suite's
+  padded computes the bits of its factors with zeros appended › *` (products
+  of up to two reciprocals padded from 37 terms to 48 and from 513 to 514,
+  against the same sum with zeros appended), the Postrange suite's
   `apply_opts › optimises each recorded kernel as its golden states ›
   padto_matmul_2`, `padto_matmul_4`, `padto_upcasted_5`, `padto_then_group`,
   `padto_group_full_unroll_sum` and `tc_{metal,cuda,amd}_shape_padded`.

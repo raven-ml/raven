@@ -899,7 +899,6 @@ let computed (ren : Renderer.t) sink =
        quotient must see the guarded divisor. Once: a guarded divisor's bounds
        still span 0 *)
     |> rewrite_once () pm_prepare_alu
-    |> rewrite () Mulacc.pm_fuse
     |> rewrite ren Mulacc.pm_round_once
   in
   (* a compiler makes these vectors itself, and a renderer's own rewrites cut

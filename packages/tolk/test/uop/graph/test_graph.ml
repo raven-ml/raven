@@ -326,9 +326,9 @@ let faults =
       0,
       "KernelInfo has no field size",
       "0 Ops.SINK dtypes.void [] KernelInfo(size=1)\n" );
-    ( "an addition's argument other than its fusable mark",
+    ( "an argument on an addition, which has none",
       1,
-      "fuse",
+      "Ops.ADD takes no argument",
       "0 Ops.CONST dtypes.weakint [] 1\n\
        1 Ops.ADD dtypes.weakint [0, 0] \"sum\"\n" );
     ( "a broadcast stage that is not removable",

@@ -3844,6 +3844,16 @@ let on_cuda () =
       | r -> (d, r)
       | exception Failure why -> skip ~reason:why ())
 
+(* CUDA's first GPU and the renderer [renderer] for it, skipping without them:
+   ["CUDA"] writes C, which NVRTC compiles, and ["NVIDIA"] instructions. *)
+let cuda_renderers = [ "CUDA"; "NVIDIA" ]
+
+let on_cuda_by renderer =
+  let d, _ = on_cuda () in
+  match Device.renderer { (Tolk_engine.target d) with renderer } with
+  | r -> (d, r)
+  | exception Failure why -> skip ~reason:why ()
+
 let compiled_for r k =
   match Codegen.to_program k r with
   | prg -> prg
@@ -6712,19 +6722,24 @@ let decoded_matvec ~rows n =
       (Ops.kernel_info ~opts_to_apply:[ split 0 Upcast; split 2 Upcast ] ())
     [ Ops.end_ (Ops.store (Ops.index out [ i ]) sum) [ i ] ]
 
-(* [out[i] = sum_k f a[i, k] * b[k]] for [i] below [rows] and [k] below [n], [f]
-   the reciprocal, or nothing where [plain]: a sum of products whose left factor
-   a producer computes, as a fused prologue does. [f 0] is infinite, so a padded
-   step that multiplied it by its other factor's 0 would sum a NaN. *)
-let producer_matvec ?(plain = false) ~opts ~rows n =
+(* The factors [a] and [b], the first [computed] of them a reciprocal, as a
+   fused prologue computes one. The reciprocal of 0 is infinite: a padded step
+   that multiplied it by a 0 would sum a NaN. *)
+let factors ~computed a b =
+  let factor at x = if computed > at then Ops.reciprocal x else x in
+  (factor 0 a, factor 1 b)
+
+(* [out[i] = sum_k a[i, k] * b[k]] for [i] below [rows] and [k] below [n], the
+   first [computed] factors reciprocals ([factors]). *)
+let producer_matvec ~computed ~opts ~rows n =
   let out = Shape.param ~shape:[ Int rows ] 0 Float32 in
   let a = Shape.param ~shape:[ Int (rows * n) ] 1 Float32 in
   let b = Shape.param ~shape:[ Int n ] 2 Float32 in
   let i = Ops.range ~axis_type:Weak (Int rows) [ 0 ] in
   let k = Ops.range ~axis_type:Weak (Int n) [ 1 ] in
   let a_ik = Ops.index a [ Ops.O.((i * Ops.int n) + k) ] in
-  let f = if plain then a_ik else Ops.reciprocal a_ik in
-  let sum = Ops.reduce (Ops.mul f (Ops.index b [ k ])) Op.Add [ k ] in
+  let x, y = factors ~computed a_ik (Ops.index b [ k ]) in
+  let sum = Ops.reduce (Ops.mul x y) Op.Add [ k ] in
   Ops.sink
     ~kernel:(Ops.kernel_info ~opts_to_apply:opts ())
     [ Ops.end_ (Ops.store (Ops.index out [ i ]) sum) [ i ] ]
@@ -6742,25 +6757,31 @@ let nonzero_fractions ?(dt = Dtype.Float32) st size =
       let f = if Random.State.bool st then f else -.f in
       stored (Float.ldexp f (Random.State.int st 9 - 4)))
 
-(* A sum of products padded from [n] terms to [padded] computes the bits of the
-   same sum over its factors with zeros appended, its producer applied before:
-   each padded step adds [+0] as a multiply-add, as an appended zero does. *)
-let padded_appended seed =
-  let rows = 8 and n = 37 and padded = 48 in
+(* A sum of products padded from [n] terms to a multiple of [amount] computes
+   the bits of the same sum over its factors with zeros appended, its producers
+   applied before: each padded step adds [+0] as a multiply-add, as an appended
+   zero does. A GPU pads 514 terms again, to whole blocks. *)
+let padded_appended ren run (computed, (n, amount), seed) =
+  let rows = 8 and padded = (n + amount - 1) / amount * amount in
   let st = Random.State.make [| seed |] in
   let a = nonzero_fractions st (rows * n) and b = nonzero_fractions st n in
   let run k inputs =
-    let prg = Codegen.to_program k (Lazy.force host) in
+    let prg = Codegen.to_program k ren in
     let as_floats (slot, x) = (slot, float_values x) in
-    List.assoc 0 (Run.on_host prg (List.map as_floats inputs))
+    List.assoc 0 (run prg (List.map as_floats inputs))
   in
-  let pad = [ Opt.Padto { axis = 1; amount = 16 } ] in
+  let pad = [ Opt.Padto { axis = 1; amount } ] in
+  let factor at x = if computed > at then 1. /. x else x in
   let appended_a =
     Array.init (rows * padded) (fun j ->
         let i = j / padded and k = j mod padded in
-        if k < n then 1. /. a.((i * n) + k) else 0.)
-  and appended_b = Array.init padded (fun k -> if k < n then b.(k) else 0.) in
-  let got = run (producer_matvec ~opts:pad ~rows n) [ (1, a); (2, b) ] in
+        if k < n then factor 0 a.((i * n) + k) else 0.)
+  and appended_b =
+    Array.init padded (fun k -> if k < n then factor 1 b.(k) else 0.)
+  in
+  let got =
+    run (producer_matvec ~computed ~opts:pad ~rows n) [ (1, a); (2, b) ]
+  in
   let infinite =
     List.filter
       (fun i ->
@@ -6770,25 +6791,79 @@ let padded_appended seed =
   equal ~msg:"rows not finite" (list int) [] infinite;
   equal (array Dtypes.value)
     (run
-       (producer_matvec ~plain:true ~opts:[] ~rows padded)
+       (producer_matvec ~computed:0 ~opts:[] ~rows padded)
        [ (1, appended_a); (2, appended_b) ])
     got
+
+let padded_gen =
+  Gen.(
+    triple (int_range 0 2)
+      (of_list [ (37, 16); (513, 2) ])
+      (int_range 0 0x3fffffff))
+
+let padded_examples =
+  [ (0, (37, 16), 1); (1, (513, 2), 2); (2, (37, 16), 3); (2, (513, 2), 4) ]
+
+(* Where sums of products fuse: the hosts' renderers and the GPU's, by name,
+   each with what runs its programs. *)
+let fused_on =
+  let on_host ren () = (Lazy.force ren, fun prg x -> Run.on_host prg x) in
+  let on_card renderer () =
+    let d, ren = on_cuda_by renderer in
+    (ren, fun prg x -> Run.on d prg x)
+  in
+  [ ("by the host's renderer", on_host host); ("by Clang", on_host host_clang) ]
+  @ List.map
+      (fun r -> ("on CUDA, by the renderer " ^ r, on_card r))
+      cuda_renderers
+
+(* Sums of a source made of a product, and whether they fuse. *)
+let sources_of_products =
+  let sum ?(dt = Dtype.Float32) f =
+    let n = 8 in
+    let k = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+    let x slot = Ops.index (Shape.param ~shape:[ Int n ] slot dt) [ k ] in
+    let gate = Ops.O.(k < Ops.int 5) in
+    Ops.reduce (f gate (Ops.mul (x 1) (x 2))) Op.Add [ k ]
+  in
+  let against ?(first = false) zero g p =
+    let zero = Ops.const ~dtype:(Ops.dtype p) (`Float zero) in
+    if first then Ops.where g zero p else Ops.where g p zero
+  in
+  [
+    ("a product", sum (fun _ p -> p), true);
+    ("one gated", sum (against 0.), true);
+    ("one gated on the other side", sum (against ~first:true 0.), true);
+    ("one gated twice", sum (fun g p -> against 0. g (against 0. g p)), true);
+    ( "one gated under a view",
+      sum (fun g p -> Shape.reshape (against 0. g p) [ Int 1 ]),
+      true );
+    ("one gated against -0.", sum (against (-0.)), false);
+    ("one gated against 1.", sum (against 1.), false);
+    ("one of integers", sum ~dt:Int32 (fun _ p -> p), false);
+    ("one of halves", sum ~dt:Float16 (fun _ p -> p), false);
+    ( "one of doubles rounded to a float32",
+      sum ~dt:Float64 (fun _ p -> Ops.cast p Float32),
+      false );
+  ]
 
 (* A sum of products of any length, over a tile of its outputs
 
    [c = a b] of [shape], rows by columns, [trips * unroll] terms each, its sum
    unrolled by [unroll] and its outputs taken [tile] at a time, padded to whole
-   tiles. Every axis has two elements at least: one of one element is none of
-   the kernel's. *)
+   tiles, its first [computed] factors reciprocals ([factors]). Every axis has
+   two elements at least: one of one element is none of the kernel's. *)
 type tiled = {
   dt : Dtype.t;
+  computed : int;
   trips : int;
   unroll : int;
   shape : int * int;
   tile : int * int;
 }
 
-let tiled_product { dt; trips; unroll; shape = m, n; tile = tm, tn } =
+let tiled_product ?flags t =
+  let { dt; computed; trips; unroll; shape = m, n; tile = tm, tn } = t in
   let k = trips * unroll in
   let c = Shape.param ~shape:[ Int (m * n) ] 0 dt
   and a = Shape.param ~shape:[ Int (m * k) ] 1 dt
@@ -6806,16 +6881,32 @@ let tiled_product { dt; trips; unroll; shape = m, n; tile = tm, tn } =
   in
   let opts_to_apply = upcast 2 k unroll @ upcast 1 n tn @ upcast 0 m tm in
   let open Ops.O in
-  let a = Ops.index a [ (i * int k) + r ]
-  and b = Ops.index b [ (r * int n) + j ] in
-  let sum = Ops.reduce (a * b) Add [ r ] in
+  let a, b =
+    factors ~computed
+      (Ops.index a [ (i * int k) + r ])
+      (Ops.index b [ (r * int n) + j ])
+  in
+  let held size at =
+    let flag =
+      Ops.index (Shape.param ~shape:[ Int size ] 3 Dtype.Bool) [ at ]
+    in
+    Ops.where flag (a * b) (Ops.const ~dtype:dt (`Float 0.))
+  in
+  let term =
+    match flags with
+    | None -> a * b
+    | Some `Rows -> held Stdlib.(m * k) ((i * int k) + r)
+    | Some `Columns -> held Stdlib.(k * n) ((r * int n) + j)
+  in
+  let sum = Ops.reduce term Add [ r ] in
   Ops.sink
     ~kernel:(Ops.kernel_info ~opts_to_apply ())
     [ Ops.end_ (Ops.store (Ops.index c [ (i * int n) + j ]) sum) [ i; j ] ]
 
-let pp_tiled ppf { dt; trips; unroll; shape = m, n; tile = tm, tn } =
-  Format.fprintf ppf "%a, %d trips of %d, %dx%d in tiles of %dx%d" Dtype.pp dt
-    trips unroll m n tm tn
+let pp_tiled ppf { dt; computed; trips; unroll; shape = m, n; tile = tm, tn } =
+  Format.fprintf ppf
+    "%a, %d factors computed, %d trips of %d, %dx%d in tiles of %dx%d" Dtype.pp
+    dt computed trips unroll m n tm tn
 
 let tiled_gen =
   Gen.with_pp pp_tiled
@@ -6824,16 +6915,24 @@ let tiled_gen =
       let* tm = int_range 1 4 in
       let* tn = of_list [ 1; 4; 8; 16 ] in
       let+ dt = of_list [ Dtype.Float32; Dtype.Float64 ]
+      and+ computed = int_range 0 2
       and+ trips = int_range 2 (1200 / unroll)
       and+ m = int_range (tm + 1) ((3 * tm) + 1)
       and+ n = int_range (tn + 1) ((3 * tn) + 1) in
-      { dt; trips; unroll; shape = (m, n); tile = (tm, tn) })
+      { dt; computed; trips; unroll; shape = (m, n); tile = (tm, tn) })
 
 (* Sums of 300 and 892 terms in steps of 4, whose last blocks take 11 trips and
    31, one of 301 in steps of 1, whose last takes 45, and one block. *)
 let tiled_examples =
   let t =
-    { dt = Float32; trips = 75; unroll = 4; shape = (8, 32); tile = (4, 16) }
+    {
+      dt = Float32;
+      computed = 0;
+      trips = 75;
+      unroll = 4;
+      shape = (8, 32);
+      tile = (4, 16);
+    }
   in
   [
     t;
@@ -6876,28 +6975,32 @@ let same_in_any_tile ~alone ren compiled run t =
   let alone = compiled (tiled_product { t with tile = alone }) in
   equal (array Dtypes.value) (outputs alone) (outputs prg)
 
-(* The outputs of the product [t] of [a] and [b], at most 256 terms each, by the
-   order {!Codegen} states on a host of the register file [file]: where a tile's
-   outputs leave part of a register empty, each unrolled lane adds its products
-   into a running sum of its own, and those are added by halves; elsewhere, and
-   where the file does not state how many a core keeps in flight, a trip's
-   products are added to each other, then to the running sum. *)
-let summed_in_order (file : Renderer.registers) t a b =
-  let { trips; unroll; shape = m, n; tile = tm, tn; _ } = t in
+(* The outputs of the product [t] of [a] and [b] by the order {!Codegen} states
+   on [ren]: the trips in blocks, whose sums are added in order, and in a block
+   each product added rounded once. Where a tile's outputs leave part of a
+   host's register empty, each unrolled lane adds its products into a running
+   sum of its own, and those are added by halves; elsewhere, and where the
+   renderer does not state how many a core keeps in flight, a trip's products
+   are added to each other, then to the running sum. *)
+let summed_in_order (ren : Renderer.t) t a b =
+  let { computed; trips; unroll; shape = m, n; tile = tm, tn; _ } = t in
   let bytes = tm * tn * Dtype.itemsize t.dt in
-  let in_flight chains = bytes * unroll <= chains * file.bytes in
   let apart =
-    bytes < file.bytes && Option.fold ~none:false ~some:in_flight file.chains
+    match ren.registers with
+    | Some { bytes = held; chains = Some chains; _ } ->
+        bytes < held && bytes * unroll <= chains * held
+    | _ -> false
   in
+  let block = Chains.block ~lanes:unroll trips in
+  let factor at x = if computed > at then 1. /. x else x in
   let output i j =
     let at trip lane =
       let k = (trip * unroll) + lane in
-      (a.((i * trips * unroll) + k), b.((k * n) + j))
+      (factor 0 a.((i * trips * unroll) + k), factor 1 b.((k * n) + j))
     in
     let add sum (x, y) = Float.fma x y sum in
-    let upto n = List.init n Fun.id in
-    let own lane =
-      List.fold_left (fun sum trip -> add sum (at trip lane)) 0. (upto trips)
+    let own trips lane =
+      List.fold_left (fun sum trip -> add sum (at trip lane)) 0. trips
     in
     let partial trip =
       let x, y = at trip 0 in
@@ -6910,21 +7013,31 @@ let summed_in_order (file : Renderer.registers) t a b =
           let half = List.length l / 2 in
           by_halves (List.map2 ( +. ) (List.take half l) (List.drop half l))
     in
-    if apart || unroll = 1 then by_halves (List.init unroll own)
-    else List.fold_left (fun sum t -> sum +. partial t) 0. (upto trips)
+    let sum_of o =
+      let first = o * block in
+      let trips = List.init (Int.min block (trips - first)) (( + ) first) in
+      if apart || unroll = 1 then by_halves (List.init unroll (own trips))
+      else List.fold_left (fun sum t -> sum +. partial t) 0. trips
+    in
+    let blocks = (trips + block - 1) / block in
+    List.fold_left ( +. ) 0. (List.init blocks sum_of)
   in
   Array.init (m * n) (fun o -> output (o / n) (o mod n))
 
 let in_order_gen =
-  let one_block t =
-    let trips = 2 + (t.trips mod ((256 / t.unroll) - 1)) in
-    { t with dt = Dtype.Float64; trips }
-  in
-  Gen.with_pp pp_tiled (Gen.map one_block tiled_gen)
+  let in_doubles t = { t with dt = Dtype.Float64 } in
+  Gen.with_pp pp_tiled (Gen.map in_doubles tiled_gen)
 
 let in_order_examples =
   let t =
-    { dt = Float64; trips = 31; unroll = 4; shape = (3, 4); tile = (1, 1) }
+    {
+      dt = Float64;
+      computed = 0;
+      trips = 31;
+      unroll = 4;
+      shape = (3, 4);
+      tile = (1, 1);
+    }
   in
   [
     t;
@@ -6933,23 +7046,100 @@ let in_order_examples =
     { t with tile = (3, 1); shape = (6, 5) };
     { t with tile = (1, 4); shape = (3, 8) };
     { t with unroll = 8; tile = (2, 1) };
+    { t with trips = 301; unroll = 1; computed = 1 };
+    { t with trips = 75; computed = 2 };
+    { t with trips = 75; tile = (2, 2) };
+    { t with trips = 757; unroll = 1; tile = (2, 1); computed = 2 };
+    { t with trips = 754; unroll = 1; shape = (3, 2); tile = (2, 1) };
   ]
 
-let adds_in_order ren t =
-  let ren = Lazy.force ren and { trips; unroll; shape = m, n; _ } = t in
-  let file = Option.get ren.Renderer.registers in
-  cover "outputs that leave a register part empty"
-    (unroll > 1 && Option.is_none (filled ren t));
-  cover "outputs that fill one" (unroll > 1 && Option.is_some (filled ren t));
+let adds_in_order ren run t =
+  let { trips; unroll; shape = m, n; _ } = t in
+  cover "a short last block" (trips mod Chains.block ~lanes:unroll trips > 0);
+  cover "one block" (trips * unroll <= Chains.chain);
+  cover "both factors computed" (t.computed = 2);
   let st = Random.State.make [| m; n; trips |] in
   let operand size = nonzero_fractions ~dt:t.dt st (size * trips * unroll) in
   let a = operand m in
   let b = operand n in
   let prg = Codegen.to_program (tiled_product t) ren in
   equal (array Dtypes.value)
-    (float_values (summed_in_order file t a b))
-    (List.assoc 0
-       (Run.on_host prg [ (1, float_values a); (2, float_values b) ]))
+    (float_values (summed_in_order ren t a b))
+    (List.assoc 0 (run prg [ (1, float_values a); (2, float_values b) ]))
+
+(* The product [t] where a flag holds, one for each element of [a] or of [b],
+   has the bits of the product of factors that are 0 where it doesn't. There the
+   factor the flags are of is infinite, which no output may show. The lanes of a
+   vector run along the tile's longer side, and so do the flags or not: they are
+   side by side in memory, apart, or one for the run. *)
+let masked_as_zeroed ren run (t, flags) =
+  let { dt; computed; trips; unroll; shape = m, n; tile = tm, tn } = t in
+  let k = trips * unroll and along_columns = tn >= tm in
+  let bytes = Int.max tm tn * Dtype.itemsize dt in
+  cover "flags side by side" (flags = `Columns && along_columns && tn > 1);
+  cover "flags apart" (flags = `Rows && not along_columns);
+  cover "one flag a run" (flags = `Rows && along_columns && tn > 1);
+  cover "4 lanes, less than a register"
+    (Int.max tm tn = 4 && Dtype.equal dt Float32);
+  cover "a register or more" (bytes >= 32);
+  let st = Random.State.make [| m; n; trips |] in
+  let a = nonzero_fractions ~dt st (m * k)
+  and b = nonzero_fractions ~dt st (k * n) in
+  let of_a = flags = `Rows in
+  let held =
+    Array.init
+      (if of_a then m * k else k * n)
+      (fun _ -> Random.State.int st 3 > 0)
+  in
+  (* [x], [zero] where its flag fails; a computed factor is the reciprocal. *)
+  let where_held ~computed ~zero x =
+    let failed = if computed then 1. /. zero else zero in
+    Array.mapi (fun i x -> if held.(i) then x else failed) x
+  in
+  let inputs zero =
+    let zeroed ~computed = where_held ~computed ~zero in
+    if of_a then (zeroed ~computed:(computed > 0) a, b)
+    else (a, zeroed ~computed:(computed > 1) b)
+  in
+  let outputs ?flags zero =
+    let a, b = inputs zero in
+    let masks = Array.map (fun h -> `Bool h) held in
+    let prg = Codegen.to_program (tiled_product ?flags t) ren in
+    run prg
+      ([ (1, float_values a); (2, float_values b) ]
+      @ if flags = None then [] else [ (3, masks) ])
+    |> List.assoc 0
+  in
+  equal (array Dtypes.value) (outputs 0.) (outputs ~flags Float.infinity)
+
+let flagged_gen =
+  let pp ppf (t, flags) =
+    Format.fprintf ppf "%a, a flag for each element of %s" pp_tiled t
+      (match flags with `Rows -> "a" | `Columns -> "b")
+  in
+  Gen.with_pp pp (Gen.pair tiled_gen (Gen.of_list [ `Rows; `Columns ]))
+
+let flagged_examples =
+  let t =
+    {
+      dt = Float32;
+      computed = 0;
+      trips = 10;
+      unroll = 4;
+      shape = (8, 16);
+      tile = (4, 1);
+    }
+  in
+  let both t = [ (t, `Rows); (t, `Columns) ] in
+  List.concat_map both
+    [
+      t;
+      { t with dt = Float64 };
+      { t with tile = (1, 4) };
+      { t with tile = (2, 4); dt = Float64; computed = 2 };
+      { t with tile = (4, 8); computed = 1 };
+      { t with trips = 40; unroll = 1; tile = (1, 8) };
+    ]
 
 (* The kernel contract's [β(n)]: the most roundings a term of a float sum of [n]
    terms passes. *)
@@ -6961,7 +7151,14 @@ let most_roundings n = (((5 * min n 256) + 3) / 4) + ((n + 127) / 128)
 let within_bound ren (outputs, trips, unroll) =
   let n = trips * unroll and m = outputs + 1 in
   let t =
-    { dt = Float32; trips; unroll; shape = (m, 2); tile = (outputs, 1) }
+    {
+      dt = Float32;
+      computed = 0;
+      trips;
+      unroll;
+      shape = (m, 2);
+      tile = (outputs, 1);
+    }
   in
   let half = 0x1p-24 in
   let a = Array.init (m * n) (fun i -> if i mod n = 0 then 1. else half) in
@@ -7089,11 +7286,31 @@ let multiply_adds =
           equal (array Dtypes.value)
             (Array.init rows (fun i -> `Float (Float.ldexp 120. (i mod 3))))
             (List.assoc 0 out));
-      prop ~count:20 ~examples:[ 1; 2; 3 ]
+      cases "a sum fuses"
+        ~id:(fun (name, _, _) -> name)
+        sources_of_products
+        (fun (_, sum, fuses) ->
+          equal bool fuses (Option.is_some (Mulacc.factors sm_89 sum)));
+      group
+        "a product under a mask, in any tile, has the bits of its factors with \
+         zeros where the mask fails"
+        (List.map
+           (fun (name, on) ->
+             prop ~count:24 ~examples:flagged_examples name
+               (Gen.such_that (fun (t, _) -> blocked_on_gpus t) flagged_gen)
+               (fun x ->
+                 let ren, run = on () in
+                 masked_as_zeroed ren run x))
+           fused_on);
+      group
         "a sum of products padded computes the bits of its factors with zeros \
          appended"
-        (Gen.int_range 0 0x3fffffff)
-        padded_appended;
+        (List.map
+           (fun (name, on) ->
+             prop ~count:20 ~examples:padded_examples name padded_gen (fun x ->
+                 let ren, run = on () in
+                 padded_appended ren run x))
+           fused_on);
       prop ~count:24 ~examples:tiled_examples
         "an output of a product has the same bits in any tile of outputs that \
          fills a register"
@@ -7109,8 +7326,22 @@ let multiply_adds =
         (List.map
            (fun (name, ren) ->
              prop ~count:40 ~examples:in_order_examples name in_order_gen
-               (adds_in_order ren))
-           [ ("by the host's renderer", host); ("by Clang", host_clang) ]);
+               (fun t ->
+                 let ren = Lazy.force ren in
+                 cover "outputs that leave a register part empty"
+                   (t.unroll > 1 && Option.is_none (filled ren t));
+                 cover "outputs that fill one"
+                   (t.unroll > 1 && Option.is_some (filled ren t));
+                 adds_in_order ren (fun prg -> Run.on_host prg) t))
+           [ ("by the host's renderer", host); ("by Clang", host_clang) ]
+        @ List.map
+            (fun renderer ->
+              prop ~count:24 ~examples:in_order_examples
+                (Printf.sprintf "on CUDA, by the renderer %s" renderer)
+                (Gen.such_that blocked_on_gpus in_order_gen) (fun t ->
+                  let d, r = on_cuda_by renderer in
+                  adds_in_order r (fun prg -> Run.on d prg) t))
+            cuda_renderers);
       cases
         "a sum of products of few outputs errs within the kernel contract's \
          bound"
@@ -7124,13 +7355,17 @@ let multiply_adds =
                [ (1, 4096, 4); (2, 4096, 4); (1, 1023, 8); (3, 2000, 2) ])
            [ ("the host's renderer", host); ("Clang", host_clang) ])
         (fun ((_, ren), t) -> within_bound ren t);
-      prop ~count:24 ~examples:tiled_examples
-        "an output of a product has the same bits in any tile of outputs, on \
-         CUDA" (Gen.such_that blocked_on_gpus tiled_gen) (fun t ->
-          let d, r = on_cuda () in
-          same_in_any_tile ~alone:(1, 1) r (compiled_for r)
-            (fun prg -> Run.on d prg)
-            t);
+      group "an output of a product has the same bits in any tile of outputs"
+        (List.map
+           (fun renderer ->
+             prop ~count:24 ~examples:tiled_examples
+               (Printf.sprintf "on CUDA, by the renderer %s" renderer)
+               (Gen.such_that blocked_on_gpus tiled_gen) (fun t ->
+                 let d, r = on_cuda_by renderer in
+                 same_in_any_tile ~alone:(1, 1) r (compiled_for r)
+                   (fun prg -> Run.on d prg)
+                   t))
+           cuda_renderers);
       test "a product and a sum outside a reduction are not fused" (fun () ->
           not_contains ~sub:"fma" (source (in_c (muladd 4))));
     ]

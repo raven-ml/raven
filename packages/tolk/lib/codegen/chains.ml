@@ -203,14 +203,8 @@ let gate ren sink x inside =
   in
   let gate_reduce u =
     if caps ren u && List.memq x (srcs u) then
-      (* A product's operands are gated, so that it stays a product its sum
-         fuses. *)
       let t = nth u 0 in
-      let t =
-        let gated a = where inside a (zero a) in
-        if is Op.Mul t then replace t ~src:(List.map gated (src t)) else gated t
-      in
-      Some (with_first u t)
+      Some (with_first u (where inside t (zero t)))
     else None
   in
   (* Every index over the range is gated, in any memory, and each sum over it

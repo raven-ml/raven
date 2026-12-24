@@ -100,7 +100,7 @@ let count ~registers ~in_flight ~loops r closing part =
    acc += x (n / k * k); ..; acc += x (n - 1)
 
    Where no loop is left, no accumulator is either, but for a product: a sum
-   around it would fuse with its last factor ({!Mulacc.fuses}), which the loop
+   around it would fuse with its last factor ({!Mulacc.factors}), which the loop
    rounds first. *)
 let as_one ren slots r closing k =
   let n = extent r in
