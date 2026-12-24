@@ -3508,6 +3508,8 @@ let nests_store name renderer =
         (is_dead && n.at_once && n.before = `A_cell);
       cover "a count that only a loop of no effect waits for"
         (is_dead && n.is_counted && n.before = `Nothing);
+      cover "a weak counter of an effect's loop"
+        (is_dead && n.before = `A_cell && n.counter = Weak_int);
       cover "a row of no trip" (n.is_counted && Array.mem 0 n.given);
       let value v = `Int (Bigint.of_int v) in
       let full = Array.map (fun a -> Array.map (fun _ -> value (-1)) a) in
