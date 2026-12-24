@@ -215,6 +215,15 @@ val allow_tf32 : bool t
     computes may err past the bound [Nx.contract] states: setting it chooses
     that precision explicitly. *)
 
+val allow_fp8_core : bool t
+(** [allow_fp8_core] lets matrix multiplications of 8-bit floats use their
+    tensor cores on NVIDIA devices, from [ALLOW_FP8_CORE]. Defaults to [false].
+    Reaches {!Output}.
+
+    Such a core drops of each product what is below [2^-13] of the running sum,
+    so a sum of terms of one sign loses more the longer it is: one of 16,384
+    positive terms came out 25% low. *)
+
 val scache : int t
 (** [scache] is where schedules are cached, from [SCACHE]: [0] nowhere, [1] in
     memory, [2] or more also in the {!Helpers.Diskcache}, where a compiled

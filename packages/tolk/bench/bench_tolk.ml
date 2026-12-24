@@ -771,15 +771,18 @@ let batched_product ?(dt = Dtype.Float32) batch m n k =
 
 (* Products on the tensor cores of 8-bit floats and of TF32. *)
 let core_products open_device =
-  let row name ~tf32 dt =
+  let row name core dt =
     Thumper.bench_with_setup name
       ~setup:(fun () ->
-        Setting.context [ B (Setting.allow_tf32, tf32) ] @@ fun () ->
+        Setting.context [ B (core, true) ] @@ fun () ->
         compiled ~scratch:filled (open_device ())
           (batched_product ~dt 1 2048 2048 2048))
       (fun run -> run ())
   in
-  [ row "f8-2048" ~tf32:false Fp8e4m3; row "tf32-2048" ~tf32:true Float32 ]
+  [
+    row "f8-2048" Setting.allow_fp8_core Fp8e4m3;
+    row "tf32-2048" Setting.allow_tf32 Float32;
+  ]
 
 (* The greatest magnitude of [n] float64. *)
 let greatest_magnitude n =

@@ -447,11 +447,10 @@ let cachekey r =
 let fills_vectors r = selects r && Option.is_some r.registers
 
 let takes_core r (tc : Tc.t) =
-  let device = r.target.device in
-  not
-    ((device = "CUDA" || device = "NV")
-    && Dtype.equal tc.dtype_in Dtype.Float32
-    && not (Setting.value Setting.allow_tf32))
+  match (r.target.device, tc.dtype_in) with
+  | ("CUDA" | "NV"), Dtype.Float32 -> Setting.value Setting.allow_tf32
+  | ("CUDA" | "NV"), (Fp8e4m3 | Fp8e5m2) -> Setting.value Setting.allow_fp8_core
+  | _ -> true
 
 (* double can't be bitcast to anything without long support *)
 let supported_dtypes r =

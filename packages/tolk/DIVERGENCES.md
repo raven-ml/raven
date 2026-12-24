@@ -12825,3 +12825,20 @@ folded to another value.
   points have overwritten, and may write outside `t`.
 - **Pinned by:** the Rangeify suite's `a destination that reads its storage at
   another element is staged`.
+
+## D746. NVIDIA's tensor core of 8-bit floats is taken only when asked for
+
+- **tinygrad:** `codegen/opt/postrange.py` `_apply_tc_opt`, which asks for a
+  variable, `ALLOW_TF32`, before the TF32 core of CUDA and NV alone.
+- **tolk:** `Renderer.takes_core`, `Setting.allow_fp8_core`.
+- **Differs:** on CUDA and NV, a product of `fp8e4m3` or `fp8e5m2` runs on a
+  tensor core only under `ALLOW_FP8_CORE`, `false` by default. Otherwise it is
+  computed in `float32`. AMD's cores of 8-bit floats are taken unasked.
+- **Reason:** (e): the core drops of each product what is below 2^-13 of the
+  running `float32` sum. Where one core's sum goes into the next, a sum of terms
+  of one sign loses more the longer it is: on an RTX 5000 Ada, with positive
+  factors, entries of 2,048 terms were 3% low in `fp8e4m3` and those of 16,384
+  terms 25%. A program that asks for a `float32` sum does not expect it.
+- **Pinned by:** the Renderer suite's `takes_core`; on CUDA and NV, the Codegen
+  suite's `a product of matrices of 8-bit floats › keeps its small terms`. The
+  recorded cases are read with the core allowed (`Kernel_opts`).

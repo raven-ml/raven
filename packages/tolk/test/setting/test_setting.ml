@@ -49,6 +49,7 @@ let defaults =
     D (Setting.tuple_order, bool, true);
     D (Setting.ccache, bool, true);
     D (Setting.allow_tf32, bool, false);
+    D (Setting.allow_fp8_core, bool, false);
     D (Setting.scache, int, 2);
     D (Setting.beam_strict_mode, bool, false);
     D (Setting.beam_log_surpass_max, bool, false);
@@ -709,6 +710,7 @@ let outputs =
   Setting.
     [
       B (allow_tf32, true);
+      B (allow_fp8_core, true);
       B (beam, 1);
       B (gpu_renderers, [ "NVIDIA" ]);
       B (jitbeam, Some 0);
@@ -746,6 +748,7 @@ let variables =
       ("TUPLE_ORDER", key tuple_order);
       ("CCACHE", key ccache);
       ("ALLOW_TF32", key allow_tf32);
+      ("ALLOW_FP8_CORE", key allow_fp8_core);
       ("SCACHE", key scache);
       ("BEAM_STRICT_MODE", key beam_strict_mode);
       ("BEAM_LOG_SURPASS_MAX", key beam_log_surpass_max);

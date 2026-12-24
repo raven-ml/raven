@@ -1683,6 +1683,7 @@ let caching =
                ("BEAM", B (beam, 1));
                ("JITBEAM", B (jitbeam, Some 1));
                ("ALLOW_TF32", B (allow_tf32, true));
+               ("ALLOW_FP8_CORE", B (allow_fp8_core, true));
                ("TUPLE_ORDER", B (tuple_order, false));
                ("a setting its caller declares", B (declared, 1));
              ]);
@@ -10294,6 +10295,50 @@ let fp8_casts =
     (on_each_device
        (fp8_cases "give the value Dtype.truncate gives, at the formats' bounds"))
 
+(* Sums of products of 8-bit floats
+
+   Each entry of a product of matrices is 4096 and then 255 terms of 1/128, a
+   sum that float32 holds. A core that drops what is below 2^-13 of its sum
+   stays at 4096. At this size, one tensor core's sum goes into the next on
+   CUDA. *)
+
+let products_of_fp8 d dt =
+  let size = 128 and inner = 256 in
+  let factor small =
+    Array.init (size * inner) (fun at ->
+        `Float (if at mod inner = 0 then 64. else small))
+  in
+  let sink =
+    let open Ops.O in
+    let over axis size = Ops.range ~axis_type:Weak (Int size) [ axis ] in
+    let k = over 0 inner and row = over 1 size and column = over 2 size in
+    let param slot length dt = Shape.param ~shape:[ Int length ] slot dt in
+    let of_line slot line =
+      let x = param slot Stdlib.(size * inner) dt in
+      Ops.cast (Ops.index x [ (line * int inner) + k ]) Float32
+    in
+    let sum = Ops.reduce (of_line 1 row * of_line 2 column) Add [ k ] in
+    let out = param 0 Stdlib.(size * size) Float32 in
+    let store = Ops.store (Ops.index out [ (row * int size) + column ]) sum in
+    Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ row; column ] ]
+  in
+  let prg = Codegen.to_program sink (Run.renderer d) in
+  let factors = [ (1, factor 0.125); (2, factor 0.0625) ] in
+  let want = 4096. +. (Float.of_int (inner - 1) /. 128.) in
+  equal (list near_value)
+    [ `Float want ]
+    (List.sort_uniq compare
+       (Array.to_list (List.assoc 0 (Run.on d prg factors))))
+
+let fp8_products =
+  group "a product of matrices of 8-bit floats"
+    (List.map
+       (fun kind ->
+         cases (Printf.sprintf "keeps its small terms, on %s" kind)
+           ~id:Dtype.name Dtype.fp8_ocp (fun dt ->
+             products_of_fp8 (Gpus.gpu kind) dt))
+       Gpus.kinds)
+
 (* Selections between bfloat16 vectors *)
 
 (* The kernel that stores into slot 0, of bfloat16, element [i] of slot 2 where
@@ -15977,6 +16022,7 @@ let () =
            half_casts;
            long_casts;
            fp8_casts;
+           fp8_products;
            test "a selection between bfloat16 vectors takes each lane's arm"
              selects_bfloat16_lanes;
            test

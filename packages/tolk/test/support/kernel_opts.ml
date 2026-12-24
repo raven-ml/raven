@@ -87,7 +87,8 @@ let settings_of_cell s =
     | [ "NOOPT"; v ] -> Some (B (Setting.noopt, int_of_string v <> 0))
     | pair -> failwith ("no setting " ^ String.concat "=" pair)
   in
-  List.filter_map setting (pairs_of_cell s)
+  Setting.B (Setting.allow_fp8_core, true)
+  :: List.filter_map setting (pairs_of_cell s)
 
 (* Renderers *)
 
