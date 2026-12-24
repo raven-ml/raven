@@ -2580,11 +2580,8 @@ module Make () : S = struct
       ~files:
         (Fun.const
            [
-             {
-               Isa.registers = general_file @ vector_file;
-               overflow = Frame;
-               banks = 1;
-             };
+             { Isa.registers = general_file; overflow = Frame; banks = 1 };
+             { Isa.registers = vector_file; overflow = Frame; banks = 1 };
            ])
       ~spill ~fill ~framed
       ~pace:(Holds { latency; held; starts })
