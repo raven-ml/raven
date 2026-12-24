@@ -11805,7 +11805,7 @@ folded to another value.
   kernels named `loops of rows of …` and `a loop writes what its trips do in
   turn`.
 
-## D577. In a kernel, nothing waits on what a store that writes nothing read
+## D577. What is left of a store that writes nothing holds nothing it read
 
 - **tinygrad:** `uop/symbolic.py`, where a store to no place becomes an `AFTER`
   of a `NOOP` that waits on its sources, and an `AFTER` or a `SINK` of that takes
@@ -11813,23 +11813,28 @@ folded to another value.
 - **tolk:** `Shape.idle`, which `Shape.pm_data_invalid` and `Symbolic.sym` make
   of such a store; `pm_data_invalid`'s rules for the end of nothing, and for an
   `AFTER` of it.
-- **Differs:** the store becomes a `NOOP` after the effects before it alone, and
-  its loads, its address and its loops go. In a schedule, what follows waits for
-  the states the store read, as in tinygrad, and the storage it names keeps its
-  state. The end of a `NOOP`, or of a group of none, is a `NOOP` after the
-  effects that its ranges' sizes wait for, ended over those of the ranges that
-  these run in, under `symbolic_simple` too. tinygrad drops those effects.
+- **Differs:** the store becomes a `NOOP` where it stood, after the effects
+  before it and in the trips it ran in, and its loads and its address go. In a
+  schedule, what follows waits for the states the store read, as in tinygrad,
+  and the storage it names keeps its state. The end of a `NOOP`, or of a group
+  of them, is a `NOOP` after those effects and the ones that its ranges' sizes
+  wait for, in the loops around it, ended over those of the ranges that an
+  effect runs in, under `symbolic_simple` too. tinygrad drops the effects that
+  the sizes wait for.
 - **Reason:** (e): a sink that took over a load or an address of a loop's trip
   left the loop open, and the kernel was refused. A group of effects takes them
   over in any pass that simplifies, so the store never holds them.
-- **Pinned by:** the Shape suite, `a store to an invalid index is a no-op after
-  the states and effects before it` and `the end of nothing is nothing, and
-  nothing waits for it`; the Schedule suite, `names no writer of its storage,
-  whose state after it is`; the Selection suite, the kernels named `… stored
-  outside` and `… kept`; the Codegen suite, `nothing is left of a store that no
-  trip reaches`, `nothing is left of what a store that no trip reaches read` and
-  `the effects that the length of a loop of no effect waits for stay`, and its
-  `conv_clang` and `conv_big_clang`, whose padding's loads go.
+- **Pinned by:** the Shape suite, `a store to an invalid index is a no-op in its
+  trip, after the states and effects before it` and `the end of nothing is
+  nothing, and nothing waits for it`; the Schedule suite, `names no writer of
+  its storage, whose state after it is`; the Selection suite, the kernels named
+  `… stored outside` and `… kept`; the Codegen suite, `nothing is left of a
+  store that no trip reaches`, `nothing is left of what a store that no trip
+  reaches read` and `the effects that the length of a loop of no effect waits
+  for stay`, its laws `a trip's statements run in turn` and `a nest of loops
+  stores what its trips do`, and its `conv_clang` and `conv_big_clang`, whose
+  padding's loads go; the Store_lanes suite, `a copy beside a store that writes
+  nothing`.
 
 ## D578. An access at no place is dropped through a shrink too
 

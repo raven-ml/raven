@@ -298,6 +298,19 @@ let leaves_whole () =
   takes "a loop beside a store" true (copy ~beside:true Weak);
   takes "a gated store" false (copy ~gated:true Loop)
 
+(* What is left of a store of its cell's own value takes no vectors from the
+   copy beside it. *)
+let beside_an_idle_store () =
+  let j = Ops.range ~axis_type:Loop (Int 64) [ 1 ] in
+  let cell slot = Ops.index (Shape.param ~shape:[ Int 64 ] slot Int32) [ j ] in
+  let copied = Ops.store (cell 0) (Ops.load (cell 1) []) in
+  let kept = Ops.store (cell 2) (Ops.load (cell 2) []) in
+  let ended = Ops.end_ (Ops.group [ copied; kept ]) [ j ] in
+  let kernel = Ops.kernel_info ~name:"copy" ~opts_to_apply:[] () in
+  let sink = Simplify.optimized (Ops.sink ~kernel [ ended ]) in
+  equal bool ~msg:"taken" true
+    (Store_lanes.take (List.assoc 32 hosts) sink != sink)
+
 let keeps_the_type (_, axis) =
   let loops = function
     | r when Ops.op r = Op.Range && Ops.axis_type r <> Upcast ->
@@ -325,5 +338,6 @@ let () =
            updates_rows;
          cases "NOOPT leaves each loop its trips" ~id:fst axes honours_noopt;
          test "the loops left whole" leaves_whole;
+         test "a copy beside a store that writes nothing" beside_an_idle_store;
          cases "a loop in vectors keeps its type" ~id:fst axes keeps_the_type;
        ]

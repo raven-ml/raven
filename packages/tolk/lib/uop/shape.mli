@@ -749,21 +749,24 @@ val invalid_gate : Ops.Upat.t
 
 val idle : Ops.t list -> Ops.t
 (** [idle srcs] is what is left of a store from [srcs] that writes nothing: a
-    no-op after the effects that [srcs] wait for, the last of each chain. Those
-    that made a state of storage that [srcs] read are there as the state, so
-    that an {!Op.After} of other storage that follows is a join
-    ({!Ops.is_join}), not a state that they wrote. The loads of [srcs] and the
-    ranges they read are not in it. *)
+    no-op where the store stood, after what it ran after and in the trips it ran
+    in, without what it read for its place, its value and its gate. What follows
+    the store in a loop's trip so still reads what that trip finds.
+
+    Of the effects it ran after, the last of each chain is there, and one that
+    made a state of storage that [srcs] read is there as the state. After the
+    loops that the store ran in, an {!Op.After} of other storage is then a join
+    ({!Ops.is_join}), as a schedule reads it. *)
 
 val pm_data_invalid : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_data_invalid] keeps each gate outermost: an operation on a gated value
     moves inside its gate, an operation other than a comparison on
     {!Ops.invalid} is invalid, a load through an index or a shrink at an invalid
     place reads its alternative, or 0, and a store through one, or of
-    {!Ops.invalid}, is {!idle}. The {!Op.End} of a no-op or of an empty group is
-    {!idle} too, ended over those of its ranges that what it waits for runs in,
-    and an {!Op.After} waits for neither. {!symbolic_simple} runs it before its
-    other rules. *)
+    {!Ops.invalid}, is {!idle}. The {!Op.End} of a no-op, or of a group of them,
+    is {!idle} too, ended over those of its ranges that an effect it waits for
+    runs in, and an {!Op.After} drops a no-op that waits for nothing.
+    {!symbolic_simple} runs it before its other rules. *)
 
 val fits : Ops.t -> Dtype.value -> bool
 (** [fits x v] is [true] unless [x] is of a signed integer type that does not

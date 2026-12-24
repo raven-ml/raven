@@ -290,31 +290,35 @@ let invalid_values =
         ]
         folds;
       cases
-        "a store to an invalid index is a no-op after the states and effects \
-         before it"
+        "a store to an invalid index is a no-op in its trip, after the states \
+         and effects before it"
         ~id
         (let first = Ops.store (Ops.index buf [ a ]) f in
          let second = Ops.store (Ops.index (Ops.after buf [ first ]) [ b ]) g in
          let read after =
            Ops.load (Ops.index (Ops.after buf after) [ r0 ]) []
          in
+         let counted = Ops.range (Sym (Ops.after a [ first ])) [ 1 ] in
          [
-           ("none", Ops.store index (read []), raw Noop []);
+           ("none", Ops.store index f, raw Noop []);
+           ( "none, in a loop",
+             Ops.store index (read []),
+             Ops.after (raw Noop []) [ r0 ] );
+           ( "none, at a loop's index",
+             Ops.store (Ops.index buf [ r0 ]) Ops.invalid,
+             Ops.after (raw Noop []) [ r0 ] );
            ( "one its value reads",
              Ops.store index (read [ first ]),
-             Ops.after (raw Noop []) [ Ops.after buf [ first ] ] );
+             Ops.after (raw Noop []) [ Ops.after buf [ first ]; r0 ] );
            ( "the last of a chain",
              Ops.store index (read [ second ]),
-             Ops.after (raw Noop []) [ Ops.after buf [ second ] ] );
+             Ops.after (raw Noop []) [ Ops.after buf [ second ]; r0 ] );
            ( "those a value waits for",
              Ops.store index (Ops.after (Ops.cast a Float32) [ first; second ]),
              Ops.after (raw Noop []) [ first; second ] );
            ( "one before its loop",
-             Ops.store index
-               (Ops.cast
-                  (Ops.range (Sym (Ops.after a [ first ])) [ 1 ])
-                  Float32),
-             Ops.after (raw Noop []) [ first ] );
+             Ops.store index (Ops.cast counted Float32),
+             Ops.after (raw Noop []) [ first; counted ] );
          ])
         folds;
       cases "the end of nothing is nothing, and nothing waits for it" ~id
@@ -322,16 +326,28 @@ let invalid_values =
          let read = Ops.store index (Ops.load (Ops.index buf [ r0 ]) []) in
          let st = Ops.store (Ops.index buf [ r0 ]) f in
          let j = Ops.cast (Ops.range ~dtype:Int32 (Int 4) [ 1 ]) Weak_int in
+         let r1 = Ops.range (Int 4) [ 3 ] and nothing = Ops.store index f in
+         let within =
+           let held = Ops.cast (Ops.load (Ops.index buf [ r0 ]) []) Int32 in
+           Ops.cast (Ops.range ~dtype:Int32 (Sym held) [ 4 ]) Weak_int
+         in
+         let both = Ops.load (Ops.index buf [ Ops.O.(r0 + r1) ]) [] in
          [
            ("the end of a store", ended [ read ], raw Noop []);
            ("of a cast counter", raw End [ read; j; r0 ], raw Noop []);
+           ( "of an inner loop",
+             raw End [ Ops.store index both; r1 ],
+             Ops.after (raw Noop []) [ r0 ] );
+           ( "of a cast counter, as many trips as an outer loop reads",
+             raw End [ Ops.store index both; r1; within ],
+             Ops.after (raw Noop []) [ r0 ] );
            ("of a group", ended [ Ops.group [ read; read ] ], raw Noop []);
            ( "of a loop whose length waits for an effect",
              raw End [ read; Ops.range (Sym (Ops.after a [ st ])) [ 2 ] ],
              Ops.after (raw Noop []) [ st ] );
            ("a value after it", Ops.after f [ ended [ read ] ], f);
            ( "a group with an effect",
-             Ops.after f [ Ops.group [ read; st ]; read ],
+             Ops.after f [ Ops.group [ nothing; st ]; nothing ],
              Ops.after f [ raw After [ raw Stack []; st ] ] );
          ])
         folds;

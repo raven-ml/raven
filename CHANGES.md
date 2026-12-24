@@ -242,6 +242,9 @@ covers files.
 
 ### Tolk (new)
 
+- In a loop, a statement after a store that writes nothing, such as one of a
+  cell's own value, reads what its trip finds. It could read what the first trip
+  found on every trip, and the loop left a wrong value.
 - With `MACHINE_CODE=1` on x86-64, arm64 and riscv64, an index computed in 64
   bits and cut to 32 is read as it was, where the cut keeps its value. A search
   over sorted ranks takes 0.84 times what it did on x86-64.

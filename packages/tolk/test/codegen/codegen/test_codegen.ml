@@ -3541,6 +3541,203 @@ let nests_store name renderer =
         (List.map (fun (_, a) -> Array.map value a) leaves)
         (List.map held leaves))
 
+(* The statements of a loop's trip, which run in turn over two cells. *)
+type act =
+  | Keep  (** Stores the cell's own value. *)
+  | Fold  (** Stores what folds to the cell's own value. *)
+  | Never  (** Stores where a gate folds to false. *)
+  | Triple  (** Stores 3 times the cell, plus the trip, modulo 2^16. *)
+  | Add  (** Adds the other cell, modulo 2^16. *)
+
+type statement = {
+  act : act;
+  cell : int;
+  is_gated : bool;  (** Alone at trips whose flag is set. *)
+  is_looped : bool;  (** In a loop of its own, of 2 trips. *)
+}
+
+type trip = {
+  in_registers : bool;  (** The cells, and otherwise in memory. *)
+  repeated : bool;  (** In an outer loop, of 2 trips. *)
+  statements : statement list;
+}
+
+let trip_flags = [| 1; 0; 1 |]
+let trip_cells = [| 7; 5 |]
+let is_idle s = match s.act with Keep | Fold | Never -> true | _ -> false
+
+let pp_trip ppf t =
+  let act = function
+    | Keep -> "keep"
+    | Fold -> "fold"
+    | Never -> "never"
+    | Triple -> "triple"
+    | Add -> "add"
+  in
+  let statement s =
+    Printf.sprintf "%s %d%s%s" (act s.act) s.cell
+      (if s.is_gated then " gated" else "")
+      (if s.is_looped then " twice" else "")
+  in
+  Format.fprintf ppf "%s in %s%s"
+    (String.concat ", " (List.map statement t.statements))
+    (if t.in_registers then "registers" else "memory")
+    (if t.repeated then ", repeated" else "")
+
+let trips =
+  let open Gen in
+  let statement =
+    let+ act =
+      frequency
+        [
+          (1, constant Keep);
+          (1, constant Fold);
+          (1, constant Never);
+          (2, constant Triple);
+          (1, constant Add);
+        ]
+    and+ cell = int_range 0 1
+    and+ is_gated = bool
+    and+ is_looped = frequency [ (3, constant false); (1, constant true) ] in
+    { act; cell; is_gated; is_looped }
+  in
+  with_pp pp_trip
+    (let+ in_registers = bool
+     and+ repeated = bool
+     and+ statements = list ~size:(int_range 2 4) statement in
+     { in_registers; repeated; statements })
+
+let trip_kernel t =
+  let int32 = Ops.int ~dtype:Int32 in
+  let low x = Ops.alu x And [ int32 0xffff ] in
+  let param slot n dt = Shape.param ~shape:[ Int n ] slot dt in
+  let read b deps i = Ops.load (Ops.index (Ops.after b deps) [ i ]) [] in
+  let loop n id = Ops.range ~dtype:Int32 ~axis_type:Loop (Int n) [ id ] in
+  let memory = param 0 2 Int32 and flags = param 1 3 Uint8 in
+  let cells, before =
+    if not t.in_registers then (memory, [])
+    else
+      let cells = Shape.placeholder ~slot:9 ~addrspace:Reg [ 2 ] Int32 in
+      let start before k =
+        let place = Ops.index (Ops.after cells before) [ Ops.int k ] in
+        [ Ops.store place (read memory [] (Ops.int k)) ]
+      in
+      (cells, List.fold_left start [] [ 0; 1 ])
+  in
+  let j = loop 3 1 in
+  let flag = read flags [] j in
+  let set = Ops.ne flag (Shape.const_like flag (`Int Bigint.zero))
+  and never = Ops.lt flag (Shape.const_like flag (`Int Bigint.zero)) in
+  let statement (before, id) s =
+    let k = loop 2 id in
+    let before = if s.is_looped then k :: before else before in
+    let own = read cells before (Ops.int s.cell) in
+    let value =
+      match s.act with
+      | Keep | Never -> own
+      | Fold -> Ops.O.((own * int32 1) + int32 0)
+      | Triple -> low Ops.O.((own * int32 3) + j)
+      | Add ->
+          let other = read cells before (Ops.int (1 - s.cell)) in
+          low Ops.O.(own + other)
+    in
+    let value = if s.act = Never then Ops.O.(value + int32 1) else value in
+    let place = Ops.int s.cell in
+    let place = if s.act = Never then Shape.valid place never else place in
+    let place = if s.is_gated then Shape.valid place set else place in
+    let st = Ops.store (Ops.index (Ops.after cells before) [ place ]) value in
+    ([ (if s.is_looped then Ops.end_ st [ k ] else st) ], id + 1)
+  in
+  let i = loop 2 0 in
+  let around = if t.repeated then [ i ] else [] in
+  let last, _ =
+    List.fold_left statement ((j :: around) @ before, 2) t.statements
+  in
+  let ended = List.fold_left (fun st r -> Ops.end_ st [ r ]) in
+  let ended = ended (List.hd last) (j :: around) in
+  let kept k =
+    Ops.store
+      (Ops.index (param 2 2 Int32) [ Ops.int k ])
+      (read cells [ ended ] (Ops.int k))
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ~name:"trip" ()) [ kept 0; kept 1 ]
+
+(* What the loops of [t] leave in its cells. *)
+let trip_leaves t =
+  let cells = Array.copy trip_cells in
+  let statement j s =
+    for _ = 1 to if s.is_looped then 2 else 1 do
+      if (not s.is_gated) || trip_flags.(j) = 1 then
+        match s.act with
+        | Keep | Fold | Never -> ()
+        | Triple -> cells.(s.cell) <- ((3 * cells.(s.cell)) + j) land 0xffff
+        | Add -> cells.(s.cell) <- (cells.(0) + cells.(1)) land 0xffff
+    done
+  in
+  for _ = 1 to if t.repeated then 2 else 1 do
+    for j = 0 to 2 do
+      List.iter (statement j) t.statements
+    done
+  done;
+  cells
+
+let runs_trip renderer t =
+  let value v = `Int (Bigint.of_int v) in
+  let left =
+    Run.on_host
+      (Codegen.to_program (trip_kernel t) (renderer ()))
+      [
+        (0, Array.map value trip_cells);
+        (1, Array.map value trip_flags);
+        (2, [| value (-1); value (-1) |]);
+      ]
+  in
+  equal (array Dtypes.value)
+    (Array.map value (trip_leaves t))
+    (List.assoc 2 left)
+
+let statement act = { act; cell = 0; is_gated = false; is_looped = false }
+
+(* A store that writes nothing, before one that changes a cell. *)
+let after_idle_stores name renderer =
+  let triple = { (statement Triple) with is_gated = true } in
+  let trip ?(repeated = false) statements =
+    { in_registers = true; repeated; statements }
+  in
+  cases
+    ("a trip's statements after a store that writes nothing run each trip, by "
+   ^ name)
+    ~id:(Format.asprintf "%a" pp_trip)
+    [
+      trip [ statement Keep; triple ];
+      trip [ statement Fold; triple ];
+      trip [ statement Never; triple ];
+      trip [ { (statement Keep) with is_looped = true }; triple ];
+      trip ~repeated:true [ statement Keep; triple ];
+    ]
+    (runs_trip renderer)
+
+let trips_run_in_turn name renderer =
+  prop ~count:200 ("a trip's statements run in turn, by " ^ name) trips
+    (fun t ->
+      let rec follows = function
+        | s :: (s' :: _ as rest) ->
+            (is_idle s && not (is_idle s')) || follows rest
+        | _ -> false
+      in
+      let is_after p =
+        match t.statements with
+        | first :: next :: _ -> is_idle first && (not (is_idle next)) && p next
+        | _ -> false
+      in
+      cover "a change after a store that writes nothing" (follows t.statements);
+      cover "a gated one first of all" (is_after (fun s -> s.is_gated));
+      cover "one not gated first of all" (is_after (fun s -> not s.is_gated));
+      cover "a loop of a store that writes nothing"
+        (List.exists (fun s -> s.is_looped && is_idle s) t.statements);
+      cover "cells in memory" (follows t.statements && not t.in_registers);
+      runs_trip renderer t)
+
 (* The specification of the lowered graph *)
 
 (* A renderer whose last rewrite makes a node no program holds. *)
@@ -15793,6 +15990,10 @@ let () =
            length_of_no_store;
            nests_store "instructions" Run.instructions;
            nests_store "Clang" Run.clang;
+           after_idle_stores "instructions" Run.instructions;
+           after_idle_stores "Clang" Run.clang;
+           trips_run_in_turn "instructions" Run.instructions;
+           trips_run_in_turn "Clang" Run.clang;
            specification;
            multiply_adds;
            narrow_multiply_adds;

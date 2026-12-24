@@ -2152,26 +2152,47 @@ let awaited srcs =
   List.iter visit srcs;
   List.rev !found
 
-(* A store that writes nothing keeps what follows it after the effects before
-   it. An order after its loads too would leave them in the kernel, past the end
-   of the loops they read. *)
-let idle srcs = after (v Op.Noop) (awaited srcs)
+(* Where [srcs] are read: after the effects they wait for, in the trips they run
+   in. Their loads are no part of it: what waited for them would keep them in
+   the kernel. *)
+let place srcs =
+  awaited srcs @ List.concat_map (fun s -> Nodes.to_list (ranges s)) srcs
 
-(* The end [e] of a no-op after [deps], over the ranges alone that [deps] and
-   what the ranges' lengths wait for run in: nothing is ordered relative to
-   another, whose loop does nothing. *)
-let dead_end e deps =
-  let closed = closed_ranges e in
-  let kept = List.filter (fun s -> op s <> Op.Range) deps in
-  let left = after (v Op.Noop) (kept @ awaited (List.tl (src e))) in
-  match List.filter (fun r -> Nodes.mem r (ranges left)) closed with
-  | [] -> Some left
-  | used when List.compare_lengths used closed = 0 -> None
-  | used -> Some (end_ left used)
+(* [deps] without the trips that an effect among them runs in. *)
+let without_implied deps =
+  let is_implied r =
+    List.exists (fun e -> op e <> Op.Range && Nodes.mem r (ranges e)) deps
+  in
+  List.filter (Fun.negate is_implied) deps
+
+let no_op_at place = after (v Op.Noop) (without_implied (dedup_nodes place))
+let idle srcs = no_op_at (place srcs)
 
 (* Whether [u] does nothing: a no-op, or the group of no effects. *)
 let is_nothing u =
   match (op u, src u) with Op.Noop, _ | Op.Stack, [] -> true | _ -> false
+
+(* What [u] waits for, if it does nothing: a no-op, or a group of them. *)
+let rec idle_deps u =
+  match (op u, src u) with
+  | Op.Noop, _ | Op.Stack, [] -> Some []
+  | Op.After, n :: deps when op n = Op.Noop -> Some deps
+  | Op.After, n :: us when is_nothing n ->
+      let deps = List.filter_map idle_deps us in
+      if List.compare_lengths deps us = 0 then Some (List.concat deps) else None
+  | _ -> None
+
+(* The end [e] of a no-op after [deps], over those alone of its ranges that an
+   effect it waits for runs in: the loop of another does nothing. *)
+let dead_end e deps =
+  let closed = closed_ranges e in
+  let is_outside s = not (List.memq s closed) in
+  let deps = List.filter is_outside (deps @ place (List.tl (src e))) in
+  let left = no_op_at deps in
+  match List.filter (fun r -> Nodes.mem r (ranges left)) closed with
+  | [] -> Some left
+  | used when List.compare_lengths used closed = 0 -> None
+  | used -> Some (end_ left used)
 
 let pm_data_invalid =
   pm (fun () ->
@@ -2267,10 +2288,10 @@ let pm_data_invalid =
         rule
           (Upat.op Op.Store ~name:"x" ~src:[ nowhere; Upat.wild ])
           (fun m -> Some (idle (src (m "x"))));
-        (* The end of nothing is what its length waits for, and nothing waits
-           for nothing. *)
+        (* The end of nothing is what it and its length wait for, and nothing
+           waits for nothing. *)
         rule (Upat.op Op.End ~name:"x") (fun m ->
-            if is_nothing (nth (m "x") 0) then dead_end (m "x") [] else None);
+            Option.bind (idle_deps (nth (m "x") 0)) (dead_end (m "x")));
         rule (Upat.op Op.After ~name:"x") (fun m ->
             let x = m "x" in
             let deps = List.tl (src x) in
@@ -3227,16 +3248,9 @@ let symbolic =
                 let kept =
                   dedup_nodes (List.concat_map deps (List.tl (src x)))
                 in
+                (* A group beside what is left of a store holds its effects. *)
+                let kept = if is_group x then without_implied kept else kept in
                 Some (replace x ~src:(nth x 0 :: kept)));
-            rule
-              Upat.(
-                op Op.End ~name:"e" ~allow_any_len:true
-                  ~src:
-                    [
-                      op Op.After ~name:"a" ~allow_any_len:true
-                        ~src:[ op Op.Noop ];
-                    ])
-              (fun m -> dead_end (m "e") (List.tl (src (m "a"))));
             (* An after or an end of one source is that source. *)
             rule
               (Upat.v ~op:(ops [ Op.After; Op.End ]) ~src:[ Upat.var "s" ] ())
