@@ -391,39 +391,45 @@ let law_footprint (program, kind) =
     equal ~msg:"over stand-ins" int want
       (on_host (Rune.footprint one f stand_in))
 
-let footprint_cases =
-  let chains =
+(* Two blocks reach memory that one value frees and another takes, up to twice
+   over. The gradient of three is the first whose values, placed at shared
+   bytes, take more than are live at once. *)
+let footprint_chains =
+  let of_blocks blocks =
     List.concat_map
-      (fun blocks ->
+      (fun sine ->
         List.concat_map
-          (fun sine ->
-            List.concat_map
-              (fun remat ->
-                List.map
-                  (fun grad -> Chain { blocks; sine; remat; grad })
-                  [ false; true ])
+          (fun remat ->
+            List.map
+              (fun grad -> Chain { blocks; sine; remat; grad })
               [ false; true ])
           [ false; true ])
-      [ 1; 2; 3 ]
+      [ false; true ]
   in
-  let chunks =
-    List.concat_map
-      (fun k -> List.map (fun remat -> Chunks { k; remat }) [ false; true ])
-      [ 2; 4 ]
-  in
-  let views =
-    List.concat_map
-      (fun kind ->
-        List.map
-          (fun p -> (p, kind))
-          [
-            Chain { blocks = 2; sine = false; remat = false; grad = false };
-            Chain { blocks = 2; sine = true; remat = true; grad = true };
-            Chunks { k = 2; remat = true };
-          ])
-      [ Transposed; Broadcast; Empty; Donated ]
-  in
-  List.map (fun p -> (p, Plain)) (chains @ chunks) @ views
+  List.concat_map of_blocks [ 1; 2 ]
+  @ [ Chain { blocks = 3; sine = false; remat = false; grad = true } ]
+  |> List.map (fun p -> (p, Plain))
+
+let footprint_scans =
+  List.concat_map
+    (fun k ->
+      List.map (fun remat -> (Chunks { k; remat }, Plain)) [ false; true ])
+    [ 2; 4 ]
+
+let footprint_arguments =
+  List.concat_map
+    (fun kind ->
+      List.map
+        (fun p -> (p, kind))
+        [
+          Chain { blocks = 2; sine = false; remat = false; grad = false };
+          Chain { blocks = 2; sine = true; remat = true; grad = true };
+          Chunks { k = 2; remat = true };
+        ])
+    [ Transposed; Broadcast; Empty; Donated ]
+
+let footprint_id (p, a) =
+  Format.asprintf "%a, %a" pp_footprinted p pp_argument a
 
 (* A result that takes a donated argument's memory counts none. *)
 let test_footprint_donated () =
@@ -695,10 +701,14 @@ let () =
            ];
          group "footprint"
            [
-             cases "footprint is what a first call allocates"
-               ~id:(fun (p, a) ->
-                 Format.asprintf "%a, %a" pp_footprinted p pp_argument a)
-               footprint_cases law_footprint;
+             cases "a chain's footprint is what its first call allocates"
+               ~id:footprint_id footprint_chains law_footprint;
+             cases "a scan's footprint is what its first call allocates"
+               ~id:footprint_id footprint_scans law_footprint;
+             cases
+               "a footprint over a view, no element or a donated argument is \
+                what the first call allocates"
+               ~id:footprint_id footprint_arguments law_footprint;
              test "a result in a donated argument counts none"
                test_footprint_donated;
              cases "a donated argument's copy counts where its memory is shared"
