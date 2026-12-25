@@ -107,6 +107,15 @@ val bytes : Dtype.addr_space -> Ops.t list -> int
     take, each rounded up to a multiple of 16, and the most that a program
     called there takes. *)
 
+(** {1:narrow Integers of fewer than 32 bits} *)
+
+val is_extended : Ops.t -> bool
+(** [is_extended x] is whether the register of the integer [x], of one lane,
+    holds its value in all of its 32 bits, where [x] may be of fewer. A load
+    from memory extends what it reads, but for a gated one. A right shift's is,
+    as each set of instructions extends the operand it shifts. An unsigned mask
+    clears the bits that either side has clear. *)
+
 (** {1:lanes Lanes} *)
 
 val words : pair:(int -> 'a -> 'a -> 'a) -> int -> 'a list -> 'a list

@@ -1550,17 +1550,10 @@ module Make () : S = struct
 
      The halves of a value are its two registers, the low one first. *)
 
-  (* A load from memory extends what it reads. A register holds what computed
-     it. *)
-  let is_ungated_load x =
-    is Op.Load x
-    && List.length (Ops.src x) = 1
-    && Option.is_none (Isa.register_of (nth x 0))
-
   (* An integer of 32 bits with the value of [x], of fewer. *)
   let extended x =
     let dt = dtype x and x' = general x in
-    if is_ungated_load x || bits dt >= 32 then x'
+    if Gpu.is_extended x then x'
     else if signed dt then ins Dtype.Int32 sgxt [ x'; imm (bits dt) ]
     else logic Dtype.Uint32 both x' (Imm, imm ((1 lsl bits dt) - 1))
 

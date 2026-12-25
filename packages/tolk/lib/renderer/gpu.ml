@@ -131,6 +131,23 @@ let frame (ctx : Isa.linear_ctx) =
         Dtype.Uint8;
     ]
 
+(* Integers of fewer than 32 bits *)
+
+let rec is_extended x =
+  let w = Selection.bits (Ops.dtype x) in
+  let clears s =
+    match Selection.literal s with
+    | Some v -> Int64.equal (Int64.shift_right_logical v w) 0L
+    | None -> is_extended s
+  in
+  match (Ops.op x, Ops.src x) with
+  | _ when w >= 32 -> true
+  | Op.Load, [ at ] -> not (Selection.is_register at || Selection.is_bool x)
+  | Op.Shr, _ -> true
+  | Op.And, sides when not (Selection.signed (Ops.dtype x)) ->
+      List.exists clears sides
+  | _ -> false
+
 (* Lanes *)
 
 let words ~pair w xs =

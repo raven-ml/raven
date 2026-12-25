@@ -243,6 +243,10 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, mixture-of-experts layers of MXFP4 weights run
+  faster: a sum keeps one register through all its steps, and a weight takes
+  fewer instructions to decode. On an RTX 5000 Ada gpt-oss-20b reads a prompt of
+  512 tokens in 55 ms, where it took 75, and in 42 ms with NVRTC.
 - With `DEBUG=3`, a refused graph that calls a kernel is printed, its calls'
   bodies included, and the refusal follows. Printing it raised `Not_found`,
   which hid both.

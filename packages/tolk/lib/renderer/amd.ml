@@ -1446,15 +1446,6 @@ module Make () : S = struct
   let sign_of in_scalar x =
     shifted_by in_scalar (s_ashr_i32, v_ashrrev_i32) Dtype.Int32 x (imm 31)
 
-  (* A load of fewer bits extends what it reads. What a gated one is where its
-     gate fails is not extended. *)
-  let is_extended x =
-    is Op.Load x
-    && List.is_empty (List.tl (Ops.src x))
-    && lanes x = 1
-    && (not (is_register (nth x 0)))
-    && not (is_bool x)
-
   (* The integer [x], of 32 bits or fewer, with its value in a register's 32. *)
   let extended in_scalar x =
     let dt = dtype x in
@@ -1462,7 +1453,7 @@ module Make () : S = struct
     match literal x with
     | Some v when signed dt || w = 32 -> word v
     | Some v -> word (Int64.logand v (Int64.of_int ((1 lsl w) - 1)))
-    | None when w = 32 || is_extended x -> x
+    | None when Gpu.is_extended x -> x
     | None when in_scalar x ->
         let row = if signed dt then s_bfe_i32 else s_bfe_u32 in
         on in_scalar
