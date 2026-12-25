@@ -7,11 +7,14 @@
 open Windtrap
 open Tolk
 
-(* The lanes [xs] of [w] bits, their registers as text. *)
+(* The lanes [xs] of [w] bits, a pick as the text of its places and its two
+   registers. *)
 let words w xs =
-  Gpu.words
-    ~pair:(fun w low high -> Printf.sprintf "(%s %d %s)" low w high)
-    w xs
+  let pick low places high =
+    let places = String.concat "" (List.map string_of_int places) in
+    Printf.sprintf "(%s %s %s)" places low high
+  in
+  Gpu.words ~pick w xs
 
 (* Integers by what computes them, and whether their register holds each in all
    its bits. *)
@@ -42,6 +45,11 @@ let extended =
     ("a signed mask", Ops.bitwise_and i8 (k ~dt:Int8 15), false);
   ]
 
+let a = "a"
+and b = "b"
+and c = "c"
+and d = "d"
+
 let () =
   exit
     (run "Tolk.Gpu"
@@ -52,20 +60,30 @@ let () =
            (fun (_, x, holds) -> equal bool holds (Gpu.is_extended x));
          cases "words lays lanes side by side:" ~id:fst
            [
-             ("two bytes", (8, [ "a"; "b" ], [ "(a 8 b)" ]));
+             ("two bytes", (8, [ (a, 0); (b, 0) ], [ "(04 a b)" ]));
              ( "four bytes",
-               (8, [ "a"; "b"; "c"; "d" ], [ "((a 8 b) 16 (c 8 d))" ]) );
+               ( 8,
+                 [ (a, 0); (b, 0); (c, 0); (d, 0) ],
+                 [ "(0145 (04 a b) (04 c d))" ] ) );
              ( "six bytes, the last register half full",
                ( 8,
-                 [ "a"; "b"; "c"; "d"; "e"; "f" ],
-                 [ "((a 8 b) 16 (c 8 d))"; "(e 8 f)" ] ) );
-             ("two halves", (16, [ "a"; "b" ], [ "(a 16 b)" ]));
-             ("whole registers", (32, [ "a"; "b"; "c" ], [ "a"; "b"; "c" ]));
+                 [ (a, 0); (b, 0); (c, 0); (d, 0); (a, 0); (b, 0) ],
+                 [ "(0145 (04 a b) (04 c d))"; "(04 a b)" ] ) );
+             ( "bytes of two registers, in any order",
+               (8, [ (b, 3); (a, 1); (a, 0); (b, 2) ], [ "(3542 b a)" ]) );
+             ( "a register's bytes",
+               (8, [ (a, 0); (a, 1); (a, 2); (a, 3) ], [ a ]) );
+             ("a byte twice", (8, [ (a, 2); (a, 2) ], [ "(22 a a)" ]));
+             ("two halves", (16, [ (a, 0); (b, 0) ], [ "(0145 a b)" ]));
+             ("two upper halves", (16, [ (a, 2); (b, 2) ], [ "(2367 a b)" ]));
+             ("a register's halves", (16, [ (a, 0); (a, 2) ], [ a ]));
+             ("its halves swapped", (16, [ (a, 2); (a, 0) ], [ "(2301 a a)" ]));
+             ("whole registers", (32, [ (a, 0); (b, 0); (c, 0) ], [ a; b; c ]));
            ]
            (fun (_, (w, xs, registers)) ->
              equal (list string) registers (words w xs));
          cases "words refuses an odd number of lanes below 32 bits:"
            ~id:string_of_int [ 8; 16 ] (fun w ->
              raises_match (Exn.invalid_arg ~sub:"odd") (fun () ->
-                 words w [ "a"; "b"; "c" ]));
+                 words w [ (a, 0); (b, 0); (c, 0) ]));
        ])

@@ -150,15 +150,36 @@ let rec is_extended x =
 
 (* Lanes *)
 
-let words ~pair w xs =
-  let rec pairs w = function
-    | a :: b :: rest -> pair w a b :: pairs w rest
-    | xs -> xs
+let place x =
+  let w = Selection.bits (Ops.dtype x) in
+  match Lanes.lane_of x with
+  | Some (v, k) when w < 32 -> (Isa.part v (k * w / 32), k * w mod 32 / 8)
+  | _ -> (x, 0)
+
+(* The register of [bytes], two or four, each a register and a place in it. *)
+let rec word ~pick bytes =
+  let add rs (r, _) = if List.memq r rs then rs else rs @ [ r ] in
+  let places = List.map snd bytes in
+  match List.fold_left add [] bytes with
+  | [ r ] when places = List.init (List.length bytes) Fun.id -> r
+  | [ r ] -> pick r places r
+  | [ low; high ] ->
+      let place (r, k) = if r == low then k else 4 + k in
+      pick low (List.map place bytes) high
+  | _ ->
+      let half n = word ~pick (List.take 2 (List.drop n bytes)) in
+      pick (half 0) [ 0; 1; 4; 5 ] (half 2)
+
+let words ~pick w xs =
+  let bytes (r, k) = List.init (w / 8) (fun i -> (r, k + i)) in
+  let rec filled = function
+    | [] -> []
+    | bytes -> word ~pick (List.take 4 bytes) :: filled (List.drop 4 bytes)
   in
-  let rec filled w xs = if w >= 32 then xs else filled (2 * w) (pairs w xs) in
-  if w < 32 && List.length xs mod 2 = 1 then
-    invalid_arg "an odd number of lanes fills no register";
-  filled w xs
+  if w >= 32 then List.map fst xs
+  else if List.length xs mod 2 = 1 then
+    invalid_arg "an odd number of lanes fills no register"
+  else filled (List.concat_map bytes xs)
 
 (* Floats that no instruction computes *)
 

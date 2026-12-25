@@ -1755,16 +1755,21 @@ module Make () : S = struct
     | 128 -> B128
     | _ -> invalid_arg (strf "an access of %d bits" b)
 
-  (* The bytes [places] of [a] and [b] ({!prmt}). *)
-  let bytes_of a places b = ins Dtype.Uint32 prmt [ a; imm places; b ]
-
   (* The scalars [xs] in a run, those of fewer than 32 bits side by side. *)
   let packed dt xs =
-    let pair w low high = bytes_of low (if w = 8 then 0x40 else 0x5410) high in
-    let parts x = [ Isa.part x 0; Isa.part x 1 ] in
+    let pick low places high =
+      let nibbles = List.fold_right (fun k n -> (n lsl 4) lor k) places 0 in
+      ins Dtype.Uint32 prmt [ low; imm nibbles; high ]
+    in
+    let place x =
+      let register, byte = Gpu.place x in
+      (general register, byte)
+    in
     let words =
-      if bits dt = 64 then List.concat_map parts xs
-      else Gpu.words ~pair (bits dt) xs
+      if bits dt = 64 then
+        let parts x = [ Isa.part x 0; Isa.part x 1 ] in
+        List.concat_map (fun x -> parts (general x)) xs
+      else Gpu.words ~pick (bits dt) (List.map place xs)
     in
     join dt (units_of dt (List.length xs)) words
 
@@ -1773,8 +1778,7 @@ module Make () : S = struct
   let alternative u alt =
     let dt = dtype u and n = lanes u in
     if Dtype.is_bool dt then of_bool (general alt)
-    else if n > 1 then
-      packed dt (List.init n (fun k -> general (Selection.lane k alt)))
+    else if n > 1 then packed dt (List.init n (fun k -> Selection.lane k alt))
     else if bits dt < 64 && literal alt = Some 0L then constant 0L
     else general alt
 
@@ -1848,9 +1852,9 @@ module Make () : S = struct
             let units = w / 32 in
             Isa.part ~units v (k * units)
           else
-            let word = Isa.part v (k * w / 32) and past = k * w mod 32 in
-            if past = 0 then word
-            else shift (dtype u) "shf.r.u32.hi" rz (Imm, imm past) word
+            let word, byte = Gpu.place u in
+            if byte = 0 then word
+            else shift (dtype u) "shf.r.u32.hi" rz (Imm, imm (8 * byte)) word
 
   let reinterpreted u =
     let x = nth u 0 in
@@ -2246,9 +2250,7 @@ module Make () : S = struct
   let computed u =
     let dt = dtype u in
     match Ops.op u with
-    | Op.Stack ->
-        let xs = Ops.src u in
-        Some (packed dt (List.map general xs))
+    | Op.Stack -> Some (packed dt (Ops.src u))
     | _ when lanes u > 1 -> None
     | Op.Cast -> Some (converted u)
     | Op.Where -> Some (selected u)

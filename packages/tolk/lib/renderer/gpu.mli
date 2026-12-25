@@ -118,10 +118,20 @@ val is_extended : Ops.t -> bool
 
 (** {1:lanes Lanes} *)
 
-val words : pair:(int -> 'a -> 'a -> 'a) -> int -> 'a list -> 'a list
-(** [words ~pair w xs] is the lanes [xs], of [w] bits, side by side in registers
-    of 32, the first lowest, and [xs] from 32 bits on. [pair w low high] is a
-    register of [low]'s lowest [w] bits and, above them, [high]'s.
+val place : Ops.t -> Ops.t * int
+(** [place x] is the register that holds the scalar [x], and the byte of it
+    where [x] starts. A lane of fewer than 32 bits is found in its vector's
+    register; any other scalar is its own, at [0]. *)
+
+val words :
+  pick:('a -> int list -> 'a -> 'a) -> int -> ('a * int) list -> 'a list
+(** [words ~pick w xs] is the lanes [xs], of [w] bits, side by side in registers
+    of 32, the first lowest, and the registers of [xs] from 32 bits on. A lane
+    is the register that holds it and the byte where it starts ({!place}).
+    [pick low places high] is a register of the bytes [places], the lowest
+    first: [0] to [3] are [low]'s, [4] to [7] [high]'s, and bits past the last
+    are unspecified. Lanes that lie in two registers take one [pick], and lanes
+    in their places already take none.
 
     Raises [Invalid_argument] on an odd number of lanes below 32 bits. *)
 

@@ -1803,12 +1803,16 @@ module Make () : S = struct
   let packed in_scalar dt xs =
     let byte x = Ops.cast x Dtype.Uint8 in
     let xs = if Dtype.is_bool dt then List.map byte xs else xs in
-    let xs = List.map (to_vectors in_scalar) xs and w = bits dt in
-    let pair w low high =
-      let bytes = if w = 8 then 0x0c0c0400 else 0x05040100 in
+    let pick low places high =
+      let bytes = List.fold_right (fun k n -> (n lsl 8) lor k) places 0 in
       on in_scalar Dtype.Uint32 v_perm_b32 [ high; low; imm bytes ]
     in
-    match Gpu.words ~pair w xs with
+    let place x =
+      let register, byte = Gpu.place x in
+      (to_vectors in_scalar register, byte)
+    in
+    let w = bits dt in
+    match Gpu.words ~pick w (List.map place xs) with
     | [ word ] when w < 32 -> word
     | words -> join dt vector_runs (units_of dt (List.length xs)) words
 
@@ -2152,14 +2156,15 @@ module Make () : S = struct
             let units = w / 32 in
             Isa.part ~units v (n * units)
           else
-            let word = Isa.part v (n * w / 32) and past = n * w mod 32 in
+            let word, byte = Gpu.place u in
             let dt = if is_bool u then Dtype.Uint8 else dtype u in
             let x =
-              if past = 0 then Ops.bitcast word dt
+              if byte = 0 then Ops.bitcast word dt
               else
                 shifted_by in_scalar
                   (s_lshr_b32, v_lshrrev_b32)
-                  dt word (imm past)
+                  dt word
+                  (imm (8 * byte))
             in
             if is_bool u then Ops.cast x Dtype.Bool else x
 
