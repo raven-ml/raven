@@ -1022,6 +1022,20 @@ let sums_staged_rows m () =
     (floats 4 (fun i -> (128 * i) + 56))
     (List.assoc 0 (m.run (compile m k) buffers))
 
+let stores_converted m dt =
+  let out = at (buffer 0 1 dt) (i32 0) in
+  List.iter
+    (fun x ->
+      let k = sink "constant" [ Ops.store out (constant_of x dt) ] in
+      let want =
+        match Dtype.const dt (`Float x) with
+        | #Dtype.value as v -> v
+        | `Invalid -> fail "no value"
+      in
+      equal ~msg:(Printf.sprintf "%h" x) (array Dtypes.value) [| want |]
+        (List.assoc 0 (m.run (compile m k) [])))
+    no_integers
+
 (* Threads whose values a large group leaves no registers for. *)
 let holds_apart m (threads, held) =
   let value k = (k * 7919 mod 1009) - 500 in
@@ -1052,6 +1066,10 @@ let refuses_to_call m (_, k, why) =
 
 let kernels m =
   [
+    cases "a float constant of an integer type is stored as its integer"
+      ~id:Dtype.name
+      Dtype.[ Int8; Uint16; Int32; Uint64 ]
+      (stores_converted m);
     prop "a vector holds the lanes it is made of" ~count:300
       ~examples:(List.concat_map patterns every)
       (Gen.with_pp pp_arrangement arrangement) (fun a ->

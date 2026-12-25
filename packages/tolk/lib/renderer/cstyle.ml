@@ -255,28 +255,23 @@ let nan_const ctx x v =
   ctx.lang.bitcast (render_type ctx.lang x) (render_scalar ctx.lang u)
     (strf "0x%Lx%s" (Bigint.to_int64 (Bigint.signed_extract bits 0 64)) suffix)
 
-(* An integer constant is the value its type holds, the integer part of a float
-   wrapped to the type's width, written as a literal of the type: a suffix
-   states a 64-bit or unsigned type, a cast a narrower one, and the least int64
-   is a difference, its magnitude being no signed literal. An infinity or a NaN
-   has no integer value, and converts as the program runs. *)
+(* An integer constant is the value its type holds ({!Dtype.const}), written as
+   a literal of the type: a suffix states a 64-bit or unsigned type, a cast a
+   narrower one, and the least int64 is a difference, its magnitude being no
+   signed literal. *)
 let int_const ctx x (v : Dtype.value) =
   let dt = dtype x in
-  match v with
-  | `Float f when not (Float.is_finite f) ->
-      strf "(%s)" (render_cast ctx x (special ctx.lang f))
-  | _ -> (
-      let n = Dtype.truncate dt (`Int (Dtype.Value.to_z v)) in
-      let s = Format.asprintf "%a" Dtype.pp_const n in
-      match dt with
-      | Int64 when Dtype.Value.(n = Dtype.min Int64) ->
-          strf "(-9223372036854775807%s-1)" ctx.lang.suffix64
-      | Int64 -> s ^ ctx.lang.suffix64
-      | Uint64 -> s ^ "u" ^ ctx.lang.suffix64
-      | Uint32 -> s ^ "u"
-      | Uint8 | Uint16 -> strf "(%s)" (render_cast ctx x (s ^ "u"))
-      | Int8 | Int16 -> strf "(%s)" (render_cast ctx x s)
-      | _ -> s)
+  let n = Dtype.const dt v in
+  let s = Format.asprintf "%a" Dtype.pp_const n in
+  match dt with
+  | Int64 when Dtype.equal_const n (Dtype.min Int64 :> Dtype.const) ->
+      strf "(-9223372036854775807%s-1)" ctx.lang.suffix64
+  | Int64 -> s ^ ctx.lang.suffix64
+  | Uint64 -> s ^ "u" ^ ctx.lang.suffix64
+  | Uint32 -> s ^ "u"
+  | Uint8 | Uint16 -> strf "(%s)" (render_cast ctx x (s ^ "u"))
+  | Int8 | Int16 -> strf "(%s)" (render_cast ctx x s)
+  | _ -> s
 
 (* The function of a call body: the name its lowering gave it. *)
 let body_name body =

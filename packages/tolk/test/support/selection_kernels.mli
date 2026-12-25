@@ -41,6 +41,12 @@ val sink : ?opts:Opt.t list -> string -> Ops.t list -> Ops.t
 (** [sink ~opts name effects] is the kernel [name] of [effects], with [opts] its
     optimisations, none by default. *)
 
+val no_integers : float list
+(** [no_integers] is the infinities, a NaN and a float between two integers. *)
+
+val constant_of : float -> Dtype.t -> Ops.t
+(** [constant_of x dt] is the constant [x] converted to [dt]. *)
+
 (** {1:operations One operation} *)
 
 type source = {

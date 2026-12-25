@@ -849,12 +849,20 @@ let constants =
             stack [ u16 0; u16 6 ] );
         ]
         folds;
+      cases "a cast of an infinity or a NaN to an integer is its constant" ~id
+        (let cast v dt = Ops.cast (Ops.float ~dtype:Float32 v) dt in
+         [
+           ("inf to int8", cast infinity Int8, Ops.int ~dtype:Int8 127);
+           ("-inf to int8", cast neg_infinity Int8, Ops.int ~dtype:Int8 (-128));
+           ("-inf to uint8", cast neg_infinity Uint8, Ops.int ~dtype:Uint8 0);
+           ("nan to int32", cast nan Int32, Ops.int ~dtype:Int32 0);
+         ])
+        folds;
       cases
-        "a cast of an infinity or a NaN to an integer, which has no value, \
+        "a cast of an infinity or a NaN to a weak integer, which has no value, \
          stays"
-        ~id:(Printf.sprintf "%h")
-        [ Float.infinity; Float.neg_infinity; Float.nan ] (fun v ->
-          let c = Ops.cast (Ops.float ~dtype:Float32 v) Int32 in
+        ~id:(Printf.sprintf "%h") [ infinity; neg_infinity; nan ] (fun v ->
+          let c = Ops.cast (Ops.float ~dtype:Float32 v) Weak_int in
           folds_to c c);
       cases "a cast of a constant is the constant of the cast's type" ~id
         [

@@ -2672,14 +2672,13 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 - **tolk:** `Cstyle.int_const`.
 - **Differs:** a constant of an integer type is written as the value the type
   holds: the integer part of a float, wrapped to the type's width, with the
-  suffix or cast of its type. An infinity or a NaN, which has no integer
-  value, is a conversion of the float as the program runs.
+  suffix or cast of its type.
 - **Reason:** (b): rune compiles integer constants at every width's
   extremes; a float constant converted to an integer was written as a literal
   past 64 bits, which C refuses.
 - **Pinned by:** the Cstyle suite: `clang › on the host › stores each
-  integer constant as its type holds it` and `› converts an infinity or a NaN
-  to an integer type`; `clang_transcendental_f16.golden`; rune's `rune jit` suite:
+  integer constant as its type holds it` and `› stores an infinity or a NaN as
+  its integer type holds it`; `clang_transcendental_f16.golden`; rune's `rune jit` suite:
   `Numerics › integer constants keep their bits and wrap`. On rune, a float
   converted to an integer past 64 bits: missing.
 

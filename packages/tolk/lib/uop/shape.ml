@@ -1405,10 +1405,10 @@ let conj = function
   | u :: us -> uand u us
   | [] -> invalid_arg "empty conjunction"
 
-(* A NaN or an infinity has no value in an integer type: a rule that would
-   convert one does not apply. *)
+(* A NaN or an infinity has no value in the weak integer, whose width is not
+   known: a rule that would convert one does not apply. *)
 let convertible dt : Value.t -> bool = function
-  | `Float f -> Float.is_finite f || Dtype.is_float dt || Dtype.is_bool dt
+  | `Float f -> Float.is_finite f || dt <> Dtype.Weak_int
   | _ -> true
 
 (* [v] as a machine holds it in [dt]: converted, then wrapped to [dt]'s
@@ -1454,8 +1454,7 @@ let derived_dtype u src =
 let uncast_const u =
   (* A weak cast over a constant is not a commit: it is still resolving. The
      literal left is the constant at the width it was committed to, as a machine
-     holds it. A NaN or an infinity has no integer value: its literal is left as
-     it is written, and the consumer's derived type keeps the cast. *)
+     holds it. *)
   let uncast s =
     let committed =
       op s = Op.Cast && (not (weak s)) && is_const (nth s 0) && weak (nth s 0)
@@ -1463,12 +1462,9 @@ let uncast_const u =
     if not committed then s
     else
       let dt = dtype s in
-      match value s with
-      | #Dtype.value as v when not (convertible dt v) -> nth s 0
-      | c -> (
-          match Dtype.const dt c with
-          | #Dtype.value as v -> const (Dtype.truncate dt v :> Dtype.const)
-          | `Invalid -> s)
+      match Dtype.const dt (value s) with
+      | #Dtype.value as v -> const (Dtype.truncate dt v :> Dtype.const)
+      | `Invalid -> s
   in
   let src = List.map uncast (Ops.src u) in
   if unchanged src u then None
@@ -2545,7 +2541,8 @@ let symbolic_simple =
               (fun m ->
                 Some (const_like ~dtype:Dtype.Bool (m "x") (`Bool true)));
             (* Constant folding *)
-            (* A cast of a constant is the constant of the cast's type. *)
+            (* A cast of a constant is the constant of the cast's type, an
+               infinity's or a NaN's to an integer included. *)
             rule
               (Upat.op Op.Cast ~dtype:Dtype.all ~name:"root"
                  ~src:[ Upat.cvar "c" ])

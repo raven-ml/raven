@@ -80,6 +80,21 @@ let by_constant op n dt =
       Ops.alu (List.hd xs) op
         [ Shape.const_like (List.hd xs) (of_int dt n :> Dtype.const) ])
 
+let no_integers = [ infinity; neg_infinity; nan; 3.7 ]
+let constant_of x dt = Ops.cast (Ops.float x) dt
+
+let by_converted op dt =
+  let compared x =
+    let name side = Printf.sprintf " %s %h converted" side x in
+    [
+      computation ~named:(name "by") op [ dt ] (fun xs ->
+          Ops.alu (List.hd xs) op [ constant_of x dt ]);
+      computation ~named:(name "of") op [ dt ] (fun xs ->
+          Ops.alu (constant_of x dt) op xs);
+    ]
+  in
+  List.concat_map compared no_integers
+
 (* Powers of two, their neighbours and their negatives, near the top of [dt] and
    of its half. *)
 let divisors dt =
@@ -523,6 +538,9 @@ let computations =
           Cmplt;
           Cmpeq;
         ];
+      List.concat_map
+        (fun op -> List.concat_map (by_converted op) Dtype.[ Int8; Uint8 ])
+        [ Cmplt; Cmpeq ];
       on Dtype.[ Int32; Uint32 ] (by_constant Xor 0x12345678);
       on Dtype.[ Int64; Uint64 ] (by_constant Shl 40);
       (* One half of these is ones and the other zeros. *)

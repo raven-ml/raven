@@ -1423,8 +1423,7 @@ let stores_ints_as_their_types_hold_them per_type =
         (Array.of_list expected) (slot s out))
     per_type
 
-(* An infinity or a NaN has no integer value: its conversion to an integer type
-   is the program's to run, and the source compiles. *)
+(* An infinity or a NaN converted to an integer type ({!Dtype.const}). *)
 let special_cases =
   List.concat_map
     (fun dt -> List.map (fun x -> (dt, x)) [ infinity; neg_infinity; nan ])
@@ -2504,10 +2503,17 @@ let clang_group =
         @ [
             prop ~count:30 "stores each integer constant as its type holds it"
               constants_of_ints stores_ints_as_their_types_hold_them;
-            cases "converts an infinity or a NaN to an integer type"
+            cases "stores an infinity or a NaN as its integer type holds it"
               ~id:(fun (dt, x) -> Format.asprintf "%a %h" Dtype.pp dt x)
               special_cases
-              (fun c -> ignore (program specials (special c)));
+              (fun ((dt, x) as c) ->
+                let out = Run.on_host (program specials (special c)) [] in
+                let want =
+                  match Dtype.const dt (`Float x) with
+                  | #Dtype.value as v -> v
+                  | `Invalid -> fail "no value"
+                in
+                equal values [| want |] (slot 0 out));
             group
               "every kernel the interpreter runs writes what it computes, \
                whole, cut into pieces and for Windows"
