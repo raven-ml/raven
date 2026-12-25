@@ -7214,6 +7214,13 @@ let kernel_source prg =
   |> List.filter (fun line -> not (overload line))
   |> String.concat "\n"
 
+(* Whether each unrolled lane of a float sum has a running sum of its own on the
+   host, as its register file decides. Elsewhere a trip's 4 products are added
+   to each other first, by a product and 3 multiply-adds. *)
+let lanes_apart () =
+  let file = (Lazy.force host).registers in
+  Option.is_some (Option.bind file (fun f -> f.Renderer.chains))
+
 let multiply_adds =
   group "multiply-adds"
     [
@@ -7221,9 +7228,7 @@ let multiply_adds =
         ~id:string_of_int [ 2; 64 ] (fun n ->
           (* The first term's sum adds [next] after it: the term 32 where each
              of 64 terms' lanes, 16 at most, has a sum of its own. *)
-          let file = (Lazy.force host).registers in
-          let chains = Option.bind file (fun f -> f.Renderer.chains) in
-          let next = if n = 64 && Option.is_some chains then 32 else 1 in
+          let next = if n = 64 && lanes_apart () then 32 else 1 in
           let k = dot n in
           let c = in_c k and prg = for_host k in
           contains ~sub:"__builtin_fmaf(" (source c);
@@ -7244,14 +7249,16 @@ let multiply_adds =
           let rows = 8 and n = 16 in
           let k = matvec ~rows n in
           let c = in_c k and prg = for_host k in
-          (* each lane of each output has its running sum, all of them one
-             vector *)
-          equal int ~msg:"multiply-adds in the source" 1
+          (* The running sums of a trip's lanes are one vector where they are
+             apart. The first term's sum adds [next] after it. *)
+          let count, next = if lanes_apart () then (1, 4) else (3, 1) in
+          equal int ~msg:"multiply-adds in the source" count
             (occurrences "__builtin_elementwise_fma(" (source c));
           let x = 1. +. 0x1p-12 in
           let row first second =
             List.init n (fun k ->
-                `Float (match k with 0 -> first | 4 -> second | _ -> 0.))
+                `Float
+                  (if k = 0 then first else if k = next then second else 0.))
           in
           let a =
             List.init rows (fun _ -> row (-.(1. +. 0x1p-11)) x)
@@ -7285,9 +7292,9 @@ let multiply_adds =
           let rows = 8 and n = 16 in
           let k = decoded_matvec ~rows n in
           let c = in_c k and prg = for_host k in
-          (* each lane of each output has its running sum, all of them one
-             vector, which adds a vector of the decoded powers *)
-          equal int ~msg:"multiply-adds of vectors" 1
+          (* each adds a vector of the decoded powers *)
+          equal int ~msg:"multiply-adds of vectors"
+            (if lanes_apart () then 1 else 3)
             (occurrences "__builtin_elementwise_fma(" (source c));
           equal int ~msg:"multiply-adds of one lane" 0
             (occurrences "__builtin_fmaf(" (kernel_source c));

@@ -729,11 +729,14 @@ let pp_sides ppf s =
 
 let columns = 5
 
+(* Half the types have 64 bits, whose late folds every run must draw. *)
 let sides =
   let open Gen in
   let* rows = int_range 1 6 in
   let of_rows x = array ~size:(constant rows) x in
-  let+ of_ = of_list ~pp:Dtype.pp Dtype.ints
+  let type_of dts = of_list ~pp:Dtype.pp dts in
+  let+ of_ =
+    frequency [ (2, type_of Dtype.ints); (1, type_of [ Int64; Uint64 ]) ]
   and+ first = of_list (List.map fst folds)
   and+ second = of_list (List.map fst folds)
   and+ gate = option (of_list (List.map fst folds))
