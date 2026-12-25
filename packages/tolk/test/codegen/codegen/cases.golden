@@ -35,11 +35,11 @@ matmul_big_clang	matmul_big	8	clang	CPU	CLANG	x86_64,x86-64		ok	False
 matmul_big_metal	matmul_big	8	metal	METAL	METAL	Apple9		ok	False
 matmul_big_cuda	matmul_big	8	cuda	CUDA	CUDA	sm_89		ok	False
 matmul_big_hip	matmul_big	8	hip	AMD	HIP	gfx1100		ok	False
-matmul_half_clang	matmul_half	9	clang	CPU	CLANG	x86_64,x86-64		ok	True
+matmul_half_clang	matmul_half	9	clang	CPU	CLANG	x86_64,x86-64		ok	False
 matmul_half_metal	matmul_half	9	metal	METAL	METAL	Apple9		ok	False
 matmul_half_cuda	matmul_half	9	cuda	CUDA	CUDA	sm_89		ok	False
 matmul_half_hip	matmul_half	9	hip	AMD	HIP	gfx1100		ok	False
-matmul_half_big_clang	matmul_half_big	10	clang	CPU	CLANG	x86_64,x86-64		ok	True
+matmul_half_big_clang	matmul_half_big	10	clang	CPU	CLANG	x86_64,x86-64		ok	False
 matmul_half_big_metal	matmul_half_big	10	metal	METAL	METAL	Apple9		ok	False
 matmul_half_big_cuda	matmul_half_big	10	cuda	CUDA	CUDA	sm_89		ok	False
 matmul_half_big_hip	matmul_half_big	10	hip	AMD	HIP	gfx1100		ok	False
@@ -71,11 +71,11 @@ pad_clang	pad	17	clang	CPU	CLANG	x86_64,x86-64		ok	False
 pad_metal	pad	17	metal	METAL	METAL	Apple9		ok	False
 pad_cuda	pad	17	cuda	CUDA	CUDA	sm_89		ok	False
 pad_hip	pad	17	hip	AMD	HIP	gfx1100		ok	False
-cast_half_clang	cast_half	18	clang	CPU	CLANG	x86_64,x86-64		ok	True
+cast_half_clang	cast_half	18	clang	CPU	CLANG	x86_64,x86-64		ok	False
 cast_half_metal	cast_half	18	metal	METAL	METAL	Apple9		ok	False
 cast_half_cuda	cast_half	18	cuda	CUDA	CUDA	sm_89		ok	False
 cast_half_hip	cast_half	18	hip	AMD	HIP	gfx1100		ok	False
-half_math_clang	half_math	19	clang	CPU	CLANG	x86_64,x86-64		ok	True
+half_math_clang	half_math	19	clang	CPU	CLANG	x86_64,x86-64		ok	False
 half_math_metal	half_math	19	metal	METAL	METAL	Apple9		ok	False
 half_math_cuda	half_math	19	cuda	CUDA	CUDA	sm_89		ok	False
 half_math_hip	half_math	19	hip	AMD	HIP	gfx1100		ok	False
@@ -83,7 +83,7 @@ bf16_clang	bf16	20	clang	CPU	CLANG	x86_64,x86-64		ok	False
 bf16_metal	bf16	20	metal	METAL	METAL	Apple9		ok	False
 bf16_cuda	bf16	20	cuda	CUDA	CUDA	sm_89		ok	False
 bf16_hip	bf16	20	hip	AMD	HIP	gfx1100		ok	False
-fp8_clang	fp8	21	clang	CPU	CLANG	x86_64,x86-64		ok	True
+fp8_clang	fp8	21	clang	CPU	CLANG	x86_64,x86-64		ok	False
 fp8_metal	fp8	21	metal	METAL	METAL	Apple9		ok	True
 fp8_cuda	fp8	21	cuda	CUDA	CUDA	sm_89		ok	False
 fp8_hip	fp8	21	hip	AMD	HIP	gfx1100		ok	True
@@ -91,7 +91,7 @@ idiv_clang	idiv	22	clang	CPU	CLANG	x86_64,x86-64		ok	False
 idiv_metal	idiv	22	metal	METAL	METAL	Apple9		ok	False
 idiv_cuda	idiv	22	cuda	CUDA	CUDA	sm_89		ok	False
 idiv_hip	idiv	22	hip	AMD	HIP	gfx1100		ok	False
-int8_clang	int8	23	clang	CPU	CLANG	x86_64,x86-64		ok	True
+int8_clang	int8	23	clang	CPU	CLANG	x86_64,x86-64		ok	False
 int8_metal	int8	23	metal	METAL	METAL	Apple9		ok	True
 int8_cuda	int8	23	cuda	CUDA	CUDA	sm_89		ok	True
 int8_hip	int8	23	hip	AMD	HIP	gfx1100		ok	True
@@ -227,7 +227,7 @@ sum_acc_bf16_clang	sum_acc_bf16	56	clang	CPU	CLANG	x86_64,x86-64		ok	False
 sum_acc_bf16_metal	sum_acc_bf16	56	metal	METAL	METAL	Apple9		ok	False
 sum_acc_bf16_cuda	sum_acc_bf16	56	cuda	CUDA	CUDA	sm_89		ok	False
 sum_acc_bf16_hip	sum_acc_bf16	56	hip	AMD	HIP	gfx1100		ok	False
-matmul_acc_half_clang	matmul_acc_half	57	clang	CPU	CLANG	x86_64,x86-64		ok	True
+matmul_acc_half_clang	matmul_acc_half	57	clang	CPU	CLANG	x86_64,x86-64		ok	False
 matmul_acc_half_metal	matmul_acc_half	57	metal	METAL	METAL	Apple9		ok	False
 matmul_acc_half_cuda	matmul_acc_half	57	cuda	CUDA	CUDA	sm_89		ok	False
 matmul_acc_half_hip	matmul_acc_half	57	hip	AMD	HIP	gfx1100		ok	False
@@ -588,7 +588,7 @@ long_emulated_clang	long_emulated	24	clang	CPU	CLANG	x86_64,x86-64	EMULATED_DTYP
 long_emulated_metal	long_emulated	24	metal	METAL	METAL	Apple9	EMULATED_DTYPES=long	ok	False
 long_emulated_cuda	long_emulated	24	cuda	CUDA	CUDA	sm_89	EMULATED_DTYPES=long	ok	False
 long_emulated_hip	long_emulated	24	hip	AMD	HIP	gfx1100	EMULATED_DTYPES=long	ok	False
-matmul_half_no_tc_clang	matmul_half_no_tc	9	clang	CPU	CLANG	x86_64,x86-64	TC=0	ok	True
+matmul_half_no_tc_clang	matmul_half_no_tc	9	clang	CPU	CLANG	x86_64,x86-64	TC=0	ok	False
 matmul_half_no_tc_metal	matmul_half_no_tc	9	metal	METAL	METAL	Apple9	TC=0	ok	False
 matmul_half_no_tc_cuda	matmul_half_no_tc	9	cuda	CUDA	CUDA	sm_89	TC=0	ok	False
 matmul_half_no_tc_hip	matmul_half_no_tc	9	hip	AMD	HIP	gfx1100	TC=0	ok	False

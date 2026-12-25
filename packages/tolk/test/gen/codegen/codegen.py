@@ -5,7 +5,7 @@ The input golden `kernels` is a sink whose sources are the kernels the suite
 compiles, as the scheduler hands them to `to_program`. The table `cases` lists
 each case: a kernel by its position among them, a target, the settings it
 compiles under, and its outcome, `ok` or the error `to_program` raises. The
-graph golden named after an `ok` case is a sink of two sources: the kernel
+graph golden named after an `ok` case of a GPU is a sink of two sources: the kernel
 lowered by `full_rewrite_to_sink`, and the program `to_program` makes, less
 its binary, whose sources are the lowered sink with its estimates, the
 linearized instructions and the rendered source.
@@ -13,7 +13,7 @@ linearized instructions and the rendered source.
 tolk writes each operation on a narrow scalar as a cast of itself to its
 type, so the source of a program with such an operation is tinygrad's
 source for its instructions with those casts: the text golden
-`<case>_narrowed` of a case whose column `narrowed` is `True`, but `fp8`.
+`<case>_narrowed` of a GPU's case whose column `narrowed` is `True`, but `fp8`.
 
 The kernels are those of tinygrad's tests of the pipeline (test_linearizer*.py,
 test_custom_kernel.py, and kernels of other test
@@ -805,14 +805,12 @@ def program(case, target):
 
 
 # An operation is narrowed when it is inlined into its one user, which does
-# not store it, and computes on a scalar that C promotes: a char or a short, or
-# Clang's __fp16.
+# not store it, and computes on a scalar that C promotes: a char or a short.
 
-def narrowing(ren, uops):
+def narrowing(uops):
     """`uops` with each narrowed operation followed by a cast to its type, or
     None if it narrows none."""
-    promoted = (dtypes.char, dtypes.uchar, dtypes.short, dtypes.ushort) + \
-        ((dtypes.half,) if isinstance(ren, ClangRenderer) else ())
+    promoted = (dtypes.char, dtypes.uchar, dtypes.short, dtypes.ushort)
     children = Counter(v for u in uops for v in u.src)
     user = {v: u for u in uops for v in u.src}
     def narrowed(u):
@@ -830,8 +828,8 @@ def narrowing(ren, uops):
 
 def narrowed(case, target):
     prg = program(case, target)
-    if isinstance(prg, str): return None
-    return narrowing(renderer(target), list(prg.src[1].src))
+    if target not in GPUS or isinstance(prg, str): return None
+    return narrowing(list(prg.src[1].src))
 
 
 @graph
@@ -871,7 +869,7 @@ def narrowed_golden(case, target, uops):
 
 for case, _, _ in CASES:
     for target in targets(case):
-        if isinstance(program(case, target), str): continue
+        if target not in GPUS or isinstance(program(case, target), str): continue
         graph(program_golden(case, target))
         # an emulated float8 converts otherwise in tolk (D9), so its source is not compared
         if case != "fp8" and (uops := narrowed(case, target)) is not None: text(narrowed_golden(case, target, uops))

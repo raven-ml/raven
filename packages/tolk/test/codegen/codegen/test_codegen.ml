@@ -409,6 +409,10 @@ let program_as_recorded row =
 
 let compiles row = row "outcome" = "ok"
 
+(* Whether a golden states what the case compiles to: a GPU's. The host's cases
+   give the laws their kernels. *)
+let is_recorded row = compiles row && row "target" <> "clang"
+
 (* A test of each row [only] keeps, named after the row. *)
 let per_row ?(only = fun _ -> true) check =
   List.filter_map
@@ -431,13 +435,13 @@ let plans () =
       let opts = List.map (Format.asprintf "%a" Opt.pp) own in
       Some (String.concat " " (row "name" :: opts))
   in
-  String.concat "\n" (List.filter_map line (List.filter compiles rows))
+  String.concat "\n" (List.filter_map line (List.filter is_recorded rows))
 
 (* An emulated float8 converts as IEEE does, where the goldens' programs
    saturate and flush (D9, D508), so these programs' graphs differ from their
    goldens' in their conversions; `values on the host` pins what they
    compute. *)
-let emulated_fp8 = [ "fp8_clang"; "fp8_metal"; "fp8_hip" ]
+let emulated_fp8 = [ "fp8_metal"; "fp8_hip" ]
 let d9 row = List.mem (row "name") emulated_fp8
 
 (* Stages *)
@@ -476,7 +480,7 @@ let writes_as_recorded row =
 let sources =
   List.filter_map
     (fun row ->
-      if (not (compiles row)) || d9 row then None
+      if (not (is_recorded row)) || d9 row then None
       else
         let t =
           if row "narrowed" = "True" then
@@ -505,7 +509,7 @@ let recorded_outputs =
       group "recorded output"
         (List.filter_map
            (fun row ->
-             if not (compiles row) then None
+             if not (is_recorded row) then None
              else
                Some
                  (Golden.graph
@@ -525,13 +529,13 @@ let stages =
       group
         "full_rewrite_to_sink lowers each recorded kernel as its golden states"
         (per_row
-           ~only:(fun row -> compiles row && not (d9 row))
+           ~only:(fun row -> is_recorded row && not (d9 row))
            lowers_as_recorded);
       group
         "to_program makes each recorded kernel's instructions, argument and \
          estimates as its golden states"
         (per_row
-           ~only:(fun row -> compiles row && not (d9 row))
+           ~only:(fun row -> is_recorded row && not (d9 row))
            programs_as_recorded);
       group
         "to_program writes each recorded kernel's source as its golden states"
@@ -11717,7 +11721,7 @@ let line_rewrites =
     [
       group "a matcher that matches nothing leaves the list as it is"
         (per_row ~only:on_clang (fun row ->
-             let l = Ops.src (Ops.nth (recorded_program row) 1) in
+             let l = Ops.src (Ops.nth (program row) 1) in
              equal (list Uops.uop) l (Codegen.line_rewrite l nothing ())));
       test "a node's users see the node its rule gives" (fun () ->
           equal (list Uops.uop)

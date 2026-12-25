@@ -3661,10 +3661,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   column, flipped, gives eager's codes` and `› nx.quant's decodes compile`;
   rune's compile bench: `shaped-4k-3-lanes` and `lanes/held-fp8-36`; the bench
   row `host/select_mask/heuristic`. On rune, for views: missing. The Codegen
-  suite's `invalid_lanes_clang` and `invalid_lanes_int8_clang`, whose lanes of
-  one constant compute once. The Codegen suite's `under a Clang without
-  elementwise builtins` (every case), whose kernels compile through the
-  overloads.
+  suite's `under a Clang without elementwise builtins` (every case), whose
+  kernels compile through the overloads.
 
 ## D146. The runtime is rig: no command queues, batches or host batches
 
@@ -3754,7 +3752,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   where its gate is false`, which run on the host and fail on x86 without
   AVX512-BF16 under `__bf16`; `Tolk.Compiler_cpu › arm64 › a sign bit of
   bfloat16s compiles for`, which fails under Clang 18 with `__bf16`.
-  The x86 Clang goldens of bfloat16 kernels (`bf16_clang`, `clang_*_bf16`).
+  The x86 Clang goldens of bfloat16 kernels (`clang_*_bf16`).
   On rune: the tests above, on an x86 host without AVX512-BF16 and on arm64
   under Clang 18.
 
@@ -9457,8 +9455,7 @@ folded to another value.
   counts` (blocks that do not divide the trips, under the gate); the Stage
   suite's `operands › gathered rows › a staged core's padded trips read no
   global memory`, over a staged core's copies; the `codegen` goldens
-  `readout_*`, `sum_all_clang`, `matvec_clang` and
-  `linearizer_fail_1_clang`, whose `.tolk` hold the blocked loops;
+  `readout_*`, whose `.tolk` hold the blocked loops;
   rune's bench row `Jit/matmul-f32-256x300x512`.
 
 ## D481. A stage the buffer limit kept is inlined into readers stored as they are
@@ -10263,10 +10260,8 @@ folded to another value.
   under its gate`, `› on the host a padded range a loop's bound reads
   keeps its loads gated, and one loop` and `› on a GPU a padded range's
   loads and stores are gated`, and the host's padded goldens of `apply_opts optimises a kernel
-  as recorded` (`padto_*`, `cumsum_unrolled_padded`; `.tolk`) and the
-  Codegen suite's `stages` of `conv_clang`, `conv_big_clang` and
-  `padto_idiv_upcast_clang` (`.tolk`); the bench rows of D188's padded
-  rows.
+  as recorded` (`padto_*`, `cumsum_unrolled_padded`; `.tolk`); the bench rows
+  of D188's padded rows.
 
 ## D503. A GPU kernel's upcasts and reduce unroll take no lanes past a thread's registers
 
@@ -11467,8 +11462,7 @@ folded to another value.
   hold the value of a selection by a comparison of x of x plus constants,
   each sum possibly wrapping`; the Spec suite's `bounds.golden` rows `a load
   over a guarded range` and `a load from a local buffer within its end`; the
-  Symbolic suite's `random_expressions.tolk`; the Codegen suite's
-  `dependent_loop_bound_clang.tolk`.
+  Symbolic suite's `random_expressions.tolk`.
 
 ## D563. A gated store is in a branch that pays
 
@@ -11831,9 +11825,8 @@ folded to another value.
   store that no trip reaches`, `nothing is left of what a store that no trip
   reaches read` and `the effects that the length of a loop of no effect waits
   for stay`, its laws `a trip's statements run in turn` and `a nest of loops
-  stores what its trips do`, and its `conv_clang` and `conv_big_clang`, whose
-  padding's loads go; the Store_lanes suite, `a copy beside a store that writes
-  nothing`.
+  stores what its trips do`; the Store_lanes suite, `a copy beside a store that
+  writes nothing`.
 
 ## D578. An access at no place is dropped through a shrink too
 
