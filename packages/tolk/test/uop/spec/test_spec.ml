@@ -637,6 +637,21 @@ let type_verify =
                        (failure ~calls:Enter Spec.shared ill_typed_graph)));
               output ());
         ];
+      test
+        "a failure prints the bodies of calls it did not check and is the same \
+         whatever DEBUG" (fun () ->
+          (* The body's parameter assumes 16 bytes, its rows lie 20 apart. *)
+          let refused = Ops.sink [ call_on_rows ~align:16 5 ] in
+          let failed level =
+            Setting.context
+              [ B (Setting.debug, level); B (Setting.no_color, true) ]
+              (fun () -> failure ~calls:Skip Spec.kernel_graph refused)
+          in
+          let expected = failed 2 in
+          ignore (output ());
+          is_some ~msg:"it fails" expected;
+          equal (option string) expected (failed 3);
+          contains ~sub:(Uir.render ~color:false refused) (output ()));
     ]
 
 (* Construction *)

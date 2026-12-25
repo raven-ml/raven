@@ -152,8 +152,7 @@ let type_verify ~calls spec ast =
   List.iteri
     (fun i u ->
       if Pattern_matcher.rewrite spec () u <> Some true then begin
-        if Setting.value Setting.debug >= 3 then
-          print_endline (Uir.render_nodes lst);
+        if Setting.value Setting.debug >= 3 then print_endline (Uir.render ast);
         invalid_arg
           (Format.asprintf "UOp verification failed at %d on %a %a %d [%a] %a" i
              Op.pp (op u) Dtype.pp (dtype u)

@@ -21,8 +21,6 @@ let has_line u =
   | Op.Stack -> not (List.for_all (fun s -> Ops.op s = Op.Const) (Ops.src u))
   | _ -> true
 
-let a = Ops.variable "a" (`Int (Bigint.of_int 1)) (`Int (Bigint.of_int 5))
-
 let goldens =
   group "writes each graph as its golden states"
     [
@@ -154,12 +152,6 @@ let render =
         "writes a line per node that is no constant nor stack of constants, \
          numbered from 0, and one for a root without one"
         ~examples:(Lazy.force examples) graph line_per_node;
-      prop "writes a root with a line as render_nodes writes its graph"
-        ~examples:(Lazy.force examples) graph (fun r ->
-          assume (has_line r);
-          equal string
-            (Uir.render_nodes ~color:false (Ops.toposort ~calls:Enter r))
-            (uir r));
       fields;
       test "writes without colour without color, whatever no_color" (fun () ->
           let sink = Golden.sink "program.golden" in
@@ -171,16 +163,4 @@ let render =
           equal string (under true) (under false));
     ]
 
-let render_nodes =
-  group "render_nodes"
-    [
-      test "writes nothing for no node" (fun () ->
-          equal string "" (Uir.render_nodes []));
-      test
-        "raises Not_found on a source with a line that is not among the nodes"
-        (fun () ->
-          raises Not_found (fun () ->
-              Uir.render_nodes ~color:false [ Ops.add a (Ops.int 1) ]));
-    ]
-
-let () = exit (run "Tolk.Uir" [ render; render_nodes ])
+let () = exit (run "Tolk.Uir" [ render ])

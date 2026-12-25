@@ -243,6 +243,9 @@ covers files.
 
 ### Tolk (new)
 
+- With `DEBUG=3`, a refused graph that calls a kernel is printed, its calls'
+  bodies included, and the refusal follows. Printing it raised `Not_found`,
+  which hid both.
 - Mixture-of-experts layers of long prompts run faster on GPUs: a kernel no
   longer divides each loaded row by the number of rows. On an RTX 5000 Ada
   gpt-oss-20b reads a prompt of 512 tokens in 41 ms.

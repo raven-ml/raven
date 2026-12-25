@@ -70,9 +70,3 @@ val render : ?color:bool -> Ops.t -> string
     own, [%n = ] and its value.
 
     Raises [Invalid_argument] on an integer that {!Bigint.to_string} refuses. *)
-
-val render_nodes : ?color:bool -> Ops.t list -> string
-(** [render_nodes ~color uops] is the text of the nodes [uops], in order.
-
-    Raises [Not_found] if a source with a line is not among [uops], and
-    [Invalid_argument] on an integer that {!Bigint.to_string} refuses. *)

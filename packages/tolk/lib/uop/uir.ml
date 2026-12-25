@@ -308,8 +308,10 @@ let inline u =
   op u = Op.Const
   || (op u = Op.Stack && List.for_all (fun s -> op s = Op.Const) (src u))
 
-let listing ~color ?root uops =
-  let nodes = List.filter (fun u -> not (inline u)) uops in
+let render ?(color = true) root =
+  let nodes =
+    List.filter (fun u -> not (inline u)) (toposort ~calls:Enter root)
+  in
   let table = Tbl.create 64 in
   List.iteri (fun i u -> Tbl.replace table u i) nodes;
   let rec src_text u =
@@ -336,14 +338,7 @@ let listing ~color ?root uops =
   let lines = List.mapi line nodes in
   (* A root with no line of its own is its value. *)
   let last =
-    match root with
-    | Some r when inline r ->
-        [ strf "%%%d = %s" (List.length nodes) (src_text r) ]
-    | _ -> []
+    if inline root then [ strf "%%%d = %s" (List.length nodes) (src_text root) ]
+    else []
   in
   String.concat "\n" (lines @ last)
-
-let render_nodes ?(color = true) uops = listing ~color uops
-
-let render ?(color = true) root =
-  listing ~color ~root (toposort ~calls:Enter root)
