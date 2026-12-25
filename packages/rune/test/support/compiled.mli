@@ -22,3 +22,8 @@ val jit : ('a -> 'b, 'd) Nx.Ptree.fn -> ('a -> 'b) -> 'a -> 'b
 (** [jit s f] is [Rune.jit s f], each call of which fails the running test
     unless it runs compiled: a call the compiler declines evaluates
     ({!Rune.evaluations}). *)
+
+val evaluated : (unit -> 'a) -> 'a
+(** [evaluated f] is [f ()], or raises what it raises, where a declined program
+    is evaluated ({!Rune.evaluating}), which raven's tests otherwise forbid. It
+    fails the running test unless a call was. *)

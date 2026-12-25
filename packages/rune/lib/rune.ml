@@ -1536,5 +1536,6 @@ let attention_linear = Lower_attention.lower_linear
 
 let derivations = Program.derivations
 let evaluations = Compile.evaluations
+let evaluating = Compile.evaluating
 let variants = Compile.variants
 let lowerings = Compile.lowerings

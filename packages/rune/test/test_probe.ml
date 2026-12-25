@@ -7,6 +7,7 @@
    transformation, against the emits a sequential run makes. *)
 
 open Windtrap
+open Rune_support
 open Rune_support.Operand
 open Compose
 open Rune_support.Witness
@@ -328,6 +329,12 @@ let law_drawn_scan (Drawn_scan c) =
         (offers p (fun () -> m.run (scanned p) xs)))
     modes
 
+(* [f] under jit, which runs evaluated: on the host, as a program that both
+   emits and checks. *)
+let evaluated f =
+  let g = Rune.jit' f in
+  fun x -> Compiled.evaluated (fun () -> g x)
+
 let test_scan_raise () =
   let p = Probe.make (tagged ()) in
   let xs = vec [| 1.; 2.; Float.nan; 4. |] in
@@ -348,7 +355,7 @@ let test_scan_raise () =
       equal ~msg:mode offers_t
         [ offer 0 [ row 0; row 1; row 2 ]; offer 1 [ row 0; row 1 ] ]
         got)
-    [ ("eager", scan); ("jit", Rune.jit' scan) ]
+    [ ("eager", scan); ("jit", evaluated scan) ]
 
 (* A software device's set, where a check raises at a later wait. *)
 module Away = (val Nx.devices [ Nx_support.memory 1 ])
@@ -381,7 +388,7 @@ let test_iterate_raise () =
       let r, got = collected p (fun () -> ignore (run x)) in
       equal ~msg:mode (outcome_t pass) (Raised message) r;
       equal ~msg:mode offers_t [ offer 0 [ x ] ] got)
-    [ ("eager", iterate_emits p); ("jit", Rune.jit' (iterate_emits p)) ];
+    [ ("eager", iterate_emits p); ("jit", evaluated (iterate_emits p)) ];
   let p = Probe.make (tagged ()) in
   let before = Rune.evaluations () in
   let r, got =
@@ -540,8 +547,10 @@ let mapped ?(compiled = fun _ -> []) ~modes ~f x =
 
 (* The modes of {!map_modes} and {!modes} that compile, over [f p], each with a
    probe and a compiled function of its own: made once, they compile once per
-   form of their arguments. *)
-let compiled_of modes f =
+   form of their arguments. [call] makes each call: {!Compiled.evaluated} where
+   the compiler declines the program, as one that emits in an iterate's step or
+   a switch's branch. *)
+let compiled_of ?(call = fun f -> f ()) modes f =
   let modes =
     List.map
       (fun (name, build) ->
@@ -551,19 +560,20 @@ let compiled_of modes f =
   in
   fun x ->
     List.map
-      (fun (name, p, g) -> (name, offers p (fun () -> ignore (g x))))
+      (fun (name, p, g) ->
+        (name, offers p (fun () -> call (fun () -> ignore (g x)))))
       modes
 
-let compiled_maps f =
-  compiled_of
+let compiled_maps ?call f =
+  compiled_of ?call
     [
       ("jit of the map", fun g -> Rune.jit' (Rune.vmap' g));
       ("the map of jit", fun g -> Rune.vmap' (Rune.jit' g));
     ]
     f
 
-let compiled_lanes f =
-  compiled_of
+let compiled_lanes ?call f =
+  compiled_of ?call
     [
       ("jit", fun g -> Rune.jit' g);
       ("jit of grad", fun g -> Rune.jit' (Rune.grad' g));
@@ -615,7 +625,11 @@ let lane_form dt s n max =
       n;
       max;
       scans = lazy (compiled_maps scanned);
-      iterates = lazy (compiled_maps (iterated s ~max));
+      iterates =
+        lazy
+          ((* A bound of 0 leaves no step to emit. *)
+           let call = if max = 0 then None else Some Compiled.evaluated in
+           compiled_maps ?call (iterated s ~max));
     }
 
 let lane_forms =
@@ -774,8 +788,8 @@ let branch_form dt s n =
       dt;
       s;
       n;
-      maps = lazy (compiled_maps (switched s));
-      lanes = lazy (compiled_lanes (switched s));
+      maps = lazy (compiled_maps ~call:Compiled.evaluated (switched s));
+      lanes = lazy (compiled_lanes ~call:Compiled.evaluated (switched s));
     }
 
 let branch_forms =

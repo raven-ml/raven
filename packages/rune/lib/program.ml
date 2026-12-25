@@ -2384,6 +2384,14 @@ let rec runs = function
 and runs_in p =
   Array.exists (function Do { c; _ } -> runs c | Op _ -> false) p.eqns
 
+let rec unsplit p =
+  Array.exists
+    (function
+      | Do { c = Solve _ as c; _ } -> runs c
+      | Do { c; _ } -> List.exists unsplit (programs_run c)
+      | Op _ -> false)
+    p.eqns
+
 let replayed p ~unknown =
   let dep = Array.make p.slots false in
   Array.iteri (fun k u -> if u then dep.(p.params.(k)) <- true) unknown;

@@ -2319,11 +2319,11 @@ val jit :
       {!Tolk.Setting.machine_code} names Clang;
     - a check whose flags lie on another set than the program's first argument,
       or else its first result, which raises at a wait on that set;
-    - no value, or an argument or a result with an element on a device other
-      than the program's device. A result the function returns without
-      computing it, a constant with an element that lies whole on another
-      device, its elements in C order from a byte boundary, is no such result:
-      each call copies it into fresh memory of its own device.
+    - operations but no value, or an argument or a result with an element on a
+      device other than the program's device. A result the function returns
+      without computing it, a constant with an element that lies whole on
+      another device, its elements in C order from a byte boundary, is no such
+      result: each call copies it into fresh memory of its own device.
 
     Over several devices a program's {!Nx.check}s, additions to a {!Total},
     {!switch}es, {!val-remat}s, custom rules and calls compile, each as on one
@@ -2336,16 +2336,17 @@ val jit :
     an iterate's stop or a switch's branch; and an addition inside a loop's
     step, a branch or a function a construct runs, or at another placement than
     its {!Total}'s running value. An emission compiles as on one device
-    ({!section-emissions}). It also declines a
-    program with a value on a device that computes nothing ({!Rig.computes}).
-    A program whose values a host without linked code only holds or views,
-    its kernels on others, compiles.
-    On a set without kernels ({!Nx.val-devices}), nothing evaluates a declined
-    program: it raises [Invalid_argument] at the call, naming what the compiler
-    declines, as does each stretch of a program split around a callback. It
-    declines nothing else: a compiler that fails on a program it takes, as one
-    whose library or program is missing, that rejects its source or that ends
-    before answering, raises its failure at the call that compiles, [Failure] or
+    ({!section-emissions}). It also declines a program with a value on a device
+    that computes nothing ({!Rig.computes}). A program whose values a host
+    without linked code only holds or views, its kernels on others, compiles. On
+    a set without kernels ({!Nx.val-devices}), and on every set where the
+    variable [RUNE_JIT_EVALUATE] holds [0] when rune is initialised, nothing
+    evaluates a declined program: it raises [Invalid_argument] at the call,
+    naming what the compiler declines, as does each part of a program split
+    around a callback that the compiler declines. The compiler declines nothing
+    else: one that fails on a program it takes, as one whose library or program
+    is missing, that rejects its source or that ends before answering, raises
+    its failure at the call that compiles, [Failure] or
     {!Tolk.Renderer.Compiler.Compile_error} naming that compiler, on every set,
     as does any other failure to compile. {!Tolk_engine.compiles} tells
     beforehand whether a device's compiler runs on this machine. An evaluated
@@ -2371,11 +2372,14 @@ val jit :
     stretch computes, that repeats an earlier result or that a callback receives
     passes through one more compiled call, which returns it in fresh memory.
     Each compiled call costs a dispatch, a loop holding a callback runs step by
-    step, and a switch holding one reads its index on the host. A stretch the
-    compiler declines raises on a set without kernels ({!Nx.val-devices}), as a
-    declined program does, and is evaluated elsewhere, and on a set without
-    kernels a call with donated arguments and a loop holding a callback whose
-    outputs it stacks raise too, since nx stacks the rows.
+    step, and a switch holding one reads its index on the host. A linear solve
+    of a {!root} that runs a callback is not split: the compiler declines it
+    whole. Such a solve, or a stretch the compiler declines, raises where
+    nothing evaluates a declined program and is evaluated elsewhere, and on a
+    set without kernels a call with donated arguments and a loop holding a
+    callback whose outputs it stacks raise too, since nx stacks the rows. With
+    [RUNE_JIT_EVALUATE=0], a call that returns ran compiled, but for what a
+    split evaluates.
 
     {b Fully sharded training.} Rajbhandari et al., "ZeRO: Memory Optimizations
     Toward Training Trillion Parameter Models" (SC 2020, §5), partition the
@@ -2629,6 +2633,10 @@ val evaluations : unit -> int
 (** [evaluations ()] is the number of compiled calls on the calling domain that
     ran their program evaluated by nx or split around a callback
     ({!section-evaluated}), the compiler having declined it, for the suites. *)
+
+val evaluating : bool Tolk.Setting.t
+(** [evaluating] is whether a declined program is evaluated, from
+    [RUNE_JIT_EVALUATE] ({!section-evaluated}), for the suites. *)
 
 val variants : unit -> int
 (** [variants ()] is the number of compiled variants that calls on the calling

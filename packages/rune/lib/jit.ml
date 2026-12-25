@@ -406,8 +406,13 @@ let delivered (body : Program.t) ems out =
 (* [compiled name body forms] runs [body] compiled, made the first time it runs,
    or evaluated where the compiler declines it. A declined program that runs a
    callback is evaluated outlined: each stretch without one is a compiled call
-   of its own. *)
-let rec compiled ~beam ~parallel name body forms =
+   of its own. A program of no value and no equation, as the known part of a
+   linearized identity is, has nothing to run. *)
+let rec compiled ~beam ~parallel name (body : Program.t) forms =
+  if forms = [||] && body.eqns = [||] && body.outputs = [||] then Fun.const [||]
+  else compiled_program ~beam ~parallel name body forms
+
+and compiled_program ~beam ~parallel name body forms =
   let made = Atomic.make None and lock = Mutex.create () in
   let get args =
     match Atomic.get made with
@@ -430,17 +435,25 @@ let rec compiled ~beam ~parallel name body forms =
                 let compile = compiled ~beam ~parallel name in
                 Program.outline ~name ~compile p
             in
-            let r = (q, q != p, ems, c) in
+            (* Why the program, or a part no stretch computes, is evaluated. *)
+            let declined =
+              match c with
+              | Error why when q == p -> Some why
+              | Error _ when Program.unsplit p ->
+                  Some "a root's linear solve that runs a callback"
+              | Ok _ | Error _ -> None
+            in
+            let r = (q, q != p, declined, ems, c) in
             Atomic.set made (Some r);
             r)
   in
   fun args ->
-    let p, fresh, ems, c = get args in
+    let p, fresh, declined, ems, c = get args in
     let out =
       match c with
       | Ok c -> Compile.run c args
-      | Error why ->
-          if not fresh then Compile.unevaluable ~name p forms why;
+      | Error _ ->
+          Option.iter (Compile.unevaluable ~name p forms) declined;
           Compile.evaluated_call ();
           Compile.evaluate ~fresh ~name p args
     in

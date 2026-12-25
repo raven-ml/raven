@@ -43,9 +43,7 @@ let unlowered =
 let evaluated (Unlowered (_, f, x)) =
   let x = x () in
   let eager = codes (f x) in
-  let before = Rune.evaluations () in
-  let got = codes (Rune.jit' f x) in
-  equal ~msg:"evaluated" int 1 (Rune.evaluations () - before);
+  let got = codes (Compiled.evaluated (fun () -> Rune.jit' f x)) in
   equal codes_t eager got
 
 (* Compiled *)

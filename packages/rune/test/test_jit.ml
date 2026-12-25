@@ -2741,9 +2741,8 @@ let test_evaluated_memory () =
   let x = Nx.place (S.split ~axis:0) (Nx.zeros f32 [| n |]) in
   (* [f x] within three values a device more than the devices hold. *)
   let fits f =
-    let before = Rune.evaluations () in
+    let f x = Compiled.evaluated (fun () -> f x) in
     ignore (Sys.opaque_identity (f x));
-    greater ~msg:"evaluated" int ~than:before (Rune.evaluations ());
     Memory.with_budget rigs
       ~extra:(Fun.const (3 * value))
       (fun () ->
@@ -2806,10 +2805,12 @@ let test_in_place ~checked () =
         let s = Nx.add_s (Nx.sqrt (Nx.abs g)) 1e-3 in
         (Nx.sub w (Nx.mul_s (Nx.div m s) 1e-3), m))
   in
+  let update s g =
+    if checked then Compiled.evaluated (fun () -> update s g) else update s g
+  in
   let g = cut 2 in
   let w0, m0 = update (cut 0, cut 1) g in
   let w0', m0' = if checked then (w0, m0) else update (w0, m0) g in
-  let before = Rune.evaluations () in
   let w, m = (cut 0, cut 1) in
   (* Two steps, the second given the first's results donated. *)
   let step w m =
@@ -2824,10 +2825,7 @@ let test_in_place ~checked () =
     let w2, m2 = step w1 m1 in
     equal ~msg:"the weights after two steps" bits_t (bits w0') (bits w2);
     equal ~msg:"the moment after two steps" bits_t (bits m0') (bits m2)
-  end;
-  if checked then
-    greater ~msg:"evaluated" int ~than:before (Rune.evaluations ())
-  else equal ~msg:"compiled" int before (Rune.evaluations ())
+  end
 
 (* Programs over values cut across two devices, compiled, each donated
    argument's pieces lending their devices' memory: arguments drawn from
@@ -3017,9 +3015,7 @@ let test_fresh () =
     declining (fun r -> Nx.less_s r 10.) x;
     x
   in
-  let before = Rune.evaluations () in
-  let r = Rune.jit' checked xd in
-  greater ~msg:"evaluated" int ~than:before (Rune.evaluations ());
+  let r = Compiled.evaluated (fun () -> Rune.jit' checked xd) in
   ignore (Nx.to_array (Nx.neg (Nx.donate xd)));
   equal ~msg:"an evaluated argument result is a copy" bits_t
     (bits (v [| 1.; -0.; 3.; 4. |]))
@@ -3782,9 +3778,7 @@ let test_evaluated_donation () =
   in
   let expected = bits (f (at Cut ())) in
   let d = at Cut () in
-  let before = Rune.evaluations () in
-  let y = Rune.jit' f (Nx.donate d) in
-  greater ~msg:"evaluated" int ~than:before (Rune.evaluations ());
+  let y = Compiled.evaluated (fun () -> Rune.jit' f (Nx.donate d)) in
   equal bits_t expected (bits y);
   dead d;
   let g x = Nx.mul x x in
@@ -3819,9 +3813,7 @@ let test_evaluated_empty_placed () =
   let check ~msg f =
     let a = Nx.place p (v [| 1.; 2. |]) in
     let x = Nx.add_s (Nx.zeros_at p f32 [| 0 |]) 1. in
-    let before = Rune.evaluations () in
-    let y = placed f (a, Nx.donate x) in
-    greater ~msg:(msg ^ ": evaluated") int ~than:before (Rune.evaluations ());
+    let y = Compiled.evaluated (fun () -> placed f (a, Nx.donate x)) in
     equal ~msg (array float_exact) [||] (Nx.to_array y)
   in
   check ~msg:"the argument" Fun.id;
@@ -3843,9 +3835,8 @@ let test_empty_donor () =
   in
   let buffer x = Nx.Repr.read ~by:"test" x Nx_array.buffer in
   let x = fresh [||] in
-  let b = buffer x and before = Rune.evaluations () in
-  let y, z = f (v [| 1. |], Nx.donate x) in
-  greater ~msg:"evaluated" int ~than:before (Rune.evaluations ());
+  let b = buffer x in
+  let y, z = Compiled.evaluated (fun () -> f (v [| 1. |], Nx.donate x)) in
   equal ~msg:"results over the donor" (pair bool bool) (true, false)
     ( Rig.Buffer.same_allocation b (buffer y),
       Rig.Buffer.same_allocation b (buffer z) )
@@ -6789,7 +6780,10 @@ let test_check_elsewhere () =
       Nx.sync (f x);
       raises ~msg:(mode ^ ": a wait on the flags' set") Exit (fun () ->
           Nx.sync on_b))
-    [ ("eager", f); ("jit", Rune.jit' f) ]
+    [
+      ("eager", f);
+      ("jit", fun x -> Compiled.evaluated (fun () -> Rune.jit' f x));
+    ]
 
 (* A sampler's parameter outside its domain, a switch index out of range and an
    iterate still running after [max] steps: compiled, on the host the call

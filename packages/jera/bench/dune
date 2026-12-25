@@ -1,3 +1,11 @@
+; A row whose program rune's compiler declines fails, in release too, where
+; benches record: it would time nx's operations under a compiled row's name.
+
+(env
+ (_
+  (env-vars
+   (RUNE_JIT_EVALUATE 0))))
+
 (executable
  (name bench_jera)
  (libraries jera rune nx thumper))

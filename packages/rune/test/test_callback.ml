@@ -8,6 +8,8 @@
    branch, and never at a trace. *)
 
 open Windtrap
+module Compiled = Rune_support.Compiled
+module Memory = Rune_support.Memory
 module T = Nx.Ptree
 
 let f64 = Nx.float64
@@ -834,6 +836,36 @@ let test_root () =
   equal ~msg:"remat: gradient" (Testable.float 1e-12) (1. /. 3.) (Nx.item [] g);
   equal ~msg:"remat" pair (1, 1) (counts ())
 
+(* The gradient under jit of a root whose linear solve calls back: the solve is
+   evaluated whole, so it raises where nothing evaluates a declined program. *)
+let test_root_jit () =
+  let calls = ref 0 in
+  let f a =
+    let linear_solve _ b =
+      Rune.callback tt ~like:b
+        (fun b ->
+          incr calls;
+          Nx.div_s b 3.)
+        b
+    in
+    Rune.root T.tensor ~linear_solve
+      ~residual:(fun x -> Nx.sub (Nx.mul_s x 3.) a)
+      (fun () -> Nx.div_s a 3.)
+  in
+  let g = Rune.jit' (Rune.grad' f) in
+  raises
+    (Invalid_argument
+       "Rune.jit': the compiler declines this program (a root's linear solve \
+        that runs a callback), and RUNE_JIT_EVALUATE=0 forbids evaluating it")
+    (fun () ->
+      Tolk.Setting.context
+        [ B (Rune.evaluating, false) ]
+        (fun () -> g (scalar 1.5)));
+  equal ~msg:"refused before the callback" Testable.int 0 !calls;
+  let y = Compiled.evaluated (fun () -> g (scalar 1.5)) in
+  equal ~msg:"gradient" (Testable.float 1e-12) (1. /. 3.) (Nx.item [] y);
+  equal ~msg:"calls" Testable.int 1 !calls
+
 (* The gradient of a remat holding a custom rule that calls back, under jit: the
    rule's primal and its adjoint run once per execution. *)
 let rgrad x = cos (x *. x *. x) *. 3. *. x *. x
@@ -890,10 +922,8 @@ let law_remat_vmap xs =
 
 (* Memory *)
 
-module Memory = Rune_support.Memory
-
-(* Under reverse mode a remat keeps its arguments and its callbacks' results
-   and computes the rest again, so a pullback holds the result's bytes and the
+(* Under reverse mode a remat keeps its arguments and its callbacks' results and
+   computes the rest again, so a pullback holds the result's bytes and the
    callback's. A callback inside a loop the derivative splits keeps the loop's
    values instead, and still runs once. *)
 let test_remat_memory () =
@@ -1122,6 +1152,8 @@ let () =
                law_rule_scan;
              test "in a root's solve once, its linear solve once per run"
                test_root;
+             test "in a root's linear solve under jit, evaluated whole"
+               test_root_jit;
              test "in a remat, once: its results are kept" test_remat;
              test "in a remat under jit, once per call" test_remat_jit;
              prop "in a remat under a map, once per lane" lane_values

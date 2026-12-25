@@ -27,3 +27,14 @@ let jit s f =
     Windtrap.equal ~msg:"compiled" Windtrap.Testable.int calls
       (Rune.evaluations ());
     y
+
+let evaluated f =
+  let calls = Rune.evaluations () in
+  let y =
+    match Tolk.Setting.context [ B (Rune.evaluating, true) ] f with
+    | y -> Ok y
+    | exception e -> Error (e, Printexc.get_raw_backtrace ())
+  in
+  Windtrap.greater ~msg:"evaluated" Windtrap.Testable.int ~than:calls
+    (Rune.evaluations ());
+  match y with Ok y -> y | Error (e, bt) -> Printexc.raise_with_backtrace e bt

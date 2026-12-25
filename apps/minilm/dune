@@ -4,8 +4,10 @@
 ; profile.
 ;
 ; minilm is a project of its own, so the workspace root's env does not reach it.
-; WINDTRAP_TIMEOUT bounds every test, so a hung test fails by name and
-; cannot block a shared watch server.
+; WINDTRAP_TIMEOUT bounds every test, so a hung test fails by name and cannot
+; block a shared watch server. RUNE_JIT_EVALUATE=0 fails by name a test whose
+; program rune's compiler declines; release leaves it unset, as the root's
+; dune file says.
 
 (env
  (dev
@@ -14,7 +16,8 @@
   (odoc
    (warnings fatal))
   (env-vars
-   (WINDTRAP_TIMEOUT 60)))
+   (WINDTRAP_TIMEOUT 60)
+   (RUNE_JIT_EVALUATE 0)))
  (_
   (odoc
    (warnings fatal))

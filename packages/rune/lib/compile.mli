@@ -155,12 +155,17 @@ val evaluated_call : unit -> unit
 (** [evaluated_call ()] counts one call in {!evaluations}, for a caller that
     evaluates a program {!make} declined. *)
 
+val evaluating : bool Tolk.Setting.t
+(** [evaluating] is whether nx evaluates the programs the compiler declines,
+    from [RUNE_JIT_EVALUATE]. Defaults to [true]. *)
+
 val unevaluable :
   name:string -> Program.t -> Program.form array -> string -> unit
 (** [unevaluable ~name p forms why] raises [Invalid_argument], naming [name],
     [p]'s placement and [why], where [p]'s set, its first argument's at [forms]
     or else its first result's, has no kernels to evaluate it, the compiler
-    having declined it for [why]. It returns otherwise. *)
+    having declined it for [why]. Where {!evaluating} is [false] it raises on
+    every set, naming [name] and [why]. It returns otherwise. *)
 
 val evaluate :
   fresh:bool ->

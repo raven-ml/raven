@@ -146,7 +146,20 @@ let problems =
             triple tensor Nx.Rng.ptree tensor
             @-> returns (Norn.Evidence.ptree t))
         in
-        let runs = Rune.jit sz (Rune.vmap sz run) in
+        (* Over several devices the compiler declines an iterate whose lanes
+           stop apart, or whose step gives a carry another placement, as the cut
+           problems' does: the runs are evaluated. *)
+        let compiled = Rune.jit sz (Rune.vmap sz run) in
+        let runs x =
+          let calls = Rune.evaluations () in
+          let z =
+            Tolk.Setting.context
+              [ B (Rune.evaluating, true) ]
+              (fun () -> compiled x)
+          in
+          greater ~msg:"evaluated" int ~than:calls (Rune.evaluations ());
+          z
+        in
         let at p =
           ( Nx.place p (Nx.create Nx.float64 [| 2; 2 |] [| 0.; 0.; 2.; -1. |]),
             Nx.Rng.place p (Nx.Rng.split_batch ~n:2 (Nx.Rng.key 3)),

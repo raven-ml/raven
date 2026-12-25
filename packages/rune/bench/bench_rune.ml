@@ -977,7 +977,8 @@ let jit_rows () =
     warm "jit run chain"
       (fun () -> Rune.jit' chain_sum)
       (fun f -> synced (f x));
-    (* A root, which the compiler declines: the program is evaluated. *)
+    (* A root whose solver only returns what the step computed: the call runs
+       the solution, and no residual. *)
     warm "chain-100-rooted-hit"
       (fun () ->
         Rune.jit' (fun x ->
@@ -1007,9 +1008,9 @@ let jit_rows () =
       (fun (step, w) ->
         w := step (Nx.donate !w) g;
         synced !w);
-    (* 64 rows of 64, each a sine, stacked: past the bound on an assembly's
-       selections the program is evaluated, where a compiled selection
-       computes every row's sines at each element. *)
+    (* 64 rows of 64, each a sine, stacked: each row is computed into its region
+       of the result, where a selection would compute every row's sines at each
+       element. *)
     warm "stack-64-sines-of-64"
       (fun () ->
         Rune.jit

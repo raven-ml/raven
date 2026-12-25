@@ -31,6 +31,13 @@
 ; speed bar, not a limit, keeps them fast. Under tsan the bound is 15 times
 ; longer, ThreadSanitizer's slowdown at most.
 ;
+; RUNE_JIT_EVALUATE=0 has a compiled function raise where the compiler
+; declines its program: a test that means to compile fails by the decline's
+; name instead of passing by evaluation. release leaves it unset, since opam
+; runs a package's tests on hosts rune compiles nothing for; CI builds in
+; release and sets it itself. The bench directories of rune's users set it in
+; every profile.
+;
 ; CACHEDB and XDG_CACHE_HOME put tolk's disk cache, and the files tolk caches
 ; beside it, in a directory cache of each action's working directory, inside
 ; _build: a test run reads no entry a user's run wrote and writes none to the
@@ -46,6 +53,7 @@
    (warnings fatal))
   (env-vars
    (WINDTRAP_TIMEOUT 60)
+   (RUNE_JIT_EVALUATE 0)
    (CACHEDB cache)
    (XDG_CACHE_HOME cache)))
  (release
@@ -75,6 +83,7 @@
     halt_on_error=1:detect_leaks=0:use_sigaltstack=0:allocator_may_return_null=1:protect_shadow_gap=0)
    (UBSAN_OPTIONS halt_on_error=1:print_stacktrace=1)
    (WINDTRAP_TIMEOUT 60)
+   (RUNE_JIT_EVALUATE 0)
    (CACHEDB cache)
    (XDG_CACHE_HOME cache))
   (odoc
@@ -93,6 +102,7 @@
    (TSAN_OPTIONS
     second_deadlock_stack=1:die_after_fork=0:allocator_may_return_null=1)
    (WINDTRAP_TIMEOUT 900)
+   (RUNE_JIT_EVALUATE 0)
    (CACHEDB cache)
    (XDG_CACHE_HOME cache))
   (odoc
@@ -104,6 +114,7 @@
    (warnings fatal))
   (env-vars
    (WINDTRAP_TIMEOUT 60)
+   (RUNE_JIT_EVALUATE 0)
    (CACHEDB cache)
    (XDG_CACHE_HOME cache))))
 

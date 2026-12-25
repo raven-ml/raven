@@ -5,6 +5,14 @@
 ; [--warm] compiles the kernels into tolk's disk cache first, in a process of
 ; its own, so the measurement compiles nothing.
 
+; A row whose program rune's compiler declines fails, in release too, where
+; benches record: it would time nx's operations under a compiled row's name.
+
+(env
+ (_
+  (env-vars
+   (RUNE_JIT_EVALUATE 0))))
+
 (executable
  (name bench_aion)
  (libraries aion nx rig rig.gpus rune thumper unix))

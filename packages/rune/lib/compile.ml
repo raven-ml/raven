@@ -3459,6 +3459,7 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
 (* Linking *)
 
 let debug = Tolk.Setting.bool ~reach:Process "RUNE_JIT_DEBUG" false
+let evaluating = Tolk.Setting.bool ~reach:Process "RUNE_JIT_EVALUATE" true
 
 let report fmt =
   if Tolk.Setting.value debug then Printf.eprintf ("rune.jit: " ^^ fmt ^^ "\n%!")
@@ -3651,8 +3652,9 @@ let link ~beam ~parallel ~storage rigs l =
 
 (* Programs *)
 
-(* Raises where [p]'s set, its first argument's or else its first result's, has
-   no kernels to evaluate [p], which the compiler declines for [why]. *)
+(* Raises where [p], which the compiler declines for [why], is not to be
+   evaluated: its set, its first argument's or else its first result's, has no
+   kernels, or the setting [evaluating] forbids it. *)
 let unevaluable ~name (p : Program.t) forms why =
   let first =
     if Array.length forms > 0 then Some forms.(0)
@@ -3669,7 +3671,13 @@ let unevaluable ~name (p : Program.t) forms why =
            name
            (Format.asprintf "%a" Nx.Placement.pp f.placement)
            why)
-  | Some _ | None -> ()
+  | _ when not (Tolk.Setting.value evaluating) ->
+      invalid_arg
+        (Printf.sprintf
+           "%s: the compiler declines this program (%s), and \
+            RUNE_JIT_EVALUATE=0 forbids evaluating it"
+           name why)
+  | _ -> ()
 
 (* An output's form, and for a placed one the layout and bytes of the memory
    its result takes and its device, the program's where it lies whole on

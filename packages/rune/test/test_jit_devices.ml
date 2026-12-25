@@ -1032,7 +1032,13 @@ let scanned set c =
   let compiles = kept in
   cover "compiled over a cut carry" (compiles && carry_cut c);
   let key = Format.asprintf "scan, %a" pp_loop_case { c with lseed = 0 } in
-  same_pair eager (jit_pair_as set key ~compiles f x xs)
+  let jit () = jit_pair_as set key ~compiles f x xs in
+  (* The compiler declines rows cut along axis 0, and a step that gives the
+     carry another placement: the scan is evaluated. *)
+  let evaluates =
+    match eager with Value _ -> not kept | Raised _ -> c.rows = Split 0
+  in
+  same_pair eager (if evaluates then Compiled.evaluated jit else jit ())
 
 (* A scan whose step reads the coordinates of its carry, cut along either
    axis over three devices, one window uneven, gives eager's bits: each
@@ -2785,9 +2791,8 @@ let declined_branches () =
       ]
   in
   let s = T.(tensor @-> tensor @-> returns tensor) in
-  let before = Rune.evaluations () in
-  ignore (Nx.to_array (Nx.place Nx.Host.on (Rune.jit s f i x)));
-  greater ~msg:"evaluated" int ~than:0 (Rune.evaluations () - before);
+  let y = Compiled.evaluated (fun () -> Rune.jit s f i x) in
+  ignore (Nx.to_array (Nx.place Nx.Host.on y));
   let p = Rune.Probe.make T.tensor in
   let g i x =
     Rune.switch T.tensor i
@@ -2798,10 +2803,9 @@ let declined_branches () =
         (fun () -> x);
       ]
   in
-  let before = Rune.evaluations () in
-  ignore (Rune.Probe.collect p (fun () -> Rune.jit s g i x));
-  greater ~msg:"an emission in a branch is evaluated" int ~than:0
-    (Rune.evaluations () - before)
+  ignore
+    (Rune.Probe.collect p (fun () ->
+         Compiled.evaluated (fun () -> Rune.jit s g i x)))
 
 let declined () =
   let at = Bare.split ~axis:0 in
@@ -3148,11 +3152,17 @@ let totals set c =
     x
   in
   let eager = outcome (fun () -> Rune.Total.collect t ~init (fun () -> f x)) in
+  (* An addition at another placement than its total's running value is
+     evaluated. *)
+  let along = Nx.Placement.equal (Nx.placement init) (Nx.placement x) in
   let before = Rune.evaluations () in
+  let call () = Rune.jit' f x in
   let jit =
-    outcome (fun () -> Rune.Total.collect t ~init (fun () -> Rune.jit' f x))
+    outcome (fun () ->
+        Rune.Total.collect t ~init
+          (if along then call else fun () -> Compiled.evaluated call))
   in
-  if Nx.Placement.equal (Nx.placement init) (Nx.placement x) then begin
+  if along then begin
     Compiled.here ();
     equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before)
   end;
@@ -3161,7 +3171,7 @@ let totals set c =
       equal ~msg:"result" bits_t (bits a) (bits b);
       equal ~msg:"placement" (placement ()) (Nx.placement e) (Nx.placement j);
       equal bits_t (bits e) (bits j)
-  | Raised _, Raised _ -> ()
+  | Raised e, Raised j -> equal ~msg:"raised" string e j
   | Value _, Raised m -> fail ("compiled raised: " ^ m)
   | Raised m, Value _ -> fail ("eager raised: " ^ m)
 
@@ -3181,7 +3191,8 @@ let no_value set =
     | exception Failure s -> s
   in
   let g () = Nx.check T.unit ok () (fun _ () -> Failure "failed") in
-  equal string (run g) (run (Rune.jit T.(unit @-> returns unit) g))
+  let jit = Rune.jit T.(unit @-> returns unit) g in
+  equal string (run g) (run (fun () -> Compiled.evaluated jit))
 
 (* A check in a loop's step keeps declining: evaluated on software devices. *)
 let in_loops set =
@@ -3192,11 +3203,10 @@ let in_loops set =
     (Nx.add c row, row)
   in
   let f xs _ = fst (Rune.scan' check_step ~init:x xs) in
-  let before = Rune.evaluations () in
   let jit () = Rune.jit T.(tensor @-> tensor @-> returns tensor) f xs x in
-  exact_compare (outcome (fun () -> f xs x)) (outcome jit);
-  greater ~msg:"a loop's check is evaluated" int ~than:0
-    (Rune.evaluations () - before)
+  exact_compare
+    (outcome (fun () -> f xs x))
+    (outcome (fun () -> Compiled.evaluated jit))
 
 (* Switches
 
@@ -3336,7 +3346,7 @@ let lane_switch set =
   let jit =
     outcome (fun () ->
         let s = T.(tensor @-> tensor @-> returns tensor) in
-        Rune.jit s f x x)
+        Compiled.evaluated (fun () -> Rune.jit s f x x))
   in
   same_switch eager jit
 
@@ -3484,7 +3494,10 @@ let io_capture () =
   let y = on_disk Disk.v io_ys in
   let at = Two.split ~axis:0 in
   let x = Nx.place at (Nx.create f32 [| 8 |] io_xs) in
-  let r = Rune.jit' (fun x -> Nx.add x (Nx.place at y)) x in
+  let r =
+    Compiled.evaluated (fun () ->
+        Rune.jit' (fun x -> Nx.add x (Nx.place at y)) x)
+  in
   let expected =
     Nx.add (Nx.create f32 [| 8 |] io_xs) (Nx.create f32 [| 8 |] io_ys)
   in

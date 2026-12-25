@@ -54,6 +54,12 @@ variable `RUNE_JIT_DEBUG` set to a nonzero integer when rune is
 initialised, each retrace prints on standard error how its key differs from
 the latest call's (the Keys section).
 
+A program the compiler declines is evaluated eagerly. With
+`RUNE_JIT_EVALUATE=0` set when rune is initialised, the call raises instead
+and names what the compiler declines. A program that runs a callback is split
+around it either way, and each part held to the same (the Evaluated programs
+section of [`rune.mli`](../lib/rune.mli)).
+
 ## A training step
 
 A compiled training step computes the loss, its gradient and the update in

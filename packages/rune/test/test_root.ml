@@ -1335,7 +1335,10 @@ let loop_tests =
           List.length offers
         in
         equal ~msg:"eager" int 1 (offers (Rune.grad' f));
-        equal ~msg:"compiled" int 1 (offers (Rune.jit' (Rune.grad' f))));
+        (* On the host a program that both emits and checks is evaluated. *)
+        let jit = Rune.jit' (Rune.grad' f) in
+        equal ~msg:"evaluated" int 1
+          (offers (fun a -> Rune_support.Compiled.evaluated (fun () -> jit a))));
     test "a held lane's linear solve passes its checks" (fun () ->
         Rune_support.Compiled.here ();
         (* The solve checks its right-hand side is not zero. Lane 0's is its
@@ -1491,6 +1494,29 @@ let test_compiled_solve solve () =
   equal ~msg:"programs compiled" int 1 (Rune.variants () - before);
   equal ~msg:"calls evaluated" int 0 (Rune.evaluations () - evaluated)
 
+(* The product of a complex array is an operation the compiler declines, so the
+   call a gradient's linear solve makes is evaluated, or refused by name. *)
+let test_declined_solve () =
+  let unit b =
+    let z = Nx.cast Nx.complex128 (Nx.add_s (Nx.sub b b) 1.) in
+    Nx.real f64 (Nx.prod z)
+  in
+  let solve = Rune.jit' (fun b -> Nx.mul b (unit b)) in
+  let loss a =
+    Nx.sum
+      (Rune.root one
+         ~linear_solve:(fun op b -> solve (Nx.div b (op (Nx.ones_like b))))
+         ~residual:(fun x -> Nx.sub (Nx.mul a x) (vec [| 6.; 6. |]))
+         (fun () -> Nx.div (vec [| 6.; 6. |]) a))
+  in
+  let gradient () = Rune.grad' loss (vec [| 2.; 3. |]) in
+  raises_match
+    (Exn.invalid_arg ~sub:"RUNE_JIT_EVALUATE=0 forbids evaluating it")
+    (fun () -> Tolk.Setting.context [ B (Rune.evaluating, false) ] gradient);
+  equal ~msg:"gradient" (close ())
+    (vec [| -1.5; -2. /. 3. |])
+    (Rune_support.Compiled.evaluated gradient)
+
 let compiled_tests =
   let probe = Rune.Probe.make one in
   [
@@ -1500,6 +1526,8 @@ let compiled_tests =
       (test_compiled_solve (fun b ->
            Rune.Probe.emit probe b;
            Nx.mul_s b 1.));
+    test "a linear solve's declined call is evaluated, or raises on request"
+      test_declined_solve;
     test "a residual whose gradient pads with created zeros compiles" (fun () ->
         let a = vec [| 0.5; 2.; 3. |] in
         let f a = Nx.sum (Nx.sin (minimum a)) in

@@ -108,6 +108,9 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           BROT_REQUIRE_FIXTURES: 1
+          # A program rune's compiler declines fails its test by name, which
+          # the release profile leaves off.
+          RUNE_JIT_EVALUATE: 0
         run: |
           packages/brot/bench/download_data.sh
           opam exec -- dune build --release packages contrib apps

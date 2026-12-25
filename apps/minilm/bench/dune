@@ -3,6 +3,14 @@
 ;   dune build @apps/minilm/bench/bench
 ; Its baseline, minilm.thumper on fudge, is not recorded yet.
 
+; A row whose program rune's compiler declines fails, in release too, where
+; benches record: it would time nx's operations under a compiled row's name.
+
+(env
+ (_
+  (env-vars
+   (RUNE_JIT_EVALUATE 0))))
+
 (executable
  (name bench_minilm)
  (libraries minilm minilm_hub nx thumper))

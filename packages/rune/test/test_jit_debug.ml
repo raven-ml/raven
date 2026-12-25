@@ -62,7 +62,8 @@ let searches () =
    differentiation (rune.mli's Keys). *)
 let declines () =
   expect
-    (reported Declines.run
+    (reported
+       (fun () -> Rune_support.Compiled.evaluated Declines.run)
        ~subs:[ "values"; "uncompiled"; "moves"; "copied"; "retrace: the" ])
   @@ __POS_OF__
        {|

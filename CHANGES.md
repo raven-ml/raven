@@ -784,6 +784,10 @@ New:
   function, `Nx.item` of a traced value and a draw without `~key` raise. On
   the host and NVIDIA GPUs, a compiled call keeps the accuracy `rune.mli`
   states. Apple GPUs flush float32 subnormals, and AMD GPUs are not measured.
+- With `RUNE_JIT_EVALUATE=0` in the environment, a call of a compiled function
+  raises `Invalid_argument` where the compiler declines its program, naming the
+  reason, and is never evaluated eagerly instead. A program that runs a callback
+  is still split around it, and each part held to the same.
 - A compiled call consumes the arguments donated to it (`Nx.Ptree.donate`), and
   a result takes their memory where it fits.
 - The loops `Rune.scan` and `iterate` and the branches `switch` and `cond` have

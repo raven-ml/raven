@@ -640,6 +640,11 @@ val outline :
     call, of a program that returns its arguments, so that every output is in
     memory of its own. It is [p] where no equation runs a callback. *)
 
+val unsplit : t -> bool
+(** [unsplit p] is whether evaluating [p] runs a callback inside a root's linear
+    solve. {!outline} leaves the program of such a solve as it is, so that it is
+    evaluated whole. *)
+
 (** {1:sites Sites}
 
     A transformation of a call derives a program from the call's ({!derive}):
