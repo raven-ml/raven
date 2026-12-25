@@ -3538,6 +3538,10 @@ let gpu_groups g =
          down projection's computed rows are stored in their own order, which
          its tile gathers as it stages them. *)
       on_gpu g "experts-relu-mxfp4-32x4of32-2880" (experts_relu_call 32);
+      (* 512 tokens, 64 rows an expert: past the count that comparisons
+         route, each expert's rows are searched for, and the products read
+         them at loaded positions. *)
+      on_gpu g "experts-relu-mxfp4-512x4of32-2880" (experts_relu_call 512);
       (* gpt-oss's router at a decode step and at a prompt of 512 tokens: the
          first 4 of 32 logits of each token. *)
       on_gpu g "top-k-4-of-1x32" (top_k_at ~k:4 [| 1; 32 |]);

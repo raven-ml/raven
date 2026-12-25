@@ -12876,3 +12876,32 @@ folded to another value.
 - **Pinned by:** the Isa suite's `operations › a function named as an
   instruction is refused`; the Graph suite's laws over every argument; the Ops
   suite's `builds each instruction as instructions.golden states`.
+
+## D749. A reshape's index takes no remainder along its outermost axis
+
+- **tinygrad:** `codegen/indexing.py` `_apply_reshape`, which gives the index
+  along every axis of the source as a remainder by its size, for the bounds of
+  the index to fold.
+- **tolk:** `Indexing.split_flat`, which `Indexing.apply_movement_op` applies to
+  a reshape.
+- **Differs:** along the outermost axis of more than one element, the index is
+  its quotient alone. A valid index is at least 0 and below the number of
+  elements, so the quotient lies in the axis. Where the index is not valid, the
+  quotient may lie outside it, and the gate holds the access. A clause that a
+  reshape drops shares no range with the index, which is then the one of a trip
+  where the clause holds.
+- **Reason:** (d): the row of a gather is loaded, and a load has no bounds, so
+  the remainder stayed in every read of the rows that gpt-oss-20b's experts take
+  of a prompt, in 64 bits, and no tile of `Stage` held them: gpt-oss's
+  `prefill/512` took 137 ms against 41. rune clamps the row for its bounds, but
+  the clamp folds while the row is a stage, which has the bounds of its value,
+  and the storage of the stage has none.
+- **Pinned by:** the Indexing suite's `apply_movement_op › a row loaded from
+  storage takes no remainder` and `movement_reshape_symbolic.tolk`; the Rangeify
+  suite's `variable_staged_kernels.tolk` and
+  `variable_flipped_store_kernels.tolk`; the Prepare suite's `contiguous_view ›
+  a run of rows of a symbolic number is found`; `Tolk_engine › a store through a
+  gather › writes each row at its loaded index and drops an invalid one` and `a
+  load through a gather › reads each row at its loaded index and zeros at an
+  invalid one`; rune's
+  `Cuda/experts-relu-mxfp4-512x4of32-2880` and gpt-oss's `prefill/512`.

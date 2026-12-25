@@ -66,7 +66,8 @@ val apply_movement_op :
       it falls within the source;
     - [Reshape] flattens the index in row-major order and splits it along
       [in_shape], simplified with the symbolic rules and the validity rules
-      ({!Shape.val-symbolic}, {!Symbolic.pm_simplify_valid}).
+      ({!Shape.val-symbolic}, {!Symbolic.pm_simplify_valid}). An index that lies
+      outside the result where it is not valid may lie outside the source there.
 
     The ranges the result reads are ranges [idxs], [m] and [in_shape] read, each
     whole ({!Shape.simplify}).

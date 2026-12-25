@@ -352,6 +352,21 @@ let leaves_loops_whole (_, in_shape, m) =
   equal (list Uops.uop) [ loop ]
     (Ops.Nodes.to_list (Ops.ranges (Ops.sink moved)))
 
+(* The row [rows[i]] of three rows of four elements laid flat, whose row the
+   compiler has no bounds for. *)
+let loaded_row () =
+  let row = Ops.index (index 1 3) [ range (Int 3) 0 ] and j = range (Int 4) 1 in
+  equal (list Uops.uop)
+    [ Ops.O.((row * int 4) + j) ]
+    (Indexing.apply_movement_op (ints [ 12 ])
+       (Reshape (ints [ 3; 4 ]))
+       [ row; j ]);
+  equal (list Uops.uop) [ row; j ]
+    (Indexing.apply_movement_op
+       (ints [ 3; 4 ])
+       (Reshape (ints [ 12 ]))
+       [ Ops.O.((row * int 4) + j) ])
+
 let apply_movement_op =
   group "apply_movement_op"
     [
@@ -376,6 +391,7 @@ let apply_movement_op =
           ("a pad", [ 8 ], Ops.Pad [ (Int 1, Int 11) ]);
         ]
         leaves_loops_whole;
+      test "a row loaded from storage takes no remainder" loaded_row;
       prop
         "with a memo, each index is the one without it, at a first call and a \
          repeat"

@@ -96,6 +96,22 @@ let runs in_shape out =
   try cut 1 1 [] [] (List.rev in_shape) (List.rev out)
   with Exit -> [ (in_shape, out) ]
 
+(* The index along each axis of the sizes [sizes] of the element [flat] of their
+   row-major order. [flat] is below their product where it is valid, so the
+   outermost axis of more than one element has its quotient alone: a remainder
+   would fold only where the bounds of [flat] are known, which those of an index
+   loaded from storage are not. *)
+let rec split_flat flat sizes =
+  match sizes with
+  | [] -> []
+  | Int 1 :: inner -> int 0 :: split_flat flat inner
+  | _ :: inner ->
+      let along n (rest, split) =
+        (O.(rest // sint n), O.(rest % sint n) :: split)
+      in
+      let outermost, split = List.fold_right along inner (flat, []) in
+      outermost :: split
+
 (* The index into [in_shape] of the element that [idxs] names in [out_shape]: in
    each run of axes, flattened in row-major order and split again. Simplifying
    it merges what reshapes of reshapes would stack. *)
@@ -108,13 +124,7 @@ let split_index in_shape out_shape idxs =
         outs (Int 1, [])
     in
     let flat = usum (int 0) (List.rev terms) in
-    let _, split =
-      List.fold_right
-        (fun n (rest, split) ->
-          (O.(rest // sint n), O.(rest % sint n) :: split))
-        ins (flat, [])
-    in
-    split @ moved
+    split_flat flat ins @ moved
   in
   let runs = runs in_shape (List.combine out_shape idxs) in
   src (simplify ~rules:pm_reshape (Ops.sink (List.fold_left split [] runs)))

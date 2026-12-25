@@ -1731,7 +1731,8 @@ let contiguous_views =
        Ops.variable "rows" (`Int (Bigint.of_int 1)) (`Int (Bigint.of_int 2))
      in
      let m = Shape.reshape (flat 6) (ints [ 3; 2 ]) in
-     case "a run of rows of a symbolic number is not found" None
+     case "a run of rows of a symbolic number is found"
+       (Some (flat 6, Int 2))
        (Shape.shrink m
           [ Some (Int 1, Sym Ops.O.(int 1 + rows)); Some (Int 0, Int 2) ]));
     (let n =

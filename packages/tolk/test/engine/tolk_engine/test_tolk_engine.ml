@@ -3819,51 +3819,91 @@ let moves_rows_into_storage ?(devices = devices) () =
   Engine.run s [||];
   equal values (bytes 3) (Run.values Uint8 out_buffer)
 
-(* A store of [rows], [4; 8], into [pool], [8; 8], at the rows the loaded
-   [slots] give, an index that is Invalid where a slot lies outside [pool]: a
-   scatter of rows, one kernel ranging over them. *)
-let gathered_store device =
-  let buffer n dt shape =
-    Shape.reshape
-      (Ops.new_buffer device n dt)
-      (List.map (fun d -> Ops.Int d) shape)
-  in
-  let pool = buffer 64 Float32 [ 8; 8 ] in
-  let slots = buffer 4 Int32 [ 4 ] and rows = buffer 32 Float32 [ 4; 8 ] in
+(* Rows through a gather. [pool], [8; 8], is rows 2 to 9 of a storage of 12, so
+   that an access of a row just outside [pool] that ignores its gate reaches the
+   storage around it, and no memory of another: on a GPU a stray store shows as
+   a wrong value, and never as a fault. *)
+let around = 2
+
+let row_buffer device n dt shape =
+  Shape.reshape
+    (Ops.new_buffer device n dt)
+    (List.map (fun d -> Ops.Int d) shape)
+
+let pool_within storage =
+  Shape.shrink storage [ Some (Int around, Int (around + 8)); None ]
+
+(* The loaded [slots] as rows of [pool], Invalid where they lie outside it, and
+   whether each lies inside. *)
+let gathered_rows slots =
   let inside =
     Ops.bitwise_and (Ops.ge slots (Ops.int 0)) (Ops.lt slots (Ops.int 8))
   in
-  let at = Shape.valid (Ops.cast slots Weak_int) inside in
-  let dest = Ops.index pool [ at ] in
-  Ops.sink [ Ops.after pool [ Ops.store dest (Ops.add rows (Ops.float 0.5)) ] ]
+  (Shape.valid (Ops.cast slots Weak_int) inside, inside)
 
-(* [stores_through_a_gather ~devices device targets] runs [gathered_store] on
-   [device] with [slots] at [targets]: [pool] holds each row at its slot within
-   it, and is otherwise untouched. *)
-let stores_through_a_gather ?(devices = devices) device targets () =
-  let big = gathered_store device in
+(* [run_gathered ~devices sink targets] runs [sink], one kernel, with the slots
+   at [targets], and is the storage of a number of elements. *)
+let run_gathered ~devices sink targets =
   let calls =
-    Ops.src (fst (Realized.create_linear_with_vars ~cores:Cores.host big))
+    Ops.src (fst (Realized.create_linear_with_vars ~cores:Cores.host sink))
   in
   equal ~msg:"kernels" int 1 (List.length calls);
-  let s, vars, storage = linked ~devices big in
+  let s, vars, storage = linked ~devices sink in
   let of_size n = List.find (fun st -> Shape.max_numel st.node = n) storage in
-  let pool = of_size 64 and slot = of_size 4 and rows = of_size 32 in
-  Buffer.copy
-    ~src:
-      (Run.buffer host Int32 (Array.map (fun i -> `Int (Bigint.of_int i)) targets))
-    ~dst:slot.buffer;
+  let targets = Array.map (fun i -> `Int (Bigint.of_int i)) targets in
+  Buffer.copy ~src:(Run.buffer host Int32 targets) ~dst:(of_size 4).buffer;
   Engine.run ~vars s (slots storage);
-  let num v = match v with `Float f -> f | _ -> fail "a float" in
-  let expected =
-    Array.mapi
-      (fun i v ->
-        match Array.find_index (Int.equal (i / 8)) targets with
-        | Some r -> `Float (num rows.before.((r * 8) + (i mod 8)) +. 0.5)
-        | None -> v)
-      pool.before
+  of_size
+
+(* A store of [rows], [4; 8], into [pool] at the rows [targets]: [pool] holds
+   each row at its slot within it, and all else is untouched. *)
+let stores_through_a_gather ?(devices = devices) device targets () =
+  let storage = row_buffer device 96 Float32 [ 12; 8 ] in
+  let slots = row_buffer device 4 Int32 [ 4 ] in
+  let rows = row_buffer device 32 Float32 [ 4; 8 ] in
+  let pool = pool_within storage and at, _ = gathered_rows slots in
+  let store =
+    Ops.store (Ops.index pool [ at ]) (Ops.add rows (Ops.float 0.5))
   in
-  equal values expected (contents pool)
+  let of_size =
+    run_gathered ~devices (Ops.sink [ Ops.after pool [ store ] ]) targets
+  in
+  let num v = match v with `Float f -> f | _ -> fail "a float" in
+  let rows = of_size 32 and storage = of_size 96 in
+  let written i v =
+    let row = (i / 8) - around in
+    match Array.find_index (Int.equal row) targets with
+    | Some r when 0 <= row && row < 8 ->
+        `Float (num rows.before.((r * 8) + (i mod 8)) +. 0.5)
+    | _ -> v
+  in
+  equal values (Array.mapi written storage.before) (contents storage)
+
+(* A copy of the rows [targets] of [pool], zeros where one lies outside it. *)
+let loads_through_a_gather ?(devices = devices) device targets () =
+  let storage = row_buffer device 96 Float32 [ 12; 8 ] in
+  let slots = row_buffer device 4 Int32 [ 4 ] in
+  let out = row_buffer device 32 Float32 [ 4; 8 ] in
+  let at, inside = gathered_rows slots in
+  let inside =
+    Shape.expand
+      (Shape.reshape inside [ Ops.Int 4; Ops.Int 1 ])
+      [ Ops.Int 4; Ops.Int 8 ]
+  in
+  let row = Ops.index (pool_within storage) [ at ] in
+  let read = Ops.where inside row (Ops.float 0.) in
+  let of_size =
+    run_gathered ~devices
+      (Ops.sink [ Ops.after out [ Ops.store out read ] ])
+      targets
+  in
+  let storage = of_size 96 in
+  let read i =
+    let row = targets.(i / 8) in
+    if row < 0 || row > 7 then `Float 0.
+    else storage.before.(((around + row) * 8) + (i mod 8))
+  in
+  equal values (Array.init 32 read) (contents (of_size 32))
 
 (* A store of a row of [x @ w] into [pool], [8; 8], through a shrink whose
    bounds are the loaded [slot] carrying its validity: the shrink's size is 1
@@ -3958,14 +3998,30 @@ let arange_windows ?devices device =
     ~id:long_arange_id long_aranges
     (arange_window ?devices device)
 
-let gathered_stores =
+(* Rows inside the pool, and rows that lie outside it in its storage. *)
+let near_rows = [ [| 0; 3; 7; 5 |]; [| 6; -1; 8; 2 |]; [| -2; 0; 9; 7 |] ]
+
+(* Rows outside the process' memory, where a stray access is a fault: for the
+   host alone, where it costs a process and not a device. *)
+let far_rows = [ [| 6; 0x7FFFFFFF; -0x80000000; 2 |] ]
+
+let targets_id t =
+  String.concat ", " (Array.to_list (Array.map string_of_int t))
+
+let gathered_stores ?devices device rows =
   group "a store through a gather"
     [
       cases "writes each row at its loaded index and drops an invalid one"
-        ~id:(fun t ->
-          String.concat ", " (Array.to_list (Array.map string_of_int t)))
-        [ [| 0; 3; 7; 5 |]; [| 6; -1; 8; 2 |] ]
-        (fun targets -> stores_through_a_gather "CPU" targets ());
+        ~id:targets_id rows (fun targets ->
+          stores_through_a_gather ?devices device targets ());
+    ]
+
+let gathered_loads ?devices device rows =
+  group "a load through a gather"
+    [
+      cases "reads each row at its loaded index and zeros at an invalid one"
+        ~id:targets_id rows (fun targets ->
+          loads_through_a_gather ?devices device targets ());
     ]
 
 let schedules =
@@ -7269,10 +7325,8 @@ let on_a_gpu kind =
         (allocates_nothing ~devices ~names:gpu_names "copy");
       test "a run of one kernel allocates at most 400 minor words" (fun () ->
           at_most int ~than:400 (run_words ~devices "CPU:1" ()));
-      test
-        "a store through a gather writes each row at its loaded index and \
-         drops an invalid one"
-        (stores_through_a_gather ~devices "CPU:1" [| 6; -1; 8; 2 |]);
+      gathered_stores ~devices "CPU:1" near_rows;
+      gathered_loads ~devices "CPU:1" near_rows;
       prop "a loop runs its call while its flag holds, at most its trips"
         Gen.(pair (int_range (-1) 6) (int_range 1 5))
         (fun bounds -> loops_while_a_flag_holds ~devices "CPU:1" bounds);
@@ -7326,7 +7380,8 @@ let () =
          on_the_host;
          in_blocks;
          schedules;
-         gathered_stores;
+         gathered_stores "CPU" (near_rows @ far_rows);
+         gathered_loads "CPU" (near_rows @ far_rows);
          group "a store through a shrink" [ valid_slot_store ];
          group "aranges" [ arange_windows "CPU" ];
          refusals;

@@ -429,11 +429,11 @@ linear-dense-128/eager	wall_time	batch=16	n=20	2.595e-04	2.561e-04 2.566e-04 2.5
 linear-dense-128/grad	alloc_words	exact	1315
 linear-dense-128/grad	wall_time	batch=32	n=20	1.908e-04	1.901e-04 1.901e-04 1.902e-04 1.904e-04 1.904e-04 1.905e-04 1.905e-04 1.907e-04 1.907e-04 1.907e-04 1.909e-04 1.909e-04 1.911e-04 1.912e-04 1.917e-04 1.929e-04 1.940e-04 1.963e-04 1.990e-04 2.306e-04
 linear-gmres-convection-256/compiled	alloc_words	exact	1106
-linear-gmres-convection-256/compiled	wall_time	batch=4	n=20	2.040e-03	2.038e-03 2.039e-03 2.039e-03 2.039e-03 2.039e-03 2.040e-03 2.040e-03 2.040e-03 2.040e-03 2.040e-03 2.041e-03 2.041e-03 2.041e-03 2.041e-03 2.041e-03 2.042e-03 2.044e-03 2.056e-03 2.068e-03 2.071e-03
+linear-gmres-convection-256/compiled	wall_time	batch=1	n=20	1.918e-03	1.914e-03 1.915e-03 1.915e-03 1.916e-03 1.916e-03 1.916e-03 1.916e-03 1.917e-03 1.917e-03 1.918e-03 1.918e-03 1.918e-03 1.919e-03 1.919e-03 1.922e-03 1.922e-03 1.922e-03 1.924e-03 1.926e-03 1.932e-03
 linear-gmres-convection-256/eager	alloc_words	exact	3475330
 linear-gmres-convection-256/eager	wall_time	batch=1	n=20	2.294e-02	2.264e-02 2.267e-02 2.269e-02 2.274e-02 2.278e-02 2.278e-02 2.279e-02 2.281e-02 2.286e-02 2.292e-02 2.296e-02 2.296e-02 2.296e-02 2.312e-02 2.318e-02 2.329e-02 2.364e-02 2.514e-02 2.555e-02 2.909e-02
 linear-gmres-convection-256/grad	alloc_words	exact	1229
-linear-gmres-convection-256/grad	wall_time	batch=2	n=20	4.406e-03	4.393e-03 4.397e-03 4.398e-03 4.398e-03 4.401e-03 4.402e-03 4.402e-03 4.403e-03 4.406e-03 4.406e-03 4.406e-03 4.409e-03 4.410e-03 4.412e-03 4.415e-03 4.416e-03 4.416e-03 4.417e-03 4.424e-03 4.450e-03
+linear-gmres-convection-256/grad	wall_time	batch=1	n=20	4.150e-03	4.139e-03 4.144e-03 4.145e-03 4.145e-03 4.146e-03 4.147e-03 4.149e-03 4.150e-03 4.150e-03 4.150e-03 4.151e-03 4.152e-03 4.153e-03 4.153e-03 4.154e-03 4.154e-03 4.157e-03 4.164e-03 4.165e-03 4.177e-03
 minimize-bfgs-convex-16/compiled	alloc_words	exact	1106
 minimize-bfgs-convex-16/compiled	wall_time	batch=256	n=20	3.484e-05	3.470e-05 3.471e-05 3.476e-05 3.477e-05 3.479e-05 3.479e-05 3.481e-05 3.481e-05 3.483e-05 3.483e-05 3.485e-05 3.485e-05 3.486e-05 3.486e-05 3.488e-05 3.490e-05 3.496e-05 3.497e-05 3.505e-05 3.542e-05
 minimize-bfgs-convex-16/eager	alloc_words	exact	925772
