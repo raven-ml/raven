@@ -22,6 +22,10 @@ type instr =
   | Shift of Op.t * int * int
   | Divide of int * int
   | Divide_free of int * int (* its two results in any registers *)
+  | Divide_across of int * int * bool
+    (* its rest in the other file, and its quotient too if [true] and the file
+       has two registers; the divisor is a value *)
+  | Take of int (* a value of the other file *)
   | Away of int * int (* its result in no operand's register *)
   | Onto of int * int (* over its first operand, which is no other *)
   | Select of int * int * int * int
@@ -48,6 +52,9 @@ let rec pp ppf = function
   | Shift (o, a, b) -> Format.fprintf ppf "Shift (%s, %d, %d)" (Op.name o) a b
   | Divide (a, b) -> Format.fprintf ppf "Divide (%d, %d)" a b
   | Divide_free (a, b) -> Format.fprintf ppf "Divide_free (%d, %d)" a b
+  | Divide_across (a, b, both) ->
+      Format.fprintf ppf "Divide_across (%d, %d, %b)" a b both
+  | Take a -> Format.fprintf ppf "Take %d" a
   | Away (a, b) -> Format.fprintf ppf "Away (%d, %d)" a b
   | Onto (a, b) -> Format.fprintf ppf "Onto (%d, %d)" a b
   | Select (a, b, c, d) -> Format.fprintf ppf "Select (%d, %d, %d, %d)" a b c d
@@ -84,11 +91,13 @@ type scope = {
   vectors : Ops.t list;
   sums : Ops.t list;
   vector_sums : Ops.t list;
+  across : Ops.t list; (* values of the other file *)
 }
 
 type builder = {
   machine : Toy.machine;
   output : Ops.t; (* the address every write stores at *)
+  other : Ops.t list; (* the registers of the file beside the integers' *)
   mutable lines : Ops.t list; (* reversed *)
   mutable made : int;
   mutable buffers : Ops.t list;
@@ -204,6 +213,22 @@ let rec instr b s = function
       let any = Isa.one_of (Toy.general b.machine) in
       let x = ins b ~regs:[ any; any ] (nth s.ints i) "div" [ by ] in
       { s with ints = x :: s.ints }
+  | Divide_across (i, j, both) ->
+      let by = divisor b (nth s.ints j) in
+      let any = Isa.one_of (Toy.general b.machine) in
+      let rest = Isa.vreg (-next b) Int32 b.other in
+      let both = both && List.length b.other > 1 in
+      let quotient = if both then Isa.vreg (-next b) Int32 b.other else any in
+      let x = ins b ~regs:[ quotient; rest ] (nth s.ints i) "div" [ by ] in
+      let across = Ops.after rest [ x ] :: s.across in
+      let s = { s with across; ints = by :: s.ints } in
+      if both then { s with across = x :: s.across }
+      else { s with ints = x :: s.ints }
+  | Take _ when s.across = [] -> s
+  | Take i ->
+      let reg = Isa.vreg (-next b) Int32 (Toy.general b.machine) in
+      let x = line b (Isa.copy ~reg (anew b (nth s.across i))) in
+      { s with ints = x :: s.ints }
   | Away (i, j) ->
       { s with ints = ins b (nth s.ints i) "away" [ nth s.ints j ] :: s.ints }
   | Onto (i, j) ->
@@ -264,12 +289,20 @@ and nest b s = List.fold_left (instr b) s
 
 (* The list of [instrs], which may name a value 1, one of 1 in every lane, and
    an accumulator that starts from each. *)
-let list_of machine instrs =
-  let b = { machine; output; lines = []; made = 0; buffers = [] } in
+let list_of ?(other = []) machine instrs =
+  let b = { machine; output; other; lines = []; made = 0; buffers = [] } in
   ignore (line b output);
   let one = imm b 1 in
   let ones = ins b ~lanes one "STACK" [ one; one; one ] in
-  let s = { ints = [ one ]; vectors = [ ones ]; sums = []; vector_sums = [] } in
+  let s =
+    {
+      ints = [ one ];
+      vectors = [ ones ];
+      sums = [];
+      vector_sums = [];
+      across = [];
+    }
+  in
   let s = instr b s (Start 0) in
   let s = instr b s (Start_lanes 0) in
   ignore (nest b s instrs);
@@ -346,6 +379,37 @@ let rec body instrs depth =
   in
   let instrs = if depth = 0 then instrs else loops () @ instrs in
   Gen.list ~size:(Gen.int_range 0 12) (Gen.frequency instrs)
+
+(* Values, two divisions across files, and reads of what they made: of few
+   registers, each then holds a value read before some result of theirs. The
+   first read is no [Take], whose move [takes_stored] would count as a
+   result's. *)
+let crowded =
+  let open Gen in
+  let value = map (fun (a, b) -> Alu (Add, a, b)) (pair index index) in
+  let across =
+    map
+      (fun (a, b, both) -> Divide_across (a, b, both))
+      (triple index index bool)
+  in
+  let near = int_range 0 4 in
+  let read =
+    frequency
+      [ (3, map (fun a -> Write a) near); (2, map (fun a -> Take a) near) ]
+  in
+  map
+    (fun (values, divisions, reads) -> values @ divisions @ (Write 1 :: reads))
+    (triple
+       (list ~size:(int_range 2 4) value)
+       (list ~size:(constant 2) across)
+       (list ~size:(int_range 4 9) read))
+
+(* Three of them, each on the trips of a loop or once. *)
+let nests_across =
+  let open Gen in
+  let looped = map (fun (t, b) -> [ Loop (t, b) ]) (pair trips crowded) in
+  let parts = list ~size:(constant 3) (one_of [ crowded; looped ]) in
+  Gen.with_pp pp_nest (map List.concat parts)
 
 (* Nests whose instructions take any register, and nests some of whose take one
    alone. *)
@@ -428,6 +492,53 @@ let runs_the_same ?banks name machine =
         (has (function Repeat _ -> true | _ -> false));
       cover "a fixed register" (has (function Divide _ -> true | _ -> false));
       cover "flags" (has (function Select _ -> true | _ -> false)))
+
+(* Whether a line that writes two registers of [lines] is followed by the store
+   of one, then by a move of the other into it. *)
+let rec takes_stored = function
+  | u :: rest when List.compare_length_with (Isa.regs u) 1 > 0 ->
+      let is_store u = List.mem (Isa.code u) [ Some "spill"; Some "mov" ] in
+      let of_u = List.to_seq rest |> Seq.take_while is_store |> List.of_seq in
+      let rec taken stored = function
+        | u :: rest when Isa.code u = Some "spill" ->
+            taken (Isa.rdef (List.hd (Ops.src_without_body u)) :: stored) rest
+        | u :: rest -> List.memq (Isa.rdef u) stored || taken stored rest
+        | [] -> false
+      in
+      taken [] of_u || takes_stored rest
+  | _ :: rest -> takes_stored rest
+  | [] -> false
+
+(* The machine whose predicates overflow into integers. *)
+let with_predicates ?(registers = 4) o =
+  let machine = { few with general = registers } in
+  let isa = Toy.isa machine in
+  let integers = List.hd (isa.files 1) in
+  (* A predicate's home is an integer, and that file holds the vectors too. *)
+  let general = { integers with registers = Toy.general machine } in
+  let predicates : Isa.file =
+    { registers = Toy.predicates o; overflow = Into general; banks = 1 }
+  in
+  { isa with files = Fun.const [ predicates; integers ] }
+
+let runs_the_same_across predicates =
+  let is_across = function Divide_across _ -> true | _ -> false in
+  let o = { Toy.predicates; scalars = 0; tokens = 0 } in
+  prop
+    (Printf.sprintf "a list computes the same beside %d predicates" predicates)
+    ~count:400 nests_across (fun nest ->
+      let before, after =
+        Allocation.allocate ~sets_flags:Toy.sets_flags (with_predicates o)
+          (list_of ~other:(Toy.predicates o) few nest)
+      in
+      equal (list store) (Toy.run before) (Toy.run after);
+      cover ~share:0.03 "a result where its line's other was stored from"
+        (takes_stored after);
+      let in_loop = function
+        | Loop (_, b) -> List.exists is_across b
+        | _ -> false
+      in
+      cover "two files written in a loop" (List.exists in_loop nest))
 
 (* Where every register fits *)
 
@@ -546,7 +657,7 @@ let fits =
    A tile: each trip adds to each of [sums] accumulators a product of one of two
    vectors and one broadcast value. *)
 let tile machine ~step sums =
-  let b = { machine; output; lines = []; made = 0; buffers = [] } in
+  let b = { machine; output; other = []; lines = []; made = 0; buffers = [] } in
   ignore (line b output);
   let zero = ins b ~lanes (imm b 0) "STACK" (List.init 3 (fun _ -> imm b 0)) in
   let bufs = List.init sums (fun _ -> start b lanes zero) in
@@ -825,17 +936,6 @@ let moved_in_loop () =
     (fun () ->
       Regalloc.allocate ~threads:1 (Toy.with_others o few)
         (Isa.linear_ctx lines) lines)
-
-(* The machine whose predicates overflow into integers. *)
-let with_predicates ?(registers = 4) o =
-  let isa = Toy.with_others o few in
-  let general : Isa.file =
-    { registers = general registers; overflow = Frame; banks = 1 }
-  in
-  let predicates : Isa.file =
-    { registers = Toy.predicates o; overflow = Into general; banks = 1 }
-  in
-  { isa with files = Fun.const [ predicates; general ] }
 
 (* A predicate kept in an integer buffer, set again in a loop. *)
 let predicate_in_buffer () =
@@ -1304,7 +1404,7 @@ and looped b files ~own s bound body =
 (* The list of [instrs], after a physical run of [own] units on its own line,
    and stores of the last runs it made outside loops and branches. *)
 let runs_list machine files (own, instrs) =
-  let b = { machine; output; lines = []; made = 0; buffers = [] } in
+  let b = { machine; output; other = []; lines = []; made = 0; buffers = [] } in
   let width = 1 + (abs own mod 3) in
   let own = Isa.reg ~units:width (Isa.block width * (abs own mod 2)) in
   ignore (line b own);
@@ -1485,6 +1585,8 @@ let values =
     [
       runs_the_same "a list computes the same in few registers" few;
       runs_the_same "a list computes the same in many registers" many;
+      runs_the_same_across 1;
+      runs_the_same_across 2;
       runs_the_same ~banks:2
         "a list computes the same in registers of two banks"
         { Toy.general = 6; vector = 4 };
