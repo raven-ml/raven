@@ -454,10 +454,12 @@ let find_lives lines count =
    longer may be, and each unit of the one becomes one with the unit at its
    place in the other.
 
-   So do, once the copies are merged, the first operand of an instruction that
-   writes over it and its result, where either is written more than once and
-   both have one length: a sum that takes several steps between its copies stays
-   in one register. Where neither is, the scan gives the result the operand's
+   So do, once the copies are merged, the result of an instruction and an
+   operand it may write over, the first that can, where the operand is written
+   more than once and both have one length: a sum that takes several steps
+   between its copies stays in one register. An instruction that must write over
+   its first operand would copy it, so there the result may be the one written
+   more than once. Where neither is, the scan gives the result that operand's
    register, and the two keep their own homes. *)
 
 (* The lines of a unit that may become one with others. *)
@@ -606,14 +608,21 @@ let merge_copies (isa : Isa.t) lines lives =
       end
     end
   in
-  let merge is_joined l =
-    match (l.operands, l.results) with
-    | (s :: _ as operand) :: _, (d :: _ as result) :: _ ->
-        let s = root s and d = root d in
-        if
-          s.run != d.run && is_joined l s d
-          && List.compare_lengths operand result = 0
-        then merge_runs s d
+  let merge is_joined writes l =
+    let onto result operand =
+      match (operand, result) with
+      | s :: _, d :: _ ->
+          let s = root s and d = root d in
+          if
+            s.run != d.run && is_joined s d
+            && List.compare_lengths operand result = 0
+          then merge_runs s d
+      | _ -> ()
+    in
+    match (writes, l.operands, l.results) with
+    | (Isa.Over_first | Over_first_alone), first :: _, result :: _ ->
+        onto result first
+    | Over_any, operands, result :: _ -> List.iter (onto result) operands
     | _ -> ()
   in
   let is_rewritten r =
@@ -622,13 +631,19 @@ let merge_copies (isa : Isa.t) lines lives =
     | None -> List.compare_length_with lives.writes.(r.id) 1 > 0
   in
   (* Within a longer run the result would have fewer registers to take. *)
-  let is_step l s d =
-    Isa.is_over_first (isa.writes l.node)
-    && Array.length s.run.units = Array.length d.run.units
-    && (is_rewritten s || is_rewritten d)
+  let is_step writes s d =
+    Array.length s.run.units = Array.length d.run.units
+    && (is_rewritten s || (Isa.is_over_first writes && is_rewritten d))
   in
-  Array.iter (merge (fun l _ _ -> Isa.is_copy l.node)) lines;
-  Array.iter (merge is_step) lines;
+  let merge_copy l =
+    if Isa.is_copy l.node then merge (fun _ _ -> true) (isa.writes l.node) l
+  in
+  let merge_step l =
+    let writes = isa.writes l.node in
+    merge (is_step writes) writes l
+  in
+  Array.iter merge_copy lines;
+  Array.iter merge_step lines;
   let is_renamed r = Option.is_some r.merged in
   let merged l =
     if is_merged l then { l with operands = []; results = [] }

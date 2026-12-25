@@ -11205,8 +11205,9 @@ folded to another value.
 - **tolk:** `Regalloc.allocate` (`merge_copies`).
 - **Differs:** the two registers of a copy become one where neither is written
   while the other holds another value still to be read, and the copy leaves the
-  list. So do, after the copies, those of the first operand and the result of an
-  instruction that writes over it, where either is written more than once.
+  list. So do, after the copies, those of an operand and the result of an
+  instruction that may write over it, where the operand's is written more than
+  once, or, where the machine must write over that operand, either is.
 - **Reason:** (d): without the merge each step of a sum computes in a second
   register and moves it back, and a sum that ends a trip in another register
   than it began is stored and loaded.

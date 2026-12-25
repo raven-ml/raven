@@ -655,12 +655,18 @@ let fits =
 (* Accumulators
 
    A tile: each trip adds to each of [sums] accumulators a product of one of two
-   vectors and one broadcast value. *)
-let tile machine ~step sums =
+   vectors and one broadcast value. [before] vectors take the first registers
+   and leave them before the loop. *)
+let tile ?(before = 0) machine ~step sums =
   let b = { machine; output; other = []; lines = []; made = 0; buffers = [] } in
   ignore (line b output);
   let zero = ins b ~lanes (imm b 0) "STACK" (List.init 3 (fun _ -> imm b 0)) in
+  let early =
+    List.init before (fun k ->
+        ins b ~lanes (imm b k) "STACK" (List.init 3 (fun _ -> imm b k)))
+  in
   let bufs = List.init sums (fun _ -> start b lanes zero) in
+  List.iter (write b "st.4") early;
   counted b (i32 3) (fun count ->
       let i = get b count in
       let broadcast () = ins b ~lanes i "STACK" (List.init 3 (fun _ -> i)) in
@@ -682,6 +688,7 @@ let fmas b sum v x =
 
 let fma b sum v x = ins b ~lanes sum "fma" [ v; x ]
 let add b sum v x = ins b ~lanes (ins b ~lanes v "MUL" [ x ]) "ADD" [ sum ]
+let adds b sum v x = add b (add b (add b sum v x) v x) v x
 let add_fma b sum v x = fma b (ins b ~lanes v "ADD" [ sum ]) x v
 let fma_add_fma b sum v x = add_fma b (fma b sum v x) v x
 
@@ -695,9 +702,9 @@ let in_loop lines =
   in
   go [] false lines
 
-let stays_in_place ?(steps = 12) step vector =
+let stays_in_place ?before ?(steps = 12) step vector =
   let machine = { Toy.general = 8; vector } in
-  let after = allocated machine (tile machine ~step 12) in
+  let after = allocated machine (tile ?before machine ~step 12) in
   let loop = in_loop after in
   equal int ~msg:"vector instructions in the loop" steps
     (count "ADD.4" loop + count "fma.4" loop);
@@ -705,8 +712,8 @@ let stays_in_place ?(steps = 12) step vector =
   equal int ~msg:"spills" 0 (count "spill" after);
   equal int ~msg:"fills" 0 (count "fill" after)
 
-let in_place name ?steps step vector =
-  test name (fun () -> stays_in_place ?steps step vector)
+let in_place name ?before ?steps step vector =
+  test name (fun () -> stays_in_place ?before ?steps step vector)
 
 (* A trip that makes as many vectors as there are registers before it adds to
    either of two sums, which leave their registers and are each read from their
@@ -752,6 +759,14 @@ let stored_where_read () =
 let read_where_written () =
   let reads = List.filter reads_slot (step_from_slot ()) in
   equal int ~msg:"steps that read a slot" 1 (List.length reads)
+
+(* A sum that adds the trip's number at each of two steps, and whose value
+   before them is read between them. *)
+let read_between_steps () =
+  let trip = [ Get 0; Alu (Add, 0, 1); Write 1; Alu (Add, 0, 2); Set (0, 0) ] in
+  let nest = [ Imm 5; Start 0; Loop (Constant 3, trip); Get 0; Write 0 ] in
+  let after = allocated few (list_of few nest) in
+  equal (list int) [ 5; 5; 7; 11 ] (last_stored 4 after)
 
 (* More constants than registers, each read twice. *)
 let remade () =
@@ -1635,6 +1650,10 @@ let registers =
         ~id:(Printf.sprintf "%d registers") [ 16; 31 ] (fun vector ->
           stays_in_place ~steps:36 fma_add_fma vector);
       in_place "a sum whose step writes any register stays in its own" add 16;
+      in_place "a sum of three such steps stays in its own" ~before:2 ~steps:36
+        adds 16;
+      test "a sum's value read after its next step stays apart from it"
+        read_between_steps;
       test "a value is stored only where its slot is then read"
         stored_where_read;
       test "a value is read from its slot by the line that writes it anew"

@@ -42,10 +42,12 @@
     a unit of a longer one, the operand of a {!Isa.join}, where it may take that
     unit wherever the longer may be, and the longer has more places than the
     other registers of any line can take: what computes it writes it in place.
-    The copy leaves the list. The register of an instruction's result and that
-    of the operand it {{!Isa.Over_first}writes over} then become one by the same
-    rule, where either is written more than once. Such a sum is added to in
-    place, whether its instructions write over an operand or not.
+    The copy leaves the list. The register of an instruction's result then
+    becomes one, by the same rule, with that of an operand it
+    {{!Isa.type-writes}may write over}, the first that can, where the operand's
+    is written more than once. Where the machine must write over the operand, it
+    is enough that the result's is. So a sum keeps one register through its
+    steps, unless a value between two of them is read later.
 
     {b Where ways meet.} A loop's first line is reached from above and from its
     last line, and the line after a branch from its last line and from the jump
