@@ -7,8 +7,9 @@
 (* Division and square roots made from seeds, against the host's own, and those
    of integers against [Bigint]'s. On the host the seeds are C expressions as
    wrong as [Renderer.seeds] allows; on a GPU they are the processor's, in C for
-   CUDA, and in the instructions that tolk writes for NVIDIA and AMD. A power of
-   two is not exact, but is of NVIDIA's estimates, so its error is held here. *)
+   CUDA, and in the instructions that tolk writes for NVIDIA and AMD. Powers of
+   two and logarithms are not exact, but a GPU computes them at a range of
+   float32s in one kernel, so NVIDIA's errors are held here. *)
 
 open Windtrap
 open Tolk
@@ -746,23 +747,25 @@ let nvidia_double =
   group "NVIDIA's seeds of float64"
     [ within "1 / x" reciprocal; within "1 / sqrt x" reciprocal_sqrt ]
 
-(* The power in NVIDIA's instructions, against the float64's rounded once, at
-   every float32 of a magnitude from 2^-25 to below 2^8: the power of a lesser
-   one is 1, and of a greater one 0 or infinite. Element [i] is the greatest
-   distance over its share of the magnitudes, of either sign. *)
-let nvidia_exp2 =
+let nvidia = List.find (fun t -> t.name = "NVIDIA's instructions") targets
+
+(* The greatest distance, in units, of [f] in NVIDIA's instructions from the
+   float64's rounded once, at the float32s of bits [from] to below [until] and,
+   where [negated], their negations. Element [i] of the kernel's output is the
+   greatest over its share of them. *)
+let farthest f ~from ~until ~negated =
   let share = 0x1000 in
-  let count = 33 * 0x800000 / share in
+  let count = (until - from) / share in
   let kernel =
     let range n axis = Ops.range ~axis_type:Weak (Int n) [ axis ] in
-    let i = range count 0 and j = range share 1 and sign = range 2 2 in
-    let bits = Ops.O.((i * int share) + j + int 0x33000000) in
+    let i = range count 0 and j = range share 1 in
+    let sign = range (if negated then 2 else 1) 2 in
+    let bits = Ops.O.((i * int share) + j + int from) in
     let magnitude = Ops.bitcast (Ops.cast bits Uint32) Dtype.Float32 in
     let x = Ops.where Ops.O.(sign < int 1) magnitude Ops.O.(-magnitude) in
-    let y = Ops.exp2 x in
-    let right = Ops.cast (Ops.exp2 (Ops.cast x Float64)) Dtype.Float32 in
+    let right = Ops.cast (f (Ops.cast x Dtype.Float64)) Dtype.Float32 in
     let rank y = Ops.cast (Ops.bitcast y Dtype.Uint32) Dtype.Int64 in
-    let apart = Ops.O.(rank y - rank right) in
+    let apart = Ops.O.(rank (f x) - rank right) in
     let far = Ops.alu apart Op.Max [ Ops.alu apart Op.Neg [] ] in
     let worst = Ops.reduce far Op.Max [ j; sign ] in
     let out =
@@ -772,6 +775,14 @@ let nvidia_exp2 =
       ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
       [ Ops.end_ (Ops.store out worst) [ i ] ]
   in
+  let program = Codegen.to_program kernel (nvidia.renderer ()) in
+  let distances = List.assoc 0 (nvidia.run program []) in
+  let worst = Array.fold_left Dtype.Value.max (`Int Bigint.zero) distances in
+  Bigint.to_int (Dtype.Value.to_z worst)
+
+(* The powers are held at every magnitude from 2^-25 to below 2^8: the power of
+   a lesser one is 1, and of a greater one 0 or infinite. *)
+let nvidia_exp2 =
   let exact =
     let ends =
       Float.
@@ -790,9 +801,8 @@ let nvidia_exp2 =
     in
     Array.of_list (List.init 279 (fun i -> Float.of_int (i - 150)) @ ends)
   in
-  let target = List.find (fun t -> t.name = "NVIDIA's instructions") targets in
   let power =
-    computes target Float32 1 (function
+    computes nvidia Float32 1 (function
       | [ x ] -> Ops.exp2 x
       | _ -> assert false)
   in
@@ -805,13 +815,16 @@ let nvidia_exp2 =
           equal wrongs [||]
             (differences (fun i -> [ exact.(i) ]) expected (power [ exact ])));
       test "is within 2 units" (fun () ->
-          let program = Codegen.to_program kernel (target.renderer ()) in
-          let distances = List.assoc 0 (target.run program []) in
-          let worst =
-            Array.fold_left Dtype.Value.max (`Int Bigint.zero) distances
-          in
-          at_most int ~than:2 (Bigint.to_int (Dtype.Value.to_z worst)));
+          at_most int ~than:2
+            (farthest Ops.exp2 ~from:0x33000000 ~until:0x43800000 ~negated:true));
     ]
+
+(* The logarithms are held from 2^-8 to below 2^8, around 1, where the exponent
+   and the mantissa's logarithm cancel. Beyond, the exponent dwarfs the rest. *)
+let nvidia_log2 =
+  test "NVIDIA's logarithm is within a unit" (fun () ->
+      at_most int ~than:1
+        (farthest Ops.log2 ~from:0x3b800000 ~until:0x43800000 ~negated:false))
 
 let on target =
   let each tests = List.map (tests target) [ single; double ] in
@@ -832,5 +845,5 @@ let of_ordinary =
 let () =
   exit
     (run "Tolk.Exact"
-       (nvidia_double :: nvidia_exp2 :: alone :: of_ordinary
+       (nvidia_double :: nvidia_exp2 :: nvidia_log2 :: alone :: of_ordinary
       :: List.map on targets))
