@@ -629,30 +629,26 @@ let e2m1_placed = Float.ldexp 1. 126
    [Uint8] below 16, and the e8m0 [scale] byte, the value the float32 route
    rounds a float32 product to, by exact steps.
 
-   A code [s e1 e0 m] goes to the bfloat16 of bits [s << 15 | e1 e0 m << 6]:
-   exponent field [e] and top mantissa bit [m], which is the code times
-   [2^-126], the subnormal [m/2 · 2^-126] where [e] is [0]; one product by
-   [2^126] makes it the code. The scale is the bfloat16 of bits [s << 7],
-   [2^-127] (bits [0x0040]) at [0] and NaN at [255], as {!scaled}'s float32
-   where the target keeps subnormals.
-   A code, of two significant bits, times a power of two of bfloat16's
-   range is exact, an overflow's infinity included: bfloat16 and float32
-   share the range. One product by [2^(s - 1)] would overflow past
-   [s = 128]. Codes [±0.5] multiply the subnormal [2^-127], so a target
-   takes this only where its multiplies keep subnormals at full rate
-   ({!Tolk.Renderer.t.full_rate_subnormals}). *)
+   A code [s e1 e0 m] goes to the bfloat16 of bits [s << 15 | e1 e0 m << 6], the
+   fields of [c << 12 | c << 6], which don't overlap for a code below 16, so
+   that one product makes both. With exponent field [e] and top mantissa bit
+   [m], that is the code times [2^-126], the subnormal [m/2 · 2^-126] where [e]
+   is [0]; one product by [2^126] makes it the code. The scale is the bfloat16
+   of bits [s << 7], [2^-127] (bits [0x0040]) at [0] and NaN at [255], as
+   {!scaled}'s float32 where the target keeps subnormals. A code, of two
+   significant bits, times a power of two of bfloat16's range is exact, an
+   overflow's infinity included: bfloat16 and float32 share the range. One
+   product by [2^(s - 1)] would overflow past [s = 128]. Codes [±0.5] multiply
+   the subnormal [2^-127], so a target takes this only where its multiplies keep
+   subnormals at full rate ({!Tolk.Renderer.t.full_rate_subnormals}). *)
 let e2m1_bfloat16 code scale =
   let k x n = Shape.const_like x (`Int (Bigint.of_int n)) in
   let bf16 x = Ops.bitcast (Ops.cast x Dtype.Uint16) Dtype.Bfloat16 in
   let c = Ops.cast code Dtype.Uint32 in
-  let sign = 1 lsl e2m1_sign in
-  let bits =
-    Ops.bitwise_or
-      (Ops.shl (Ops.bitwise_and c (k c sign)) (k c (bf16_sign - e2m1_sign)))
-      (Ops.shl
-         (Ops.bitwise_and c (k c (sign - 1)))
-         (k c bf16_mantissa_top))
-  in
+  let sign = 1 lsl e2m1_sign and to_sign = bf16_sign - e2m1_sign in
+  let twice = Ops.mul c (k c ((1 lsl to_sign) lor (1 lsl bf16_mantissa_top))) in
+  let fields = (sign lsl to_sign) lor ((sign - 1) lsl bf16_mantissa_top) in
+  let bits = Ops.bitwise_and twice (k c fields) in
   let s = Ops.cast scale Dtype.Uint32 in
   let scale =
     Ops.where
