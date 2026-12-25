@@ -749,6 +749,10 @@ let step_from_slot () =
 let stored_where_read () =
   equal int ~msg:"stores of two values" 2 (count "spill" (step_from_slot ()))
 
+let read_where_written () =
+  let reads = List.filter reads_slot (step_from_slot ()) in
+  equal int ~msg:"steps that read a slot" 1 (List.length reads)
+
 (* More constants than registers, each read twice. *)
 let remade () =
   let write = List.init 6 (fun k -> Write k) in
@@ -1633,6 +1637,8 @@ let registers =
       in_place "a sum whose step writes any register stays in its own" add 16;
       test "a value is stored only where its slot is then read"
         stored_where_read;
+      test "a value is read from its slot by the line that writes it anew"
+        read_where_written;
       test "a loop fills nothing that its trips evict unread" filled_once;
       test "a register that every trip writes first is free before the loop"
         written_every_trip;

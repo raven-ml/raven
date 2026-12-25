@@ -11397,8 +11397,9 @@ folded to another value.
 - **tolk:** `Regalloc.allocate`, `Isa.t`'s `from_memory`; `X86.on_memory`.
 - **Differs:** an operand in no register is read from its slot by the
   instruction itself, if the machine has a form for it, where each register it
-  could take holds a value wanted sooner. The scan orders evictions by each
-  loop's end too, where the next trip reads a register before writing it.
+  could take holds a value wanted sooner, as each does where the instruction
+  writes the operand's register anew. The scan orders evictions by each loop's
+  end too, where the next trip reads a register before writing it.
 - **Reason:** (d): a fill evicts a value of the loop that is then filled again.
   `host/sin_nested_8` in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Regalloc suite, `values`, whose cover `an operand in a slot`

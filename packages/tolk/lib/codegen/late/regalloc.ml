@@ -952,15 +952,16 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
     List.iter (take_turn i) before;
     (* An operand of one unit that no register holds is read from its home, if
        the instruction can, where each register it could take holds one wanted
-       before it is again. *)
+       before it is again. What the line writes anew is not. *)
     let from_memory r =
+      let again = if List.memq r (defs l) then 2 * n else wanted r (i + 1) in
       let is_it s = List.memq r s in
-      let is_sooner again p = List.mem p !taken || until i p <= again in
+      let is_sooner p = List.mem p !taken || until i p <= again in
       let places = Array.map (fun p -> p + r.at) r.run.choices.firsts in
       match (r.home, List.find_index is_it l.operands) with
       | Some ((Slot _ | Made _) as home), Some k
         when Option.is_none now.from_memory
-             && Array.for_all (is_sooner (wanted r (i + 1))) places
+             && Array.for_all is_sooner places
              && List.compare_length_with (List.filter is_it l.operands) 1 = 0
              && List.compare_length_with (List.nth l.operands k) 1 = 0
              && Option.is_some
