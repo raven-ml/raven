@@ -644,10 +644,11 @@ val outline :
 
     A transformation of a call derives a program from the call's ({!derive}):
     its forward-mode derivative, its map, its parts known and unknown to a tape,
-    or its transpose. A site keeps one program per derivation and argument
-    forms, compared by the forms' dtypes, shapes and placements and by the lanes
-    of the maps the site's program names. Two calls share a derived program only
-    when these are equal, and a derived program compiles once. *)
+    its transpose, or itself without its emissions. A site keeps one program per
+    derivation and argument forms, compared by the forms' dtypes, shapes and
+    placements and by the lanes of the maps the site's program names. Two calls
+    share a derived program only when these are equal, and a derived program
+    compiles once. *)
 
 val site :
   name:string ->
@@ -713,6 +714,9 @@ type derivation =
           holds, given a cotangent of each result where [cts] holds: over the
           other arguments and the cotangents; to the cotangents of the linear
           arguments that receive one, then the running values out. *)
+  | Unobserved
+      (** The program without its emissions, nor those of the programs it
+          carries, over the same arguments, to the same results. *)
 
 (** The type for an operation that rearranges or reinterprets a value's elements
     and computes nothing. *)
@@ -1029,8 +1033,9 @@ val map_operands : map -> construct -> construct
 
 val map_programs : (t -> t) -> construct -> construct
 (** [map_programs f c] is [c] with each program [p] it carries replaced by
-    [f p]. A call gets a site of its new body, with no compiled form and no
-    derived program yet. *)
+    [f p], and [c] itself where [f p] is [p] for each that {!carried} lists, so
+    that a call keeps its compiled form. A call of another body gets a site of
+    it, with no compiled form and no derived program yet. *)
 
 val stacked : int -> form -> form
 (** [stacked n f] is the form of a value of [f]'s with a leading axis of [n], in

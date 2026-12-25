@@ -1470,8 +1470,36 @@ let minimum a =
   in
   Rune.root one ~residual:(Rune.grad' objective) (fun () -> Nx.copy a)
 
+(* A gradient whose linear solve calls the compiled function [solve] makes one
+   program of it, which every later gradient runs. *)
+let test_compiled_solve solve () =
+  Rune_support.Compiled.here ();
+  let solve = Rune.jit' solve in
+  let loss a =
+    Nx.sum
+      (Rune.root one
+         ~linear_solve:(fun op b -> solve (Nx.div b (op (Nx.ones_like b))))
+         ~residual:(fun x -> Nx.sub (Nx.mul a x) (vec [| 6.; 6. |]))
+         (fun () -> Nx.div (vec [| 6.; 6. |]) a))
+  in
+  let a = vec [| 2.; 3. |] in
+  let before = Rune.variants () and evaluated = Rune.evaluations () in
+  let gradient () = Rune.grad' loss a in
+  let first = gradient () in
+  equal ~msg:"gradient" (close ()) (vec [| -1.5; -2. /. 3. |]) first;
+  equal ~msg:"again" (exact ()) first (gradient ());
+  equal ~msg:"programs compiled" int 1 (Rune.variants () - before);
+  equal ~msg:"calls evaluated" int 0 (Rune.evaluations () - evaluated)
+
 let compiled_tests =
+  let probe = Rune.Probe.make one in
   [
+    test "a linear solve's compiled call runs compiled"
+      (test_compiled_solve (fun b -> Nx.mul_s b 1.));
+    test "a linear solve's compiled call that emits runs compiled"
+      (test_compiled_solve (fun b ->
+           Rune.Probe.emit probe b;
+           Nx.mul_s b 1.));
     test "a residual whose gradient pads with created zeros compiles" (fun () ->
         let a = vec [| 0.5; 2.; 3. |] in
         let f a = Nx.sum (Nx.sin (minimum a)) in

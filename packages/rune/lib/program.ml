@@ -169,6 +169,7 @@ type derivation =
     }
   | Known of { unknown : bool array; donated : bool array }
   | Transpose of { linear : bool array; cts : bool array }
+  | Unobserved
 
 (* A form's abstract value: its dtype, shape and placement. *)
 let same_abstract (F f) (F g) =
@@ -183,7 +184,8 @@ let same_derivation a b =
       a.lanes = b.lanes && a.sums = b.sums && a.n = b.n && a.named = b.named
   | Known a, Known b -> a.unknown = b.unknown && a.donated = b.donated
   | Transpose a, Transpose b -> a.linear = b.linear && a.cts = b.cts
-  | (Jvp _ | Vmap _ | Known _ | Transpose _), _ -> false
+  | Unobserved, Unobserved -> true
+  | (Jvp _ | Vmap _ | Known _ | Transpose _ | Unobserved), _ -> false
 
 type key = { derivation : derivation; forms : form array; lanes : int list }
 
@@ -203,6 +205,7 @@ module Table = Cache.Make (struct
       | Vmap { lanes; sums; n; _ } -> Hashtbl.hash (1, lanes, sums, n)
       | Known { unknown; donated } -> Hashtbl.hash (2, unknown, donated)
       | Transpose { linear; cts; _ } -> Hashtbl.hash (3, linear, cts)
+      | Unobserved -> 4
     in
     Array.fold_left
       (fun h (F f) ->
@@ -778,35 +781,9 @@ let once f =
             cell := Some p;
             p)
 
-let rec map_programs f = function
-  | ( Detach _ | Lanes _ | Lane_index _ | Add _ | Accumulate _ | Emit _
-    | Callback _ | Operator _ ) as c ->
-      c
-  | Scan s -> Scan { s with step = f s.step }
-  | Call c ->
-      let body = f c.body in
-      Call { c with body; site = bare c.site body }
-  | Custom c ->
-      let derivative =
-        match c.derivative with
-        | Tangent t -> Tangent (f t)
-        | Pullback p -> Pullback (f p)
-      in
-      Custom { c with primal = f c.primal; derivative }
-  | Linear c ->
-      let transpose =
-        match c.transpose with Traced t -> Traced (f t) | Host _ as h -> h
-      in
-      Linear { c with apply = Option.map f c.apply; transpose }
-  | Remat r -> Remat { r with body = f r.body }
-  | Root r -> Root { r with system = map_system f r.system }
-  | Solve s -> Solve { s with system = map_system f s.system }
-  | Attention_linear _ as c -> c
-  | Switch s -> Switch { s with branches = Array.map f s.branches }
-
 (* A system's programs at its construct's level; the operator's, a lane's,
    stay. *)
-and map_system f s =
+let map_system f s =
   {
     s with
     residual = f s.residual;
@@ -814,6 +791,36 @@ and map_system f s =
     transpose = once (fun ~name -> f (s.transpose ~name));
     solve = f s.solve;
   }
+
+let map_programs f c =
+  let mapped =
+    match c with
+    | Detach _ | Lanes _ | Lane_index _ | Add _ | Accumulate _ | Emit _
+    | Callback _ | Operator _ | Attention_linear _ ->
+        c
+    | Scan s -> Scan { s with step = f s.step }
+    | Call k ->
+        let body = f k.body in
+        if body == k.body then c
+        else Call { k with body; site = bare k.site body }
+    | Custom k ->
+        let derivative =
+          match k.derivative with
+          | Tangent t -> Tangent (f t)
+          | Pullback p -> Pullback (f p)
+        in
+        Custom { k with primal = f k.primal; derivative }
+    | Linear k ->
+        let transpose =
+          match k.transpose with Traced t -> Traced (f t) | Host _ as h -> h
+        in
+        Linear { k with apply = Option.map f k.apply; transpose }
+    | Remat r -> Remat { r with body = f r.body }
+    | Root r -> Root { r with system = map_system f r.system }
+    | Solve s -> Solve { s with system = map_system f s.system }
+    | Switch s -> Switch { s with branches = Array.map f s.branches }
+  in
+  if List.for_all2 ( == ) (carried mapped) (carried c) then c else mapped
 
 (* Forms *)
 
@@ -1056,14 +1063,23 @@ let rec unobserved p =
   if not p.emits then p
   else
     let keep = function Do { c = Emit _; _ } -> false | _ -> true in
-    let eqn = function
-      | Do { c; base } -> Do { c = map_programs unobserved c; base }
-      | e -> e
-    in
+    let eqn = function Do { c; base } -> Do { c = quiet c; base } | e -> e in
     let eqns =
       Array.map eqn (Array.of_list (List.filter keep (Array.to_list p.eqns)))
     in
     remade ~eqns ~emits:false p
+
+(* [c] with the programs it carries {!unobserved}. A call's is derived at its
+   site, so that it compiles once. *)
+and quiet = function
+  | Call c when c.body.emits ->
+      let forms = Array.map form c.args in
+      let d =
+        derive c.site Unobserved forms (fun () ->
+            ((unobserved c.body, forms), [||], None))
+      in
+      Call { c with body = d.program; site = d.at }
+  | c -> map_programs unobserved c
 
 type 'd where = Nowhere | At of 'd Nx.Placement.t option
 
@@ -1528,7 +1544,8 @@ and attention_linear spec ~transposed data args =
     (Array.map any data) (Array.map any args)
   |> Array.map (fun (Nx.Prim.Any y) -> V y)
 
-(* [p] with the operator [id]'s applications calls of [body]'s programs. *)
+(* [p] with the operator [id]'s applications calls of [body]'s programs, [p]
+   itself where it applies none. *)
 and fill (p : t) ~id body =
   let eqn = function
     | Do { c = Operator o; base } when o.id = id ->
@@ -1536,12 +1553,14 @@ and fill (p : t) ~id body =
         let args = Array.concat [ o.args; o.data; captures ] in
         let site = evaluated ~name:"Rune.root" body in
         Do { c = Call { body; args; site; seeds = [||] }; base }
-    | Do { c; base } ->
-        Do { c = map_programs (fun q -> fill q ~id body) c; base }
-    | e -> e
+    | Do { c; base } as e ->
+        let c' = map_programs (fun q -> fill q ~id body) c in
+        if c' == c then e else Do { c = c'; base }
+    | Op _ as e -> e
   in
   let eqns = Array.map eqn p.eqns in
-  remade ~eqns ~emits:(Array.exists emitting eqns) p
+  if Array.for_all2 ( == ) eqns p.eqns then p
+  else remade ~eqns ~emits:(Array.exists emitting eqns) p
 
 and solving system ~transposed =
   fill system.solve ~id:system.id (fun ~transposed:t ~lanes ->
@@ -2832,7 +2851,7 @@ let silenced f =
     | Construct { c = Some (Emit _) } -> Some [||]
     | Construct { c = Some c } when List.exists (fun p -> p.emits) (carried c)
       ->
-        Some (perform (map_programs unobserved c))
+        Some (perform (quiet c))
     | _ -> None
   in
   handle { answer } f ()

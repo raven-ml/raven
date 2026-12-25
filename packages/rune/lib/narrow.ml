@@ -562,16 +562,9 @@ and construct c ~ins ~kept =
 
 (* [c] with each program it carries narrowed, [c] where none changes. *)
 and carrying c =
-  let narrowed q =
-    fst (chained q ~params:(fun _ -> None) ~offered:(fun _ -> false))
-  in
-  let qs = List.map (fun q -> (q, narrowed q)) (carried c) in
-  if List.for_all (fun (q, q') -> q == q') qs then c
-  else
-    map_programs
-      (fun q ->
-        match List.assq_opt q qs with Some q' -> q' | None -> narrowed q)
-      c
+  map_programs
+    (fun q -> fst (chained q ~params:(fun _ -> None) ~offered:(fun _ -> false)))
+    c
 
 (* A program with no loop of its own anywhere narrows nothing, as a gradient
    function that returns its gradients: it is [p]. *)

@@ -1637,6 +1637,25 @@ let total_rows () =
    row r, its solve Newton's iteration and its linear solve the default dense
    one: the backward scan solves the transposed system once per row. *)
 let root_rows () =
+  (* The gradient at [a] of x = a², whose linear solve halves its error 50
+     times. *)
+  let jit_solved a =
+    let solve =
+      Rune.jit' (fun b ->
+          let rec go n x =
+            if n = 0 then x
+            else go (n - 1) (Nx.add (Nx.mul_s x 0.5) (Nx.mul_s b 0.5))
+          in
+          go 50 b)
+    in
+    let squared a =
+      Rune.root Nx.Ptree.tensor
+        ~linear_solve:(fun _ b -> solve b)
+        ~residual:(fun x -> Nx.sub x (Nx.mul a a))
+        (fun () -> Nx.mul a a)
+    in
+    fun () -> Rune.grad' (fun a -> Nx.sum (squared a)) a
+  in
   let rs = floats 16 and a = host (Nx.full f32 [| 1 |] 2.) in
   let sqrt_root a =
     Rune.root Nx.Ptree.tensor
@@ -1663,6 +1682,11 @@ let root_rows () =
     warm "grad-root-in-scan-16-replay"
       (fun () -> Rune.jit' (Rune.grad' f))
       (fun g -> synced (g a));
+    (* Not compiled, but for its linear solve, a compiled call of 100
+       operations. *)
+    warm "grad-root-jit-solve-65536"
+      (fun () -> jit_solved (floats 65536))
+      (fun g -> synced (g ()));
   ]
 
 (* WarmStart: a compiled function's first call, its trace, lowering and link,

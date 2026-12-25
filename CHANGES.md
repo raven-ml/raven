@@ -789,6 +789,9 @@ New:
 - `Rune.root` differentiates a solver's result through its residual, which
   runs only inside a differentiation, and `remat` computes a function again in
   the backward pass.
+- A compiled function that `Rune.root`'s `linear_solve` calls runs compiled in
+  an eager gradient, where nx evaluated it. On an x86-64 core, a solve of 100
+  operations over 65536 `float64` takes the gradient 0.19 ms instead of 2.7.
 - A compiled `scan` or `iterate` writes only the updates of an array its step
   changes by scatters, even where the step reads the array to choose them, as a
   heap, a queue or `Quad.cubature`'s partition does. Before, each step copied
