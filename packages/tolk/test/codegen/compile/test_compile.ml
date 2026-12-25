@@ -67,6 +67,36 @@ let doubled_on d =
   let f64 () = storage ~device:d ~dtype:Float64 4 in
   linear [ Ops.call doubled [ f64 (); f64 () ] ]
 
+(* A kernel no other call compiles, whose parameters start on 16 bytes, but for
+   the one it writes, which starts [phase] bytes past. *)
+let fresh_kernel ?(phase = 0) () =
+  let out = Shape.param ~shape:[ Int 4 ] ~phase 0 Float32 in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+  let x = Ops.index (buffer 1 4) [ i ] in
+  let k = Ops.float ~dtype:Float32 (float_of_int (Ops.unique_num ())) in
+  let store = Ops.store (Ops.index out [ i ]) (Ops.mul x k) in
+  Ops.sink ~kernel:(Ops.kernel_info ~name:"fresh" ()) [ Ops.end_ store [ i ] ]
+
+(* Schedules of kernels that suit their arguments, but for the last, which reads
+   floats 4 bytes past a boundary. *)
+let off_start_schedules =
+  let off () = Ops.new_buffer ~phase:4 "CPU" 4 Float32 in
+  let suited () = Ops.call (fresh_kernel ()) [ storage 4; storage 4 ]
+  and unsuited () = Ops.call (fresh_kernel ()) [ storage 4; off () ] in
+  [
+    ("a kernel alone", fun () -> linear [ suited (); unsuited () ]);
+    ( "a launch's member",
+      fun () -> linear [ suited (); Shape.launch [ suited (); unsuited () ] ] );
+    ( "a launch of one member",
+      fun () -> linear [ suited (); Shape.launch [ unsuited () ] ] );
+    ( "a kernel that writes the storage it reads, through a parameter that \
+       suits it",
+      fun () ->
+        let state = off () in
+        let call = Ops.call (fresh_kernel ~phase:4 ()) [ state; state ] in
+        linear [ suited (); call ] );
+  ]
+
 (* Compiles a kernel for [target], a host's in instructions. *)
 let compiled_for target () =
   let targets _ = target_of_string target in
@@ -233,6 +263,14 @@ let compiling =
             linear [ Ops.call (program plus_one) [ storage 4; storage 4 ] ]
           in
           equal uop l (Compile.lower_and_compile ~targets l));
+      cases
+        "refuses a kernel whose argument starts elsewhere than its parameter \
+         assumes, before any kernel compiles, for"
+        ~id:fst off_start_schedules (fun (_, schedule) ->
+          let before = Codegen.programs () in
+          raises_match (Exn.invalid_arg ~sub:"its parameter assumes a start")
+            (fun () -> Compile.lower_and_compile ~targets (schedule ()));
+          equal int ~msg:"programs made" 0 (Codegen.programs () - before));
       test "raises Invalid_argument when no renderer serves a call's target"
         (fun () ->
           rejects (fun () ->

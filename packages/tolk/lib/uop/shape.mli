@@ -522,21 +522,22 @@ val storage_phase : Ops.t -> int * int
 (** [storage_phase u] is the alignment and phase [(align, phase)]
     ({!Ops.type-param_arg}) of the storage [u] views: its storage's, moved by
     the bytes a shrink skips when it shrinks the storage seen whole, a buffer or
-    a stage the schedule allocates, in row-major order. A shrink by a symbolic
-    start known only to multiples of fewer bytes than the storage's alignment,
-    such as a window that moves with a range, lowers the alignment to the
-    largest power of two those bytes are a multiple of, and a symbolic start
-    into a view that reorders or pads the storage keeps only the element's size.
-    Any other view keeps its storage's: a reordering, a bitcast or an ordering.
-    A stage of a view of a buffer through movements and bitcasts is the view
-    when scheduling finds it contiguous, and storage of its own on a 16-byte
-    boundary otherwise, so it has what both hold: phase [0] and the largest
-    power of two up to the buffer's alignment that the view's first byte is a
-    multiple of; [(1, 0)] when a size is symbolic. A view whose first or last
-    element is padding, or whose last element does not lie as many elements past
-    its first as a run of its size, is no run, and its stage has [(16, 0)].
-    Storage on a disk, which no vector access reads, and anything else that is
-    not storage or a view of it have [(16, 0)]. *)
+    a stage the schedule allocates, or a run of either, as a planned buffer is
+    of its arena, in row-major order. A shrink by a symbolic start known only to
+    multiples of fewer bytes than the storage's alignment, such as a window that
+    moves with a range, lowers the alignment to the largest power of two those
+    bytes are a multiple of. A shrink past the first element of any other view,
+    such as one that reorders or pads the storage or has a symbolic size, keeps
+    only the element's size. Any other view keeps its storage's: a reordering, a
+    bitcast or an ordering. A stage of a view of a buffer through movements and
+    bitcasts is the view when scheduling finds it contiguous, and storage of its
+    own on a 16-byte boundary otherwise, so it has what both hold: phase [0] and
+    the largest power of two up to the buffer's alignment that the view's first
+    byte is a multiple of; [(1, 0)] when a size is symbolic. A view whose first
+    or last element is padding, or whose last element does not lie as many
+    elements past its first as a run of its size, is no run, and its stage has
+    [(16, 0)]. Storage on a disk, which no vector access reads, and anything
+    else that is not storage or a view of it have [(16, 0)]. *)
 
 val fits_start : param:int * int -> int * int -> bool
 (** [fits_start ~param start] is [true] iff storage that starts at [start]
@@ -546,6 +547,10 @@ val fits_start : param:int * int -> int * int -> bool
 val allocated_start : int * int
 (** [allocated_start] is [(16, 0)], the start of storage that scheduling
     allocates: on a 16-byte boundary. *)
+
+val pp_start : Format.formatter -> int * int -> unit
+(** [pp_start] formats a start [(align, phase)] in words, as
+    [4 bytes past a 16-byte boundary]. *)
 
 val param_start : Ops.t -> int -> (int * int) option
 (** [param_start body slot] is the start [(align, phase)] that the storage
@@ -671,7 +676,8 @@ val launch : Ops.t list -> Ops.t
     arguments are those of [calls], each once, storage first, and each member
     calls its kernel, compiled on its own, on the launch's parameters at those
     arguments, a variable its kernel holds in an argument's slot becoming a
-    nameless parameter of that slot. A scalar parameter of the launch has its
+    nameless parameter of that slot. A storage parameter of the launch starts
+    where its argument does ({!storage_phase}). A scalar parameter has its
     argument's bounds, narrowed to those of each member's parameter it is passed
     to. The launch's kernel information is named ["launch"] and [optimized],
     since each member keeps its own optimisations.

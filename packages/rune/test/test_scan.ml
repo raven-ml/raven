@@ -1929,6 +1929,26 @@ let test_constant_take () =
   compiles ~msg:"take" f
     (on0 (Nx.create f32 [| 4; 3 |] (Array.init 12 Float.of_int)))
 
+(* Rows of two doubles that lie 16 bytes apart in memory planned among other
+   buffers: beside storing its row, each step reads the halves of its carry, one
+   of them 8 bytes past its start. *)
+let test_double_rows () =
+  Compiled.here ();
+  let xs =
+    on0 (Nx.init Nx.float64 [| 3; 2 |] (fun i -> Float.of_int (i.(0) + i.(1))))
+  in
+  let half lo c = Nx.slice [ R (lo, lo + 1) ] c in
+  let step c x =
+    (Nx.concatenate ~axis:0 [ half 1 c; Nx.add (half 0 c) (half 0 x) ], c)
+  in
+  let summed xs =
+    let init = on0 (Nx.zeros Nx.float64 [| 2 |]) in
+    Nx.sum ~axes:[ 0 ] (snd (Rune.scan' step ~init xs))
+  in
+  equal (array float_exact)
+    (Nx.to_array (summed xs))
+    (Nx.to_array (Rune.jit' summed xs))
+
 (* A scan whose next carry is the carry plus the gradient of a stack read by
    regions, or a descent over the stack, gives eager's bits compiled: where
    the regions leave rows of the carry, one of them [-0.], where they
@@ -3332,6 +3352,8 @@ let () =
              test "a take at constant indices" test_constant_take;
              test "an empty carry beside rows" test_empty_carry;
              test "a carry summing a stack's gradient" test_stacked_carry;
+             test "rows of two doubles beside a carry read by halves"
+               test_double_rows;
              prop ~examples:call_examples
                "a compiled call in a step computes its own bits" call_cases
                law_call;

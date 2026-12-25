@@ -342,6 +342,22 @@ let split_launches ?lowered targets linear =
   in
   entries linear
 
+(* Starts *)
+
+(* Checks where the arguments of each kernel that [linear] calls, alone or in a
+   launch, start: its vector accesses are merged for the starts its parameters
+   assume. A launch's members take its parameters, so it is checked on its
+   arguments and they on those. Checked before the kernels are programs: one in
+   instructions reads its arguments from a buffer, and shows no start. *)
+let verify_starts linear =
+  let called c =
+    let b = body c in
+    if Shape.is_launch b then c :: src b
+    else if op b = Op.Sink then [ c ]
+    else []
+  in
+  Spec.verify_starts (List.concat_map called (calls linear))
+
 (* Samples *)
 
 (* [u], an expression of the ranges [env] holds the trips of and of variables,
@@ -450,6 +466,7 @@ let unsampled samples (ast, ren) =
   else (with_beam (Fun.const 0) ast, ren)
 
 let lower_and_compile ?search ~targets linear =
+  if Setting.value Setting.spec <> 0 then verify_starts linear;
   (* The kernels the splits lower for their threads, kept for their programs. *)
   let lowered = Codegen.lowered () in
   let linear = split_launches ~lowered targets linear in

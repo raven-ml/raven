@@ -100,7 +100,9 @@ val kernel_graph : t
     views of storage ({!Op.Shrink}) that move with those ranges. The ranges'
     bounds and the views' bounds are constants, loop ranges, and weak integer
     sums and products of them. A call's arguments start where its parameters
-    assume, as {!shared}'s calls do. *)
+    assume, as {!shared}'s calls do, but for storage it reads and also writes
+    through another ({!Shape.reads_storage_written}): scheduling copies it to
+    where the parameter starts. *)
 
 (** {1:verify Verifying} *)
 
@@ -115,3 +117,11 @@ val type_verify : calls:Ops.calls -> t -> Ops.t -> unit
     operation, type and argument, and its own argument. The printed graph has no
     line for a constant and numbers the bodies' nodes too, so the node is found
     in it by what the message names beside the position. *)
+
+val verify_starts : Ops.t list -> unit
+(** [verify_starts calls] checks that each storage argument of each of [calls],
+    calls of kernels, starts where its parameter assumes, as {!shared}'s calls
+    do. It walks a kernel that several call once.
+
+    Raises [Invalid_argument] on the first that does not, naming the kernel, the
+    argument and both starts. *)

@@ -161,10 +161,6 @@ let is_scalar_param x =
 let rec strip_reshape s =
   if op s = Op.Reshape then strip_reshape (nth s 0) else s
 
-let pp_start ppf (align, phase) =
-  if phase = 0 then Format.fprintf ppf "on a %d-byte boundary" align
-  else Format.fprintf ppf "%d bytes past a %d-byte boundary" phase align
-
 (* Whether the call [c] can take its argument [a] as it is, wherever it starts.
    Preparing the graph has made each run of storage one shrink of it
    ({!Prepare.prepare_rangeify}). *)

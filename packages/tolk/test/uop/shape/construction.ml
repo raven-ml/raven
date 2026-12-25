@@ -611,6 +611,11 @@ let at_start ?(every = 1) u =
 
 let storage_phases =
   let doubles = Ops.new_buffer ~slot:2 cpu 8 Float64 in
+  (* Four doubles that a memory plan places 32 bytes into an arena. *)
+  let planned =
+    let arena = Ops.new_buffer ~slot:4 cpu 64 Int8 in
+    Ops.bitcast (Shape.shrink arena [ range 32 64 ]) Float64
+  in
   let n = var "n" 1 8 in
   [
     ("a buffer's own", floats, (16, 4));
@@ -631,6 +636,22 @@ let storage_phases =
          (Shape.permute square [ 1; 0 ])
          [ Some (Sym k, Sym Ops.O.(k + int 2)); None ]),
       (4, 0) );
+    ( "a later row of a reordering",
+      Shape.shrink (Shape.permute square [ 1; 0 ]) [ range 1 2; None ],
+      (4, 0) );
+    ( "the first row of a reordering",
+      Shape.shrink (Shape.permute square [ 1; 0 ]) [ range 0 1; None ],
+      (16, 4) );
+    ( "a later row of a view of symbolic size",
+      (let columns = Some (Ops.Int 0, Ops.Sym n) in
+       let wide = Shape.reshape doubles (ints [ 1; 8 ]) in
+       Shape.shrink (Shape.shrink wide [ None; columns ]) [ None; range 1 2 ]),
+      (8, 0) );
+    ("an element of a run", Shape.shrink planned [ range 1 2 ], (16, 8));
+    ( "a symbolic start of every second element of a run",
+      (let k = multiple 2 1 in
+       Shape.shrink planned [ Some (Sym k, Sym Ops.O.(k + int 2)) ]),
+      (16, 0) );
     ("a reordering", Shape.permute square [ 1; 0 ], (16, 4));
     ("a bitcast", Ops.bitcast floats Int32, (16, 4));
     ( "a stage of a run of doubles one past a boundary",
@@ -651,6 +672,88 @@ let storage_phases =
     ("a constant", Ops.int 1, (16, 0));
     ("a value computed", Ops.O.(floats + floats), (16, 0));
   ]
+
+(* A view of [floats] by permutes, shrinks and reshapes with, in row-major
+   order, the element of the buffer that each of its elements is. *)
+type view = { view : Ops.t; dims : int list; reads : int array }
+
+let pp_view ppf v = Format.pp_print_string ppf (Render.render v.view)
+
+(* [u], of the shape [dims], whose element at an index is [v]'s at [from] of
+   it. *)
+let viewed v u dims from =
+  let flat dims = List.fold_left2 (fun acc n i -> (acc * n) + i) 0 dims in
+  let index k =
+    let add n (idx, k) = ((k mod n) :: idx, k / n) in
+    fst (List.fold_right add dims ([], k))
+  in
+  let read k = v.reads.(flat v.dims (from (index k))) in
+  let size = List.fold_left ( * ) 1 dims in
+  { view = u; dims; reads = Array.init size read }
+
+(* One to four movements of [floats] seen as 2 by 2 by 4. *)
+let gen_view =
+  let open Gen in
+  let permuted v =
+    let+ order = permutation (List.mapi (fun a _ -> a) v.dims) in
+    let place a = Option.get (List.find_index (Int.equal a) order) in
+    viewed v
+      (Shape.permute v.view order)
+      (List.map (List.nth v.dims) order)
+      (fun idx -> List.mapi (fun a _ -> List.nth idx (place a)) v.dims)
+  in
+  let shrunk v =
+    let bound n =
+      let* lo = int_range 0 (n - 1) in
+      let+ hi = int_range (lo + 1) n in
+      (lo, hi)
+    in
+    let rec bounds = function
+      | [] -> constant []
+      | n :: dims ->
+          let* b = bound n in
+          let+ rest = bounds dims in
+          b :: rest
+    in
+    let+ bounds = bounds v.dims in
+    viewed v
+      (Shape.shrink v.view (List.map (fun (lo, hi) -> range lo hi) bounds))
+      (List.map (fun (lo, hi) -> hi - lo) bounds)
+      (List.map2 (fun (lo, _) i -> lo + i) bounds)
+  in
+  let flattened v =
+    let n = Array.length v.reads in
+    { v with view = Shape.reshape v.view (ints [ n ]); dims = [ n ] }
+  in
+  let whole =
+    {
+      view = Shape.reshape floats (ints [ 2; 2; 4 ]);
+      dims = [ 2; 2; 4 ];
+      reads = Array.init 16 Fun.id;
+    }
+  in
+  let rec moved n v =
+    if n = 0 then constant v
+    else
+      let* v = one_of [ permuted v; shrunk v; constant (flattened v) ] in
+      moved (n - 1) v
+  in
+  with_pp pp_view (bind (int_range 1 4) (fun n -> moved n whole))
+
+(* A view's known start holds of the element it starts at: [floats] starts 4
+   bytes past a boundary, its elements 4 bytes apart. *)
+let starts_at_its_first_element { view; reads; _ } =
+  let align, phase = Shape.storage_phase view in
+  let first = reads.(0) in
+  let steps =
+    List.init (Array.length reads - 1) (fun k -> reads.(k + 1) - reads.(k))
+  in
+  cover "a run past the first element"
+    (first > 0 && List.for_all (Int.equal 1) steps);
+  cover "a view past the first element that is no run"
+    (first > 0 && not (List.for_all (Int.equal 1) steps));
+  cover "a start known to the boundary" (first > 0 && align = 16);
+  equal int phase (4 * (1 + first) mod align)
 
 (* Storage parameters and scalars in distinct slots: a storage parameter's
    alignment and phase, or [None] for a scalar. *)
@@ -916,6 +1019,10 @@ let storage =
         storage_phases
         (fun (_, u, expected) ->
           equal (pair int int) expected (Shape.storage_phase u));
+      prop
+        "storage_phase holds of the element a view by permutes, shrinks and \
+         reshapes starts at"
+        gen_view starts_at_its_first_element;
       prop "fits_start holds where each start the storage can have fits"
         ~examples:[ ((16, 4), (16, 4)); ((8, 0), (4, 0)) ]
         gen_start fits_where_every_start_does;
@@ -1257,6 +1364,15 @@ let launches =
           equal uops members (Shape.launch_members (Shape.launch members)));
       test "launch's arguments are its calls', each once" (fun () ->
           equal uops [ a; b; c ] (Ops.src (Shape.launch members) |> List.tl));
+      test "launch's storage parameters start where its arguments do" (fun () ->
+          let b = Ops.new_buffer ~slot:4 ~phase:4 cpu 4 Float32 in
+          let half = Shape.shrink c [ range 2 4 ] in
+          let halves = Ops.call (copy_body ~kernel 2) [ half; a ] in
+          let l = Shape.launch [ copy a b; halves ] in
+          equal
+            (slist (pair int (pair int int)) compare)
+            (List.mapi (fun i a -> (i, Shape.storage_phase a)) [ a; b; half ])
+            (Shape.param_starts (Ops.nth l 0)));
       test
         "launch raises for a call that is not of a kernel's sink, or is \
          compiled on its own" (fun () ->

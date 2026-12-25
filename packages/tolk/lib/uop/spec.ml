@@ -85,23 +85,19 @@ let is_lanes_flag cond =
   let lanes = Nodes.to_list (ranges cond) in
   lanes <> [] && max_numel cond = 1 && List.for_all weak lanes && views cond
 
-(* Each argument of storage starts where its parameter in the body takes it to:
-   what is known of the argument's start implies what the parameter assumes,
-   which its vector accesses were merged for. *)
-let args_fit c =
+(* The slots of the call [c] whose argument starts elsewhere than its parameter
+   in the body takes it to, each with the start the parameter assumes, which its
+   vector accesses were merged for, and what is known of the argument's, which
+   does not imply it. [starts] is the body's {!param_starts}. *)
+let off_starts starts c =
   let args = Array.of_list (src_without_body c) in
-  List.for_all
-    (fun u ->
-      match (op u, arg u) with
-      | Op.Param, Param p
-        when p.addrspace = Dtype.Global && p.slot >= 0
-             && p.slot < Array.length args ->
-          fits_start ~param:(p.align, p.phase) (storage_phase args.(p.slot))
-          (* Storage the call also writes is read through a copy, which
-             scheduling makes at the parameter's start. *)
-          || reads_storage_written c p.slot
-      | _ -> true)
-    (toposort ~calls:Skip (body c))
+  let off_start (slot, param) =
+    if slot < 0 || slot >= Array.length args then None
+    else
+      let start = storage_phase args.(slot) in
+      if fits_start ~param start then None else Some (slot, param, start)
+  in
+  List.filter_map off_start starts
 
 (* Bounds *)
 
@@ -163,6 +159,29 @@ let type_verify ~calls spec ast =
              (src u) pp_arg_text (arg u))
       end)
     lst
+
+let verify_starts calls =
+  let read = Tbl.create 16 in
+  let starts b =
+    match Tbl.find_opt read b with
+    | Some starts -> starts
+    | None ->
+        let starts = param_starts b in
+        Tbl.replace read b starts;
+        starts
+  in
+  let verify c =
+    match off_starts (starts (body c)) c with
+    | [] -> ()
+    | (slot, param, start) :: _ ->
+        let name = match arg (body c) with Kernel k -> k.name | _ -> "" in
+        invalid_arg
+          (Format.asprintf
+             "a call of the kernel %s takes its argument %d, which starts %a, \
+              where its parameter assumes a start %a"
+             name slot pp_start start pp_start param)
+  in
+  List.iter verify calls
 
 (* Specifications *)
 
@@ -336,7 +355,9 @@ let shared : t =
             (match arg x with Native _ -> true | _ -> false)
             && List.compare_length_with (src x) 1 <= 0);
         check p_call "x" (fun x ->
-            match arg x with Call _ -> args_fit x | _ -> false);
+            match arg x with
+            | Call _ -> off_starts (param_starts (body x)) x = []
+            | _ -> false);
         accept (pat [ Op.Barrier ] ~dtype:[ Dtype.Void ]);
         Pattern_matcher.rule
           (pat [ Op.Store ]
@@ -671,7 +692,12 @@ let kernel_graph : t =
           (pat [ Op.Add; Op.Mul ] ~dtype:[ Dtype.Weak_int ] ~name:"x")
           "x"
           (fun x -> List.for_all loop_bound (src x));
-        check p_call "x" args_fit;
+        (* Scheduling copies storage that a call reads through one argument and
+           writes through another, at the start the read's parameter assumes. *)
+        check p_call "x" (fun c ->
+            List.for_all
+              (fun (slot, _, _) -> reads_storage_written c slot)
+              (off_starts (param_starts (body c)) c));
         accept
           (pat [ Op.After ] ~allow_any_len:true
              ~src:

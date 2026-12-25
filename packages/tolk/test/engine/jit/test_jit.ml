@@ -207,12 +207,26 @@ let capture_binding case =
         | _ -> invalid_arg ("no binding " ^ w))
       (String.split_on_char ' ' (row "vars"))
 
+(* The cases whose kernels read runs that start elsewhere than they assume,
+   since tinygrad's take every buffer to start on 16 bytes. *)
+let off_start = [ "input_view"; "planned_view_read" ]
+
+(* [plain f], for the kernels of [case]. tolk refuses to compile those of
+   {!off_start}, which compile unchecked here, for a host, whose vectors load
+   from any element. *)
+let compiling case f =
+  let unchecked = List.mem case off_start in
+  let settings = if unchecked then [ Setting.B (Setting.spec, 0) ] else [] in
+  Setting.context settings (fun () -> plain f)
+
 (* The captured schedule of [case], lowered for [targets], by default the
    recorded target. *)
-let lower ?(targets = fun _ -> recorded_target) case =
-  plain (fun () ->
-      lowered ~input_vars:(capture_binding case) ~targets ~held:(held case)
-        ~inputs:(inputs case) (captured case))
+let lowering ?(targets = fun _ -> recorded_target) case =
+  lowered ~input_vars:(capture_binding case) ~targets ~held:(held case)
+    ~inputs:(inputs case) (captured case)
+
+(* {!lowering}, compiled as the case asks. *)
+let lower ?targets case = compiling case (fun () -> lowering ?targets case)
 
 (* The cases of tinygrad's jit tests, by the file they come from. *)
 
@@ -320,7 +334,7 @@ let captures =
 
 let lowers_as_recorded case =
   Golden.graph (case ^ "_lowered.golden") (fun () ->
-      plain (fun () ->
+      compiling case (fun () ->
           Uops.without_code
             (Jit.jit_lower
                ~targets:(fun _ -> recorded_target)
@@ -344,6 +358,12 @@ let recorded =
                (captured case) (lower case)));
       per_case "lowers a recorded capture the same twice" (fun case ->
           lowers_the_same (fun () -> lower case));
+      Windtrap.cases
+        "refuses a recorded capture whose kernels read runs that start \
+         elsewhere than they assume"
+        ~id:Fun.id off_start (fun case ->
+          raises_match (Exn.invalid_arg ~sub:"its parameter assumes a start")
+            (fun () -> lowering case));
     ]
 
 (* Replays of recorded captures
@@ -382,7 +402,7 @@ let replays_what_its_capture_leaves case =
     lazy
       (let held = held case and inputs = inputs case and c = captured case in
        let lowered = lower ~targets:(fun n -> Run.target (on_memory n)) case in
-       ( unplanned ~devices:on_memory ~held ~inputs c,
+       ( compiling case (fun () -> unplanned ~devices:on_memory ~held ~inputs c),
          replayed ~devices:on_memory ~held ~inputs c lowered ))
   in
   prop ~count:10

@@ -3352,6 +3352,10 @@ let param ?shape:new_shape ?device ?vmin_vmax ?name ?(addrspace = Dtype.Global)
 
 let allocated_start = (16, 0)
 
+let pp_start ppf (align, phase) =
+  if phase = 0 then Format.fprintf ppf "on a %d-byte boundary" align
+  else Format.fprintf ppf "%d bytes past a %d-byte boundary" phase align
+
 (* Where a stage's view of a buffer, through movements and bitcasts, starts if
    it can be a contiguous run of the buffer: the buffer's alignment and the byte
    its first element lies at, an index taken through each movement to its
@@ -3449,18 +3453,19 @@ let moved (align, phase) ~by first =
   let a = known 1 in
   (a, (((phase + first) mod a) + a) mod a)
 
-(* A shrink of storage seen whole starts where its storage does, moved by the
-   bytes it skips, and known modulo fewer bytes when its start is symbolic.
-   Other views start where their storage does, unless a symbolic start moves
-   them. A stage of a view of a buffer is that view when the view is contiguous,
-   which scheduling decides ([Schedule.contiguous_mops_to_view]), and storage of
-   its own, allocated on a boundary, otherwise: its start is what the two agree
-   on. *)
+(* A shrink of storage seen whole, or of a run of it, as a buffer is in its
+   arena, starts where that does, moved by the bytes it skips, and known modulo
+   fewer bytes when its start is symbolic. Other views start where their storage
+   does, unless a shrink moves them. A stage of a view of a buffer is that view
+   when the view is contiguous, which scheduling decides
+   ([Schedule.contiguous_mops_to_view]), and storage of its own, allocated on a
+   boundary, otherwise: its start is what the two agree on. *)
 let rec storage_phase u =
   let rec seen_whole v =
     match (op v, src v) with
     | (Op.Buffer | Op.Param | Op.Alloc | Op.Extern | Op.Stage), _ -> true
     | (Op.Bitcast | Op.Reshape | Op.After), v :: _ -> seen_whole v
+    | Op.Shrink, storage :: _ -> seen_whole storage && is_run v
     | _ -> false
   in
   match (op u, src u) with
@@ -3487,11 +3492,14 @@ let rec storage_phase u =
               moved start
                 ~by:(Bigint.mul (const_factor rest) (Bigint.of_int bytes))
                 (Bigint.to_int (integer c) * bytes))
-      | Shrink bounds when not (all_known (List.map fst bounds)) ->
-          (* A symbolic start into a view that reorders or pads its storage
-             moves by bytes unknown here: only the element's size holds. *)
-          moved start ~by:(Bigint.of_int bytes) 0
-      | _ -> start)
+      | Shrink bounds
+        when List.for_all (fun (first, _) -> Sint.equal first (Int 0)) bounds ->
+          start
+      | _ ->
+          (* A shrink of a view that reorders or pads its storage, or of one of
+             symbolic size, moves by bytes unknown here: only the element's size
+             holds. *)
+          moved start ~by:(Bigint.of_int bytes) 0)
   | (Op.Bitcast | Op.After), x :: _ -> storage_phase x
   | o, x :: _ when Op.Set.mem o Op.Set.movement -> storage_phase x
   | Op.Stage, x :: _ when op x = Op.Bitcast || is_movement x -> (
@@ -3702,15 +3710,13 @@ let launch calls =
         ~addrspace:Dtype.Alu i
         (Dtype.strong (dtype a))
   in
-  let params = Tbl.create 16 and start_wanted = Tbl.create 16 in
+  let params = Tbl.create 16 in
   let first = List.length storage in
   List.iteri
     (fun i a -> Tbl.replace params a (scalar_param (first + i) a))
     scalars;
-  (* A launch's storage parameter starts where its members take it to: an
-     argument may be a view moving with a trip, whose known start is weaker than
-     the start a member's body was compiled for. A scalar parameter keeps those
-     of its bounds that lie in the bounds each member was compiled for. *)
+  (* A scalar parameter keeps those of its bounds that lie in the bounds each
+     member was compiled for. *)
   let narrow a (lo, hi) =
     let p = Tbl.find params a in
     let lo = Value.max (vmin p) lo and hi = Value.min (vmax p) hi in
@@ -3725,14 +3731,6 @@ let launch calls =
       List.iter
         (fun u ->
           match arg u with
-          | Param p
-            when op u = Op.Param
-                 && p.addrspace = Dtype.Global && p.slot >= 0
-                 && p.slot < Array.length passed -> (
-              let a = passed.(p.slot) in
-              match Tbl.find_opt start_wanted a with
-              | Some (align, _) when align >= p.align -> ()
-              | _ -> Tbl.replace start_wanted a (p.align, p.phase))
           | Param { addrspace = Dtype.Alu; slot; vmin_vmax = Some stated; _ }
             when op u = Op.Param && slot >= 0 && slot < Array.length passed ->
               narrow passed.(slot) stated
@@ -3745,13 +3743,7 @@ let launch calls =
       let p = param_like a i in
       let p =
         match arg p with
-        | Param q ->
-            let align, phase =
-              Option.value
-                (Tbl.find_opt start_wanted a)
-                ~default:(q.align, q.phase)
-            in
-            replace p ~arg:(Param { q with device = None; align; phase })
+        | Param q -> replace p ~arg:(Param { q with device = None })
         | _ -> p
       in
       Tbl.replace params a p)

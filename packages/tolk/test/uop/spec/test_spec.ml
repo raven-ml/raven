@@ -511,7 +511,26 @@ let loops =
                Ops.O.(var ~dtype:Weak_int "n" 0 8 + int 1)));
     ]
 
-let kernel_graph = group "kernel_graph" [ loops; starts Spec.kernel_graph ]
+let kernel_graph =
+  group "kernel_graph"
+    [
+      loops;
+      starts Spec.kernel_graph;
+      test
+        "accepts a call that reads off its parameter's start storage it also \
+         writes, which shared refuses" (fun () ->
+          let state = Shape.param ~shape:[ Int 4 ] ~phase:4 0 Float32 in
+          let k = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+          let at p = Ops.index p [ k ] in
+          let read = at (Shape.param ~shape:[ Int 4 ] 1 Float32) in
+          let body =
+            Ops.sink ~kernel:(Ops.kernel_info ())
+              [ Ops.end_ (Ops.store (at state) read) [ k ] ]
+          in
+          let call = Ops.call ~precompile:true body [ state; state ] in
+          equal (pair verdict verdict) (Some true, Some false)
+            (judge Spec.kernel_graph call, judge Spec.shared call));
+    ]
 
 (* type_verify *)
 

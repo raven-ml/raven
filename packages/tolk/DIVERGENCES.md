@@ -1225,8 +1225,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `Shape.param_like` gives a parameter and `Shape.custom_kernel` a placeholder,
   through `Shape.placeholder`;
   `Rangeify.storage_param`, which gives them a kernel's parameter;
-  `Coalesce.memory_coalescing` (the merge); `Spec.args_fit`, which
-  `Spec.shared` and `Spec.kernel_graph` check a call by; `Memory.bytes` and
+  `Coalesce.memory_coalescing` (the merge); the calls' rule of `Spec.shared`
+  and `Spec.kernel_graph`, and `Spec.verify_starts`, which
+  `Compile.lower_and_compile` checks a schedule's calls by; `Memory.bytes` and
   `Memory.memory_plan_rewrite`, which plan storage at its phase, and
   `Jit.jit_lower` and `Schedule.create_linear`, whose storage keeps it.
 - **Differs:** a parameter or buffer carries a congruence for its start: its
@@ -1243,16 +1244,24 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     merge takes every buffer to start on a boundary of its widest access, as
     tinygrad's takes it on 16 bytes (the width, D187).
   - A parameter made from storage keeps the storage's congruence, moved by the
-    bytes a shrink of the storage seen whole skips. A shrink by a symbolic
-    start is known only modulo the largest power of two its moving bytes are a
-    multiple of. A symbolic start into a view that reorders or pads the
-    storage is known only to its element's size. Any other view of a view that
-    reorders the storage keeps its storage's, and storage on a disk keeps the
-    default.
+    bytes a shrink skips of the storage seen whole, or of a run of it, as a
+    planned buffer is of its arena. A shrink by a symbolic start is known only
+    modulo the largest power of two its moving bytes are a multiple of. A
+    shrink past the first element of any other view, such as one that reorders
+    or pads the storage or has a symbolic size, is known only to its element's
+    size. Any other view of a view that reorders the storage keeps its
+    storage's, and storage on a disk keeps the default.
   - A call's storage argument starts where its parameter in the body assumes:
-    the shared and kernel graph specifications refuse a call whose argument's
-    known start does not imply its parameter's, unless the call also writes
-    that storage, which scheduling copies to the parameter's start (D428).
+    the specifications refuse a call whose argument's known start does not
+    imply its parameter's. The kernel graph's excuses storage the call reads
+    and also writes through another argument, which scheduling copies to the
+    parameter's start (D428). Once scheduled and planned, each call of a
+    kernel and each member of a launch is checked on its arguments without that
+    excuse, before any kernel compiles and for every renderer
+    (`Compile.lower_and_compile`). A launch's parameter starts where its
+    argument does. tinygrad compiles such calls: two of its recorded captures,
+    `input_view` and `planned_view_read`, read runs 8 and 4 bytes past the
+    boundary their kernels assume.
   - A stage of a view of a buffer through movements and bitcasts is that view
     when the schedule finds it contiguous (`Schedule.contiguous_mops_to_view`),
     and storage the schedule allocates otherwise: it is known at phase 0 modulo
@@ -1323,7 +1332,14 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   padded apart; the `Spec` suite's `shared ›` and `kernel_graph › accepts a
   call whose arguments start where its parameters assume` and `program ›
   refuses a call of rows a float apart for a parameter that starts on 16
-  bytes`. On rune: missing for a scan and on Metal.
+  bytes`; the `Shape` suite's `storage › storage_phase holds of the element a
+  view by permutes, shrinks and reshapes starts at` and `launches › launch's
+  storage parameters start where its arguments do`; the `Jit` suite's `jit_lower
+  › refuses a recorded capture whose kernels read runs that start elsewhere than
+  they assume`; the `Compile` suite's `lower_and_compile › refuses a kernel
+  whose argument starts elsewhere than its parameter assumes, before any kernel
+  compiles`; the `rune scan` suite's `compiled › rows of two doubles beside a
+  carry read by halves`. On Metal: missing.
 
 ## D55. Metal names a vector after its element's one-word name
 
@@ -8479,7 +8495,7 @@ folded to another value.
   stage or a store only.
 - **tolk:** `Prepare.trip_reads`, `Schedule.copy_start`,
   `Prepare.reads_off_start`, `Rangeify.stored_arguments`,
-  `Shape.reads_storage_written`, `Spec.args_fit`.
+  `Shape.reads_storage_written`, `Spec.kernel_graph`.
 - **Differs:** a contiguous run at a constant offset that a loop's call only
   reads, of the state the call writes through another argument, is a value
   the call computes each trip (D437), in every scope: the call's wrapper takes
