@@ -1,71 +1,30 @@
-0 Ops.STACK dtypes.void []
-1 Ops.CONST dtypes.weakint [] 16
-2 Ops.PARAM dtypes.u8 [1] ParamArg(slot=0, dtype=dtypes.u8, name="args")
-3 Ops.BITCAST dtypes.u64 [2] dtypes.u64
-4 Ops.CONST dtypes.weakint [] 0
-5 Ops.CAST dtypes.i32 [4] dtypes.i32
-6 Ops.INDEX dtypes.u64 [3, 5]
-7 Ops.LOAD dtypes.u64 [6]
-8 Ops.REFPARAM dtypes.f32 [1, 7] ParamArg(slot=0, dtype=dtypes.f32)
-9 Ops.CONST dtypes.weakint [] 4
-10 Ops.CAST dtypes.i32 [9] dtypes.i32
-11 Ops.RANGE dtypes.i32 [10] (AxisType.WEAK, 0)
-12 Ops.CONST dtypes.weakint [] 2
-13 Ops.CAST dtypes.i32 [12] dtypes.i32
-14 Ops.SHL dtypes.i32 [11, 13]
-15 Ops.SHRINK dtypes.f32 [8, 14, 10]
-16 Ops.CONST dtypes.weakint [] 1
-17 Ops.CAST dtypes.i32 [16] dtypes.i32
-18 Ops.INDEX dtypes.u64 [3, 17]
-19 Ops.LOAD dtypes.u64 [18]
-20 Ops.REFPARAM dtypes.f32 [1, 19] ParamArg(slot=1, dtype=dtypes.f32)
-21 Ops.SHRINK dtypes.f32 [20, 14, 10]
-22 Ops.LOAD dtypes.f32 [21]
-23 Ops.INDEX dtypes.f32 [22, 5]
-24 Ops.CONST dtypes.weakfloat [] 1.0
-25 Ops.CAST dtypes.f32 [24] dtypes.f32
-26 Ops.ADD dtypes.f32 [23, 25]
-27 Ops.INDEX dtypes.f32 [22, 17]
-28 Ops.ADD dtypes.f32 [27, 25]
-29 Ops.INDEX dtypes.f32 [22, 13]
-30 Ops.ADD dtypes.f32 [29, 25]
-31 Ops.CONST dtypes.weakint [] 3
-32 Ops.CAST dtypes.i32 [31] dtypes.i32
-33 Ops.INDEX dtypes.f32 [22, 32]
-34 Ops.ADD dtypes.f32 [33, 25]
-35 Ops.STACK dtypes.f32 [26, 28, 30, 34]
-36 Ops.STORE dtypes.void [15, 35]
-37 Ops.AFTER dtypes.void [0, 36]
-38 Ops.END dtypes.void [37, 11]
-39 Ops.SINK dtypes.void [38] KernelInfo(name="E_4_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=16, lds=128, mem=128), optimized=True)
-40 Ops.LINEAR dtypes.void [1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 0, 8, 9, 10, 12, 13, 20, 24, 25, 31, 32, 11, 14, 21, 22, 15, 23, 26, 27, 28, 29, 30, 33, 34, 35, 36, 37, 38, 39]
-41 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid E_4_4(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val2 = (*((float4*)((((float*)(val1))+alu0))));\n    *((float4*)((((float*)(val0))+alu0))) = (float4){(val2[0]+1.0f),(val2[1]+1.0f),(val2[2]+1.0f),(val2[3]+1.0f)};\n  }\n}\n"
-42 Ops.BINARY dtypes.u8 [] b"typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid E_4_4(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val2 = (*((float4*)((((float*)(val1))+alu0))));\n    *((float4*)((((float*)(val0))+alu0))) = (float4){(val2[0]+1.0f),(val2[1]+1.0f),(val2[2]+1.0f),(val2[3]+1.0f)};\n  }\n}\n"
-43 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
-44 Ops.PARAM dtypes.f32 [1] ParamArg(slot=1, dtype=dtypes.f32)
-45 Ops.PROGRAM dtypes.void [39, 40, 41, 42] ProgramInfo(params=(%43, %44), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", arch="x86_64,x86-64"))
-46 Ops.CONST dtypes.weakint [] 256
-47 Ops.ALLOC dtypes.i8 [46] ParamArg(slot=-1, dtype=dtypes.i8, device="CPU:1")
-48 Ops.CONST dtypes.weakint [] 64
-49 Ops.SHRINK dtypes.i8 [47, 4, 48]
-50 Ops.BITCAST dtypes.f32 [49] dtypes.f32
-51 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32, device="CPU:1")
-52 Ops.CALL dtypes.void [45, 50, 51] CallInfo()
-53 Ops.EXTERN dtypes.f32 [1] ParamArg(slot=2, dtype=dtypes.f32, device="CPU:1")
-54 Ops.CALL dtypes.void [45, 53, 50] CallInfo()
-55 Ops.ALLOC dtypes.i8 [46] ParamArg(slot=-2, dtype=dtypes.i8, device="CPU:2")
-56 Ops.SHRINK dtypes.i8 [55, 4, 48]
-57 Ops.BITCAST dtypes.f32 [56] dtypes.f32
-58 Ops.PARAM dtypes.f32 [1] ParamArg(slot=1, dtype=dtypes.f32, device="CPU:2")
-59 Ops.CALL dtypes.void [45, 57, 58] CallInfo()
-60 Ops.STORE dtypes.void [43, 44]
-61 Ops.ALLOC dtypes.i8 [46] ParamArg(slot=-3, dtype=dtypes.i8, device="CPU:1")
-62 Ops.SHRINK dtypes.i8 [61, 4, 48]
-63 Ops.BITCAST dtypes.f32 [62] dtypes.f32
-64 Ops.CALL dtypes.void [60, 63, 57] CallInfo()
-65 Ops.EXTERN dtypes.f32 [1] ParamArg(slot=3, dtype=dtypes.f32, device="CPU:2")
-66 Ops.CALL dtypes.void [45, 65, 57] CallInfo()
-67 Ops.EXTERN dtypes.f32 [1] ParamArg(slot=4, dtype=dtypes.f32, device="CPU:1")
-68 Ops.CALL dtypes.void [45, 67, 63] CallInfo()
-69 Ops.LINEAR dtypes.void [52, 54, 59, 64, 66, 68]
+0 Ops.PROGRAM dtypes.void [] ProgramInfo(globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", arch="x86_64,x86-64-v3"))
+1 Ops.CONST dtypes.weakint [] 256
+2 Ops.ALLOC dtypes.i8 [1] ParamArg(slot=-1, dtype=dtypes.i8, device="CPU:1")
+3 Ops.CONST dtypes.weakint [] 0
+4 Ops.CONST dtypes.weakint [] 64
+5 Ops.SHRINK dtypes.i8 [2, 3, 4]
+6 Ops.BITCAST dtypes.f32 [5] dtypes.f32
+7 Ops.CONST dtypes.weakint [] 16
+8 Ops.PARAM dtypes.f32 [7] ParamArg(slot=0, dtype=dtypes.f32, device="CPU:1")
+9 Ops.CALL dtypes.void [0, 6, 8] CallInfo()
+10 Ops.EXTERN dtypes.f32 [7] ParamArg(slot=2, dtype=dtypes.f32, device="CPU:1")
+11 Ops.CALL dtypes.void [0, 10, 6] CallInfo()
+12 Ops.ALLOC dtypes.i8 [1] ParamArg(slot=-2, dtype=dtypes.i8, device="CPU:2")
+13 Ops.SHRINK dtypes.i8 [12, 3, 4]
+14 Ops.BITCAST dtypes.f32 [13] dtypes.f32
+15 Ops.PARAM dtypes.f32 [7] ParamArg(slot=1, dtype=dtypes.f32, device="CPU:2")
+16 Ops.CALL dtypes.void [0, 14, 15] CallInfo()
+17 Ops.PARAM dtypes.f32 [7] ParamArg(slot=0, dtype=dtypes.f32)
+18 Ops.PARAM dtypes.f32 [7] ParamArg(slot=1, dtype=dtypes.f32)
+19 Ops.STORE dtypes.void [17, 18]
+20 Ops.ALLOC dtypes.i8 [1] ParamArg(slot=-3, dtype=dtypes.i8, device="CPU:1")
+21 Ops.SHRINK dtypes.i8 [20, 3, 4]
+22 Ops.BITCAST dtypes.f32 [21] dtypes.f32
+23 Ops.CALL dtypes.void [19, 22, 14] CallInfo()
+24 Ops.EXTERN dtypes.f32 [7] ParamArg(slot=3, dtype=dtypes.f32, device="CPU:2")
+25 Ops.CALL dtypes.void [0, 24, 14] CallInfo()
+26 Ops.EXTERN dtypes.f32 [7] ParamArg(slot=4, dtype=dtypes.f32, device="CPU:1")
+27 Ops.CALL dtypes.void [0, 26, 22] CallInfo()
+28 Ops.LINEAR dtypes.void [9, 11, 16, 23, 25, 27]
 

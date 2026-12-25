@@ -2599,8 +2599,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   295-302 us against 5.0 ms with each consumer reducing again.
 - **Pinned by:** the Rangeify suite's `sum_all_broadcast` and `finite_checks`
   kernel goldens, and its `reduce_expand_child` and
-  `preserve_multistage_reduce` kernel goldens; the Jit suite's
-  `nonzero` and `masked_select` goldens. On rune: missing .
+  `preserve_multistage_reduce` kernel goldens. On rune: missing .
 
 ## D101. A group shares its threads with the kernel's other reductions
 
@@ -12299,8 +12298,7 @@ folded to another value.
 - **Reason:** (e): a loop that sums in lanes to know its trips is refused,
   though it compiles without lanes.
 - **Pinned by:** `lanes sum` of the Codegen suite and of the shared instruction
-  suite; `linearizer_fail_1_metal.tolk`; `masked_select_lowered.tolk` and
-  `nonzero_lowered.tolk` of the Jit suite.
+  suite; `linearizer_fail_1_metal.tolk`.
 
 ## D729. A machine's program keeps its lines alone
 

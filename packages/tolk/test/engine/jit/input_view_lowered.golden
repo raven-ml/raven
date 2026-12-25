@@ -1,39 +1,10 @@
-0 Ops.CONST dtypes.weakint [] 3
-1 Ops.CONST dtypes.weakint [] 16
-2 Ops.PARAM dtypes.u8 [1] ParamArg(slot=0, dtype=dtypes.u8, name="args")
-3 Ops.BITCAST dtypes.u64 [2] dtypes.u64
-4 Ops.CONST dtypes.weakint [] 0
-5 Ops.CAST dtypes.i32 [4] dtypes.i32
-6 Ops.INDEX dtypes.u64 [3, 5]
-7 Ops.LOAD dtypes.u64 [6]
-8 Ops.REFPARAM dtypes.f32 [0, 7] ParamArg(slot=0, dtype=dtypes.f32)
-9 Ops.CAST dtypes.i32 [0] dtypes.i32
-10 Ops.RANGE dtypes.i32 [9] (AxisType.WEAK, 0)
-11 Ops.INDEX dtypes.f32 [8, 10]
-12 Ops.CONST dtypes.weakint [] 1
-13 Ops.CAST dtypes.i32 [12] dtypes.i32
-14 Ops.INDEX dtypes.u64 [3, 13]
-15 Ops.LOAD dtypes.u64 [14]
-16 Ops.REFPARAM dtypes.f32 [0, 15] ParamArg(slot=1, dtype=dtypes.f32)
-17 Ops.INDEX dtypes.f32 [16, 10]
-18 Ops.LOAD dtypes.f32 [17]
-19 Ops.CONST dtypes.weakfloat [] 1.0
-20 Ops.CAST dtypes.f32 [19] dtypes.f32
-21 Ops.ADD dtypes.f32 [18, 20]
-22 Ops.STORE dtypes.void [11, 21]
-23 Ops.END dtypes.void [22, 10]
-24 Ops.SINK dtypes.void [23] KernelInfo(name="E_3", estimates=Estimates(ops=3, lds=24, mem=24), optimized=True)
-25 Ops.LINEAR dtypes.void [1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 0, 8, 9, 16, 19, 20, 10, 17, 18, 11, 21, 22, 23, 24]
-26 Ops.SOURCE dtypes.void [] "\nvoid E_3(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 3; Lidx0++) {\n    float val2 = (*(((float*)(val1))+Lidx0));\n    *(((float*)(val0))+Lidx0) = (val2+1.0f);\n  }\n}\n"
-27 Ops.BINARY dtypes.u8 [] b"\nvoid E_3(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 3; Lidx0++) {\n    float val2 = (*(((float*)(val1))+Lidx0));\n    *(((float*)(val0))+Lidx0) = (val2+1.0f);\n  }\n}\n"
-28 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
-29 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32)
-30 Ops.PROGRAM dtypes.void [24, 25, 26, 27] ProgramInfo(params=(%28, %29), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", arch="x86_64,x86-64"))
-31 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
-32 Ops.CONST dtypes.weakint [] 10
-33 Ops.PARAM dtypes.f32 [32] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
-34 Ops.CONST dtypes.weakint [] 2
-35 Ops.SHRINK dtypes.f32 [33, 34, 0]
-36 Ops.CALL dtypes.void [30, 31, 35] CallInfo()
-37 Ops.LINEAR dtypes.void [36]
+0 Ops.PROGRAM dtypes.void [] ProgramInfo(globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", arch="x86_64,x86-64-v3"))
+1 Ops.CONST dtypes.weakint [] 3
+2 Ops.EXTERN dtypes.f32 [1] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+3 Ops.CONST dtypes.weakint [] 10
+4 Ops.PARAM dtypes.f32 [3] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+5 Ops.CONST dtypes.weakint [] 2
+6 Ops.SHRINK dtypes.f32 [4, 5, 1]
+7 Ops.CALL dtypes.void [0, 2, 6] CallInfo()
+8 Ops.LINEAR dtypes.void [7]
 

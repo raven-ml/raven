@@ -30,24 +30,21 @@ let numbered_like like u =
   | subs -> Ops.substitute ~calls:Enter ~pass:Once u subs
   | exception Invalid_argument _ -> u
 
-(* Each program is replaced whole, since programs of one compiled text share
-   one binary node, which stands for one program's source alone. *)
-let binaries_as_sources u =
-  let recorded prg =
-    match List.rev (Ops.src prg) with
-    | binary :: (source :: _ as rest) when Ops.op binary = Binary -> (
-        match Ops.arg source with
-        | String text ->
-            let binary = Ops.v Binary ~arg:(Bytes text) in
-            Some (prg, Ops.replace prg ~src:(List.rev (binary :: rest)))
-        | _ -> None)
-    | _ -> None
+let without_code u =
+  let bare prg =
+    match Ops.arg prg with
+    | Program p ->
+        let one = [ Ops.Int 1; Int 1; Int 1 ] in
+        let called =
+          { p with global_size = one; local_size = one; params = [] }
+        in
+        (prg, Ops.replace prg ~src:[] ~arg:(Program called))
+    | _ -> invalid_arg "a program of no information"
   in
   let programs =
     List.filter (fun n -> Ops.op n = Program) (Ops.toposort ~calls:Enter u)
   in
-  Ops.substitute ~calls:Enter ~pass:Fixed_point u
-    (List.filter_map recorded programs)
+  Ops.substitute ~calls:Enter ~pass:Fixed_point u (List.map bare programs)
 
 let binary_of prg =
   match Ops.arg (List.nth (Ops.src prg) (List.length (Ops.src prg) - 1)) with

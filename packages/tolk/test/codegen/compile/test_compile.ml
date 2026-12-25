@@ -15,21 +15,8 @@ let targets _ = host.target
 let linear calls = Ops.v Linear ~src:calls
 let calls_of l = List.map Ops.without_after (Ops.src l)
 
-(* The graph a compiled schedule is compared with: each program's binary its
-   source's bytes, as the goldens record them. *)
-let as_recorded linear = Uops.binaries_as_sources linear
-
 (* The target the goldens are recorded for. *)
-let recorded_target = target_of_string "CPU::x86_64,x86-64"
-
-(* [f ()] as the goldens are recorded: instructions of equal priority in
-   topological order, as tinygrad lists them (D468), and a host's kernels in C,
-   without which the test skips. *)
-let recording f =
-  Clang.here recorded_target.arch;
-  Setting.context
-    [ B (Setting.tuple_order, false); B (Setting.machine_code, Some false) ]
-    f
+let recorded_target = target_of_string "CPU::x86_64,x86-64-v3"
 
 (* Recorded schedules *)
 
@@ -61,10 +48,9 @@ let recorded_compilation =
        (fun name ->
          Golden.graph (name ^ "_compiled.golden") (fun () ->
              plain (fun () ->
-                 recording (fun () ->
-                     let targets _ = recorded_target in
-                     as_recorded
-                       (Compile.lower_and_compile ~targets (schedule name))))))
+                 let targets _ = recorded_target in
+                 Uops.without_code
+                   (Compile.lower_and_compile ~targets (schedule name)))))
        programs)
 
 let compiled_bodies l = List.map (fun c -> Ops.op (Ops.body c)) (calls_of l)

@@ -183,16 +183,15 @@ let contents = list (array Dtypes.value)
 
    A case's goldens are its captured schedule, the sink of the buffers the
    capture holds and that of its inputs, in the order of their slots, and its
-   lowering, for Clang on x86_64 on the host, PYTHON, a host device that holds
-   Python's data, and CPU:1 to CPU:3. The lowering's binaries are its sources'
-   bytes. *)
+   lowering, for x86_64 on the host, PYTHON, a host device that holds Python's
+   data, and CPU:1 to CPU:3, each program without its code. *)
 
 let captured case = Golden.sink (case ^ ".golden")
 let held case = Ops.src (Golden.sink (case ^ "_held.golden"))
 let inputs case = Ops.src (Golden.sink (case ^ "_inputs.golden"))
 
 let recorded_target =
-  { Helpers.Target.empty with device = "CPU"; arch = "x86_64,x86-64" }
+  { Helpers.Target.empty with device = "CPU"; arch = "x86_64,x86-64-v3" }
 
 (* The variables a capture binds, with their values. *)
 let capture_binding case =
@@ -208,25 +207,12 @@ let capture_binding case =
         | _ -> invalid_arg ("no binding " ^ w))
       (String.split_on_char ' ' (row "vars"))
 
-(* [f ~targets linear] for the captured schedule of [case] and [targets], by
-   default the recorded target, whose kernels are C, for which the test skips
-   where Clang compiles nothing. *)
-let of_case ?targets f case =
-  let given targets = plain (fun () -> f ~targets (captured case)) in
-  match targets with
-  | Some targets -> given targets
-  | None ->
-      Clang.here recorded_target.arch;
-      Setting.context
-        [ B (Setting.machine_code, Some false) ]
-        (fun () -> given (fun _ -> recorded_target))
-
-let lower ?targets case =
-  of_case ?targets
-    (fun ~targets linear ->
+(* The captured schedule of [case], lowered for [targets], by default the
+   recorded target. *)
+let lower ?(targets = fun _ -> recorded_target) case =
+  plain (fun () ->
       lowered ~input_vars:(capture_binding case) ~targets ~held:(held case)
-        ~inputs:(inputs case) linear)
-    case
+        ~inputs:(inputs case) (captured case))
 
 (* The cases of tinygrad's jit tests, by the file they come from. *)
 
@@ -332,19 +318,14 @@ let captures =
             (List.map fst (variables (captured (cell "case")))));
     ]
 
-(* Instructions of equal priority stand in topological order, as tinygrad lists
-   them (D468). *)
 let lowers_as_recorded case =
-  let file = case ^ "_lowered.golden" in
-  Golden.graph file (fun () ->
-      Setting.context [ B (Setting.tuple_order, false) ] @@ fun () ->
-      of_case
-        (fun ~targets linear ->
-          Jit.jit_lower ~targets
-            (replayable ~input_vars:(capture_binding case) ~held:(held case)
-               ~inputs:(inputs case) linear))
-        case
-      |> Uops.binaries_as_sources)
+  Golden.graph (case ^ "_lowered.golden") (fun () ->
+      plain (fun () ->
+          Uops.without_code
+            (Jit.jit_lower
+               ~targets:(fun _ -> recorded_target)
+               (replayable ~input_vars:(capture_binding case) ~held:(held case)
+                  ~inputs:(inputs case) (captured case)))))
 
 let recorded =
   group "jit_lower"

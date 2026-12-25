@@ -1,50 +1,9 @@
-0 Ops.CONST dtypes.weakint [] 10
-1 Ops.CONST dtypes.weakint [] 24
-2 Ops.PARAM dtypes.u8 [1] ParamArg(slot=0, dtype=dtypes.u8, name="args")
-3 Ops.BITCAST dtypes.u64 [2] dtypes.u64
-4 Ops.CONST dtypes.weakint [] 0
-5 Ops.CAST dtypes.i32 [4] dtypes.i32
-6 Ops.INDEX dtypes.u64 [3, 5]
-7 Ops.LOAD dtypes.u64 [6]
-8 Ops.REFPARAM dtypes.f32 [0, 7] ParamArg(slot=0, dtype=dtypes.f32)
-9 Ops.BITCAST dtypes.i32 [2] dtypes.i32
-10 Ops.CONST dtypes.weakint [] 2
-11 Ops.CAST dtypes.i32 [10] dtypes.i32
-12 Ops.INDEX dtypes.i32 [9, 11]
-13 Ops.LOAD dtypes.i32 [12]
-14 Ops.RANGE dtypes.i32 [13] (AxisType.WEAK, 0)
-15 Ops.INDEX dtypes.f32 [8, 14]
-16 Ops.INDEX dtypes.u64 [3, 11]
-17 Ops.LOAD dtypes.u64 [16]
-18 Ops.REFPARAM dtypes.f32 [0, 17] ParamArg(slot=2, dtype=dtypes.f32)
-19 Ops.INDEX dtypes.f32 [18, 14]
-20 Ops.LOAD dtypes.f32 [19]
-21 Ops.CONST dtypes.weakfloat [] 2.0
-22 Ops.CAST dtypes.f32 [21] dtypes.f32
-23 Ops.MUL dtypes.f32 [20, 22]
-24 Ops.STORE dtypes.void [15, 23]
-25 Ops.END dtypes.void [24, 14]
-26 Ops.STACK dtypes.void []
-27 Ops.PARAM dtypes.i32 [26] ParamArg(slot=1, dtype=dtypes.i32, vmin_vmax=(1, 10), addrspace=AddrSpace.ALU)
-28 Ops.CONST dtypes.weakint [] 4
-29 Ops.CONST dtypes.weakint [] 1
-30 Ops.MUL dtypes.i32 [29, 27]
-31 Ops.MUL dtypes.i32 [28, 30]
-32 Ops.ADD dtypes.i32 [4, 31]
-33 Ops.ADD dtypes.i32 [32, 31]
-34 Ops.MUL dtypes.i32 [28, 27]
-35 Ops.ADD dtypes.i32 [4, 34]
-36 Ops.ADD dtypes.i32 [35, 34]
-37 Ops.SINK dtypes.void [25] KernelInfo(name="E_p1", estimates=Estimates(ops=%27, lds=%33, mem=%36), optimized=True)
-38 Ops.LINEAR dtypes.void [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 16, 17, 0, 8, 18, 21, 22, 14, 19, 20, 15, 23, 24, 25, 37]
-39 Ops.SOURCE dtypes.void [] "\nvoid E_p1(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  int val1 = (*(((int*)(args_24))+2));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+2));\n  for (int Lidx0 = 0; Lidx0 < val1; Lidx0++) {\n    float val3 = (*(((float*)(val2))+Lidx0));\n    *(((float*)(val0))+Lidx0) = (val3*2.0f);\n  }\n}\n"
-40 Ops.BINARY dtypes.u8 [] b"\nvoid E_p1(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  int val1 = (*(((int*)(args_24))+2));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+2));\n  for (int Lidx0 = 0; Lidx0 < val1; Lidx0++) {\n    float val3 = (*(((float*)(val2))+Lidx0));\n    *(((float*)(val0))+Lidx0) = (val3*2.0f);\n  }\n}\n"
-41 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
-42 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32)
-43 Ops.PROGRAM dtypes.void [37, 38, 39, 40] ProgramInfo(params=(%41, %27, %42), globals=(0, 2), outs=(0,), ins=(2,), target=Target(device="CPU", arch="x86_64,x86-64"))
-44 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
-45 Ops.PARAM dtypes.weakint [26] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 10), name="v", addrspace=AddrSpace.ALU, val=3)
-46 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
-47 Ops.CALL dtypes.void [43, 44, 45, 46] CallInfo()
-48 Ops.LINEAR dtypes.void [47]
+0 Ops.PROGRAM dtypes.void [] ProgramInfo(globals=(0, 2), outs=(0,), ins=(2,), target=Target(device="CPU", arch="x86_64,x86-64-v3"))
+1 Ops.CONST dtypes.weakint [] 10
+2 Ops.BUFFER dtypes.f32 [1] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
+3 Ops.STACK dtypes.void []
+4 Ops.PARAM dtypes.weakint [3] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 10), name="v", addrspace=AddrSpace.ALU, val=3)
+5 Ops.BUFFER dtypes.f32 [1] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+6 Ops.CALL dtypes.void [0, 2, 4, 5] CallInfo()
+7 Ops.LINEAR dtypes.void [6]
 

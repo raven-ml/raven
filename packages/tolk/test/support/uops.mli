@@ -17,12 +17,14 @@ val numbered_like : Ops.t -> Ops.t -> Ops.t
     graph with a golden up to them. It is [u] if the two graphs make different
     numbers of storage, which a comparison then shows. *)
 
-val binaries_as_sources : Ops.t -> Ops.t
-(** [binaries_as_sources u] is [u] with the binary of each compiled program
-    ({!Tolk.Op.Program} ending in an {!Tolk.Op.Binary}) replaced by the bytes of
-    the program's source ({!Tolk.Op.Source}), call bodies included. The
-    generators record programs compiled that way, so that a golden holds no
-    machine code; this compares a compiled graph with such a golden. *)
+val without_code : Ops.t -> Ops.t
+(** [without_code u] is [u] with each compiled program ({!Tolk.Op.Program}),
+    call bodies included, holding only the slots of the buffers it writes and
+    reads, and its target. Programs that agree in these become one node. The
+    generators record compiled schedules that way: a golden of one states which
+    buffers each call takes, the Codegen suite's state the code, and the Hcq2
+    suite's table of calls each kernel's name, the variables it is passed and
+    its cost. *)
 
 (** {1:programs Compiled programs} *)
 

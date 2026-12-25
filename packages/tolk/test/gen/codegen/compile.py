@@ -5,8 +5,8 @@ Each program is a `Tensor` program realized on the CPU: `<program>.golden` is
 its schedule, as `create_linear` makes it of the exported function, over the
 storage and the bound variables the function is given, and
 `<program>_compiled.golden` that schedule after `lower_and_compile`, each
-kernel compiled for Clang on x86_64. No case compiles: a program's binary is
-its source's bytes.
+kernel compiled for an x86_64 host. A program keeps the buffers it writes and
+reads, and leaves its code to the Codegen suite.
 
 `calls.golden` reads each call of each compiled schedule, by its position in
 it, with the schedule's variables: its buffer arguments (`get_call_arg_uops`)
@@ -15,10 +15,10 @@ and what it passes each of its program's parameters
 variables or as values; the buffers it writes and reads
 (`get_call_outs_ins`); its name (`get_call_name`, in colour, with the schedule's
 variables); and its cost (`estimate_uop`), with the schedule's variables. The
-Hcq2 suite reads it with these goldens' compiled schedules.
+Hcq2 suite reads it with the schedules it compiles.
 """
 
-from golden import graph, table
+from golden import graph, table, without_code
 from tinygrad import Tensor, Variable, dtypes
 from tinygrad.renderer import Compiler
 from tinygrad.dtype import AddrSpace
@@ -27,7 +27,7 @@ from tinygrad.uop.ops import KernelInfo, Ops, UOp, sym_infer
 import tinygrad.codegen.compile as compiler
 import tinygrad.codegen.hcq2 as hcq2
 
-DEV.value = "CPU::x86_64,x86-64"
+DEV.value = "CPU::x86_64,x86-64-v3"
 Compiler.compile_cached = lambda self, src: src.encode()
 # Workers compile in processes of their own, with tinygrad's compilers.
 compiler.get_worker_pool = lambda: None
@@ -123,7 +123,7 @@ def call_row(program, i, call, var_vals):
 
 def declare(name):
     def schedule(): return scheduled(PROGRAMS[name])[0]
-    def compiled_schedule(): return compiled(name)
+    def compiled_schedule(): return without_code(compiled(name))
     schedule.__name__, compiled_schedule.__name__ = name, f"{name}_compiled"
     graph(schedule)
     graph(compiled_schedule)

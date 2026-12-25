@@ -40,7 +40,13 @@ let custom_call args = Ops.call (Ops.native (Ops.Symbol "f")) args
 
 (* Recorded schedules *)
 
-let compiled name = Golden.sink ("../compile/" ^ name ^ "_compiled.golden")
+(* The schedule [name], its kernels compiled to x86-64's instructions, whose
+   blocks the calls' arguments bound. *)
+let compiled name =
+  let target = target_of_string "CPU:X86:x86_64,x86-64-v3" in
+  Compile.lower_and_compile
+    ~targets:(fun _ -> target)
+    (Golden.sink ("../compile/" ^ name ^ ".golden"))
 
 (* A cell's values separated by spaces, [-] for none. *)
 let words cell = if cell = "-" then [] else String.split_on_char ' ' cell

@@ -1,11 +1,9 @@
-; The calls read are those of the schedules the Compile suite records.
+; The calls read are those of the schedules the Compile suite records, compiled.
 
 (test
  (name test_hcq2)
  (package tolk)
  (libraries windtrap tolk tolk_test)
  (deps
-  ../compile/calls.golden
   ../compile/calls.tolk
-  (glob_files ../compile/*_compiled.golden)
-  (glob_files ../compile/*_compiled.tolk)))
+  (glob_files ../compile/*.golden)))

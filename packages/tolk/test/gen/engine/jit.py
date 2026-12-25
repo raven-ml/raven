@@ -2,8 +2,7 @@
 
 Each case is a function that tinygrad's tests jit, captured by `TinyJit` on
 its second call over realized buffers, on the CPU host and CPU:1 to CPU:3,
-which compile for Clang on x86_64. No program compiles: a program's binary is
-its source's bytes. For each case:
+which compile for x86_64. For each case:
 - `<case>.golden` is the captured schedule, every call of the function, over
   the storage and the bound variables its exports are given;
 - `<case>_held.golden` the sink of the buffers the capture holds, in the order
@@ -11,7 +10,8 @@ its source's bytes. For each case:
   the order of their parameters;
 - `<case>_lowered.golden` is the schedule it runs each time: its inputs in
   parameters, its held buffers in the externs after them, its other storage
-  planned, its variables unbound, and its kernels compiled.
+  planned, its variables unbound, and its kernels compiled, each program
+  keeping the buffers it writes and reads.
 
 `captures.golden` gives each case's variables with the values the capture
 binds.
@@ -19,7 +19,7 @@ binds.
 
 import sys
 
-from golden import graph, table
+from golden import graph, table, without_code
 from tinygrad import Tensor, TinyJit, Variable, dtypes, nn
 from tinygrad.device import Compiler
 from tinygrad.helpers import DEV, SCACHE
@@ -27,7 +27,7 @@ from tinygrad.uop.ops import Ops, UOp
 import tinygrad.codegen.compile as compiler
 import tinygrad.engine.jit as jit
 
-DEV.value = "CPU::x86_64,x86-64"
+DEV.value = "CPU::x86_64,x86-64-v3"
 # A case's goldens come from captures of their own, which number its storage
 # alike where none reads another's schedules from disk.
 SCACHE.value = 1
@@ -385,7 +385,7 @@ def declare(case):
     def given(): return capture(case)[0]
     def held(): return UOp.sink(*capture(case)[1])
     def inputs(): return UOp.sink(*capture(case)[2])
-    def lowered(): return capture(case)[4]
+    def lowered(): return without_code(capture(case)[4])
     given.__name__, held.__name__, inputs.__name__, lowered.__name__ = case, f"{case}_held", f"{case}_inputs", f"{case}_lowered"
     for fn in (given, held, inputs, lowered): graph(fn)
 

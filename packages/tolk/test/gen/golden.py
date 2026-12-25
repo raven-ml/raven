@@ -101,6 +101,20 @@ def graph(fn):
     return fn
 
 
+def without_code(linear):
+    """The compiled schedule `linear`, of each program only the slots of the
+    buffers it writes and reads, and its target."""
+    from tinygrad.uop.ops import Ops, ProgramInfo
+
+    def bare(call):
+        prg = call.src[0]
+        if prg.op is not Ops.PROGRAM: return call
+        called = ProgramInfo(globals=prg.arg.globals, outs=prg.arg.outs, ins=prg.arg.ins, target=prg.arg.target)
+        return call.replace(src=(prg.replace(src=(), arg=called), *call.src[1:]))
+
+    return linear.replace(src=tuple(map(bare, linear.src)))
+
+
 def listing(uops):
     """The listing tinygrad prints for `uops`, a list of UOps in order (`render_uir`)."""
     from tinygrad.uop.uir import render_uir
