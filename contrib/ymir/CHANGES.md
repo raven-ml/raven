@@ -4,6 +4,10 @@ All notable changes to Ymir are documented in this file.
 
 ## Unreleased
 
+- `Direction.rotate` promises each component within 2⁻⁵¹ |v| of the exact
+  rotation's, the rounding of the matrix included, where it promised 1.5 · 2⁻⁵²
+  |v| without it, which a vector that is not unit could miss. It keeps the norm
+  within 3 · 2⁻⁵² |v|, where it promised 3 ulp. The values are unchanged.
 - `Fits.verify` accepts ASCII tables whose rows end inside a block,
   `Fits.write`'s included, and fails on a changed fill byte: its sums left out
   the bytes that fill the last block (FITS 4.0 §7.2.3), which it now reads from

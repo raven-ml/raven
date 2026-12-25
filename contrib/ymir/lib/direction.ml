@@ -383,7 +383,12 @@ let reciprocal ~within a b =
 (* Rotations *)
 
 (* Each output component is [fma m2 z (fma m1 y (m0 x))]: rounded the same way
-   eagerly and compiled, with the entries constants of the program. *)
+   eagerly and compiled, with the entries constants of the program.
+
+   Its error is under 4 · 2⁻⁵³ |v|. A rounding is off by at most 2⁻⁵³ of the
+   sum it rounds, and each partial sum is at most |v|, so the three give up to 3.
+   The entries' own errors give the rest, which the tests bound for every row of
+   every pair of frames. *)
 let rotate g c =
   if Frame.name g = Frame.name c.frame then { frame = g; xyz = c.xyz }
   else

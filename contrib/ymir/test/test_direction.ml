@@ -472,32 +472,105 @@ let measures =
 
 let frame = Gen.of_list ~pp:pp_fixed fixed
 
+(* Vectors of lengths over a thousand powers of two, far from underflow. *)
+let any_length =
+  let c = Gen.float_range (-1.) 1. in
+  let sized (x, y, z) = norm [| x; y; z |] > 0x1p-10 in
+  Gen.with_pp pp_row
+    (Gen.map
+       (fun ((x, y, z), e) ->
+         (Float.ldexp x e, Float.ldexp y e, Float.ldexp z e))
+       (Gen.pair
+          (Gen.such_that sized (Gen.triple c c c))
+          (Gen.int_range (-500) 500)))
+
+(* [near_exact a b v] states that [v], a vector of [a], rotates to [b] within
+   the stated bound of the exact one. That is a double-double, whose tail
+   counts: its head alone is off by up to a quarter of the bound. *)
+let near_exact (F a) (F b) v =
+  let w = xyz (Direction.rotate b (raw a v)) in
+  let v = Nx.to_array v in
+  let error w (head, tail) = w -. head -. tail in
+  equal
+    (array (float (0x1p-51 *. norm v)))
+    [| 0.; 0.; 0. |]
+    (Array.map2 error w (exact_rotate (F a) (F b) v))
+
+(* [keeps_norm a b v] states that [v], a vector of [a], rotated to [b] keeps its
+   norm within the stated bound: [|w| - |v| = (|w|² - |v|²) / 2|v|], to a term
+   in the difference's square. *)
+let keeps_norm (F a) (F b) v =
+  let w = xyz (Direction.rotate b (raw a v)) and v = Nx.to_array v in
+  let square sign =
+    Array.fold_left
+      (fun acc x -> dd_add acc (dd_mul (dd (sign *. x)) (dd x)))
+      (dd 0.)
+  in
+  let head, tail = dd_add (square 1. w) (square (-1.) v) in
+  let n = norm v in
+  equal (float (3. *. 0x1p-52 *. n)) 0. ((head +. tail) /. (2. *. n))
+
+(* [row_bound a b i] bounds the error of component [i] from [a] to [b], in units
+   of 2⁻⁵³ |v|. The entries' own error is a linear form of v, and so is each
+   partial sum, of which a rounding is off by at most 2⁻⁵³. With the three
+   roundings' signs fixed their sum is one too, and its norm bounds it. *)
+let row_bound (F a) (F b) =
+  let m = Nx.to_array (Frame.matrix a b) in
+  let off =
+    Array.map2
+      (fun m (head, tail) -> (m -. head -. tail) /. 0x1p-53)
+      m (exact_matrix (F a) (F b))
+  in
+  fun i ->
+    let form s0 s1 s2 =
+      norm
+        (Array.mapi
+           (fun j s -> off.((3 * i) + j) +. (s *. m.((3 * i) + j)))
+           [| s0 +. s1 +. s2; s1 +. s2; s2 |])
+    in
+    let ( let* ) l f = List.concat_map f l and signs = [ -1.; 1. ] in
+    List.fold_left Float.max 0.
+      (let* s0 = signs in
+       let* s1 = signs in
+       let* s2 = signs in
+       [ form s0 s1 s2 ])
+
 let rotations =
   group "rotate is the matrix product, rounded once per term"
     [
-      prop "each component is within 1.5 · 2⁻⁵² |v| of the exact product"
+      test "every row's entries and roundings are off by less than 2⁻⁵¹ |v|"
+        (fun () ->
+          List.iter
+            (fun a ->
+              List.iter
+                (fun b ->
+                  let bound = row_bound a b in
+                  List.iter
+                    (fun i ->
+                      let msg =
+                        Format.asprintf "%a to %a, row %d" pp_fixed a pp_fixed b
+                          i
+                      in
+                      less ~msg float_exact ~than:4. (bound i))
+                    [ 0; 1; 2 ])
+                (List.filter (fun b -> name b <> name a) fixed))
+            fixed);
+      prop "each component of a unit vector is within 2⁻⁵¹ of the exact one"
         Gen.(triple frame frame angles)
-        (fun (F a, F b, (l, la)) ->
-          let d =
-            Direction.lonlat a
-              ~lon:(radians (scalar l))
-              ~lat:(radians (scalar la))
-          in
-          let v = xyz d in
-          let exact = Array.map fst (exact_rotate (F a) (F b) v) in
-          equal
-            (array (float (1.5 *. 0x1p-52 *. norm v)))
-            exact
-            (xyz (Direction.rotate b d)));
-      prop "rotate keeps the norm within 3 ulp"
+        (fun (a, b, (l, la)) -> near_exact a b (Direction.xyz (lonlat l la)));
+      prop "each component is within 2⁻⁵¹ |v| of the exact one at any length"
+        Gen.(triple frame frame any_length)
+        (fun (a, b, v) -> near_exact a b (row v));
+      test "a vector whose component is off by 1.81 · 2⁻⁵² |v|" (fun () ->
+          near_exact (F Frame.ecliptic_j2000) (F Frame.supergalactic)
+            (vector 0x1.2a8f66d5f92ap-4 (-0x1.1a51cb6228f8p-7)
+               0x1.35243bdd11cp-9));
+      prop "rotate keeps the norm of a unit vector within 3 · 2⁻⁵²"
         Gen.(triple frame frame angles)
-        (fun (F a, F b, (l, la)) ->
-          let d =
-            Direction.lonlat a
-              ~lon:(radians (scalar l))
-              ~lat:(radians (scalar la))
-          in
-          equal (float (3. *. eps)) 1. (norm (xyz (Direction.rotate b d))));
+        (fun (a, b, (l, la)) -> keeps_norm a b (Direction.xyz (lonlat l la)));
+      prop "rotate keeps the norm within 3 · 2⁻⁵² |v| at any length"
+        Gen.(triple frame frame any_length)
+        (fun (a, b, v) -> keeps_norm a b (row v));
       prop "rotate is linear"
         Gen.(pair frame plain)
         (fun (F b, r) ->

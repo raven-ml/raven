@@ -604,7 +604,7 @@ end
 
     - {e Constructors return unit vectors.} {!Direction.lonlat} and
       {!Direction.of_xyz} give [|xyz| = 1] within 3 ulp, and {!Direction.rotate}
-      preserves the norm within 3 ulp.
+      keeps a vector's norm [|v|] within [3 · 2⁻⁵² · |v|].
     - {e Readers read the ray.} {!Direction.lon}, {!Direction.lat},
       {!Direction.separation} and {!Direction.position_angle} read every finite
       row as the direction it points in. A positive multiple of a row reads the
@@ -684,8 +684,9 @@ module Direction : sig
 
   val rotate : ('b Frame.fixed as 'g) Frame.t -> ('a Frame.fixed, 'd) t -> ('g, 'd) t
   (** [rotate g d] is [d] in frame [g]: [Frame.matrix (frame d) g] times each
-      vector. It is linear in [d], within [1.5 · 2⁻⁵² · |v|] of the exact
-      product per component, and rounds the same eagerly and compiled. *)
+      vector. It is linear in [d] and rounds the same eagerly and compiled.
+      Short of underflow, each component is within [2⁻⁵¹ · |v|] of the exact
+      rotation's, the rounding of the matrix included. *)
 
   val convert : 'd Earth.t -> 'g Frame.t -> ('f, 'd) t -> ('g, 'd) t
   (** [convert e g d] is [d] in frame [g] at [e]'s instants, their batch
