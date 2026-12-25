@@ -262,7 +262,8 @@ def places():
 def copies():
     for op in ("cp.async.cg.shared.global [%r7+32], [%rd0+48], 16",
                "cp.async.ca.shared.global [%r7+64], [%rd0+-24], 8"):
-        copy = f"{op}; {op}, %p1; cp.async.wait_all; bar.sync 0;"
+        copy = (f"{op}; {op}, %p1; @%p1 {op}; "
+                "cp.async.wait_all; bar.sync 0;")
         yield (f"setp.lt.u32 %p1, %r0, %r8; {copy} {copy}"
                "ld.shared.u32 %r1, [%r7]; st.global.u32 [%rd0], %r1;")
 

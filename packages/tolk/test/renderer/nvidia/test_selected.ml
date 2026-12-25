@@ -419,14 +419,58 @@ let from_the_last kind =
       List.map (fun (dt, n) -> Vendor.agrees kind (mirrored ~copied dt n)) runs)
     [ false; true ]
 
+(* Each thread of a workgroup leaves the double of [n] elements in shared memory
+   and, where its place is even, copies [n] others over them. It reads those of
+   the next thread. *)
+let copied_over dt n =
+  let threads = 8 in
+  let size = threads * n in
+  let thread = Ops.range ~axis_type:Local (Int threads) [ 1 ] in
+  let run buf from = Ops.v Shrink ~src:[ buf; from; Ops.int n ] in
+  let row t = Ops.O.(t * int n) in
+  let loaded slot = Ops.load (run (buffer slot size dt) (row thread)) [] in
+  let shared = Shape.placeholder ~slot:3 ~addrspace:Local [ size ] dt in
+  let doubled =
+    Ops.store (run shared (row thread)) (Ops.add (loaded 1) (loaded 1))
+  in
+  let is_even = Ops.lt (Ops.mod_ thread (Ops.int 2)) (Ops.int 1) in
+  let copy =
+    let into = Shape.valid (row thread) is_even in
+    Ops.store (run (Ops.after shared [ doubled ]) into) (loaded 2)
+  in
+  let next = row (Ops.mod_ Ops.O.(thread + int 1) (Ops.int threads)) in
+  let read = Ops.load (run (Ops.after shared [ copy ]) next) [] in
+  let out = Ops.store (run (buffer 0 size dt) (row thread)) read in
+  {
+    name = Format.asprintf "%d of %a copied where a gate holds" n Dtype.pp dt;
+    sink = sink "over" [ Ops.end_ out [ thread ] ];
+    sizes = [ (1, dt, size); (2, dt, size) ];
+  }
+
+let runs_copied = Dtype.[ (Float32, 2); (Float32, 4); (Float16, 4) ]
+
+let gated_copies =
+  test "a copy that a gate guards is asynchronous" (fun () ->
+      let check (dt, n) =
+        let prg = compile (Lazy.force renderer) (copied_over dt n).sink in
+        let listed = lines (listing prg) in
+        let count name = List.length (List.filter (contains name) listed) in
+        equal ~msg:"copies" int 1 (count "ldgsts.");
+        equal ~msg:"loads" int 1 (count "ldg.")
+      in
+      List.iter check runs_copied)
+
 let copies_ahead kind =
   let of_type (dt, n) =
     List.map
       (fun gated -> Vendor.agrees kind (copied_ahead ~gated dt n))
       [ false; true ]
   in
-  List.concat_map of_type
-    Dtype.[ (Float32, 2); (Float32, 4); (Float16, 4); (Uint8, 16); (Int32, 1) ]
+  let over (dt, n) = Vendor.agrees kind (copied_over dt n) in
+  List.map over runs_copied
+  @ List.concat_map of_type
+      Dtype.
+        [ (Float32, 2); (Float32, 4); (Float16, 4); (Uint8, 16); (Int32, 1) ]
 
 let tensor_products kind =
   let of_core n (core : Tc.t) =
@@ -512,6 +556,7 @@ let () =
          products_in_turn;
          groups_admitted;
          shared_places;
+         gated_copies;
          on "CUDA";
          on "NV";
          group "in NVIDIA's instructions" suite;

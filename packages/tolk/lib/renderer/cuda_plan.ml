@@ -56,7 +56,7 @@ let is_zero u =
 
 let async_bytes u =
   match (op u, src u) with
-  | Op.Store, [ bidx; var ]
+  | Op.Store, bidx :: var :: _
     when addrspace bidx = Some Dtype.Local && is Op.Load var ->
       let from = nth var 0 in
       let bytes = Shape.max_numel bidx * Dtype.itemsize (dtype bidx) in

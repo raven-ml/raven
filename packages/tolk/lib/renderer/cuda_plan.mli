@@ -22,8 +22,9 @@ val capability : Helpers.Target.t -> int
 val async_bytes : Ops.t -> int option
 (** [async_bytes u] is the bytes that [u] copies while its thread goes on, where
     a renderer whose staging is [Async] writes it so: a store to shared memory
-    of all that a load from global memory reads, 8 or 16 bytes, which is not
-    gated or is zeros where its gate fails. A barrier of a kernel with one waits
+    of all that a load from global memory reads, 8 or 16 bytes, where the load
+    is not gated or is zeros where its gate fails. The store may be gated: it
+    then copies only where its gate holds. A barrier of a kernel with one waits
     for the thread's copies, then for the workgroup. *)
 
 val renderer :

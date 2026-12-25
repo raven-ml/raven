@@ -1233,10 +1233,12 @@ module Make () : S = struct
      while the thread goes on, and zeros where [p] does not hold. [commit] is
      done once every copy before it is, and a barrier waits for it. *)
   let ldgsts =
-    family [ B64; B128 ] (fun w ->
+    family
+      (pairs [ B64; B128 ] [ false; true ])
+      (fun (w, guarded) ->
         let name, code, _ = width w in
         (* 16 bytes go past the first cache, which 8 cannot. *)
-        row ("ldgsts." ^ name) Memory 0xfae
+        row ~guarded ("ldgsts." ^ name) Memory 0xfae
           [
             no_uniform 64;
             bit 70;
@@ -1801,17 +1803,17 @@ module Make () : S = struct
         if Dtype.is_bool dt then not_zero x else x
 
   (* The copy of what [from] loads to the shared memory [at]. *)
-  let copied places ~bytes at from =
+  let copied places ~bytes at from guard =
     let into, past = reached ~bits:20 places at in
     let source, disp = reached ~bits:12 places (nth from 0) in
     let gate =
       match Ops.src from with [ _; _; gate ] -> general gate | _ -> holds
     in
     ins Dtype.Void
-      (of_width (access ~is_signed:false (8 * bytes)) ldgsts)
-      [ into; imm64 past; source; imm64 disp; gate ]
+      (of_width (access ~is_signed:false (8 * bytes), guard <> []) ldgsts)
+      ([ into; imm64 past; source; imm64 disp; gate ] @ guard)
 
-  let stored_value places at x gates =
+  let stored_value places at x guard =
     let dt = dtype x and n = lanes at in
     match Isa.register_of at with
     | Some buf -> Lines.store_register buf (registers_of dt n) (general x)
@@ -1821,16 +1823,18 @@ module Make () : S = struct
         let x = if Dtype.is_bool dt then of_bool (general x) else general x in
         let w = access ~is_signed:false (n * bits dt) in
         let into = [ base; imm64 disp; x ] in
-        let guard =
-          match gates with [] -> [] | gate :: _ -> [ none; general gate ]
-        in
         ins Dtype.Void (of_width (w, guard <> []) stores) (into @ guard)
 
   let stored places u =
     let at = nth u 0 and x = nth u 1 in
+    let guard =
+      match List.drop 2 (Ops.src u) with
+      | [] -> []
+      | gate :: _ -> [ none; general gate ]
+    in
     match Cuda_plan.async_bytes u with
-    | Some bytes -> copied places ~bytes at x
-    | None -> stored_value places at x (List.drop 2 (Ops.src u))
+    | Some bytes -> copied places ~bytes at x guard
+    | None -> stored_value places at x guard
 
   let indexed u =
     let v = nth u 0 and k = nth u 1 in
