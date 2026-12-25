@@ -124,13 +124,13 @@ let bindings rng k us =
                   (counter_value rng k env u)))
       (Some []) leaves names
 
-(* Division by zero is undefined, and so is an expression that divides by
-   zero. *)
+(* A weak integer's division by zero is unspecified, and so is an expression
+   that divides so. *)
 let defined env u =
   List.for_all
     (fun n ->
       match Ops.op n with
-      | Div | Mod | Truncdiv | Truncmod -> (
+      | (Div | Mod | Truncdiv | Truncmod) when Shape.weak n -> (
           match Interpreter.eval ~vars:env (Ops.nth n 1) with
           | `Int d -> not (Bigint.equal d Bigint.zero)
           | _ -> true)

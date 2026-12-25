@@ -882,9 +882,9 @@ val symbolic : (unit, Ops.t) Ops.Pattern_matcher.t
       branch merge their conditions with [land] or [lor], or with [land] of the
       inner one's negation where the outer's other branch is the inner's first;
       an operation on two selections by the same condition, one of whose branch
-      pairs is constant, selects between the operations on the branches, also as
-      the last two terms of an integer sum; for integers,
-      [where c t 0 + where c 0 f] is [where c t f];
+      pairs is constant, selects between the operations on the branches, taken
+      at the selections' types, also as the last two terms of an integer sum;
+      for integers, [where c t 0 + where c 0 f] is [where c t f];
     - {b bounds}: an integer maximum of two operands whose bounds, as it reads
       them ({!Ops.operand_bounds}), do not overlap is the greater, committed to
       its type; an integer selection that computes a maximum is {!Ops.maximum}:

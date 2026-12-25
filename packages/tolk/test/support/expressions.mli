@@ -3,9 +3,9 @@
     Integer expressions are index arithmetic as kernels compute it, weak or at a
     committed width, over three bounded variables [a], [b] and [c], with
     divisions by constants and by two variables [d] and [e] whose bounds exclude
-    [0]. Float expressions are arithmetic of one float type over the scalar
-    parameters of slots [0] to [2] and {!Simplification.specials_of} that type.
-*)
+    [0]; at a committed width, by any expression too. Float expressions are
+    arithmetic of one float type over the scalar parameters of slots [0] to [2]
+    and {!Simplification.specials_of} that type. *)
 
 open Windtrap
 open Tolk
@@ -27,6 +27,12 @@ type t =
   | Mod_var of t * int
   | Max of t * t
   | Select of t * t * t  (** [Select (a, c, b)] is [where (a < c) b a]. *)
+  | Quotient of t * t
+      (** At the type of the variables, by any divisor, [0] too. *)
+  | Remainder of t * t  (** As {!Quotient}. *)
+  | Choice of t * t
+      (** [Choice (a, b)] is [where t a b], of one boolean variable [t] in the
+          whole expression. *)
 
 type scenario = {
   dtype : Dtype.t;  (** The type of the variables and divisors. *)
@@ -65,7 +71,8 @@ val weak_scenario : scenario Gen.t
 
 val committed_scenario : scenario Gen.t
 (** [committed_scenario] is {!scenario_of} over each committed integer type as
-    likely. *)
+    likely, whose expressions also have {!Quotient}, {!Remainder} and {!Choice}.
+*)
 
 (** {1:floats Float expressions} *)
 

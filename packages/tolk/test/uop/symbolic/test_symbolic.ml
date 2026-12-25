@@ -1178,6 +1178,12 @@ let laws =
           let e = node s in
           let checked = keeps_value ~wrapping:true ~name:"sym" e (sym e) in
           cover ~share:0.9 "a binding was checked" (checked > 0);
+          let is_selection u = Ops.op u = Where in
+          let divides_selections u =
+            Ops.op u = Div && List.for_all is_selection (Ops.src u)
+          in
+          cover "a quotient of two selections"
+            (List.exists divides_selections (Ops.toposort ~calls:Skip e));
           List.iter
             (fun dt -> cover (Dtype.name dt) (Dtype.equal dt s.dtype))
             Dtype.[ Int8; Uint8; Int16; Uint16; Int32; Uint32; Int64; Uint64 ];

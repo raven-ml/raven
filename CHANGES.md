@@ -247,6 +247,9 @@ covers files.
   faster: a sum keeps one register through all its steps, and a weight takes
   fewer instructions to decode. On an RTX 5000 Ada gpt-oss-20b reads a prompt of
   512 tokens in 55 ms, where it took 75, and in 42 ms with NVRTC.
+- `Op.Div` of a committed integer by 0 is 0 where both operands are selections
+  by one condition with constant branches. `(c ? a : 0) // (c ? b : 0)` was 1
+  where `c` fails.
 - With `DEBUG=3`, a refused graph that calls a kernel is printed, its calls'
   bodies included, and the refusal follows. Printing it raised `Not_found`,
   which hid both.

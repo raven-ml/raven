@@ -2307,11 +2307,13 @@ let pm_data_invalid =
 let in_shape_of w u =
   if equal_shape (shape u) (shape w) then u else expand u (shape w)
 
-(* A selection by a constant is the branch it picks; a weak branch picked by a
-   committed selection is committed to the selection's type. *)
+(* The branch [b] of the selection [w] as [w] has it: a weak branch of a
+   committed selection is committed to its type. *)
+let branch w b = if weak b && not (weak w) then ccast b (dtype w) else b
+
+(* A selection by a constant is the branch it picks. *)
 let fold_const_where gate c0 c1 w =
-  let ret = if Value.to_bool (num gate) then c0 else c1 in
-  in_shape_of w (if weak ret && not (weak w) then ccast ret (dtype w) else ret)
+  in_shape_of w (branch w (if Value.to_bool (num gate) then c0 else c1))
 
 (* A scalar computed from values ordered after effects is computed from the
    values, after the effects: a fold of the computation, such as [x * 0] to [0],
@@ -2890,7 +2892,16 @@ let fold_where_closure cond t f =
     let t' = assume true t and f' = assume false f in
     if t' == t && f' == f then None else Some (where cond t' f')
 
-let both_const u0 u1 = is_const u0 && is_const u1
+(* [o x y], of two selections by one condition, as the selection of [o] on their
+   branches, where one pair of branches is constant. Weak constants of committed
+   selections are committed first: [0 // 0] is 0 only then. *)
+let of_branches o x y =
+  let both b b' = alu (branch x b) o [ branch y b' ] in
+  match (src x, src y) with
+  | [ c; t; f ], [ _; t'; f' ]
+    when (is_const t && is_const t') || (is_const f && is_const f') ->
+      Some (where c (both t t') (both f f'))
+  | _ -> None
 
 (* The nodes an after waits on directly; it waits on any other through its
    sources. *)
@@ -2984,39 +2995,26 @@ let symbolic =
               Upat.(
                 where (var "a") (var "c") (where (var "b") (var "c") (var "d")))
               (fun m -> Some (where O.(m "a" lor m "b") (m "c") (m "d")));
-            (* An operation on two selections by one condition is the selection
-               of the operations on their branches, where one pair of branches
-               is constant. *)
+            (* An operation on two selections by one condition selects between
+               its results on their branches. *)
             rule
               (Upat.v ~op:Op.Set.binary ~name:"alu"
                  ~src:
                    Upat.
                      [
-                       where (var "c") (var "t") (var "f");
-                       where (var "c") (var "tt") (var "ff");
+                       named "x" (where (var "c") wild wild);
+                       named "y" (where (var "c") wild wild);
                      ]
                  ())
-              (fun m ->
-                let o = op (m "alu")
-                and t = m "t"
-                and tt = m "tt"
-                and f = m "f"
-                and ff = m "ff" in
-                if both_const t tt || both_const f ff then
-                  Some (where (m "c") (alu t o [ tt ]) (alu f o [ ff ]))
-                else None);
+              (fun m -> of_branches (op (m "alu")) (m "x") (m "y"));
             (* The same as the last two terms of an integer sum, which it
                reassociates. *)
             rule
               Upat.(
-                var ~dtype:int_like "y"
-                + where (var "c") (var "t") (var "f")
-                + where (var "c") (var "tt") (var "ff"))
-              (fun m ->
-                let t = m "t" and tt = m "tt" and f = m "f" and ff = m "ff" in
-                if both_const t tt || both_const f ff then
-                  Some O.(m "y" + where (m "c") (t + tt) (f + ff))
-                else None);
+                var ~dtype:int_like "z"
+                + named "x" (where (var "c") wild wild)
+                + named "y" (where (var "c") wild wild))
+              (fun m -> plus (m "z") (of_branches Op.Add (m "x") (m "y")));
             (* Complementary zero branches under one condition select directly,
                for integers: a float [t + 0] is +0. at [t = -0.]. *)
             rule

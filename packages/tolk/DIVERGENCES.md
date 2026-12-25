@@ -7440,13 +7440,18 @@ folded to another value.
 
 ### A committed quotient by itself is 0 at 0
 
-- **tinygrad:** `uop/symbolic.py` `symbolic_simple` (`x//x -> 1`).
-- **tolk:** `Shape.symbolic_simple` (`x // x`).
+- **tinygrad:** `uop/symbolic.py` `symbolic_simple` (`x//x -> 1`) and
+  `symbolic` (an operation on two `WHERE`s of one condition).
+- **tolk:** `Shape.symbolic_simple` (`x // x`) and `Shape.symbolic`
+  (`Shape.of_branches`).
 - **Differs:** a committed integer's `x // x` folds to 1 only where `x`'s
   bounds hold no 0: a quotient by 0 is 0 (`Op.Div`, `Ops.exec_alu`), which
   tinygrad's codegen keeps for every other dividend (`guard_zero_divisor`). A
   weak integer's division by 0 is unspecified, so its `x // x` folds to 1
-  whatever its bounds, as tinygrad's does.
+  whatever its bounds, as tinygrad's does. So an operation moved into the
+  branches of two committed selections takes each weak branch committed, where
+  tinygrad divides the weak constants: `(c ? a : 0) // (c ? b : 0)` is 0 where
+  `c` fails.
 - **Reason:** (e): at the pinned commit, the host's kernel of an int32 `x // x`
   writes 1 where `x` is 0, where tinygrad's interpreter gives 0.
 - **Pinned by:** the Cstyle suite's `a division by 0, the least value's by -1
@@ -7454,7 +7459,9 @@ folded to another value.
   (`clang › on the host`) and on each GPU (`metal › on Metal`, `cuda › on
   CUDA` and `› on NV`, `hip › on AMD`), with `a // a` among its operations; the
   Symbolic suite's `identities › x // x is 1 where x's bounds hold no 0` and
-  `› a committed x // x stays where x's bounds hold 0`.
+  `› a committed x // x stays where x's bounds hold 0`, and `sym › laws › keeps
+  the value of an integer expression at a committed width, wrapping included`,
+  whose quotients are of selections by one condition too.
 
 ## D348. On the host, a product reads its operand from a panel that row tiles share
 

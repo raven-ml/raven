@@ -57,11 +57,11 @@ val keeps_value :
     [before]'s value, within [after]'s bounds, at [count] (default [16])
     bindings of their leaves: the first binds each leaf at its least value, the
     second at its greatest, the others at values drawn from a state seeded by
-    [name] and [before]. It skips a binding under which [before] divides by
-    zero, a range is empty or two leaves share a name, and, unless [wrapping]
-    (default [false]) or [before] has no leaf, one under which [before] wraps
-    ({!Interpreter.overflows}). It is the number of bindings it checked: [0]
-    unless [before] and [after] are both {!exact}. *)
+    [name] and [before]. It skips a binding under which [before] divides a weak
+    integer by zero, a range is empty or two leaves share a name, and, unless
+    [wrapping] (default [false]) or [before] has no leaf, one under which
+    [before] wraps ({!Interpreter.overflows}). It is the number of bindings it
+    checked: [0] unless [before] and [after] are both {!exact}. *)
 
 (** {1:floats Float values} *)
 

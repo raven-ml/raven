@@ -1,7 +1,8 @@
 (* Random integer expressions over bounded variables: index arithmetic as
    kernels compute it, weak or at a committed width, with divisions by constants
-   and by variables whose bounds exclude 0; and random float32 expressions over
-   scalar parameters and IEEE's special values. *)
+   and by variables whose bounds exclude 0, and, at a committed width, by any
+   expression, and with selections by one condition; and random float32
+   expressions over scalar parameters and IEEE's special values. *)
 
 open Windtrap
 open Tolk
@@ -20,6 +21,9 @@ type t =
   | Mod_var of t * int
   | Max of t * t
   | Select of t * t * t  (** [Select (a, c, b)] is [where (a < c) b a]. *)
+  | Quotient of t * t
+  | Remainder of t * t
+  | Choice of t * t  (** [Choice (a, b)] is [where t a b]. *)
 
 (* An expression with the type and the bounds of its variables and divisors. *)
 type scenario = {
@@ -44,6 +48,9 @@ let rec pp ppf = function
   | Max (a, b) -> Format.fprintf ppf "max(%a, %a)" pp a pp b
   | Select (a, c, b) ->
       Format.fprintf ppf "where(%a < %a, %a, %a)" pp a pp c pp b pp a
+  | Quotient (a, b) -> Format.fprintf ppf "(%a // %a)" pp a pp b
+  | Remainder (a, b) -> Format.fprintf ppf "(%a %% %a)" pp a pp b
+  | Choice (a, b) -> Format.fprintf ppf "where(t, %a, %a)" pp a pp b
 
 let pp_scenario ppf s =
   let pp_bounds names ppf l =
@@ -65,6 +72,8 @@ let build leaf s =
   let divisors =
     List.mapi (fun i b -> leaf (String.make 1 "de".[i]) b) s.divisors
   in
+  let t = Ops.variable ~dtype:Bool "t" (`Bool false) (`Bool true) in
+  let at_width x = if Shape.weak x then Ops.ccast x s.dtype else x in
   let rec node e =
     Ops.O.(
       match e with
@@ -80,7 +89,10 @@ let build leaf s =
       | Div_var (a, i) -> node a // List.nth divisors i
       | Mod_var (a, i) -> node a % List.nth divisors i
       | Max (a, b) -> Ops.maximum (node a) (node b)
-      | Select (a, c, b) -> Ops.where (node a < node c) (node b) (node a))
+      | Select (a, c, b) -> Ops.where (node a < node c) (node b) (node a)
+      | Quotient (a, b) -> at_width (node a) // at_width (node b)
+      | Remainder (a, b) -> at_width (node a) % at_width (node b)
+      | Choice (a, b) -> Ops.where t (node a) (node b))
   in
   node s.expr
 
@@ -110,16 +122,18 @@ let leaf =
           (Gen.of_list [ 0; 1; -1; 2; 3; 4; 5; 7; 8; -3; 16 ]) );
     ]
 
-let rec expr depth =
+(* An expression by constructors that any type has, and those of [others], given
+   a generator of operands. *)
+let rec expr ?(others = fun _ -> []) depth =
   if depth = 0 then leaf
   else
     let open Gen in
-    let sub = expr (depth - 1) in
+    let sub = expr ~others (depth - 1) in
     let factor = of_list [ 0; 1; -1; 2; 3; 4; -2; 5 ] in
     let divisor = of_list [ 1; 2; 3; 4; 5; 8; -2; -3; 7; 12 ] in
     let which = int_range 0 1 in
-    frequency
-      [
+    frequency @@ others sub
+    @ [
         (2, leaf);
         (1, map (fun a -> Neg a) sub);
         ( 2,
@@ -151,6 +165,16 @@ let rec expr depth =
           Select (a, c, b) );
       ]
 
+(* What a committed type alone defines at a divisor of 0. *)
+let committed sub =
+  let open Gen in
+  let pairs f = map (fun (a, b) -> f a b) (pair sub sub) in
+  [
+    (1, pairs (fun a b -> Quotient (a, b)));
+    (1, pairs (fun a b -> Remainder (a, b)));
+    (3, pairs (fun a b -> Choice (a, b)));
+  ]
+
 let dtypes =
   Dtype.[ Weak_int; Int8; Uint8; Int16; Uint16; Int32; Uint32; Int64; Uint64 ]
 
@@ -170,7 +194,7 @@ let bounds dtype =
   if Dtype.equal dtype Weak_int then near_zero
   else frequency [ (3, near_zero); (1, at_least); (1, at_greatest) ]
 
-(* A divisor's bounds exclude 0: division by 0 is undefined. *)
+(* A divisor's bounds exclude 0: a weak division by 0 is unspecified. *)
 let divisor_bounds dtype =
   let open Gen in
   let+ lo = int_range 1 6 and+ span = int_range 0 6 and+ negative = bool in
@@ -180,15 +204,17 @@ let divisor_bounds dtype =
   in
   (Bigint.of_int lo, Bigint.of_int hi)
 
-(* [scenario_of dtype] draws an expression over variables of type [dtype]. *)
-let scenario_of dtype =
+let drawn ?others dtype =
   let open Gen in
   (let* dtype = dtype in
    let+ vars = list ~size:(constant 3) (bounds dtype)
    and+ divisors = list ~size:(constant 2) (divisor_bounds dtype)
-   and+ expr = expr 4 in
+   and+ expr = expr ?others 4 in
    { dtype; vars; divisors; expr })
   |> with_pp pp_scenario
+
+(* [scenario_of dtype] draws an expression over variables of type [dtype]. *)
+let scenario_of dtype = drawn dtype
 
 let scenario =
   scenario_of
@@ -196,7 +222,7 @@ let scenario =
       frequency [ (3, constant Dtype.Weak_int); (2, of_list (List.tl dtypes)) ])
 
 let weak_scenario = scenario_of (Gen.constant Dtype.Weak_int)
-let committed_scenario = scenario_of (Gen.of_list (List.tl dtypes))
+let committed_scenario = drawn ~others:committed (Gen.of_list (List.tl dtypes))
 
 (* Floats *)
 
