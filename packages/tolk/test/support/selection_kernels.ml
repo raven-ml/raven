@@ -1742,13 +1742,17 @@ let least_of_rows dt =
     sizes = [ (1, dt, rows) ];
   }
 
-(* A lane of the bits of 8 floats, at a place loaded as the kernel runs, with
-   some of them changed. *)
+(* The lane of a vector of [n], a power of two, at a place loaded as the kernel
+   runs. *)
+let at_a_loaded_place v n =
+  let place = Ops.load (at (buffer 2 1 Int32) (Ops.int 0)) [] in
+  Ops.index v [ Ops.alu place And [ like place (n - 1) ] ]
+
+(* A lane of the bits of 8 floats, with some of them changed. *)
 let changed_at_a_loaded_place =
   let n = 8 in
   let bits = Ops.bitcast (Ops.load (elements 1 Float32 n) []) Int32 in
-  let place = Ops.load (at (buffer 2 1 Int32) (Ops.int 0)) [] in
-  let lane = Ops.index bits [ Ops.alu place And [ like place (n - 1) ] ] in
+  let lane = at_a_loaded_place bits n in
   {
     name = "the bits of a float at a loaded place, changed";
     sink =
@@ -1759,6 +1763,24 @@ let changed_at_a_loaded_place =
             (Ops.alu lane Xor [ like lane 5 ]);
         ];
     sizes = [ (1, Float32, n); (2, Int32, 1) ];
+  }
+
+(* One of 32 comparisons, whose results fill two registers of 128 bits as
+   bytes. *)
+let compared_at_a_loaded_place =
+  let n = 32 in
+  let of_slot slot = Ops.load (elements slot Int8 n) [] in
+  let lane = at_a_loaded_place (Ops.lt (of_slot 1) (of_slot 3)) n in
+  {
+    name = "a comparison at a loaded place";
+    sink =
+      sink "compared_at_a_loaded_place"
+        [
+          Ops.store
+            (at (buffer 0 1 Int32) (Ops.int 0))
+            (Ops.where lane (i32 7) (i32 5));
+        ];
+    sizes = [ (1, Int8, n); (2, Int32, 1); (3, Int8, n) ];
   }
 
 let kernels =
@@ -1866,7 +1888,11 @@ let kernels =
           [ First 0; Second 1; Second 2; Second 3 ];
         by_comparisons ~of_:(Fun.const 2) Int64 Int16 [ First 1; Second 1 ];
       ];
-      [ changed_by_two_files 9; changed_at_a_loaded_place ];
+      [
+        changed_by_two_files 9;
+        changed_at_a_loaded_place;
+        compared_at_a_loaded_place;
+      ];
       List.map least_by_register Dtype.[ Int32; Uint32; Int64; Uint64 ];
       List.map least_of_rows Dtype.[ Int32; Int64 ];
     ]

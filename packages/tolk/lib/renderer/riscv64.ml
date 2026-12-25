@@ -1785,25 +1785,24 @@ module Make () : S = struct
 
   (* Nodes *)
 
-  (* The lane [k] of the vector [v], alone. A mask is the low bits of its
-     register, of which there are no more than 64. *)
+  (* The lane [k] of the vector [v], alone: chosen among all of them where [k]
+     is known only as the kernel runs. A mask is the low bits of its register,
+     of which there are no more than 64. *)
   let indexed cpu u =
     let v = nth u 0 and k = nth u 1 and dt = dtype u in
     let n = lanes v in
-    let k = cast k Dtype.Int64 in
     if n = 1 then v
-    else if is_bool v then
-      let word = on_lanes Dtype.Uint64 1 64 x_of_lane [ v ] in
-      let bit =
-        match literal k with
-        | Some k -> ins Dtype.Uint64 (of_width 64 srl_imm) [ word; imm64 k ]
-        | None -> ins Dtype.Uint64 (of_width 64 srl) [ word; k ]
-      in
-      ins dt and_imm [ bit; imm 1 ]
-    else if literal k = Some 0L then first_lane cpu dt n v
     else
-      let row, k = Option.get (beside cpu vslidedown k) in
-      first_lane cpu dt n (on_lanes dt n (bits dt) row [ v; k ])
+      match literal k with
+      | None -> Selection.indexed (fun i -> Selection.lane i v) n k
+      | Some k when is_bool v ->
+          let word = on_lanes Dtype.Uint64 1 64 x_of_lane [ v ] in
+          let bit = ins Dtype.Uint64 (of_width 64 srl_imm) [ word; imm64 k ] in
+          ins dt and_imm [ bit; imm 1 ]
+      | Some 0L -> first_lane cpu dt n v
+      | Some k ->
+          let row, k = Option.get (beside cpu vslidedown (imm64 k)) in
+          first_lane cpu dt n (on_lanes dt n (bits dt) row [ v; k ])
 
   let loaded cpu u =
     let at = nth u 0 and dt = dtype u and n = lanes u in

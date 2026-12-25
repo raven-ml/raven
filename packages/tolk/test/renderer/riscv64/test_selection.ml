@@ -21,9 +21,10 @@ let compile arch =
     Lane_state.check ~vector_bits prg;
     prg
 
-(* A processor with no extension, one with vectors alone, and one with each that
-   kernels use. *)
+(* A processor with no extension, one with the shortest vectors, one with
+   vectors alone, and one with each extension that kernels use. *)
 let base = "riscv64,rv64gc"
+let shortest = "riscv64,rv64gc,v"
 let vectors = "riscv64,rv64gc,v,zvl256b"
 let each = "riscv64,rv64gc,v,zba,zbb,zfh,zfhmin,zvfh,zvfhmin,zvl256b"
 let longest = "riscv64,rv64gc,v,zba,zbb,zfh,zfhmin,zvfh,zvfhmin,zvl512b"
@@ -55,6 +56,7 @@ let programs_of_longest =
 
 let programs_of_base = programs_lacking ~lanes:2 base
 let programs_of_vectors = programs_lacking ~lanes:8 vectors
+let programs_of_shortest = programs_lacking ~lanes:8 shortest
 let compile = compile each
 
 (* The sum that keeps a register of floats over its loop, which moves one float
@@ -259,6 +261,8 @@ let () =
              test "integers" (has_none_of of_integers programs_of_vectors);
              test "halves" (has_none_of of_halves programs_of_vectors);
            ];
+         test "kernels of 8 lanes set no more than registers of 128 bits hold"
+           (fun () -> ignore (Lazy.force programs_of_shortest));
          test "every row is selected" selects_every_row;
          cases "whether a float is at most another is one comparison"
            ~id:(fun k -> k.name)
