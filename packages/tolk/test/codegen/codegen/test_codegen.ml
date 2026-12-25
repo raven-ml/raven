@@ -15876,6 +15876,12 @@ let registers_passed_to_a_call () =
   let r = Ops.after r [ add_one (first_cell set) 16 ] in
   effect_kernel (four (fun k -> Ops.store (at o k) (Ops.load (at r k) [])))
 
+(* [A[k] += 0x01010101] over [k < 4], each by a call, the kernel's only
+   effects. *)
+let calls_in_a_loop () =
+  let a = int_param ~name:"A" 0 4 and k = effect_loop 4 0 in
+  effect_kernel [ Ops.end_ (add_one (element a k) 4) [ k ] ]
+
 (* [B[i] = i] over an [int64] [i < 4]. *)
 let counts_in_int64 () =
   let i = Ops.range ~axis_type:Loop ~dtype:Int64 (Int 4) [ 0 ] in
@@ -16158,6 +16164,10 @@ let hand_written =
           | _ -> assert false);
       test "a call of an address writes the registers it is passed"
         (added_to registers_passed_to_a_call []
+           [ List.init 4 (fun k -> 0x01010101 + k) ]);
+      test "a loop whose only effect is a call of an address runs each step"
+        (added_to calls_in_a_loop
+           [ (0, int_values [ 0; 1; 2; 3 ]) ]
            [ List.init 4 (fun k -> 0x01010101 + k) ]);
       test "a loop counted in int64 runs each of its steps"
         (writes counts_in_int64 [] [ [ 0; 1; 2; 3 ] ]);

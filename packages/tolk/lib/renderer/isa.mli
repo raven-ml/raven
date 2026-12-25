@@ -95,7 +95,7 @@ val regs : Ops.t -> Ops.t list
     them: those of an instruction, its value's first, and a physical register
     where it is a line of its own, as an argument's is. A register buffer's line
     defines none, nor does an instruction whose value may take any of
-    {!t.choices}. *)
+    {!t.choices}, nor a call of an address before it is selected. *)
 
 val vdef : Ops.t -> Ops.t option
 (** [vdef u] names the register that holds [u]'s value: the first that an

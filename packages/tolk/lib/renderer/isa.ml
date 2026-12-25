@@ -57,15 +57,20 @@ let part_of r =
 let regs u =
   match op u with
   | Op.Buffer when is_physical u -> [ u ]
-  | Op.Call when is Op.Native (body u) ->
-      let r = nth (body u) 0 in
-      let defined = if is Op.After r && not (is_vreg r) then src r else [ r ] in
-      let is_register r =
-        is_vreg r || in_registers r || is Op.Stack r
-        || Option.is_some (part_of r)
-      in
-      List.map (fun r -> if is Op.Cast r then nth r 0 else r) defined
-      |> List.filter is_register
+  | Op.Call when is Op.Native (body u) -> (
+      match src (body u) with
+      (* a call of an address not selected yet *)
+      | [] -> []
+      | r :: _ ->
+          let defined =
+            if is Op.After r && not (is_vreg r) then src r else [ r ]
+          in
+          let is_register r =
+            is_vreg r || in_registers r || is Op.Stack r
+            || Option.is_some (part_of r)
+          in
+          List.map (fun r -> if is Op.Cast r then nth r 0 else r) defined
+          |> List.filter is_register)
   | _ -> []
 
 (* Whether [u] is an instruction that returns a value. *)
