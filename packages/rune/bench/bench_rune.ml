@@ -817,6 +817,15 @@ let levels_summed at =
     in
     fst (List.fold_left step (zero, zero) taus)
 
+(* [selected_series x] is a series of 25 terms in [x], one of two by the sign of
+   [x]. *)
+let selected_series x =
+  let series c =
+    let term s k = Nx.add_s (Nx.mul s x) (c /. Float.of_int k) in
+    List.fold_left term x (List.init 25 succ)
+  in
+  Nx.where (Nx.less_s x 0.) (series 1.) (series (-2.))
+
 let jit_rows () =
   let x = x64 () and a = one () and b = one () in
   let level_scale = host (Nx.scalar f64 1.) in
@@ -832,6 +841,11 @@ let jit_rows () =
   let stacked =
     List.init 64 (fun i -> between f32 (100 + i) (-1.) 1. [| 64 |])
   in
+  let points k = between f64 70 (-1.) 1. [| k |]
+  and widths k = between f64 71 0.1 1. [| k; 1 |] in
+  let points5 = points 5 and widths5 = widths 5 in
+  let points7 = points 7 and widths7 = widths 7 in
+  let nodes = between f64 72 (-1.) 1. [| 16; 1; 1 |] in
   let zs = host (Nx.cast Nx.complex64 xs) in
   let m = Nx.reshape [| 64; 64 |] xs in
   let pm = between f32 36 (-1.) 1. [| 64; 64 |] in
@@ -1489,6 +1503,20 @@ let jit_rows () =
     warm "rms-norm-matmul-64x256x128"
       (fun () -> Rune.jit (pair_fn ()) (fun x m -> Nx.matmul (Nx.rms_norm x) m))
       (fun f -> synced (f normed normed_by));
+    (* One of two series of 25 terms by the sign of a point moved by a width,
+       for 7 points and 7 widths: the selection reads data, so every output
+       computes both. Then the sum of one over 16 nodes, for 5 and 5. *)
+    warm "selected-series-f64-7x7"
+      (fun () ->
+        Rune.jit (pair_fn ()) (fun points widths ->
+            selected_series (Nx.add points widths)))
+      (fun f -> synced (f points7 widths7));
+    warm "selected-series-summed-f64-16x5x5"
+      (fun () ->
+        Rune.jit (tri_fn ()) (fun points widths nodes ->
+            Nx.sum ~axes:[ 0 ]
+              (selected_series (Nx.add points (Nx.mul widths nodes)))))
+      (fun f -> synced (f points5 widths5 nodes));
     data_parallel_step ();
     domain_steps ();
     sharded_backward ();

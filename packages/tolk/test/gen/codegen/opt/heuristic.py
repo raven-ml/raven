@@ -170,8 +170,8 @@ KERNELS = {
     # the same plus a bias of each head, which the width does not read: the width still takes the heads' second upcast
     "heads_projection_biased": lambda: last((empty(16, 1, 256, 1, 64) * empty(64, 4, 110).permute(1, 2, 0).reshape(1, 4, 1, 110, 64))
                                             .sum(-1) + empty(1, 4, 1, 1)),
-    # attention's scores of 2 batches of 2 heads under a materialised mask: the masked upcasts take both whole, then the queries
-    # and keys by 4, and the kernel is not blocked
+    # attention's scores of 2 batches of 2 heads under a materialised mask: tinygrad's masked upcasts take both whole, then the
+    # queries and keys by 4, and the kernel is not blocked
     "scores_masked": lambda: last(empty(2, 2, 256, 256, dtype=dtypes.bool).where(empty(2, 2, 256, 16) @ empty(2, 2, 16, 256),
                                                                                   float("-inf"))),
     # the same at 1536 positions, which 3 divides: the queries and keys by 3 and the reduce unrolled, as no block follows

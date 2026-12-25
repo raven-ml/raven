@@ -3041,20 +3041,17 @@ let blocks =
                  n * Bigint.to_int (size (List.nth (K.rngs o) axis)))
                1
                (K.axes_of o [ Local ])));
-      (* The masked upcasts take the mask's 2 batches of 2 heads whole, then
-         the queries and the keys by 4, or by 3 at 1536 positions, which 3
-         divides. *)
-      cases "a thread holds 4 by 4 or 3 by 3 outputs a head where the masked \
-             upcasts took the heads"
-        ~id:fst
+      (* The mask lies in memory, so its 2 batches of 2 heads fold it in no
+         lane, and stay loops. 1536 positions, which 3 divides, are taken by 8
+         too. *)
+      cases "a thread holds 8 by 8 outputs of one head under a mask in memory"
+        ~id:Fun.id
         [
-          ("scores_masked_cuda", 64);
-          ("scores_masked_amd", 64);
-          ("scores_masked_1536_cuda", 36);
-          ("scores_masked_1536_amd", 36);
-        ]
-        (fun (name, outputs) ->
-          equal int outputs (lane_outputs (recorded name)));
+          "scores_masked_cuda";
+          "scores_masked_amd";
+          "scores_masked_1536_cuda";
+          "scores_masked_1536_amd";
+        ] (fun name -> equal int 64 (lane_outputs (recorded name)));
     ]
 
 (* The order of each of [o]'s sums: for each reduce, the ranges it closes,
@@ -4969,6 +4966,99 @@ let lanes_within_registers =
     (fun (_, t, k, expected) ->
       equal (list (pair int int)) expected (upcasts_on t (k ())))
 
+(* [out[i, j, l] = where (gate i j l (m[i, j, l])) (x[i, j, l] * x[i, j, l]) 0]
+   over float32 values of shape [(a, b, c)], [m] of booleans and [i] a loop of
+   type [first]. *)
+let gated ?(first = Ops.Axis_type.Weak) (a, b, c) gate =
+  let size = a * b * c in
+  let param slot dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let loop axis_type n axis = Ops.range ~axis_type (Ops.Int n) [ axis ] in
+  let i = loop first a 0 and j = loop Weak b 1 and l = loop Weak c 2 in
+  let open Ops.O in
+  let at = (((i * int b) + j) * int c) + l in
+  let x = Ops.index (param 1 Dtype.Float32) [ at ]
+  and m = Ops.index (param 2 Dtype.Bool) [ at ] in
+  let v = Ops.where (gate i j l m) (x * x) (float 0.) in
+  let store = Ops.store (Ops.index (param 0 Dtype.Float32) [ at ]) v in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ i; j; l ] ]
+
+(* [out[i, j] = sum_k (where (k <= i) (l[i, k] * y[k, j]) 0)] over 5 by 64
+   float32 values, [k] of [terms]. *)
+let triangle terms =
+  let param slot size =
+    Shape.param ~shape:[ Ops.Int size ] slot Dtype.Float32
+  in
+  let i = Ops.range ~axis_type:Weak (Ops.Int 5) [ 1 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int 64) [ 2 ]
+  and k = Ops.range ~axis_type:Weak terms [ 0 ] in
+  let open Ops.O in
+  let l = Ops.index (param 1 40) [ (i * int 8) + k ]
+  and y = Ops.index (param 2 512) [ (k * int 64) + j ] in
+  let sum = Ops.reduce (Ops.where (k <= i) (l * y) (float 0.)) Op.Add [ k ] in
+  let store = Ops.store (Ops.index (param 0 320) [ (i * int 64) + j ]) sum in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ i; j ] ]
+
+(* A selection's small axes are upcast whole for each term of its condition that
+   reads no memory and no variable, whatever other loops the term runs in. A map
+   of so few outputs takes no other lanes on CUDA, nor on a host one of 5 by 7,
+   which no vector's lanes divide. *)
+let masked_axes =
+  let cuda = "CUDA:CUDA:sm_89" in
+  let n = Ops.variable "n" (`Int Bigint.one) (`Int (Bigint.of_int 8)) in
+  let on_cuda (name, shape, gate, expected) =
+    (name, cuda, (fun () -> gated shape gate), expected)
+  in
+  cases "a condition's small axes are upcast whole but for memory and variables"
+    ~id:(fun (name, t, _, _) -> Printf.sprintf "%s on %s" name t)
+    (List.map on_cuda
+       [
+         ("an axis", (5, 1, 64), (fun i _ _ _ -> Ops.O.(i < int 3)), [ (0, 0) ]);
+         ( "two axes",
+           (5, 1, 6),
+           (fun i _ l _ -> Ops.O.(i < l)),
+           [ (1, 0); (0, 0) ] );
+         ( "an axis and a long one",
+           (5, 1, 64),
+           (fun i _ l _ -> Ops.O.(i < l)),
+           [ (0, 0) ] );
+         ( "a term each",
+           (5, 1, 64),
+           (fun i _ l _ -> Ops.O.((i < int 3) land (l < int 60))),
+           [ (0, 0) ] );
+         ("memory", (5, 1, 64), (fun _ _ _ m -> m), []);
+         ( "a term of memory",
+           (5, 1, 64),
+           (fun i _ _ m -> Ops.O.((i < int 3) land m)),
+           [ (0, 0) ] );
+         ("a variable", (5, 1, 64), (fun i _ _ _ -> Ops.O.(i < n)), []);
+         ( "49 lanes",
+           (7, 7, 64),
+           (fun i j _ _ -> Ops.O.(i < j)),
+           [ (1, 0); (0, 0) ] );
+         ( "147 lanes",
+           (7, 7, 3),
+           (fun i j l _ -> Ops.O.(i + j < l)),
+           [ (1, 0); (0, 0) ] );
+       ]
+    @ [
+        ( "lanes already, and an axis",
+          cuda,
+          (fun () ->
+            gated ~first:Upcast (4, 5, 64) (fun i j _ _ -> Ops.O.(i < j))),
+          [ (0, 0) ] );
+        ( "an axis and a reduce of 5",
+          v3,
+          (fun () -> triangle (Ops.Int 5)),
+          [ (0, 0); (0, 8); (3, 0) ] );
+        ( "an axis and a reduce of a variable",
+          cuda,
+          (fun () -> triangle (Ops.Sym n)),
+          [ (1, 4) ] );
+        ("memory", v3, (fun () -> gated (5, 1, 7) (fun _ _ _ m -> m)), []);
+      ])
+    (fun (_, t, k, expected) ->
+      equal (list (pair int int)) expected (upcasts_on t (k ())))
+
 (* A GPU runs a map's outputs in threads, which lanes take: 4 of them pay where
    the threads left still fill the device, 32768 on CUDA's and AMD's targets and
    16384 on Metal's, whatever the type and whether an operand is shared. *)
@@ -6203,6 +6293,7 @@ let () =
              whole_groups;
              few_inside;
              long_padded;
+             masked_axes;
              mapped_within_registers;
              mapped_short;
              starved;

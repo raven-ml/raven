@@ -243,6 +243,13 @@ covers files.
 
 ### Tolk (new)
 
+- A kernel whose `where` picks by loaded values compiles faster where it has an
+  output axis of 7 or fewer: tolk no longer writes both sides out for every
+  output. A sum of 16 such terms for 5 by 5 outputs compiles on a CPU in 34 ms,
+  where it took 525.
+- Attention's scores of few batches and heads under a mask in memory run up to 3
+  times as fast on an RTX 5000 Ada. Their sums add in another order, so the
+  last bits change.
 - With `GPU_RENDERERS=NVIDIA`, mixture-of-experts layers of MXFP4 weights run
   faster: a sum keeps one register through all its steps, and a weight takes
   fewer instructions to decode. On an RTX 5000 Ada gpt-oss-20b reads a prompt of

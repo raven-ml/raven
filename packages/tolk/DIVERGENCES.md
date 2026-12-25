@@ -6169,8 +6169,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     each padded as above, where tinygrad's 16 lanes across the columns each
     load 16 bytes of a row of their own;
   - a kernel upcast past those two axes' 16 lanes, as the masked upcasts
-    take a materialised mask's axes whole, is not blocked, nor a sum in 8
-    bytes;
+    take a pad's axes whole, is not blocked, nor a sum in 8 bytes;
   - of the kernels that reduce, only for such a contraction, upcast by
     nothing before the loop, whose blocked threads, a 64th of its outputs,
     number at least the renderer's `core_threads`, does the upcast loop take
@@ -6226,7 +6225,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `matmul_768`, `batched_768` and `two_batches_768` held at 4 by 4;
   `two_batches_768_biased` and `batched_768_biased`, whose bias the
   batches do not read, optimised as without it; `matmul_1000` blocked
-  padded to 1024; `matmul_48` and `scores_masked` not blocked; `a reduce
+  padded to 1024; `matmul_48` not blocked; `scores_masked` and
+  `scores_masked_1536` blocked, with D750; `a reduce
   split into threads keeps its partials within shared memory`, three
   products on sm_75 and gfx942), `a product along a reduce its unroll
   takes whole keeps its writes` (a reduce of 4 terms, blocked or short of
@@ -6296,8 +6296,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   1024 elements: on a GPU the outputs are its threads. A GPU's kernel that
   reduces nothing takes lanes by either rule only while its upcastable axes
   hold 4 times `Renderer.stream_threads`, 131072 elements on CUDA, NV and AMD
-  and 65536 on Metal. Its masked axes are upcast whatever it holds, as
-  tinygrad's: their lanes fold the mask and share what they compute.
+  and 65536 on Metal. Its masked axes (D750) are upcast whatever it holds:
+  their lanes fold the mask and share what they compute.
 - **Reason:** (d): a map's thread computes the output that a lane would, so
   lanes take threads. They pay where the threads left still fill the device,
   which then starts fewer workgroups, and elsewhere leave idle threads that
@@ -6312,8 +6312,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   4194304 0.49 and 0.52. One recorded kernel loses more: 57120 outputs that
   each pick one of 21 conversions of a value, whose lanes share nearly all
   their work, takes 12.1 µs for 6.2.
-  Asked of masked axes too, the floor gains 0.89 to 0.95 to 1024 outputs and
-  loses 1.04 to 1.09 past 4096, up to 1.6. `stream_threads` is measured on
+  Asked of tinygrad's masked axes too, those of a mask read from memory among
+  them, the floor gains 0.89 to 0.95 to 1024 outputs and loses 1.04 to 1.09
+  past 4096, up to 1.6. `stream_threads` is measured on
   sm_89; Metal's was fitted on an M1 Max and AMD's is not measured, and no
   map is timed on either.
   A launch's members are counted alone, since a member compiles once for any
@@ -10371,8 +10372,7 @@ folded to another value.
   lanes only while they fit the thread registers`, `a contraction stored
   through a map takes the upcasts it takes raw` and `a blocked contraction
   whose stored map passes the registers stays short`, its table's
-  `thread_registers` and the cases `pad_7x7_cuda` and
-  `scores_masked_1536_cuda` (`cases.tolk`, D503); rune's bench rows
+  `thread_registers` and the case `pad_7x7_cuda` (`cases.tolk`, D503); rune's bench rows
   `Cuda/binomial-float32-64K`, `cuda/binomial-f32`,
   `Cuda/stack-64-sines-of-64`, `Cuda/cat-unequal-64-sines` and
   `Cuda/stack-8-sines-of-1024` on fudge.
@@ -12930,3 +12930,44 @@ folded to another value.
   load through a gather › reads each row at its loaded index and zeros at an
   invalid one`; rune's
   `Cuda/experts-relu-mxfp4-512x4of32-2880` and gpt-oss's `prefill/512`.
+
+## D750. A condition on memory or a variable masks no axis
+
+- **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations`, which
+  upcasts whole each output axis of at most 7 that the condition of any
+  `Ops.WHERE` runs in, to 49 lanes in all.
+- **tolk:** `Heuristic.upcast_masked`.
+- **Differs:** the axes are those of the terms of a condition, a conjunction,
+  that read no memory and no variable, a loop's bound included. Other axes are
+  left to the other rules.
+- **Reason:** (d): a lane is worth writing out where its mask folds, as a pad's
+  or a stack's piece, since it then computes one side. A term that reads memory
+  or a variable folds in none, each lane computes both sides, and no budget of
+  the host's bounded the copies. A sum over 16 nodes of one of two series of 50
+  operations, picked by a value, for 5 by 5 outputs, was 400 copies of both: on
+  a host it compiles in 34 ms for 525. jord's conservative averages, whose edges
+  are all such selections, make their 17 first calls in 1.9 s for 9.9, and a
+  later call of 7 by 7 cells takes 20 µs for 90.
+  A term over a longer loop too, `i < j`, need not fold either, but keeps its
+  small axes. Left out, rows of 4 and 7 take 0.61 to 0.86 of the time on a host
+  at 64 to 524288 columns `j`, and 0.78 to 1.12 on an RTX 5000 Ada; but
+  `Jit/fft-4096` takes 1.29 on one core, since its twiddles `w^(i j)` are
+  constants in the lane at `i = 0`.
+  On an RTX 5000 Ada, by NVRTC and in tolk's instructions, a masked product's
+  scores take 0.28 to 0.81 and 0.37 to 1.05 of the time, now blocked (D212), and
+  takes of 4 and 7 rows 0.92 to 1.02 where the timer resolves them.
+  The costs: a take of 2 rows of 2097152 outputs takes 11.1 µs for 7.2, as it
+  does under the same two plans without its mask; by NVRTC a sum of 16 terms of
+  100 operations takes 1.03 to 1.22 where a warp's threads disagree on the
+  sides, and 0.92 to 1.04 where they agree; on a host a map of 7 by 7 float64
+  outputs runs each row as a vector of 4 and a rest of 3, one after another,
+  where 49 lanes ran 13 vectors at once, and takes 1.05 of the time at 100
+  operations and 1.5 at 200. No AMD or Metal GPU is timed.
+- **Pinned by:** the Heuristic suite's `a condition's small axes are upcast
+  whole but for memory and variables`, `a thread holds 8 by 8 outputs of one
+  head under a mask in memory` and its table's `scores_masked` and
+  `scores_masked_1536` (`cases.tolk`, D750); the Codegen suite's table of plans
+  (`plans.tolk`), its `embedding`, `fancy_index`, `llama_embedding` and
+  `llama_vector_scale`; rune's bench rows `lanes/selected-sums-5x5`,
+  `Jit/selected-series-summed-f64-16x5x5`, `Jit/selected-series-f64-7x7` and
+  `Jit/fft-4096`.

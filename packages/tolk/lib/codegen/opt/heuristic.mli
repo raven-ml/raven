@@ -237,8 +237,10 @@
       most 6/5 of its size, and are the workgroup's fastest ([lidx0]); the group
       then takes 16. Consecutive threads of a SIMD group then read consecutive
       addresses where a load allows it.
-    - Masked axes, those a selection's condition runs in, of size at most 7, are
-      upcast whole, while their product stays at most 49.
+    - Masked axes, of size at most 7, are upcast whole, while their product
+      stays at most 49: those a term of a selection's condition, a conjunction,
+      runs in, where the term, its loops' bounds included, reads no memory and
+      no variable.
     - While the upcastable axes hold at least 1024 elements, or in a GPU's map
       at least 4 times [stream_threads], and fewer than 32 lanes are upcast, one
       more axis is upcast by 3 or 4, chosen among axes some access does not

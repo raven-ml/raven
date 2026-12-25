@@ -273,6 +273,25 @@ let shaped_padded () =
     (fun x -> shaped 4096 (Nx.scalar f64 0.5) (Nx.pad [| (0, 1) |] 0.5 x))
     (input ~n:2 0. 1.)
 
+(* For each of 5 points and 5 widths, the sum over 16 nodes of one of two series
+   of 25 terms, picked by the sign of its argument, as an average over a cell
+   takes one of two expansions. The selection reads data, so it folds in no
+   lane: written out whole, the 5 by 5 outputs and the 16 nodes are 400 copies
+   of both series. *)
+let selected_sums () =
+  let nodes = Nx.reshape [| 16; 1; 1 |] (input ~n:16 (-1.) 1.) in
+  let widths = Nx.reshape [| 5; 1 |] (input ~n:5 0.1 1.) in
+  let series c x =
+    let term s k = Nx.add_s (Nx.mul s x) (c /. Float.of_int k) in
+    List.fold_left term x (List.init 25 succ)
+  in
+  let sums points =
+    let x = Nx.add points (Nx.mul widths nodes) in
+    Nx.sum ~axes:[ 0 ]
+      (Nx.where (Nx.less_s x 0.) (series 1. x) (series (-2.) x))
+  in
+  compile sums (input ~n:5 (-1.) 1.)
+
 (* A map over 3 lanes of a loop on 4 by 3 float8 values, whose step selects
    between two polynomials of the values, one of them flipped: lane [i] steps
    [trips.(i)] times, so the lanes stop apart and each step keeps a stopped
@@ -705,6 +724,7 @@ let cases =
       fun () -> compile (shaped 4096 (Nx.scalar f64 0.5)) (input 0. 1.) );
     ("shaped-4k-3-lanes", `Cold, shaped_padded);
     ("lanes/held-fp8-36", `Cold, held_lanes_fp8);
+    ("lanes/selected-sums-5x5", `Cold, selected_sums);
     ("special/betainc-chain-f32", `Cold, betainc_chain);
     ("special/betaincinv-grad-f32", `Cold, betaincinv_grad_f32);
     ("special/betaincinv-grad-f64", `Cold, betaincinv_grad);

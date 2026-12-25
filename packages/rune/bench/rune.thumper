@@ -721,6 +721,10 @@ Jit/scatter-rotated-keys-into-donated-4096x8x64	alloc_words	exact	873
 Jit/scatter-rotated-keys-into-donated-4096x8x64	wall_time	batch=4096	n=20	1.796e-06	1.777e-06 1.778e-06 1.781e-06 1.787e-06 1.788e-06 1.789e-06 1.789e-06 1.790e-06 1.795e-06 1.796e-06 1.796e-06 1.798e-06 1.800e-06 1.800e-06 1.801e-06 1.806e-06 1.809e-06 1.813e-06 1.819e-06 1.821e-06
 Jit/searchsorted-float32-64K-in-1K	alloc_words	exact	613
 Jit/searchsorted-float32-64K-in-1K	wall_time	batch=128	n=20	5.288e-05	4.944e-05 4.944e-05 4.956e-05 4.974e-05 5.032e-05 5.046e-05 5.109e-05 5.187e-05 5.240e-05 5.266e-05 5.311e-05 5.353e-05 5.429e-05 5.510e-05 5.525e-05 5.580e-05 5.597e-05 5.781e-05 5.836e-05 7.719e-05
+Jit/selected-series-f64-7x7	alloc_words	exact	710
+Jit/selected-series-f64-7x7	wall_time	batch=4096	n=20	1.111e-06	1.102e-06 1.105e-06 1.105e-06 1.106e-06 1.107e-06 1.108e-06 1.109e-06 1.109e-06 1.110e-06 1.111e-06 1.112e-06 1.112e-06 1.113e-06 1.114e-06 1.115e-06 1.116e-06 1.117e-06 1.130e-06 1.131e-06 1.134e-06
+Jit/selected-series-summed-f64-16x5x5	alloc_words	exact	815
+Jit/selected-series-summed-f64-16x5x5	wall_time	batch=2048	n=20	2.036e-06	2.021e-06 2.025e-06 2.026e-06 2.027e-06 2.031e-06 2.032e-06 2.032e-06 2.033e-06 2.033e-06 2.035e-06 2.037e-06 2.039e-06 2.039e-06 2.039e-06 2.040e-06 2.043e-06 2.045e-06 2.053e-06 2.054e-06 2.058e-06
 Jit/set-row-of-1024x1024-summed	alloc_words	exact	731
 Jit/set-row-of-1024x1024-summed	wall_time	batch=1024	n=20	5.711e-06	5.694e-06 5.701e-06 5.702e-06 5.704e-06 5.706e-06 5.707e-06 5.708e-06 5.709e-06 5.710e-06 5.711e-06 5.712e-06 5.716e-06 5.721e-06 5.760e-06 5.898e-06 5.959e-06 5.966e-06 5.974e-06 5.988e-06 6.189e-06
 Jit/sigmoid-then-matmul-float32-1x4096-by-512	alloc_words	exact	713

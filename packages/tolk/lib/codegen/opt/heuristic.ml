@@ -1088,12 +1088,23 @@ let group k =
   end
 
 (* if there are small dims with lots of valid masks, upcast them (they might be
-   from Tensor.stack) *)
+   from Tensor.stack)
+
+   A term of a selection's condition that reads memory or a variable is no such
+   mask: it folds in no lane, and each would compute both sides. A term over a
+   long loop too need not fold, but counts: of the table [w^(i j)] of an FFT,
+   the lane at [i = 0] is a constant. *)
 let upcast_masked k =
+  let gate_rngs term =
+    if reaches_access term || variables term <> [] then []
+    else Nodes.to_list (ranges term)
+  in
   let where_gate_rngs =
     List.concat_map
       (fun u ->
-        if op u = Op.Where then Nodes.to_list (ranges (nth u 0)) else [])
+        if op u = Op.Where then
+          List.concat_map gate_rngs (split_uop (nth u 0) Op.And)
+        else [])
       (Nodes.to_list (backward_slice ~calls:Skip (K.ast k)))
   in
   (* upcast leading axes first (hack-ish for winograd; we actually want to
