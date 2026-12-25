@@ -420,29 +420,36 @@ let from_the_last kind =
     [ false; true ]
 
 (* Each thread of a workgroup leaves the double of [n] elements in shared memory
-   and, where its place is even, copies [n] others over them. It reads those of
-   the next thread. *)
-let copied_over dt n =
+   and, where its place is even, copies [n] others over them, or zeros where
+   [gated] and it is past the first half. It reads those of the next thread. *)
+let copied_over ~gated dt n =
   let threads = 8 in
   let size = threads * n in
   let thread = Ops.range ~axis_type:Local (Int threads) [ 1 ] in
   let run buf from = Ops.v Shrink ~src:[ buf; from; Ops.int n ] in
   let row t = Ops.O.(t * int n) in
-  let loaded slot = Ops.load (run (buffer slot size dt) (row thread)) [] in
+  let loaded slot from = Ops.load (run (buffer slot size dt) from) [] in
   let shared = Shape.placeholder ~slot:3 ~addrspace:Local [ size ] dt in
   let doubled =
-    Ops.store (run shared (row thread)) (Ops.add (loaded 1) (loaded 1))
+    let x = loaded 1 (row thread) in
+    Ops.store (run shared (row thread)) (Ops.add x x)
   in
   let is_even = Ops.lt (Ops.mod_ thread (Ops.int 2)) (Ops.int 1) in
   let copy =
     let into = Shape.valid (row thread) is_even in
-    Ops.store (run (Ops.after shared [ doubled ]) into) (loaded 2)
+    let in_first_half = Ops.lt thread (Ops.int (threads / 2)) in
+    let from =
+      if gated then Shape.valid (row thread) in_first_half else row thread
+    in
+    Ops.store (run (Ops.after shared [ doubled ]) into) (loaded 2 from)
   in
   let next = row (Ops.mod_ Ops.O.(thread + int 1) (Ops.int threads)) in
   let read = Ops.load (run (Ops.after shared [ copy ]) next) [] in
   let out = Ops.store (run (buffer 0 size dt) (row thread)) read in
   {
-    name = Format.asprintf "%d of %a copied where a gate holds" n Dtype.pp dt;
+    name =
+      Format.asprintf "%d of %a%s copied where a gate holds" n Dtype.pp dt
+        (if gated then " or zeros" else "");
     sink = sink "over" [ Ops.end_ out [ thread ] ];
     sizes = [ (1, dt, size); (2, dt, size) ];
   }
@@ -451,14 +458,16 @@ let runs_copied = Dtype.[ (Float32, 2); (Float32, 4); (Float16, 4) ]
 
 let gated_copies =
   test "a copy that a gate guards is asynchronous" (fun () ->
-      let check (dt, n) =
-        let prg = compile (Lazy.force renderer) (copied_over dt n).sink in
+      let check gated (dt, n) =
+        let { sink; _ } = copied_over ~gated dt n in
+        let prg = compile (Lazy.force renderer) sink in
         let listed = lines (listing prg) in
         let count name = List.length (List.filter (contains name) listed) in
         equal ~msg:"copies" int 1 (count "ldgsts.");
         equal ~msg:"loads" int 1 (count "ldg.")
       in
-      List.iter check runs_copied)
+      List.iter (check false) runs_copied;
+      List.iter (check true) runs_copied)
 
 let copies_ahead kind =
   let of_type (dt, n) =
@@ -466,8 +475,9 @@ let copies_ahead kind =
       (fun gated -> Vendor.agrees kind (copied_ahead ~gated dt n))
       [ false; true ]
   in
-  let over (dt, n) = Vendor.agrees kind (copied_over dt n) in
-  List.map over runs_copied
+  let over gated (dt, n) = Vendor.agrees kind (copied_over ~gated dt n) in
+  List.map (over false) runs_copied
+  @ List.map (over true) runs_copied
   @ List.concat_map of_type
       Dtype.
         [ (Float32, 2); (Float32, 4); (Float16, 4); (Uint8, 16); (Int32, 1) ]
