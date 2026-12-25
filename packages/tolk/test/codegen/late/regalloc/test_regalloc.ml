@@ -738,6 +738,17 @@ let read_after_loop trips expected =
   greater int ~msg:"spills" ~than:0 (count "spill" after);
   equal (list int) ~msg:"read after the loop" [ expected ] (last_stored 1 after)
 
+(* Four values, which put a sum and the first of them in slots, then a step of
+   the sum, whose line reads the sum for the last time and writes it anew. *)
+let step_from_slot () =
+  let values = List.init 4 (fun k -> Alu (Add, 0, k)) in
+  let write = List.init 4 (fun k -> Write k) in
+  let step = [ Get 0; Alu (Add, 1, 0); Set (0, 0); Get 0; Write 0 ] in
+  allocated few (list_of few ([ Imm 5; Start 0 ] @ values @ write @ step))
+
+let stored_where_read () =
+  equal int ~msg:"stores of two values" 2 (count "spill" (step_from_slot ()))
+
 (* More constants than registers, each read twice. *)
 let remade () =
   let write = List.init 6 (fun k -> Write k) in
@@ -1620,6 +1631,8 @@ let registers =
         ~id:(Printf.sprintf "%d registers") [ 16; 31 ] (fun vector ->
           stays_in_place ~steps:36 fma_add_fma vector);
       in_place "a sum whose step writes any register stays in its own" add 16;
+      test "a value is stored only where its slot is then read"
+        stored_where_read;
       test "a loop fills nothing that its trips evict unread" filled_once;
       test "a register that every trip writes first is free before the loop"
         written_every_trip;

@@ -42,9 +42,10 @@ let units_of r = List.init (Isa.units r) (Isa.part r)
    [read_lines] finds the units of the registers that each line names, each unit
    of one file. Each file is then allocated in turn: [find_lives] finds the
    lines of its units and where each is live, [merge_copies] makes some of them
-   one, and [scan] gives each a physical unit line by line. The moves beside a
-   line, which fill units before it and store them after it, are of the line, so
-   that the lines and their numbers stay. Where a file moves a unit from or to a
+   one, [scan] gives each a physical unit line by line, and [find_stores] finds
+   the lines after which a unit is stored in its home. The moves beside a line,
+   which fill units before it and store them after it, are of the line, so that
+   the lines and their numbers stay. Where a file moves a unit from or to a
    later one, that file's allocation takes the move for what the line reads or
    writes, in its turn. [rewrite] then writes the list. The units of a register
    are read, written, live and stored apart. Only where each goes is one
@@ -100,6 +101,8 @@ type placed = {
   mutable written : (register * int) list;
       (* the physical unit of each unit that the node writes, and of each home
          that is a unit after what it keeps, in the order they are stored *)
+  mutable stored : (register * int) list;
+      (* those of [written] that are put in their homes *)
 }
 
 type line = {
@@ -118,7 +121,8 @@ type line = {
   placed : placed; (* one for the line, whichever file sees it *)
 }
 
-let unplaced () = { read = []; from_memory = None; fills = []; written = [] }
+let unplaced () =
+  { read = []; from_memory = None; fills = []; written = []; stored = [] }
 
 (* What stands for a line that left its list. *)
 let gone = v Op.Noop
@@ -779,10 +783,10 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
   let wanted r i = if is_live i r then next r i else n + next r i in
   let until i p = match held.(p) with None -> 2 * n | Some r -> wanted r i in
 
-  (* What [r] held is evicted. If it is live and has no home it is stored
-     wherever it is written: what is read next may be what a line before the
-     eviction wrote, or what one after it did, in a branch that may be skipped
-     or on the trip before. *)
+  (* What [r] held is evicted. If it is live it has a home from then on, where
+     [find_stores] has it stored: what is read next may be what a line before
+     the eviction wrote, or what one after it did, in a branch that may be
+     skipped or on the trip before. *)
   let evict i r =
     if is_live i r then begin
       give_home r real.(r.id);
@@ -1017,13 +1021,13 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
       put (i + 1) (take_or_refuse (i + 1) ~preferred ~taken units) units;
       own := List.map with_real units @ !own
     in
-    let store (r, p) =
+    let store ((r, _) as written) =
       match home_in file r with
-      | None -> [ (r, p) ]
-      | Some home ->
+      | Some home when List.memq written now.stored ->
           let units, _, preferred = release 0 [ home ] in
           put (i + 1) (take_or_refuse (i + 1) ~preferred ~taken:[] units) units;
-          [ (r, p); with_real home ]
+          [ written; with_real home ]
+      | _ -> [ written ]
     in
     (match List.concat l.results with
     | [ r ] when is_made r -> housed := r :: !housed
@@ -1090,6 +1094,43 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
   in
   Array.iteri step lines
 
+(* Stores
+
+   A unit with a home is stored after the lines that write it from which a path
+   reaches a fill before another such line. The homes of the units of [file] are
+   thus live as registers are, with the fills for reads. The last line of a
+   loop, whose next trip may read what it stores, writes no register
+   ([read_lines]). *)
+let find_stores ~file lines count =
+  let is_stored r =
+    r.run.choices.file = file
+    && match r.home with Some (Slot _ | Unit _) -> true | _ -> false
+  in
+  let at_home l =
+    let now = l.placed in
+    let filled =
+      List.map (fun f -> f.unit) now.fills
+      @ List.map fst (Option.to_list now.from_memory)
+    in
+    let written = List.map fst now.written in
+    {
+      l with
+      operands = [ List.filter is_stored filled ];
+      results = [ List.filter is_stored written ];
+      loads = [];
+      stores = [];
+    }
+  in
+  let lives = find_lives (Array.map at_home lines) count in
+  let live = Array.map Spans.of_list lives.live in
+  let is_read i (r, _) = is_stored r && is_in (i + 1) live.(r.id) in
+  let store i l =
+    let now = l.placed in
+    let is_put w = List.memq w now.stored || is_read i w in
+    now.stored <- List.filter is_put now.written
+  in
+  Array.iteri store lines
+
 (* Rewriting *)
 
 (* What the allocation of [file] sees of a line, after the files before: the
@@ -1103,7 +1144,7 @@ let seen_by file l =
     operands = List.map own l.operands;
     results = List.map own l.results;
     loads = List.filter_map (fun f -> home_in file f.unit) now.fills;
-    stores = List.filter_map (fun (r, _) -> home_in file r) now.written;
+    stores = List.filter_map (fun (r, _) -> home_in file r) now.stored;
   }
 
 (* The list on the registers that the files gave its lines. *)
@@ -1175,7 +1216,7 @@ let rewrite (isa : Isa.t) lines =
     in
     let placed u =
       let u = Option.fold now.from_memory ~none:u ~some:(in_memory u) in
-      (u, List.map fill now.fills @ (u :: List.filter_map store now.written))
+      (u, List.map fill now.fills @ (u :: List.filter_map store now.stored))
     in
     let u', lines =
       if is_merged l then (operand_of (List.hd (src_without_body u)), [ gone ])
@@ -1214,7 +1255,8 @@ let allocate ~threads (isa : Isa.t) ctx nodes =
     let lives = if is_merged then find_lives lines count else lives in
     let new_home = new_home file in
     scan isa ~file:index ~size:(size file) ~banks:file.banks ~new_home lines
-      lives
+      lives;
+    find_stores ~file:index lines count
   in
   List.iteri allocate_file files;
   rewrite isa lines

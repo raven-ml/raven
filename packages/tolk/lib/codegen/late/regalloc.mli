@@ -54,9 +54,9 @@
     - before a loop's last line, what the next trip reads is put back in the
       registers it had;
     - what a branch ends with in another register than at its start has left it
-      for the lines after. If one of them reads it, each line that writes it,
-      before the branch or in it, also stores it where its file overflows, and
-      it is read from there.
+      for the lines after. If one of them reads it, each write that may reach
+      that read, before the branch or in it, is also stored where its file
+      overflows, and the value is read from there.
 
     So a register may be written before a loop or a branch, written again in it
     and read after, in every file that overflows. *)

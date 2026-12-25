@@ -11181,11 +11181,12 @@ folded to another value.
 - **tinygrad:** `codegen/late/regalloc.py` `LinearScanRegallocContext`.
 - **tolk:** `Regalloc.allocate`.
 - **Differs:** a value's slot comes from its eviction, and its register is
-  stored there at every write of it, the first write included. tinygrad gives a
-  slot at the first fill. A register is live where a path reads it before
-  writing it, a path skipping a branch, or running a loop's trips again;
-  tinygrad's ranges run from the first write or read to the last. A register
-  that a path reads before any write is refused. Registers holding no value
+  stored there after each write of it, the first included, from which a path
+  reaches a fill before another write. tinygrad gives a slot at the first fill.
+  A register is live where a path reads it before writing it, a path skipping a
+  branch, or running a loop's trips again; tinygrad's ranges run from the first
+  write or read to the last. A register that a path reads before any write is
+  refused. Registers holding no value
   still to be read are taken first. What an instruction defines is in distinct
   registers, those of the fewest choices first, and each is stored where it has
   a slot, where tinygrad stores the first alone.
