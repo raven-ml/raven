@@ -288,6 +288,10 @@ chains/lower-gated-divisions	wall_time	batch=1	n=20	1.757e-01	1.646e-01 1.660e-0
 chains/lower-gated-divisions-amd	wall_time	batch=1	n=20	1.718e-01	1.429e-01 1.475e-01 1.541e-01 1.600e-01 1.617e-01 1.623e-01 1.705e-01 1.708e-01 1.710e-01 1.717e-01 1.718e-01 1.723e-01 1.729e-01 1.733e-01 1.741e-01 1.742e-01 1.744e-01 1.755e-01 1.775e-01 1.804e-01
 chains/lower-gated-divisions-amd-fresh	alloc_words	exact	38072061
 chains/lower-gated-divisions-fresh	alloc_words	batch=1	n=20	4.522e+07	4.469e+07 4.473e+07 4.482e+07 4.485e+07 4.492e+07 4.494e+07 4.495e+07 4.511e+07 4.514e+07 4.518e+07 4.526e+07 4.533e+07 4.535e+07 4.543e+07 4.549e+07 4.553e+07 4.556e+07 4.562e+07 4.562e+07 4.641e+07
+chains/lower-invariants	wall_time	batch=1	n=20	2.191e-01	2.071e-01 2.115e-01 2.177e-01 2.179e-01 2.183e-01 2.187e-01 2.187e-01 2.189e-01 2.190e-01 2.191e-01 2.191e-01 2.194e-01 2.198e-01 2.199e-01 2.202e-01 2.207e-01 2.213e-01 2.217e-01 2.252e-01 2.280e-01
+chains/lower-invariants-fresh	alloc_words	batch=1	n=20	4.532e+07	4.518e+07 4.523e+07 4.523e+07 4.525e+07 4.526e+07 4.528e+07 4.528e+07 4.530e+07 4.531e+07 4.532e+07 4.533e+07 4.535e+07 4.535e+07 4.536e+07 4.538e+07 4.538e+07 4.539e+07 4.542e+07 4.543e+07 4.545e+07
+chains/lower-nested-selections	wall_time	batch=1	n=20	1.153e-01	1.103e-01 1.115e-01 1.123e-01 1.129e-01 1.141e-01 1.145e-01 1.151e-01 1.151e-01 1.152e-01 1.153e-01 1.153e-01 1.154e-01 1.161e-01 1.162e-01 1.164e-01 1.166e-01 1.168e-01 1.168e-01 1.169e-01 1.183e-01
+chains/lower-nested-selections-fresh	alloc_words	batch=1	n=20	2.066e+07	2.064e+07 2.065e+07 2.066e+07 2.066e+07 2.066e+07 2.066e+07 2.066e+07 2.066e+07 2.066e+07 2.066e+07 2.066e+07 2.066e+07 2.066e+07 2.066e+07 2.067e+07 2.067e+07 2.067e+07 2.067e+07 2.067e+07 2.069e+07
 chains/lower-selections	wall_time	batch=1	n=20	1.145e-01	1.121e-01 1.128e-01 1.128e-01 1.129e-01 1.131e-01 1.134e-01 1.134e-01 1.135e-01 1.138e-01 1.145e-01 1.145e-01 1.147e-01 1.148e-01 1.149e-01 1.149e-01 1.151e-01 1.157e-01 1.164e-01 1.167e-01 1.180e-01
 chains/lower-selections-fresh	alloc_words	exact	21811608
 chains/render-sum	alloc_words	exact	21292778
