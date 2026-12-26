@@ -47,7 +47,8 @@ val top_k_accuracy : k:int -> (float, 'a, 'd) Nx.t -> 'd Nx.int64_t -> float
     class, so score ties resolve in the label's favor and [top_k_accuracy ~k:1]
     can exceed {!val-accuracy} on exact ties.
 
-    Raises [Invalid_argument] if [k] is not in \[[1];[classes]\]. *)
+    Raises [Invalid_argument] if [k] is not in \[[1];[classes]\] or if a
+    prediction is NaN. *)
 
 (** {1:confusion Confusion-matrix metrics} *)
 
@@ -96,5 +97,6 @@ val auc_roc : (float, 'a, 'd) Nx.t -> 'd Nx.int64_t -> float
     order matters) and [labels], of [scores]' shape, marks each example [0]
     (negative) or [1] (positive). Computed by sorting, in O(n log n).
 
-    Raises [Invalid_argument] if the shapes differ, if a label is neither [0]
-    nor [1], or if either class is absent — the curve is then undefined. *)
+    Raises [Invalid_argument] if the shapes differ, if a score is NaN, if a
+    label is neither [0] nor [1], or if either class is absent — the curve is
+    then undefined. *)
