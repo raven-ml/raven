@@ -18,6 +18,11 @@ val edges : Dtype.t -> Dtype.value list
     and their neighbours, zeros, subnormals, infinities and NaNs, and the bounds
     of the integers a float converts to. *)
 
+val plain : Dtype.t -> Dtype.value list
+(** [plain dt] is values of [dt] at which nothing but the arithmetic is tested:
+    a sum or product of two needs rounding where [dt] is a float, and none of
+    them is far from another. *)
+
 (** {1:builders Building kernels} *)
 
 val range : ?axis:int -> int -> Ops.t

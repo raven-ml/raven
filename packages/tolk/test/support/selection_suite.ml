@@ -39,19 +39,40 @@ let value_of (c : computation) =
     | #Dtype.value as v -> v
     | `Invalid -> fail "no value"
 
-(* Every tuple of edges, then others. *)
+(* The tuples of edges, each edge of one source beside plain values of the
+   others, then others.
+
+   Three floats have more tuples of edges than a buffer has places. Those it
+   holds are spread evenly, so that no source keeps to its first edges. *)
 let inputs (c : computation) =
   let sources =
     List.map (fun (s : source) -> (s, Array.of_list s.values)) c.sources
   in
+  let count (_, edges) = Array.length edges in
+  let tuples = List.fold_left (fun n s -> n * count s) 1 sources in
+  (* A prime, so that no tuple comes twice before each has come once. *)
+  let apart = 7919 in
   let paired =
     let stride = ref 1 in
     List.map
-      (fun (_, edges) ->
-        let n = Array.length edges and by = !stride in
+      (fun ((_, edges) as s) ->
+        let n = count s and by = !stride in
         stride := by * n;
-        Array.init steps (fun j -> edges.(j / by mod n)))
+        Array.init steps (fun j -> edges.(j * apart mod tuples / by mod n)))
       sources
+  in
+  let beside =
+    let of_source k ((s : source), edges) =
+      let plain = Array.of_list (if s.any then plain s.dt else s.values) in
+      let value j =
+        let turn = j / List.length sources in
+        if j mod List.length sources = k then
+          edges.(turn mod Array.length edges)
+        else plain.((j + (k * (turn + 1))) mod Array.length plain)
+      in
+      Array.init steps value
+    in
+    List.mapi of_source sources
   in
   let lane ((s : source), edges) =
     let edge = Gen.of_list (Array.to_list edges) in
@@ -69,12 +90,12 @@ let inputs (c : computation) =
   let pp ppf =
     List.iter (Format.fprintf ppf "%a@ " (Testable.pp (array Dtypes.value)))
   in
-  (paired, Gen.with_pp pp (all sources))
+  ([ paired; beside ], Gen.with_pp pp (all sources))
 
 let computes m (c : computation) =
   let program = program m in
-  let paired, others = inputs c and value = value_of c in
-  prop c.name ~count:2 ~examples:[ paired ] others (fun inputs ->
+  let examples, others = inputs c and value = value_of c in
+  prop c.name ~count:2 ~examples others (fun inputs ->
       let want =
         Array.init steps (fun j -> value (List.map (fun a -> a.(j)) inputs))
       in

@@ -47,6 +47,13 @@ let edges dt : Dtype.value list =
     @ Dtype.[ min dt; near (min dt) 1; near (max dt) (-1); max dt ]
     @ if Dtype.bitsize dt < 32 then [] else [ of_int dt below_half ]
 
+(* A float of these has bits to its last place, and is near the others. *)
+let plain dt : Dtype.value list =
+  if Dtype.is_bool dt then [ `Bool false; `Bool true ]
+  else if is_float dt then
+    List.map (of_float dt) [ 1.1; -1.3; 0.7; -2.3; 1.9; -0.6; 3.3 ]
+  else List.map (of_int dt) [ 5; -11; 23; 6; -90; 77; 13 ]
+
 let counts dt =
   let w = Dtype.bitsize dt in
   List.map (of_int dt)
