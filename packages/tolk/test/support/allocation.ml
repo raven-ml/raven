@@ -786,6 +786,8 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
       let units s = Option.fold (Isa.vdef s) ~none:[] ~some:units in
       match (isa.writes u, List.map units (operands u')) with
       | Over_first, first :: rest -> without first (List.concat rest)
+      | Over_either, first :: second :: rest ->
+          without (first @ second) (List.concat rest)
       | Over_first_alone, _ :: rest -> List.concat rest
       | Apart, read -> List.concat read
       | _ -> []

@@ -11214,10 +11214,12 @@ folded to another value.
   while the other holds another value still to be read, and the copy leaves the
   list. So do, after the copies, those of an operand and the result of an
   instruction that may write over it, where the operand's is written more than
-  once, or, where the machine must write over that operand, either is.
+  once, or, where the machine must write over that operand, either is. Of two
+  operands that may trade places, the result is written over the one read last.
 - **Reason:** (d): without the merge each step of a sum computes in a second
   register and moves it back, and a sum that ends a trip in another register
-  than it began is stored and loaded.
+  than it began is stored and loaded. Without the choice an operand still to be
+  read is copied where the other's register is free.
 - **Pinned by:** the Regalloc suite, `registers`; the X86, Arm64 and Riscv64
   selection suites, `a tile of a product stays in registers in its innermost
   loop`; `host/*` in `bench/bench_tolk.ml`.

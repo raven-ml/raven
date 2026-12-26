@@ -156,15 +156,19 @@ let is_merged l =
 (* Whether [r] is one of [units], or became one with it. *)
 let is_among r units = List.exists (fun r' -> root r' == root r) units
 
-(* The units of the operand that an instruction writes its first result over, if
-   it does, and those whose registers the result may not take. The first may be
-   one of them. *)
+(* The operands that an instruction may write its first result over, by their
+   units, if it must write over one, and the units whose registers the result
+   may not take. The first operand may be one of them. *)
 let written_over (isa : Isa.t) l =
   let read = List.concat l.operands in
+  let over operands =
+    let is_other r = not (List.exists (is_among r) operands) in
+    (operands, List.filter is_other read)
+  in
   match (isa.writes l.node, l.operands) with
-  | Over_first, first :: _ ->
-      (first, List.filter (fun r -> not (is_among r first)) read)
-  | Over_first_alone, first :: others -> (first, List.concat others)
+  | Over_first, first :: _ -> over [ first ]
+  | Over_either, first :: second :: _ -> over [ first; second ]
+  | Over_first_alone, first :: others -> ([ first ], List.concat others)
   | Apart, _ -> ([], read)
   | _ -> ([], [])
 
@@ -622,6 +626,8 @@ let merge_copies (isa : Isa.t) lines lives =
     match (writes, l.operands, l.results) with
     | (Isa.Over_first | Over_first_alone), first :: _, result :: _ ->
         onto result first
+    | Over_either, first :: second :: _, result :: _ ->
+        List.iter (onto result) [ first; second ]
     | Over_any, operands, result :: _ -> List.iter (onto result) operands
     | _ -> ()
   in
@@ -855,11 +861,11 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
   (* The physical unit that the run of [units] starts from, where they are in
      none of [taken]: where it is, if one of its units there is live. If not,
      the one of its choices where no unit holds a register mentioned from line
-     [i] on, [preferred] if it is one, or else no live one, or else any: each
-     time the one mentioned furthest, and of equals the first. Where that one is
-     free, a run of one unit may take another for its bank ([apart]). It is [-1]
-     where each meets [taken]. *)
-  let take i ?(preferred = -1) ~taken units =
+     [i] on, the first [preferred] that is one, or else no live one, or else
+     any: each time the one mentioned furthest, and of equals the first. Where
+     that one is free, a run of one unit may take another for its bank
+     ([apart]). It is [-1] where each meets [taken]. *)
+  let take i ?(preferred = []) ~taken units =
     let run = (List.hd units).run in
     let { firsts; member; _ } = run.choices in
     let rec is_open_to units p =
@@ -897,14 +903,16 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
       p >= 0 && p < size && member.(p) && is_open p && is_free p
     in
     if start >= 0 && Array.exists is_there run.units && is_open start then start
-    else if is_preferred preferred then preferred
     else
-      let p = furthest (-1) (-1) 0 in
-      let is_alone = Array.length run.units = 1 in
-      if banks = 1 || p < 0 || not (is_alone && is_free p) then p
-      else
-        let is_free p = is_open p && is_free p in
-        apart i ~is_free ~firsts run.units.(0) p
+      match List.find_opt is_preferred preferred with
+      | Some p -> p
+      | None ->
+          let p = furthest (-1) (-1) 0 in
+          let is_alone = Array.length run.units = 1 in
+          if banks = 1 || p < 0 || not (is_alone && is_free p) then p
+          else
+            let is_free p = is_open p && is_free p in
+            apart i ~is_free ~firsts run.units.(0) p
   in
   let take_or_refuse i ?preferred ~taken units =
     let p = take i ?preferred ~taken units in
@@ -1015,21 +1023,23 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
   (* What a line writes may take the registers it reads last. What a register
      held is gone once it is written, so it is given one anew, its own if it
      can: those that may take the fewest units first, as for operands, and of
-     equals those that have one to keep. An instruction that writes over its
-     first operand takes that operand's if it can, and no other's; one that
-     writes apart takes none's, and a copy its operand's. One that can be run
-     again is, where its result is read. The units of a physical register are
-     each a run. The stores of the files before then run in turn, and a home
-     that is a unit of this file is stored in its own before the next. *)
+     equals those that have one to keep. An instruction that writes over an
+     operand takes that one's if it can, the first's before the second's where
+     it may be either, and no other operand's; one that writes apart takes
+     none's, and a copy its operand's. One that can be run again is, where its
+     result is read. The units of a physical register are each a run. The stores
+     of the files before then run in turn, and a home that is a unit of this
+     file is stored in its own before the next. *)
   let write i l =
     let now = l.placed and own = ref [] in
-    let first, others =
+    let result = match l.results with d :: _ -> d | [] -> [] in
+    let over, others =
       match l.operands with
-      | [ s ] when Isa.is_copy l.node -> (s, [])
+      | [ s ] when Isa.is_copy l.node -> ([ s ], [])
       | _ -> written_over isa l
     in
     let others = places others in
-    let over_first = match places first with p :: _ -> p | [] -> -1 in
+    let over = List.concat_map (fun units -> List.take 1 (places units)) over in
     let release k units =
       let kept = start_of (List.hd units).run in
       List.iter (fun r -> hold r (-1)) units;
@@ -1037,13 +1047,12 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
     in
     let order (units, k, kept) = (room (List.hd units).run, kept < 0, k) in
     let in_order d0 d1 = Stdlib.compare (order d0) (order d1) in
-    let result = match l.results with d :: _ -> d | [] -> [] in
     let define (units, _, kept) =
       let is_result = List.exists (fun r -> List.memq r result) units in
-      let over =
-        if over_first < 0 then -1 else over_first - (List.hd units).at
+      let start p = p - (List.hd units).at in
+      let preferred =
+        if is_result && kept < 0 then List.map start over else [ kept ]
       in
-      let preferred = if is_result && kept < 0 then over else kept in
       let taken = List.map snd !own @ if is_result then others else [] in
       put (i + 1) (take_or_refuse (i + 1) ~preferred ~taken units) units;
       own := List.map with_real units @ !own
@@ -1051,8 +1060,9 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
     let store ((r, _) as written) =
       match home_in file r with
       | Some home when List.memq written now.stored ->
-          let units, _, preferred = release 0 [ home ] in
-          put (i + 1) (take_or_refuse (i + 1) ~preferred ~taken:[] units) units;
+          let units, _, kept = release 0 [ home ] in
+          let p = take_or_refuse (i + 1) ~preferred:[ kept ] ~taken:[] units in
+          put (i + 1) p units;
           [ written; with_real home ]
       | _ -> [ written ]
     in

@@ -162,15 +162,15 @@ module Make () : S = struct
     family widths (fun w ->
         legacy ~writes ~digit mnemonic (sized w 0x81) [ R (w, Rm); imm w Arith ])
 
-  let add = arith "add" 0
+  let add = arith ~writes:Over_either "add" 0
   let add_imm = arith_imm "add" 0
-  let or_ = arith "or" 1
+  let or_ = arith ~writes:Over_either "or" 1
   let or_imm = arith_imm "or" 1
-  let and_ = arith "and" 4
+  let and_ = arith ~writes:Over_either "and" 4
   let and_imm = arith_imm "and" 4
   let sub = arith "sub" 5
   let sub_imm = arith_imm "sub" 5
-  let xor = arith "xor" 6
+  let xor = arith ~writes:Over_either "xor" 6
   let xor_imm = arith_imm "xor" 6
   let cmp = arith ~writes:Over_any ~widths "cmp" 7
   let cmp_imm = arith_imm ~writes:Over_any ~widths "cmp" 7
@@ -178,7 +178,7 @@ module Make () : S = struct
 
   let imul =
     family words (fun w ->
-        legacy ~writes:Over_first "imul" 0x0faf [ R (w, Reg); R (w, Rm) ])
+        legacy ~writes:Over_either "imul" 0x0faf [ R (w, Reg); R (w, Rm) ])
 
   let imul_imm =
     family words (fun w ->

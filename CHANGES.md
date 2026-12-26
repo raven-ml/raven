@@ -243,6 +243,9 @@ covers files.
 
 ### Tolk (new)
 
+- A sum, product or bitwise operation of integers on x86-64 is computed over the
+  operand that is read last, so a kernel no longer copies an operand it still
+  needs where the other's register is free.
 - A kernel whose selections are nested, each `where` a side of the next, compiles
   in time that grows with their number, for every target. One of 2,000 lowers to
   NVIDIA's instructions in 0.9 s, where it took 25 s, and one of 43,000 to

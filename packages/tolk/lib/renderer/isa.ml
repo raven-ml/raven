@@ -469,10 +469,10 @@ let select_accesses ~guards slots sink =
 (* Instruction sets *)
 
 type lines = (linear_ctx, Ops.t * Ops.t list) Pattern_matcher.t
-type writes = Over_any | Over_first | Over_first_alone | Apart
+type writes = Over_any | Over_first | Over_either | Over_first_alone | Apart
 
 let is_over_first = function
-  | Over_first | Over_first_alone -> true
+  | Over_first | Over_either | Over_first_alone -> true
   | Over_any | Apart -> false
 
 type file = { registers : Ops.t list; overflow : overflow; banks : int }

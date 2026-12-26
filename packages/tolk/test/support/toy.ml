@@ -55,7 +55,8 @@ let reads_flags u = List.mem (name u) [ "sel"; "jge"; "jne" ]
 
 let writes u : Isa.writes =
   match name u with
-  | "SUB" | "XOR" | "AND" | "SHL" | "SHR" | "fma" | "sel" | "div" -> Over_first
+  | "SUB" | "SHL" | "SHR" | "fma" | "sel" | "div" -> Over_first
+  | "XOR" | "AND" -> Over_either
   (* As an instruction that writes its result before it has read all. *)
   | "away" -> Apart
   | "onto" -> Over_first_alone
@@ -193,6 +194,13 @@ let after_allocation _ u =
       let r = Isa.rdef u in
       let moved = move (first u) r in
       Some (moved, if Isa.rdef (first u) == r then [] else [ moved ])
+  | Op.Call
+    when writes u = Over_either
+         && Isa.rdef (first u) != Isa.rdef u
+         && Isa.rdef (List.hd (operands u)) == Isa.rdef u ->
+      let traded = List.hd (operands u) :: first u :: List.tl (operands u) in
+      let u' = Ops.replace u ~src:(Ops.body u :: traded) in
+      Some (u', [ u' ])
   | Op.Call
     when Isa.is_over_first (writes u) && Isa.rdef (first u) != Isa.rdef u ->
       let r = Isa.rdef u in
@@ -563,7 +571,7 @@ let step st ~allocated u =
           match writes u with
           | Apart -> List.exists is_result (Ops.src_without_body u)
           | Over_first_alone -> List.exists is_result (operands u)
-          | Over_any | Over_first -> false
+          | Over_any | Over_first | Over_either -> false
         in
         if is_shared then wrong "%s writes over an operand" (name u)
       end;

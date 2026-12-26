@@ -49,6 +49,10 @@
     is enough that the result's is. So a sum keeps one register through its
     steps, unless a value between two of them is read later.
 
+    Of two operands that {{!Isa.Over_either}may trade places}, the result is
+    written over the first, or over the second where only that one is read for
+    the last time.
+
     {b Where ways meet.} A loop's first line is reached from above and from its
     last line, and the line after a branch from its last line and from the jump
     past it. Both ways find the registers as they were at the loop's {!Op.Range}
@@ -80,9 +84,9 @@ val allocate :
     - every instruction reads, in its registers and its slot, what it would have
       read in the registers of [lines], whatever the trips each loop runs;
     - what an instruction writes is in registers apart, and where it writes over
-      its first operand, in none that another of its operands is read from, nor
-      in any operand's where it {{!Isa.Apart}writes apart}. Where an operand is
-      the first too, the two may share a register but for
+      its first operand, or either of two, in none that another operand is read
+      from, nor in any operand's where it {{!Isa.Apart}writes apart}. Where an
+      operand is the first too, the two may share a register but for
       {!Isa.Over_first_alone};
     - an instruction stays after the compare whose flags it reads, with only
       copies and fills between them.

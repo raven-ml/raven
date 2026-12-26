@@ -243,6 +243,9 @@ type writes =
           other. Where the two are given different registers,
           {!t.post_regalloc_matcher} copies the operand into the result's, a
           unit at a time. *)
+  | Over_either
+      (** As {!Over_first}, where the first two operands may trade places: over
+          the one whose register the result has, or else over the first. *)
   | Over_first_alone
       (** As {!Over_first}, where the machine also refuses the first operand's
           register for another: an operand that is the first too has its own,
@@ -250,8 +253,8 @@ type writes =
   | Apart  (** In the register of no operand. *)
 
 val is_over_first : writes -> bool
-(** [is_over_first w] is [true] iff [w] is {!Over_first} or {!Over_first_alone}.
-*)
+(** [is_over_first w] is [true] iff [w] is {!Over_first}, {!Over_either} or
+    {!Over_first_alone}. *)
 
 type file = {
   registers : Ops.t list;

@@ -201,6 +201,12 @@ let after_allocation set u =
       let r = Isa.rdef u in
       let moved = set.move x r in
       Some (moved, if Isa.rdef x == r then [] else [ moved ])
+  | Op.Call, x :: y :: rest
+    when writes set u = Over_either
+         && Isa.rdef x != Isa.rdef u
+         && Isa.rdef y == Isa.rdef u ->
+      let u = replace u ~src:(body u :: y :: x :: rest) in
+      Some (u, [ u ])
   | Op.Call, x :: rest
     when Isa.is_over_first (writes set u) && Isa.rdef x != Isa.rdef u ->
       let r = Isa.rdef u in

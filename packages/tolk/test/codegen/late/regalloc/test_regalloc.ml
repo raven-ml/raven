@@ -809,6 +809,36 @@ let over_its_second () =
   let d = Ops.ins ~regs:[ vreg (-2) ] a "SUB" [ b ] in
   equal (list int) [ 12; 17 ] (stored [ a; b; d ] [ d; a ])
 
+(* [b XOR a] or [a XOR b], where only [b] is read again: the result is over [a],
+   whichever comes first. *)
+let over_the_last_read is_first =
+  let a = made (-1) 17 and b = made (-2) 5 in
+  let x, y = if is_first then (a, b) else (b, a) in
+  let d = Ops.ins ~regs:[ vreg (-3) ] x "XOR" [ y ] in
+  let write x = Ops.ins ~dtype:Void output "st" [ x ] in
+  let after = allocated few [ output; a; b; d; write d; write b ] in
+  equal int ~msg:"moves" 0 (count "mov" after);
+  equal (list int) [ 20; 5 ] (last_stored 2 after)
+
+(* [a XOR b], where both are read again: one is copied, and both keep. *)
+let over_neither () =
+  let a = made (-1) 17 and b = made (-2) 5 in
+  let d = Ops.ins ~regs:[ vreg (-3) ] a "XOR" [ b ] in
+  let write x = Ops.ins ~dtype:Void output "st" [ x ] in
+  let after = allocated few [ output; a; b; d; write d; write a; write b ] in
+  equal int ~msg:"moves" 1 (count "mov" after);
+  equal (list int) [ 20; 17; 5 ] (last_stored 3 after)
+
+(* Each trip sets a sum to [x XOR sum], where [x] is read after the loop. *)
+let over_a_sum_read_second () =
+  let trip = [ Get 0; Alu (Xor, 2, 0); Set (0, 0) ] in
+  let nest =
+    [ Imm 5; Start 0; Imm 9; Loop (Constant 3, trip); Get 0; Write 0; Write 1 ]
+  in
+  let after = allocated few (list_of few nest) in
+  equal int ~msg:"moves in the loop" 0 (count "mov" (in_loop after));
+  equal (list int) [ 12; 9 ] (last_stored 2 after)
+
 (* Choices that are apart, or all among the others', two by two. *)
 let nested = [ [ 0 ]; [ 1 ]; [ 0; 1 ]; [ 2 ]; [ 3; 2 ]; [ 2; 0; 3; 1 ] ]
 let are_among choices within = List.for_all (Fun.flip List.mem within) choices
@@ -1630,6 +1660,11 @@ let values =
         fixed_result_moves_one;
       test "a register written over a first operand and read as another"
         over_its_second;
+      cases "of two operands that commute, the one read last is written over"
+        ~id:(fun is_first -> if is_first then "the first" else "the second")
+        [ true; false ] over_the_last_read;
+      test "of two operands read again, one is copied" over_neither;
+      test "a sum read second stays in its register" over_a_sum_read_second;
       finds_registers;
     ]
 
