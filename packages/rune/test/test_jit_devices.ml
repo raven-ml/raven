@@ -142,35 +142,35 @@ let compiled_as set key f x y =
   r
 
 (* Functions of the same arguments whose results share no intermediate value
-   compile in one program, which [set] keeps under [key]: [Some rs], each
-   function's result at [xs], where the program computes, and [None] where it
-   raises, so that each function's outcome is then taken alone. *)
+   compile in one program, which [set] keeps under [key]: each function's result
+   at [xs]. *)
 let compiled_all set key fs xs =
   let s = T.(list tensor @-> returns (list tensor)) in
   let all xs = List.map (fun f -> f xs) fs in
   let g = kept set.lists key (fun () -> Rune.jit s all) in
-  match g xs with
-  | rs ->
-      Compiled.here ();
-      Some rs
-  | exception Invalid_argument _ -> None
+  Compiled.here ();
+  g xs
 
 (* Each of [named]'s functions of [x], with its outcome eagerly and compiled:
-   all in one program ({!compiled_all}) where it computes, else each alone. *)
+   all in one program ({!compiled_all}), or each alone where one raises eagerly,
+   which would keep the others' results from the program. *)
 let each_compiled set key named x =
   let one f = function [ x ] -> f x | _ -> invalid_arg "one argument" in
+  let eager = List.map (fun (_, f) -> outcome (fun () -> f x)) named in
+  let raises = List.exists (function Raised _ -> true | _ -> false) eager in
   let jits =
-    match compiled_all set key (List.map (fun (_, f) -> one f) named) [ x ] with
-    | Some rs -> List.map (fun r -> Value r) rs
-    | None ->
-        List.map
-          (fun (name, f) ->
-            compiled_as set (key ^ ", " ^ name) (fun x _ -> f x) x x)
-          named
+    if raises then
+      List.map
+        (fun (name, f) ->
+          compiled_as set (key ^ ", " ^ name) (fun x _ -> f x) x x)
+        named
+    else
+      compiled_all set key (List.map (fun (_, f) -> one f) named) [ x ]
+      |> List.map (fun r -> Value r)
   in
   List.map2
-    (fun (name, f) jit -> (name, outcome (fun () -> f x), jit))
-    named jits
+    (fun (name, _) (eager, jit) -> (name, eager, jit))
+    named (List.combine eager jits)
 
 let omap f = function Value v -> Value (f v) | Raised m -> Raised m
 let placement () = Testable.make ~pp:Nx.Placement.pp ~equal:Nx.Placement.equal
@@ -1137,19 +1137,10 @@ let batch_of_one (type d) (set : d set) (op, f) =
       in
       let key = Printf.sprintf "every operation, f %d, n %d" f n in
       let fs = List.map batched_all every_batched in
-      let jit =
-        match compiled_all set key fs every with
-        | Some rs -> Value (List.nth rs index)
-        | None ->
-            let key = Format.asprintf "%a, f %d, n %d" pp_batched op f n in
-            compiled_as set key (batched op) x w
-      in
-      match jit with
-      | Value jit ->
-          equal ~msg:"compiled placement" (placement ()) (Nx.placement eager)
-            (Nx.placement jit);
-          equal ~msg:"compiled" bits_t (bits eager) (bits jit)
-      | Raised m -> fail ("compiled raised: " ^ m))
+      let jit = List.nth (compiled_all set key fs every) index in
+      equal ~msg:"compiled placement" (placement ()) (Nx.placement eager)
+        (Nx.placement jit);
+      equal ~msg:"compiled" bits_t (bits eager) (bits jit))
     [ 2; 1 ]
 
 let batched_cases =
