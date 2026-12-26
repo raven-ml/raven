@@ -528,14 +528,16 @@ let beside ~latency ~held ~starts ~own ~in_order ~operands ~with_ ~is_left
      each other, which takes registers. Its stores leave nothing held to sort
      them by, so they keep the kernel's order. Where they share values, that may
      take registers too. A row of one axis then goes up in memory, as a
-     processor fetches ahead. *)
+     processor fetches ahead. That list comes first, as one that fits is taken
+     whatever the others hold. *)
   let place_row row =
     let needed = sequence ~operands row in
     let timed stored best =
       let us = by_time needed ~stored in
-      if fits us ~than:best then us else best
+      if fits us ~than:best then us else Lazy.force best
     in
-    place (needed |> timed needed |> timed (sequence ~operands:in_order row))
+    let by_need = lazy (timed needed (lazy needed)) in
+    place (timed (sequence ~operands:in_order row) by_need)
   in
   let rec list = function
     | [] -> ()
@@ -605,7 +607,10 @@ let rec by_need ~threads (isa : Isa.t) lines =
   let size = Array.of_list (List.map count files) in
   let fits us ~than =
     let most us = fst (holding ~files isa ~own ~sources us) in
-    Array.for_all2 ( <= ) (most us) (Array.map2 Int.max size (most than))
+    let held = most us in
+    Array.for_all2 ( <= ) held size
+    || Array.for_all2 ( <= ) held
+         (Array.map2 Int.max size (most (Lazy.force than)))
   in
   (* A register that holds a value before the list starts does from the
      start. *)

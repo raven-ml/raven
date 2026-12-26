@@ -46,6 +46,13 @@ A golden diff as a test to update. Goldens are tinygrad's output. A `.tolk`
 whose body changed is the compiler's output changing: judge the change, its
 D-numbers and its test, not the file.
 
+## Compile time
+
+A change to `codegen/late/linearizer.ml` or to an allocator is timed, and its
+words counted, with `launch/lower-800` and the `chains/lower-*` rows of
+`bench/bench_tolk.ml`. They compile long blocks. Recorded kernels are mostly
+short, and their sum hides what a long block costs.
+
 ## Skip
 
 `test/**/*.golden`, `test/**/*.tolk`, `bench/*.graph`, `bench/tolk.thumper`,

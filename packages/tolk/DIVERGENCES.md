@@ -11648,8 +11648,9 @@ folded to another value.
   lines with no cycle to spare come by the cycle by which they end, any other, or
   one that can start at once, where it is read, and stores and calls in the order
   they had by need, or in that of the graph, in which each line follows its
-  sources, taken as they stand. By need, by time with the first and by time with
-  the second, each replaces the one before where no file of registers then holds
+  sources, taken as they stand. By time with the second is taken where it fits
+  the registers. Of by need, by time with the first and by time with the second,
+  each otherwise replaces the one before where no file of registers then holds
   more than with that one and more than it has.
 - **Reason:** (d): tinygrad's order lists the loads, then the operations, which a
   compiler orders again. Allocated as it stands, a block held every value it
