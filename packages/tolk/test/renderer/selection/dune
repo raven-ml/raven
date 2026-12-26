@@ -1,8 +1,27 @@
+; The suite compiles about 12,000 kernels, each operation in every number of
+; lanes. Its shards each take a job of dune's. The variable gives them, since a
+; filter that leaves a shard no test fails it where a flag does. Shards that
+; fail together can lose each other's tests from what --failed runs again.
+
 (test
  (name test_selection)
  (modules test_selection)
  (package tolk)
- (libraries windtrap tolk tolk_test tolk_run tolk.engine rig))
+ (libraries windtrap tolk tolk_test tolk_run tolk.engine rig)
+ (action
+  (concurrent
+   (setenv
+    WINDTRAP_SHARD
+    1/3
+    (run %{test}))
+   (setenv
+    WINDTRAP_SHARD
+    2/3
+    (run %{test}))
+   (setenv
+    WINDTRAP_SHARD
+    3/3
+    (run %{test})))))
 
 (test
  (name test_drawn)
