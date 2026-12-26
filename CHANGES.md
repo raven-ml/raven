@@ -243,6 +243,10 @@ covers files.
 
 ### Tolk (new)
 
+- A riscv64 target's processor is read as an instruction set's name, so that
+  `riscv64,rv64gcv` and the profile `riscv64,rva23u64` compile to vectors. They
+  compiled to scalar code. `Cpu_arch.of_string` refuses a name it does not know,
+  and `Riscv64.renderer` a processor without floats, as `riscv64,rv64imac`.
 - A value read after a call, a shift or a division takes a register that those
   leave alone, where one is free, and goes to memory less often.
 - A sum, product or bitwise operation of integers on x86-64 is computed over the

@@ -43,6 +43,7 @@ val renderer : Helpers.Target.t -> Renderer.t
     {!Setting.gpu_renderers} that no GPU's renderer has, if [t] is a GPU's and
     names none, or [t]'s architecture if it is malformed or unknown;
     {!Renderer.Uncomputable} as {!X86.renderer} does for a processor below
-    x86-64-v3; and [Failure] as the renderer does if its compiler's library is
-    missing, and as {!Nvidia.renderer} and {!Amd.renderer} do for a GPU of
-    another generation. It keeps no renderer for [t] where it raises. *)
+    x86-64-v3 and {!Riscv64.renderer} for one below rv64g; and [Failure] as the
+    renderer does if its compiler's library is missing, and as
+    {!Nvidia.renderer} and {!Amd.renderer} do for a GPU of another generation.
+    It keeps no renderer for [t] where it raises. *)

@@ -139,12 +139,19 @@ let compiling =
             ~msg:"on the host" [ Program ]
             (compiled_bodies
                (Compile.lower_and_compile ~targets (doubled_on "CPU"))));
-      test
+      cases
         "a kernel is Uncomputable on a processor its host's instructions need \
-         more of" (fun () ->
+         more of:"
+        ~id:Fun.id
+        [
+          "CPU::x86_64,x86-64-v2";
+          "CPU::riscv64,rv64imac";
+          "CPU::riscv64,rv64i";
+          "CPU::riscv64,rv64gc,-d";
+        ] (fun target ->
           raises_match
             (function Renderer.Uncomputable _ -> true | _ -> false)
-            (compiled_for "CPU::x86_64,x86-64-v2"));
+            (compiled_for target));
       cases "a kernel for a malformed or unknown architecture raises, for"
         ~id:Fun.id
         [ "CPU::x86_64"; "CPU::sparc,v9"; "METAL::AppleX"; "CUDA::sm_x" ]

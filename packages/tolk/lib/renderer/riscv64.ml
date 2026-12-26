@@ -2214,13 +2214,24 @@ module Make () : S = struct
       ~asm:(Host.asm ~machine:em_riscv (fun lines -> assemble (listing lines)))
       (set cpu)
 
-  let renderer (target : Helpers.Target.t) =
-    let arch = Cpu_arch.of_string target.arch in
+  let check_target target =
+    let arch = Cpu_arch.of_string target in
     if arch.machine <> "riscv64" then
       invalid_argf
         "kernels in riscv64 instructions need a riscv64 processor, and this \
          one is %s"
-        target.arch;
+        target;
+    if not (List.for_all (Cpu_arch.has_feature arch) [ "m"; "a"; "f"; "d" ])
+    then
+      Printf.ksprintf
+        (fun reason -> raise (Renderer.Uncomputable reason))
+        "kernels in riscv64 instructions need a processor with the extensions \
+         M, A, F and D, as rv64g has, and this one is %s"
+        target;
+    arch
+
+  let renderer (target : Helpers.Target.t) =
+    let arch = check_target target.arch in
     let has = Cpu_arch.has_feature arch in
     let registers = Cpu_arch.registers arch in
     let vector_bits =

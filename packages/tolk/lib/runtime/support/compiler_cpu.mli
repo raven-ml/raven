@@ -29,7 +29,8 @@ val clang : string -> Renderer.Compiler.t
       declared [__attribute__((sysv_abi))], since rig calls by System V. Any
       other system compiles as no system;
     - [CPU] is a processor model that Clang knows, [native] for the host's. On
-      [riscv64], [native] is [rv64g];
+      [riscv64] it is an instruction set's name ({!Cpu_arch}), and [native] is
+      [rv64g];
     - each [FEATURE] is an instruction set extension to enable, or to disable if
       it starts with [-]. On [riscv64] features cannot be disabled: each is an
       extension that the processor model gains, and Clang rejects an [arch] with

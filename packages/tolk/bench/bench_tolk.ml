@@ -1382,7 +1382,7 @@ let chains =
         target with
         device = "CPU";
         renderer = "RISCV64";
-        arch = "riscv64,rva23u64";
+        arch = "riscv64,rv64gc";
       }
   in
   let gated = chain ~is_gated:true "gated-divisions" Fdiv divisions in

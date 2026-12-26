@@ -30,6 +30,18 @@ let of_string_group =
           ("", "''");
           ("mips,native", "mips");
           ("aarch64,generic", "aarch64");
+          ("riscv64,generic", "'riscv64,generic'");
+          ("riscv64,sifive-p870", "'riscv64,sifive-p870'");
+          ("riscv64,rv32gc", "'riscv64,rv32gc'");
+          ("riscv64,rv64", "'riscv64,rv64'");
+          ("riscv64,rv64mac", "'riscv64,rv64mac'");
+          ("riscv64,rv64gcy", "'riscv64,rv64gcy'");
+          ("riscv64,rv64gczba", "'riscv64,rv64gczba'");
+          ("riscv64,rv64gc_", "'riscv64,rv64gc_'");
+          ("riscv64,rv64gc_foo", "'riscv64,rv64gc_foo'");
+          ("riscv64,rv64gc_z", "'riscv64,rv64gc_z'");
+          ("riscv64,RV64GC", "'riscv64,RV64GC'");
+          ("riscv64,rva24u64", "'riscv64,rva24u64'");
         ]
         (fun (arch, named) ->
           raises_match (Exn.invalid_arg ~sub:named) (fun () ->
@@ -51,9 +63,60 @@ let has_feature_group =
           ("arm64,native", "fp16", false);
           ("x86_64,x86-64,avx", "avx", true);
           ("x86_64,x86-64,avx,-avx", "avx", false);
+          ("riscv64,rv64gcv,-v", "v", false);
+          ("riscv64,rv64gcv,-v,v", "v", true);
+          ("riscv64,rva23u64,-v", "v", false);
+          ("riscv64,rva23u64,-v", "zba", true);
         ]
         (fun (arch, f, on) ->
           equal bool on (Cpu_arch.has_feature (Cpu_arch.of_string arch) f));
+      (* The ISA manual, "ISA Extension Naming Conventions": G stands for IMAFD.
+         B is Zba, Zbb and Zbs. RVA20U64 has the extensions of RV64GC, RVA22U64
+         also B and Zfhmin, and RVA23U64 also V and Zvfhmin (RISC-V Profiles and
+         RVA23 Profiles, the mandatory extensions). *)
+      cases "a riscv64 instruction set's name has the extensions it spells:"
+        ~id:fst
+        [
+          ("native", [ "a"; "d"; "f"; "m" ]);
+          ("rv64g", [ "a"; "d"; "f"; "m" ]);
+          ("rv64imafdc", [ "a"; "c"; "d"; "f"; "m" ]);
+          ("rv64gc", [ "a"; "c"; "d"; "f"; "m" ]);
+          ("rv64gcv", [ "a"; "c"; "d"; "f"; "m"; "v" ]);
+          ("rv64gcb", [ "a"; "c"; "d"; "f"; "m"; "zba"; "zbb" ]);
+          ("rv64gc_b", [ "a"; "c"; "d"; "f"; "m"; "zba"; "zbb" ]);
+          ("rv64gc_bv", [ "a"; "c"; "d"; "f"; "m"; "v"; "zba"; "zbb" ]);
+          ("rv64i_mafdc", [ "a"; "c"; "d"; "f"; "m" ]);
+          ("rv64imac", [ "a"; "c"; "m" ]);
+          ( "rv64gcv_zba_zvl256b",
+            [ "a"; "c"; "d"; "f"; "m"; "v"; "zba"; "zvl256b" ] );
+          ("rva20u64", [ "a"; "c"; "d"; "f"; "m" ]);
+          ("rva22u64", [ "a"; "c"; "d"; "f"; "m"; "zba"; "zbb"; "zfhmin" ]);
+          ( "rva23u64",
+            [ "a"; "c"; "d"; "f"; "m"; "v"; "zba"; "zbb"; "zfhmin"; "zvfhmin" ]
+          );
+        ]
+        (fun (cpu, extensions) ->
+          let a = Cpu_arch.of_string ("riscv64," ^ cpu) in
+          let asked =
+            [
+              "a";
+              "c";
+              "d";
+              "f";
+              "m";
+              "v";
+              "zba";
+              "zbb";
+              "zfh";
+              "zfhmin";
+              "zvfh";
+              "zvfhmin";
+              "zvl256b";
+              "zvl512b";
+            ]
+          in
+          equal (list string) extensions
+            (List.filter (Cpu_arch.has_feature a) asked));
     ]
 
 let win64_group =
@@ -114,6 +177,14 @@ let registers_group =
           ("riscv64,rv64gc,v,zvl128b,zvl256b", Some (32, 32, None));
           ("riscv64,rv64gc,v,zvl256b,zvl512b", Some (32, 64, None));
           ("riscv64,rv64gc,v,zvl512b,zvl1024b", Some (32, 64, None));
+          ("riscv64,rv64gcv", Some (32, 16, None));
+          ("riscv64,rv64gcv,-v", None);
+          ("riscv64,rv64gcv_zvl256b", Some (32, 32, None));
+          ("riscv64,rv64gcv_zvl1024b", Some (32, 64, None));
+          ("riscv64,rva22u64", None);
+          ("riscv64,rva22u64,v", Some (32, 16, None));
+          ("riscv64,rva23u64", Some (32, 16, None));
+          ("riscv64,rva23u64,zvl256b", Some (32, 32, None));
         ]
         (fun (arch, expected) ->
           equal
