@@ -1216,8 +1216,9 @@ let with_a_range_each c =
   let is_refused = Option.is_some (Own_ranges.unordered c.kernel.sink) in
   if is_refused then
     equal ~msg:"two loops in no order" Testable.bool true (is_unordered c);
+  let r = Run.instructions () in
   let fails =
-    match leaves (Run.instructions ()) c.kernel want with
+    match leaves r c.kernel want with
     | () -> false
     | exception Invalid_argument _ when is_refused -> true
     | exception Invalid_argument m
@@ -1226,8 +1227,10 @@ let with_a_range_each c =
   in
   cover "ordered loops that are refused" is_refused;
   cover "ordered loops of indices that are refused" (is_refused && c.is_bare);
-  cover "weak loops that are joined in a circle, which do not compile"
-    (fails && not is_refused);
+  (* Where a target has no vectors, loops hardly ever join in a circle. *)
+  if Option.is_some r.registers then
+    cover "weak loops that are joined in a circle, which do not compile"
+      (fails && not is_refused);
   cover "loops that compile where one reads what is stored later"
     (List.exists is_later c.reads && not fails);
   cover "a loop within one reads what is stored later"
