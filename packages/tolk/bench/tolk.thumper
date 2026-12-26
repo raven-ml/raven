@@ -413,6 +413,8 @@ host/conv/heuristic	alloc_words	exact	52
 host/conv/heuristic	wall_time	batch=512	n=20	1.470e-05	1.466e-05 1.466e-05 1.467e-05 1.468e-05 1.468e-05 1.468e-05 1.468e-05 1.469e-05 1.470e-05 1.470e-05 1.470e-05 1.470e-05 1.471e-05 1.474e-05 1.477e-05 1.479e-05 1.485e-05 1.501e-05 1.520e-05 1.523e-05
 host/conv_half/heuristic	alloc_words	exact	52
 host/conv_half/heuristic	wall_time	batch=128	n=20	4.326e-05	4.312e-05 4.313e-05 4.313e-05 4.314e-05 4.315e-05 4.315e-05 4.317e-05 4.321e-05 4.322e-05 4.322e-05 4.331e-05 4.459e-05 4.480e-05 4.497e-05 4.623e-05 4.671e-05 4.961e-05 5.250e-05 5.379e-05 6.969e-05
+host/covariances/heuristic	alloc_words	exact	52
+host/covariances/heuristic	wall_time	batch=16384	n=20	3.764e-07	3.753e-07 3.756e-07 3.758e-07 3.758e-07 3.759e-07 3.761e-07 3.761e-07 3.761e-07 3.761e-07 3.763e-07 3.764e-07 3.765e-07 3.766e-07 3.766e-07 3.769e-07 3.769e-07 3.771e-07 3.784e-07 3.794e-07 3.820e-07
 host/decode_8_bits/heuristic	alloc_words	exact	52
 host/decode_8_bits/heuristic	wall_time	batch=512	n=20	1.045e-05	9.962e-06 9.972e-06 1.002e-05 1.013e-05 1.018e-05 1.022e-05 1.031e-05 1.039e-05 1.040e-05 1.043e-05 1.047e-05 1.056e-05 1.086e-05 1.106e-05 1.117e-05 1.176e-05 1.319e-05 1.333e-05 1.358e-05 1.666e-05
 host/eighths/heuristic	alloc_words	exact	52

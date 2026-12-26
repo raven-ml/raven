@@ -52,6 +52,8 @@ let masks_comparisons (k, masks) =
   equal ~msg:"comparisons in registers" int masks
     (List.length (List.filter (contains "cset") (lines s)))
 
+let is_jump = String.starts_with ~prefix:"b."
+
 let keeps_rows k =
   satisfies ~claim:"multiplies vectors of a row, their lanes in order" string
     (fun s ->
@@ -59,7 +61,8 @@ let keeps_rows k =
       && List.for_all
            (fun shuffle -> not (contains shuffle s))
            [ "zip"; "uzp"; "trn"; "ext"; "ins "; "tbl" ])
-    (listing (compile k.sink))
+    (String.concat "\n"
+       (List.concat (innermost ~is_jump (listing (compile k.sink)))))
 
 let compares_once k =
   satisfies ~claim:"compares two floats by one instruction" string
@@ -85,8 +88,6 @@ let reads_a_table_in_turn () =
   let out = Ops.store (at (buffer 0 1 Uint8) zero) (Ops.load place []) in
   let s = listing (compile (sink "table" [ out ])) in
   equal ~msg:s int 1 (List.length (List.filter (contains "adr ") (lines s)))
-
-let is_jump = String.starts_with ~prefix:"b."
 
 let holds_its_tile (height, width) =
   let s = listing (compile (product ~height ~width).sink) in
@@ -211,7 +212,12 @@ let () =
            computes_vectors;
          cases "a vector holds lanes a store writes at consecutive addresses"
            ~id:(fun k -> k.name)
-           [ spaced_rows Float32 32; spaced_rows Float32 128 ]
+           [
+             spaced_rows Float32 32;
+             spaced_rows Float32 128;
+             small_matrices Float32 1024;
+             marked_rows Float32 64;
+           ]
            keeps_rows;
          cases "a copy takes four registers a trip"
            ~id:(fun k -> k.name)

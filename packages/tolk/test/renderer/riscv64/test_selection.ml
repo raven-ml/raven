@@ -77,6 +77,8 @@ let computes_vectors k =
       && contains "vse" s)
     s
 
+let is_jump = String.starts_with ~prefix:"b"
+
 let keeps_rows k =
   satisfies ~claim:"multiplies whole rows, their lanes in order" string
     (fun s ->
@@ -84,7 +86,8 @@ let keeps_rows k =
       && List.for_all
            (fun shuffle -> not (contains shuffle s))
            [ "vslide"; "vrgather"; "vcompress" ])
-    (listing (compile k.sink))
+    (String.concat "\n"
+       (List.concat (innermost ~is_jump (listing (compile k.sink)))))
 
 let loads_one_by_one k =
   satisfies ~claim:"loads an element at a time" string
@@ -111,8 +114,6 @@ let combines_vectors k =
       List.exists (fun l -> bits_set l = 256) (lines s)
       && (contains "vmax.vv" s || contains "vadd.vv" s))
     (listing (compile k.sink))
-
-let is_jump = String.starts_with ~prefix:"b"
 
 let holds_its_tile (height, width) =
   let s = listing (compile (product ~height ~width).sink) in
@@ -250,7 +251,12 @@ let () =
            computes_vectors;
          cases "a vector holds lanes a store writes at consecutive addresses"
            ~id:(fun k -> k.name)
-           [ spaced_rows Float32 32; spaced_rows Float32 128 ]
+           [
+             spaced_rows Float32 32;
+             spaced_rows Float32 128;
+             small_matrices Float32 1024;
+             marked_rows Float32 64;
+           ]
            keeps_rows;
          cases "a copy takes four registers a trip"
            ~id:(fun k -> k.name)

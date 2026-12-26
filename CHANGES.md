@@ -243,6 +243,9 @@ covers files.
 
 ### Tolk (new)
 
+- A kernel on short axes, as one over a batch of 2 by 2 matrices, fills a CPU's
+  vector registers with whole matrices, and shuffles less. Scaling them by row
+  and column takes 0.78 of the time on one core, where they fit its first cache.
 - A riscv64 target's processor is read as an instruction set's name, so that
   `riscv64,rv64gcv` and the profile `riscv64,rva23u64` compile to vectors. They
   compiled to scalar code. `Cpu_arch.of_string` refuses a name it does not know,

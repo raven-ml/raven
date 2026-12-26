@@ -78,7 +78,11 @@ let keeps_rows k =
       && List.for_all
            (fun shuffle -> not (contains shuffle s))
            [ "vpunpck"; "vperm"; "vinsert"; "vshuf" ])
-    (listing (compile k.sink))
+    (String.concat "\n"
+       (List.concat
+          (innermost
+             ~is_jump:(String.starts_with ~prefix:"j")
+             (listing (compile k.sink)))))
 
 let joins_second_halves k =
   let having mnemonic =
@@ -294,7 +298,12 @@ let () =
            computes_vectors;
          cases "a vector holds lanes a store writes at consecutive addresses"
            ~id:(fun k -> k.name)
-           [ spaced_rows Float32 32; spaced_rows Float32 128 ]
+           [
+             spaced_rows Float32 32;
+             spaced_rows Float32 128;
+             small_matrices Float32 1024;
+             marked_rows Float32 64;
+           ]
            keeps_rows;
          cases "the second halves of two vectors are joined by one instruction"
            ~id:(fun k -> k.name)

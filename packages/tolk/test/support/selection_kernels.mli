@@ -196,6 +196,15 @@ val spaced_rows : Dtype.t -> int -> kernel
 (** [spaced_rows dt rows] is [rows] rows of 8 products, those of one factor and
     of the result apart from each other in their buffers. *)
 
+val small_matrices : Dtype.t -> int -> kernel
+(** [small_matrices dt n] is [n] matrices of 2 by 2, each row times 1 more than
+    its place, whose rows stand before the matrices in the kernel. *)
+
+val marked_rows : Dtype.t -> int -> kernel
+(** [marked_rows dt rows] is [rows] rows of 8 products and a mark for each. The
+    lanes of a row are together in the products and far apart in the marks, and
+    those of a column are nearer in the marks. *)
+
 val copied : Dtype.t -> int -> kernel
 (** [copied dt n] is the copy of the [n] elements of a buffer. *)
 

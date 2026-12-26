@@ -2082,6 +2082,47 @@ let spaced_rows dt rows =
     sizes = [ (1, dt, rows * 32); (2, dt, rows * 8) ];
   }
 
+(* [n] matrices of 2 by 2, each row times 1 more than its place. The rows stand
+   before the matrices in the kernel. *)
+let small_matrices dt n =
+  let m = range n and i = range ~axis:1 2 and j = range ~axis:2 2 in
+  let place = Ops.O.((i * Ops.int 2) + j + (m * Ops.int 4)) in
+  let size = 4 * n in
+  let product =
+    Ops.mul (at (buffer 1 size dt) place) (Ops.cast Ops.O.(i + Ops.int 1) dt)
+  in
+  let out = at (buffer 0 size dt) place in
+  {
+    name = Format.asprintf "%d matrices of 2 by 2 %a" n Dtype.pp dt;
+    sink =
+      unoptimized "small_matrices"
+        [ Ops.end_ (Ops.store out product) [ m; i; j ] ];
+    sizes = [ (1, dt, size) ];
+  }
+
+(* [rows] rows of 8 products, 16 apart, and a mark for each product: 2 apart
+   down a column, and far apart along a row. *)
+let marked_rows dt rows =
+  let i = range rows and j = range ~axis:1 8 in
+  let of_row n = Ops.O.((i * Ops.int n) + j) in
+  let product =
+    Ops.mul
+      (at (buffer 1 (rows * 16) dt) (of_row 16))
+      (at (buffer 2 (rows * 8) dt) (of_row 8))
+  in
+  let out = at (buffer 0 (rows * 16) dt) (of_row 16) in
+  let mark =
+    at
+      (buffer 3 (rows * 16) dt)
+      Ops.O.((j * Ops.int (Stdlib.( * ) 2 rows)) + (i * Ops.int 2))
+  in
+  let stores = [ Ops.store out product; Ops.store mark (like product 1) ] in
+  {
+    name = Format.asprintf "%d rows of 8 %a, and marks" rows Dtype.pp dt;
+    sink = unoptimized "marked_rows" [ Ops.end_ (Ops.group stores) [ i; j ] ];
+    sizes = [ (1, dt, rows * 16); (2, dt, rows * 8); (3, dt, rows * 16) ];
+  }
+
 (* [n] squares of [side] rows of as many elements, each stored transposed. *)
 let transposed dt ~side n =
   let i = range n and j = range ~axis:1 side and k = range ~axis:2 side in
@@ -2790,7 +2831,9 @@ let chosen =
   :: norms_of_rows Float32 ~width:3 32
   :: norms_of_rows Int64 ~width:3 12
   :: transposed Int32 ~side:8 3 :: spaced_rows Float32 32 :: spaced_rows Int32 6
-  :: loops_of_rows Float32 64 :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
+  :: small_matrices Float32 100 :: small_matrices Int32 7
+  :: marked_rows Float32 64 :: marked_rows Int32 5 :: loops_of_rows Float32 64
+  :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
   :: loops_of_rows ~ends:1 Int32 67
   :: List.concat_map
        (fun n ->

@@ -11799,12 +11799,37 @@ folded to another value.
 
 - **tinygrad:** `codegen/__init__.py` `build_range_map`, which orders the vector
   axes as the kernel's ranges first stand in it.
-- **tolk:** `Codegen.blocked_sums` (`build_range_map`).
-- **Differs:** in a kernel without a reduce, an axis whose lanes a store writes at
-  consecutive addresses comes last.
-- **Reason:** (d): Clang moves a permutation of every operand and of the result out
-  of a computation, and nothing does after selection. `host/complex_rows`
-  in `bench/bench_tolk.ml` measures it: 1.2 times as long in tinygrad's order.
+- **tolk:** `Codegen.build_range_map`.
+- **Differs:** in a kernel without a reduce, the vector axes stand by how far a
+  step of each moves the store that it moves least, the farthest first. One that
+  moves no store by a constant comes before the others, and axes as far as each
+  other keep tinygrad's order.
+- **Reason:** (d): Clang moves a permutation of every operand and of the result
+  out of a computation, and nothing does after selection. `host/complex_rows` in
+  `bench/bench_tolk.ml` measures it, 1.2 times as long in tinygrad's order.
+  Where the axis of consecutive stores is shorter than a register, the next
+  nearest fills it: a vector of 8 lanes holds two whole matrices of 2 by 2,
+  where it held a row of each of four. `host/covariances`, 1,000 such matrices,
+  takes 0.78 of the time so. 2,000 are past the first cache and take 0.97, and
+  in rune a call of 2,000 or of 20,000, which threads share, takes as long as
+  before.
+  Of 4,178 recorded kernels, against an order that only puts the axis of
+  consecutive stores last, 54 change on x86-64, 33 on arm64 and 53 on riscv64
+  with vectors. Their lines, weighed by the loops that hold them, go from 25,971
+  to 24,122, from 22,989 to 22,729 and from 40,020 to 35,442. On one core of a
+  Core Ultra 5 235 the 54 take 0.84 of the time (geometric mean), one of 1.5 us
+  0.64. Three are over 5% slower: `26338374`, 1.09 times at 65 ns, `453024a3`,
+  1.18 at 4.5 ns, and `05331564`, 1.12 at 1.7 ns. The first two read a buffer
+  along another axis than they store. That alone doesn't explain it, as the
+  first and the third have fewer instructions than before, 79 for 88 and 35 for
+  39. By lines the third is the worst on riscv64, 86 for 66, which is not timed.
+  With several stores the nearest decides. The sum of an axis's distances would
+  let a far store undo a near one. A vote of each load and store changes 5
+  kernels on x86-64 from this order: `e193e245` has 6% fewer lines by it,
+  `82f5de50` 3% more.
+  A reduce may read its operands along another axis, so a kernel with one keeps
+  tinygrad's order. Ordered so too, 277 change on x86-64, 126 to more lines and
+  119 to fewer. They are not timed.
 - **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a vector holds
   lanes a store writes at consecutive addresses`.
 

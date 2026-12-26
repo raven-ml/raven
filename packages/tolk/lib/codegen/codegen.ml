@@ -69,32 +69,39 @@ let pm_number_params =
 (* Expanding vector axes *)
 
 (* The position of each vector axis in the shapes the expander gives. Where tolk
-   fills vector registers, an axis whose lanes a store writes at consecutive
-   addresses comes last in a kernel without a reduce: a vector then holds the
-   lanes of one access, which a C compiler finds in any order. A reduce may read
-   its operands along another axis. *)
+   fills vector registers, the axes of a kernel without a reduce stand by how
+   far a step of each moves the store that it moves least, the farthest first: a
+   vector then holds lanes that are stored together. A C compiler finds them in
+   any order. An axis that moves no store by a constant comes before the others.
+   A reduce may read its operands along another axis. *)
 let build_range_map (ren : Renderer.t) sink =
   let nodes = toposort ~calls:Skip sink in
   let lanes =
     List.filter (fun x -> is Op.Range x && axis_type x = Axis_type.Upcast) nodes
   in
-  let writes_by r u =
-    is Op.Store u
-    && is Op.Index (nth u 0)
-    && List.exists
-         (fun i -> List.memq r (split_uop i Op.Add))
-         (List.tl (src (nth u 0)))
+  let places u =
+    if is Op.Store u && is Op.Index (nth u 0) then
+      List.map get_idx (List.tl (src (nth u 0)))
+    else []
   in
-  let consecutive r =
-    Renderer.fills_vectors ren
-    && (not (List.exists (is Op.Reduce) nodes))
-    && List.exists (writes_by r) nodes
+  let stored = List.concat_map places nodes in
+  let distance r =
+    List.filter_map (Heuristic_common.stride r) stored
+    |> List.map Bigint.abs |> List.sort Bigint.compare
+    |> Fun.flip List.nth_opt 0
   in
-  let inner, outer = List.partition consecutive lanes in
+  let farthest_first (_, d) (_, d') =
+    Option.compare (Fun.flip Bigint.compare) d d'
+  in
+  let lanes =
+    if Renderer.fills_vectors ren && not (List.exists (is Op.Reduce) nodes) then
+      List.map (fun r -> (r, distance r)) lanes
+      |> List.stable_sort farthest_first
+      |> List.map fst
+    else lanes
+  in
   let ctx = Hashtbl.create 8 in
-  List.iteri
-    (fun i x -> Hashtbl.replace ctx (axis_type x, axis_id x) i)
-    (outer @ inner);
+  List.iteri (fun i x -> Hashtbl.replace ctx (axis_type x, axis_id x) i) lanes;
   ctx
 
 (* The greatest or the product of booleans that a loop carries, as the greatest

@@ -75,7 +75,9 @@
 ; remainders by 100 of 4096 int8 values,
 ; most_201 the greatest of 201 int32 values,
 ; rolled_rows a complex product of rows read from their second value on,
-; complex_rows one of rows apart, masked_take 4096 positions masked to a size
+; complex_rows one of rows apart, covariances 1000 matrices of 2 by 2 float32
+; correlations times the deviations of their rows and columns, masked_take 4096
+; positions masked to a size
 ; and checked against it, zeros_10000 a fill of as many bytes,
 ; loop_of_rows 3 rows of 1027 float32 values plus one, by a loop of the
 ; kernel's own, median_5 the median of 5 int32 values, 1536 times, by the least
@@ -149,6 +151,7 @@
    most_201.graph
    rolled_rows.graph
    complex_rows.graph
+   covariances.graph
    masked_take.graph
    zeros_10000.graph
    loop_of_rows.graph
