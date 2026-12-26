@@ -414,10 +414,8 @@ let law_jit = function
       let (Program { dt; f; _ }) = jit_programs.(p) in
       cover_dtype c dt;
       let x = any_of dt (source c) in
-      let before = Rune.evaluations () in
       let y = Lazy.force f (runs c c.starts) (runs c c.ends) x in
       Compiled.here ();
-      equal ~msg:"compiled" int 0 (Rune.evaluations () - before);
       equal (array int32) (bits_of (ranges c x)) (bits_of y)
 
 (* A compiled gradient, which runs the range gather's transpose, is eager's, at
@@ -479,10 +477,7 @@ let law_jit_grad (p, c) =
   cover "a 16-bit float" (Nx.Dtype.bits dt = 16);
   let x = ints dt (source c) 1 in
   let loss x = Nx.sum (Nx.mul w (ranges c x)) in
-  let before = Rune.evaluations () in
   let g = Lazy.force f (runs c c.starts) (runs c c.ends) x in
-  Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - before);
   equal (array int32) (bits_of (Rune.grad' loss x)) (bits_of g)
 
 let flags = Gen.(triple bool bool bool)

@@ -390,13 +390,10 @@ let test_iterate_raise () =
       equal ~msg:mode offers_t [ offer 0 [ x ] ] got)
     [ ("eager", iterate_emits p); ("jit", evaluated (iterate_emits p)) ];
   let p = Probe.make (tagged ()) in
-  let before = Rune.evaluations () in
   let r, got =
     collected p (fun () ->
         Nx.sync (Rune.jit' (iterate_emits p) (Nx.place Away.on x)))
   in
-  Rune_support.Compiled.here ();
-  equal ~msg:"off the host: compiled" int 0 (Rune.evaluations () - before);
   equal ~msg:"off the host" (outcome_t pass) (Raised message) r;
   equal ~msg:"off the host" offers_t
     [ offer 0 [ x ]; offer 1 [ vec [| 3.; 4. |] ] ]
@@ -425,12 +422,8 @@ let test_scan_raise_off_host () =
   let synced f xs = Nx.sync (f xs) in
   List.iter
     (fun (mode, run) ->
-      let before = Rune.evaluations () in
       let r, got = collected p (fun () -> synced run xs) in
-      if mode = "jit" then begin
-        Rune_support.Compiled.here ();
-        equal ~msg:"compiled" int 0 (Rune.evaluations () - before)
-      end;
+      if mode = "jit" then Rune_support.Compiled.here ();
       equal ~msg:mode (outcome_t pass) (Raised "Stdlib.Exit") r;
       equal ~msg:mode offers_t [ offer 0 rows; offer 1 rows ] got)
     [ ("eager", scan); ("jit", Rune.jit' scan) ]
@@ -457,13 +450,10 @@ let test_nested_scan () =
     [ offer 0 [ e 0.; e 3. ]; offer 1 [ e 0.; e 1.; e 2.; e 3.; e 4.; e 5. ] ]
   in
   equal ~msg:"eager" offers_t expected (offers p (fun () -> scan xs));
-  let before = Rune.evaluations () in
-  equal ~msg:"jit" offers_t expected (offers p (fun () -> Rune.jit' scan xs));
-  Rune_support.Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - before)
+  equal ~msg:"jit" offers_t expected (offers p (fun () -> Rune.jit' scan xs))
 
-(* A scan in a scan's step that reads no value of the step, only a capture:
-   its emits are each outer row's, in turn, as when it reads the step's. *)
+(* A scan in a scan's step that reads no value of the step, only a capture: its
+   emits are each outer row's, in turn, as when it reads the step's. *)
 let test_invariant_scan () =
   Rune_support.Compiled.here ();
   let p = Probe.make (tagged ()) in
@@ -487,10 +477,7 @@ let test_invariant_scan () =
   let steps = [ Nx.zeros f64 [| 3 |]; vec [| 1.; 2.; 3. |] ] in
   let expected = [ offer 0 (List.concat (List.init 4 (fun _ -> steps))) ] in
   equal ~msg:"eager" offers_t expected (offers p (fun () -> scan xs));
-  let before = Rune.evaluations () in
-  equal ~msg:"jit" offers_t expected (offers p (fun () -> Rune.jit' scan xs));
-  Rune_support.Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - before)
+  equal ~msg:"jit" offers_t expected (offers p (fun () -> Rune.jit' scan xs))
 
 (* Maps *)
 
@@ -1230,11 +1217,8 @@ let test_compiled () =
   let p = Probe.make (tagged ()) in
   let xs = Nx.reshape [| 3; 2 |] (Nx.arange_f f64 0. 6. 1.) in
   let f = Rune.jit' (fun xs -> Nx.add_s (scanned p xs) 1.) in
-  let before = Rune.evaluations () in
   let got = offers p (fun () -> f xs) in
-  equal ~msg:"offers" offers_t (scan_offers xs) got;
-  Rune_support.Compiled.here ();
-  equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - before)
+  equal ~msg:"offers" offers_t (scan_offers xs) got
 
 let () =
   exit

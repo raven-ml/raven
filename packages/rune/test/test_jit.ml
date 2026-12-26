@@ -34,10 +34,8 @@ let offset (o : Operand.t) = match o.view with Offset _ -> true | _ -> false
    program here holds what rune.mli lists as evaluated, so an evaluated call is
    a declined lowering, and fails. *)
 let compiled f =
-  let before = Rune.evaluations () in
   let r = outcome f in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   r
 
 (* Placements, printed as {!Nx.Placement.pp} prints them. *)
@@ -988,11 +986,7 @@ let test_stack () =
   List.iter
     (fun p ->
       let rows = List.init p row in
-      let before = Rune.evaluations () in
       let y = f rows in
-      Compiled.here ();
-      equal ~msg:(Printf.sprintf "%d rows compiled" p) int 0
-        (Rune.evaluations () - before);
       equal
         ~msg:(Printf.sprintf "%d rows" p)
         codes_t
@@ -1046,11 +1040,7 @@ let test_doubled_rows () =
           (List.init k (fun i ->
                Nx.mul_s (Nx.slice [ Nx.A; Nx.R (i, i + 1); Nx.A ] x) 2.))
       in
-      let before = Rune.evaluations () in
       let y = Rune.jit' f x in
-      Compiled.here ();
-      equal ~msg:(Printf.sprintf "%d rows compiled" k) int 0
-        (Rune.evaluations () - before);
       equal ~msg:(Printf.sprintf "%d rows" k) codes_t (raw (f x)) (raw y))
     [ 46; 47; 100 ]
 
@@ -1064,10 +1054,7 @@ let test_crossed () =
     let a = Nx.mul_s x 0.25 and b = Nx.add_s x 1. in
     Nx.sub (Nx.stack ~axis:1 [ a; b ]) (Nx.stack ~axis:1 [ b; a ])
   in
-  let before = Rune.evaluations () in
   let y = Rune.jit' f x in
-  Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - before);
   equal codes_t (raw (f x)) (raw y)
 
 (* A loop's step that assembles its carry anew from pieces of it, a roll and
@@ -1100,11 +1087,8 @@ let test_loop_assembly () =
         (fun c -> step c (Nx.get [ 1 ] c))
         x
     in
-    let before = Rune.evaluations () in
     let y = Rune.jit (pair_fn ()) scanned x xs in
     let z = Rune.jit' iterated x in
-    Compiled.here ();
-    equal ~msg:(name ^ " compiled") int 0 (Rune.evaluations () - before);
     equal ~msg:(name ^ " scan") codes_t (raw (scanned x xs)) (raw y);
     equal ~msg:(name ^ " iterate") codes_t (raw (iterated x)) (raw z)
   in
@@ -1145,12 +1129,9 @@ let test_alike_assemblies () =
     Nx.sub (stacked [ a; b ]) (stacked [ b; a ])
   in
   let three = T.(tensor @-> tensor @-> tensor @-> returns tensor) in
-  let before = Rune.evaluations () in
   let top = Rune.jit three both x y z in
   let looped = Rune.jit (pair_fn ()) scanned x rows in
   let called = Rune.jit' twice x in
-  Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - before);
   equal ~msg:"top level" codes_t (raw (both x y z)) (raw top);
   equal ~msg:"loop" codes_t (raw (scanned x rows)) (raw looped);
   equal ~msg:"called twice" codes_t (raw (twice x)) (raw called)
@@ -1337,10 +1318,7 @@ let test_stack_memory () =
     let before, result =
       Memory.with_budget [ Memory.device ] ~extra:(Fun.const budget) (fun () ->
           let before = Rig.allocated Memory.device in
-          let calls = Rune.evaluations () in
           let result = f xs in
-          Compiled.here ();
-          equal ~msg:"compiled" int 0 (Rune.evaluations () - calls);
           (before, result))
     in
     let held = Memory.settled Memory.device - before in
@@ -1371,10 +1349,7 @@ let test_selection_memory () =
   let first budget f =
     ignore (Nx.to_array (f ()));
     Memory.with_budget [ Memory.device ] ~extra:(Fun.const budget) (fun () ->
-        let calls = Rune.evaluations () in
-        ignore (Sys.opaque_identity (Nx.to_array (f ())));
-        Compiled.here ();
-        equal ~msg:"compiled" int 0 (Rune.evaluations () - calls))
+        ignore (Sys.opaque_identity (Nx.to_array (f ()))))
   in
   first
     ((4 * n) - 1)
@@ -2333,10 +2308,7 @@ let law_sliced (Sliced c) =
   let check (type v s) (other : unit -> (v, s, Nx.host) Nx.t) =
     let f () = (scatter (), other ()) in
     let s, o = f () in
-    let calls = Rune.evaluations () in
     let s', o' = Rune.jit T.(unit @-> returns (pair tensor tensor)) f () in
-    Compiled.here ();
-    equal ~msg:"compiled" int 0 (Rune.evaluations () - calls);
     equal ~msg:"the scatter" bits_t (bits s) (bits s');
     equal ~msg:"the other slice" codes_t (codes o) (codes o')
   in
@@ -2365,10 +2337,7 @@ let test_sliced_grad () =
   let step l = (Rune.grad' loss l, loss l) in
   let g = Rune.jit T.(tensor @-> returns (pair tensor tensor)) step in
   let expected = Rune.grad' loss logits in
-  let calls = Rune.evaluations () in
   let got, _ = g logits in
-  Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - calls);
   equal
     (array (float_rel ~rel:1e-5 ~abs:1e-6))
     (Nx.to_array (Nx.flatten expected))
@@ -2568,14 +2537,11 @@ let test_placed_calls () =
     let host_at = Nx.create Nx.int64 [| 1 |] [| Int64.of_int i |] in
     let host_token = Nx.create Nx.int64 [| 1; 1 |] [| Int64.of_int (i + 1) |] in
     let before = address !pool in
-    let calls = Rune.evaluations () in
     let (pool', sum), bytes =
       copied (fun () ->
           g (Nx.donate !pool) w (Nx.place Away.on host_at)
             (Nx.place Away.on host_token))
     in
-    Compiled.here ();
-    equal ~msg:(msg ^ ": compiled") int 0 (Rune.evaluations () - calls);
     if i > 0 then begin
       equal ~msg:(msg ^ ": bytes copied onto the device") int 0 bytes;
       equal ~msg:(msg ^ ": the pool in place") memory_t before (address pool')
@@ -2599,15 +2565,12 @@ let test_constant_result () =
   let on r x = Nx.place (Nx.Placement.device Pair.v r) x in
   let c = on (Nx_support.memory 3) (v [| 0.5; -2. |]) in
   let x = on Rig.host (v [| 1.; 2. |]) in
-  let calls = Rune.evaluations () in
   let y, d =
     Rune.jit
       T.(tensor @-> returns (pair tensor tensor))
       (fun x -> (Nx.neg x, c))
       x
   in
-  Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - calls);
   equal bits_t (bits (v [| -1.; -2. |])) (bits y);
   equal ~msg:"on its device" (placement_t ()) (Nx.placement d) (Nx.placement c);
   equal bits_t (bits (v [| 0.5; -2. |])) (bits d)
@@ -2637,11 +2600,8 @@ let test_sibling_constant () =
       T.(tensor @-> returns (pair tensor (pair tensor tensor)))
       (fun x -> (Nx.neg x, (c, c)))
   in
-  let calls = Rune.evaluations () in
   let y, (d, d') = f x in
   let _, (e, _) = f x in
-  Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - calls);
   equal ~msg:"on its device" (placement_t ()) (Nx.placement d) (Nx.placement c);
   equal ~msg:"computed on the first" (placement_t ()) (Nx.placement y)
     (Nx.placement x);
@@ -2656,15 +2616,12 @@ let test_sibling_constant () =
     let made = Nx.create dt [| Array.length e |] e in
     let tail y = Nx.slice [ Rs (k, Array.length e, 1) ] y in
     let c = tail (on off made) and want = tail made in
-    let calls = Rune.evaluations () in
     let _, d =
       Rune.jit
         T.(tensor @-> returns (pair tensor tensor))
         (fun x -> (Nx.neg x, c))
         x
     in
-    Compiled.here ();
-    equal ~msg:(msg ^ ": compiled") int 0 (Rune.evaluations () - calls);
     equal ~msg:(msg ^ ": on its device") (placement_t ()) (Nx.placement d)
       (Nx.placement c);
     equal ~msg codes_t (raw want) (raw (Nx.place Nx.Host.on d))
@@ -2951,10 +2908,7 @@ let law_donating c =
   cover "a donated argument" donates;
   cover "a handle given twice" repeated;
   cover "a repeated output" (c.repeats <> []);
-  let before = Rune.evaluations () in
   let ys = g given in
-  Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - before);
   equal ~msg:"donated or not, the bits" (list bits_t) reference
     (List.map bits ys);
   (* Each result's buffers, then those of each argument still alive. *)
@@ -3002,10 +2956,7 @@ let test_fresh () =
      of an evaluated one, a check over them, is a copy too, which keeps its
      values once the argument's memory is consumed. *)
   let xs = Nx.place (on Cut) (v [| 1.; -0.; 3.; 4. |]) in
-  let before = Rune.evaluations () in
   let r = Rune.jit' (fun x -> x) xs in
-  Compiled.here ();
-  equal ~msg:"compiled over two devices" int 0 (Rune.evaluations () - before);
   ignore (Nx.to_array (Nx.neg (Nx.donate xs)));
   equal ~msg:"a cut argument result is a copy" bits_t
     (bits (v [| 1.; -0.; 3.; 4. |]))
@@ -3783,19 +3734,11 @@ let test_evaluated_donation () =
   dead d;
   let g x = Nx.mul x x in
   let d = at Cut () in
-  let before = Rune.evaluations () in
   let y = Rune.jit' g (Nx.donate d) in
-  Compiled.here ();
-  equal ~msg:"donated over two devices, compiled" int 0
-    (Rune.evaluations () - before);
   equal bits_t expected (bits y);
   equal ~msg:"placement" (placement_t ()) (Nx.placement y) (on Cut);
   dead d;
-  let before = Rune.evaluations () in
   let y = Rune.jit' g (at Cut ()) in
-  Compiled.here ();
-  equal ~msg:"undonated over two devices, compiled" int 0
-    (Rune.evaluations () - before);
   equal bits_t expected (bits y)
 
 (* An evaluated program gives a donated argument of no elements, and a value
@@ -4393,10 +4336,7 @@ let test_readers () =
   let ew, (ea, ec) = f (start ()) in
   let w, a = start () in
   let bw = address w and ba = address a in
-  let calls = Rune.evaluations () in
   let w', (a', c) = g (Nx.donate w, Nx.donate a) in
-  Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - calls);
   equal ~msg:"the weight in place" memory_t bw (address w');
   equal ~msg:"the accumulator in place" memory_t ba (address a');
   equal bits_t (bits ew) (bits w');
@@ -4433,10 +4373,7 @@ let test_readers () =
   let ew, ev = step (start ()) in
   let w, v = start () in
   let bw = address w and bv = address v in
-  let calls = Rune.evaluations () in
   let w', v' = k (Nx.donate w, Nx.donate v) in
-  Compiled.here ();
-  equal ~msg:"a loop's stop: compiled" int 0 (Rune.evaluations () - calls);
   equal ~msg:"a loop's stop: the parameters in place" memory_t bw (address w');
   equal ~msg:"a loop's stop: the velocity in place" memory_t bv (address v');
   equal bits_t (bits ew) (bits w');
@@ -4828,10 +4765,8 @@ let lending_call g dt place c ~donate =
   let address x = Nx.Repr.read ~by:"test" x Nx_array.buffer in
   let memory = if c.cut then [] else List.map address leaves in
   let give k a = if donate && c.leaves.(k).donated then Nx.donate a else a in
-  let before = Rune.evaluations () in
   let results = g (kept, List.mapi give leaves) in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   let leaf r =
     let m = address r in
     List.find_index (fun b -> Rig.Buffer.overlaps b m) memory
@@ -5124,10 +5059,7 @@ let test_pools () =
     let at = Nx.create Nx.int64 [| 1 |] [| Int64.of_int i |] in
     let keys, values = !compiled in
     let before = (address keys, address values) in
-    let calls = Rune.evaluations () in
     let pools, scores = g (Nx.donate keys, Nx.donate values) at in
-    Compiled.here ();
-    equal ~msg:(msg ^ ": compiled") int 0 (Rune.evaluations () - calls);
     equal
       ~msg:(msg ^ ": each pool in its own memory")
       (Testable.pair memory_t memory_t)
@@ -5268,10 +5200,7 @@ let test_long_donated () =
   let x = x () in
   let b = Nx.Repr.read ~by:"test" x Nx_array.buffer in
   let g = Rune.jit T.(tensor @-> returns (pair tensor tensor)) f in
-  let before = Rune.evaluations () in
   let y, z = g (Nx.donate x) in
-  Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   equal ~msg:"the scatter" bits_t (bits s) (bits y);
   equal ~msg:"the target read as it was" bits_t (bits sq) (bits z);
   equal ~msg:"the scatter in the target's memory" memory_t b (memory y);
@@ -5296,10 +5225,8 @@ let test_long_flat () =
     Nx.create f32 [| n * w |] (Array.init (n * w) (fun j -> -.Float.of_int j))
   in
   let expected = bits (f (x ())) in
-  let before = Rune.evaluations () in
   let took, y = in_place (Rune.jit' f) (x ()) in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   equal bits_t expected (bits y);
   takes ~msg:"in the cache's memory" true took
 
@@ -5314,10 +5241,7 @@ let test_long_twice () =
   let x = x () in
   let b = Nx.Repr.read ~by:"test" x Nx_array.buffer in
   let g = Rune.jit T.(tensor @-> returns (pair tensor tensor)) f in
-  let before = Rune.evaluations () in
   let y, z = g (Nx.donate x) in
-  Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   equal ~msg:"the first" bits_t (bits s) (bits y);
   equal ~msg:"the second" bits_t (bits s) (bits z);
   equal ~msg:"one in the target's memory" int 1
@@ -6674,10 +6598,7 @@ let law_deferred c =
   let x = Nx.create f32 (if c.scanned then [| n / 2; 2 |] else [| n |]) c.xs in
   let run f g x =
     let eager = settled f x in
-    let before = Rune.evaluations () in
     let jitted = settled g x in
-    Compiled.here ();
-    equal ~msg:"compiled" int 0 (Rune.evaluations () - before);
     (eager, jitted)
   in
   let (ef, er, eo), (jf, jr, jo) =
@@ -6793,13 +6714,6 @@ let test_check_elsewhere () =
 let test_deferred_failures () =
   Compiled.here ();
   let module Sampled = (val Nx.devices [ Nx_support.memory 1 ]) in
-  let compiled msg f =
-    let before = Rune.evaluations () in
-    let y = f () in
-    Compiled.here ();
-    equal ~msg:(msg ^ ": compiled") int 0 (Rune.evaluations () - before);
-    y
-  in
   let p = Nx.place Sampled.on (v [| 0.5; 1.5 |]) in
   let key = Nx.Rng.place Sampled.on (Nx.Rng.key 0) in
   let draw p = Nx.Rng.bernoulli ~key p in
@@ -6807,13 +6721,13 @@ let test_deferred_failures () =
   let y = draw p in
   raises ~msg:"bernoulli, eagerly" (Invalid_argument message) (fun () ->
       Nx.sync y);
-  let y = compiled "bernoulli" (fun () -> Rune.jit' draw p) in
+  let y = Rune.jit' draw p in
   raises ~msg:"bernoulli, compiled" (Invalid_argument message) (fun () ->
       Nx.sync y);
   let both msg message ~host ~off =
     raises ~msg:(msg ^ ": on the host, at the call") (Invalid_argument message)
-      (fun () -> ignore (compiled msg host));
-    let y = compiled msg off in
+      (fun () -> ignore (host ()));
+    let y = off () in
     raises ~msg:(msg ^ ": off the host, at the next wait")
       (Invalid_argument message) (fun () -> Nx.sync y)
   in
@@ -6993,12 +6907,8 @@ let law_checked_loop c =
   (* A scan of no row returns its init, of every set, which no program computes:
      that one evaluates. *)
   let compiled ~compiles f x =
-    let before = Rune.evaluations () in
     let r = raised (fun () -> Rune.jit' f x) in
-    if compiles then begin
-      Compiled.here ();
-      equal ~msg:"compiled" int 0 (Rune.evaluations () - before)
-    end;
+    if compiles then Compiled.here ();
     r
   in
   cover "no row" (n = 0);
@@ -7756,7 +7666,6 @@ let test_forwarded () =
     ignore (Sys.opaque_identity kept);
     held
   in
-  let calls = Rune.evaluations () in
   let both f =
     let plain =
       held (fun () ->
@@ -7777,8 +7686,6 @@ let test_forwarded () =
   let plain, pullback = both f in
   equal ~msg:"the result" int result plain;
   equal ~msg:"the result and the pullback" int plain pullback;
-  Compiled.here ();
-  equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
   ignore (Sys.opaque_identity (x, w))
 
 (* Under reverse mode a compiled call keeps a value its tangent reads through
@@ -8117,12 +8024,8 @@ let test_loop_totals () =
   (* A scan of no row returns its init, here of every set, which no program
      computes: that one is evaluated. *)
   let same ?(compiles = true) msg f x =
-    let before = Rune.evaluations () in
     let compiled = collected (Rune.jit' f) x in
-    if compiles then begin
-      Compiled.here ();
-      equal ~msg:(msg ^ ": compiled") int 0 (Rune.evaluations () - before)
-    end;
+    if compiles then Compiled.here ();
     equal ~msg (Testable.triple bits_t bits_t bits_t) (collected f x) compiled
   in
   same "scan" scan (rows 4);
@@ -8147,10 +8050,7 @@ let test_nested_iterate () =
   let xs =
     Nx.place Nx.Host.on (Nx.reshape [| 2; 3 |] (Nx.linspace f64 (-1.) 1. 6))
   in
-  let before = Rune.evaluations () in
   let y = Rune.jit' scan xs in
-  Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - before);
   equal bits_t (bits (scan xs)) (bits y);
   let big = Nx.mul_s xs 1e6 in
   invalid ~sub:"Rune.iterate': until is still false after max = 12 steps"
@@ -8166,16 +8066,7 @@ let test_derived_iterates () =
   let iterate x = Rune.iterate' ~max:8 ~until:large double x in
   let jvp x = Rune.jvp' iterate x (Nx.ones_like x) in
   let x = Nx.place Nx.Host.on (v64 [| 1.; 0.5 |]) in
-  let compiled msg f x =
-    let before = Rune.evaluations () in
-    let y = f x in
-    Compiled.here ();
-    equal ~msg:(msg ^ ": compiled") int 0 (Rune.evaluations () - before);
-    y
-  in
-  let y, t =
-    compiled "jvp" (Rune.jit T.(tensor @-> returns (pair tensor tensor)) jvp) x
-  in
+  let y, t = Rune.jit T.(tensor @-> returns (pair tensor tensor)) jvp x in
   let y', t' = jvp x in
   equal ~msg:"jvp value" bits_t (bits y') (bits y);
   equal ~msg:"jvp tangent" bits_t (bits t') (bits t);
@@ -8194,7 +8085,7 @@ let test_derived_iterates () =
   in
   equal ~msg:"vmap" bits_t
     (bits (Rune.vmap' counted xs))
-    (bits (compiled "vmap" (Rune.jit' (Rune.vmap' counted)) xs));
+    (bits (Rune.jit' (Rune.vmap' counted) xs));
   (* A check in the step fails at its fifth step, before [max] does. *)
   let checked x =
     Rune.iterate' ~max:6
@@ -8206,12 +8097,9 @@ let test_derived_iterates () =
   in
   let jvp_checked x = snd (Rune.jvp' checked x (Nx.ones_like x)) in
   raises Exit (fun () -> jvp_checked x);
-  let before = Rune.evaluations () in
   raises Exit (fun () -> Rune.jit' jvp_checked x);
   invalid ~sub:"until is still false after max = 6 steps" (fun () ->
-      Rune.jit' jvp_checked (Nx.mul_s x 1e-3));
-  Compiled.here ();
-  equal ~msg:"checked: compiled" int 0 (Rune.evaluations () - before)
+      Rune.jit' jvp_checked (Nx.mul_s x 1e-3))
 
 (* A loop reads a value the program stores where it lies, as it reads an
    argument: a scan's rows and a switch's captures, a mask that two operations
@@ -9449,6 +9337,7 @@ let law_experts cs =
    the forward over every layer, keeping each layer's output, then the
    backward and the update layer by layer from the last. *)
 let test_sharded_bound ~n ~d ~layers () =
+  Compiled.here ();
   let batch = 64 in
   let ds =
     List.init n (fun k ->
@@ -9482,30 +9371,18 @@ let test_sharded_bound ~n ~d ~layers () =
   let mv = Array.map (fun w -> (Nx.zeros_like w, Nx.zeros_like w)) w in
   let g = Array.map Nx.zeros_like w in
   let x = split batch (fill layers (batch * d)) in
-  let compiled name f =
-    let before = Rune.evaluations () in
-    let r = f () in
-    Compiled.here ();
-    equal ~msg:(name ^ " compiled") int 0 (Rune.evaluations () - before);
-    r
-  in
   let step () =
     let h = Array.make (layers + 1) x in
     for l = 0 to layers - 1 do
-      h.(l + 1) <- compiled "the forward" (fun () -> forward (w.(l), h.(l)))
+      h.(l + 1) <- forward (w.(l), h.(l))
     done;
     let dh = ref h.(layers) in
     for l = layers - 1 downto 0 do
-      let gl, dl =
-        compiled "the backward" (fun () -> backward (w.(l), h.(l)) !dh)
-      in
+      let gl, dl = backward (w.(l), h.(l)) !dh in
       dh := dl;
       g.(l) <- gl;
       let m, v = mv.(l) in
-      let w', mv' =
-        compiled "the update" (fun () ->
-            update (Nx.donate w.(l), (Nx.donate m, Nx.donate v)) gl)
-      in
+      let w', mv' = update (Nx.donate w.(l), (Nx.donate m, Nx.donate v)) gl in
       w.(l) <- w';
       mv.(l) <- mv'
     done
@@ -9674,10 +9551,7 @@ let law_narrow_fma (Narrow dt, seed) =
   let fma =
     Rune.jit T.(tensor @-> tensor @-> tensor @-> returns tensor) Nx.fma
   in
-  let before = Rune.evaluations () in
   let y = fma (v a) (v b) (v c) in
-  Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   equal ~msg:"compiled" (list string) [] (misses y)
 
 (* Transforms at chosen frequencies
@@ -10048,7 +9922,7 @@ let () =
            ];
          group "the first row of a batch, whatever the other rows hold"
            (Nx_rows_support.tests ~count:10
-              { compile = Compiled.jit }
+              { compile = (fun s f -> Rune.jit s f) }
               (fun () ->
                 Compiled.here ();
                 (module Nx.Host)));

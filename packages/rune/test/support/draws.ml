@@ -9,10 +9,7 @@ module R = Nx_rng_support
 (* [f ()], on [set], computed with no call evaluated, read back on the host. *)
 let compiled set f =
   Compiled.set set;
-  let before = Rune.evaluations () in
-  let y = f () in
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
-  Nx.place Nx.Host.on y
+  Nx.place Nx.Host.on (f ())
 
 (* A draw from a host key and host arguments compiled with its key at [whole]
    and each argument at [cut] of its rank. A draw given to a field is compiled

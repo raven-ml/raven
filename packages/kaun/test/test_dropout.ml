@@ -507,9 +507,7 @@ let off_the_host () =
   let (module Away : Nx.Devices) = away () in
   let x = Nx.place Away.on counted in
   let key = Nx.Rng.place Away.on (Nx.Rng.key 21) in
-  let before = Rune.evaluations () in
   let y = Rune.jit' (fun x -> drop ~key x) x in
-  equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - before);
   equal ~msg:"eager's mask" (array float_exact)
     (Nx.to_array (drop ~key x))
     (Nx.to_array y)

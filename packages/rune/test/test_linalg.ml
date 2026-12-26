@@ -23,7 +23,7 @@ let same ~msg a b =
 
 (* [f] compiled has eager's bits. *)
 let agrees ~msg f x =
-  same ~msg (f x) (Rune_support.Compiled.jit T.(tensor @-> returns tensor) f x)
+  same ~msg (f x) (Rune.jit T.(tensor @-> returns tensor) f x)
 
 (* A dtype the routines take, its real and complex dtypes of one precision, and
    its values drawn from a key. *)
@@ -208,8 +208,7 @@ let in_grad () =
     equal ~msg
       (array (float 1e-9))
       (Nx.to_array (g a))
-      (Nx.to_array
-         (Rune_support.Compiled.jit T.(tensor @-> returns tensor) g a))
+      (Nx.to_array (Rune.jit T.(tensor @-> returns tensor) g a))
   in
   near ~msg:"cholesky" Nx.cholesky;
   near ~msg:"eigvalsh" (Nx.eigvalsh f64);

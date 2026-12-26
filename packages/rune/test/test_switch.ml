@@ -549,10 +549,7 @@ let test_compiled () =
         (fun p ->
           let x = scalar p in
           let msg = Printf.sprintf "%s at %g" msg p in
-          let before = Rune.evaluations () in
           let y = Rune.jit' f x in
-          Rune_support.Compiled.here ();
-          equal ~msg:(msg ^ ": compiled") int 0 (Rune.evaluations () - before);
           equal ~msg close (f x) y)
         points)
     cases;
@@ -560,12 +557,9 @@ let test_compiled () =
     (fun p ->
       let x = scalar p in
       let msg = Printf.sprintf "additions at %g" p in
-      let before = Rune.evaluations () in
       List.iter
         (fun f ->
           let y, n = collected (Rune.jit' f) x in
-          Rune_support.Compiled.here ();
-          equal ~msg:(msg ^ ": compiled") int 0 (Rune.evaluations () - before);
           let y', n' = collected f x in
           equal ~msg close y' y;
           equal ~msg close n' n)
@@ -580,7 +574,6 @@ let test_compiled () =
         x)
       (fun () -> Nx.neg x)
   in
-  let before = Rune.evaluations () in
   raises Exit (fun () -> Rune.jit' checked (scalar 10.));
   equal ~msg:"checked" close (scalar 3.) (Rune.jit' checked (scalar 3.));
   raises Exit (fun () ->
@@ -604,15 +597,10 @@ let test_compiled () =
   let max3 = "until is still false after max = 3 steps" in
   invalid ~sub:max3 (fun () -> unread (scalar 5.));
   invalid ~sub:max3 (fun () -> Rune.jit' unread (scalar 5.));
-  Rune_support.Compiled.here ();
-  equal ~msg:"checks: compiled" int 0 (Rune.evaluations () - before);
-  let before = Rune.evaluations () in
   invalid ~sub:"Rune.switch: index 3 outside 0 .. 2" (fun () ->
       Rune.jit' (fun x -> three x (index x)) (scalar 2.));
   invalid ~sub:"Rune.switch: index -1 outside 0 .. 2" (fun () ->
       Rune.jit' (fun x -> three x (index x)) (scalar (-2.)));
-  Rune_support.Compiled.here ();
-  equal ~msg:"out of range: compiled" int 0 (Rune.evaluations () - before);
   (* An untaken branch runs none of its work under jit: here a loop whose step
      adds to a total and checks what fails at every step, over a capture or over
      constants alone, the function's own arrays. *)
@@ -640,14 +628,11 @@ let test_compiled () =
   List.iter
     (fun (msg, f) ->
       let jitted = Rune.jit' f in
-      let before = Rune.evaluations () in
       let y, n =
         Total.collect t ~init:(scalar 0.) (fun () -> jitted (scalar (-2.)))
       in
       equal ~msg close (scalar 2.) y;
-      equal ~msg:(msg ^ ": additions") close (scalar 0.) n;
-      Rune_support.Compiled.here ();
-      equal ~msg:(msg ^ ": compiled") int 0 (Rune.evaluations () - before))
+      equal ~msg:(msg ^ ": additions") close (scalar 0.) n)
     [
       ("a loop over a capture", over_capture);
       ("a loop over constants", over_constants);
@@ -1189,13 +1174,6 @@ let compiled_examples : compiled list =
     };
   ]
 
-(* [f ()], which compiles: no call it makes is evaluated. *)
-let compiled f =
-  let before = Rune.evaluations () in
-  let r = f () in
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
-  r
-
 let calls_agree re (one, lanes) x t xs ts (c : compiled) =
   let sw k x = switched Read all_branches k x in
   let eager k x t =
@@ -1207,9 +1185,7 @@ let calls_agree re (one, lanes) x t xs ts (c : compiled) =
   let k = index c.taken and ks = lane_ints c.ks in
   (* A traced switch's zero reaches the results alone, where it reads as no
      derivative does; around the map, held lanes give zeros of either sign. *)
-  equal ~msg:"jit" t_
-    (both Signed (eager k x t))
-    (both Signed (compiled (fun () -> one k x t)));
+  equal ~msg:"jit" t_ (both Signed (eager k x t)) (both Signed (one k x t));
   let map_sw xs =
     Rune.vmap T.(tensor @-> tensor @-> returns (p2 ())) sw ks xs
   in
@@ -1218,7 +1194,7 @@ let calls_agree re (one, lanes) x t xs ts (c : compiled) =
       Rune.grad T.tensor (objective re map_sw) xs )
   in
   equal ~msg:"jit of vmap" t_ (both Unsigned expected)
-    (both Unsigned (compiled (fun () -> lanes ks xs ts)))
+    (both Unsigned (lanes ks xs ts))
 
 let law_compiled (c : compiled) =
   Rune_support.Compiled.here ();

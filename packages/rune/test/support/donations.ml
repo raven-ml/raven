@@ -156,15 +156,14 @@ let start seed =
     Nx.init Nx.int64 [| lanes |] (fun i -> Int64.of_int (i.(0) + seed)) )
 
 (* What a call shows: its result and the cache after it, the leaves not left in
-   their memory, the bytes it copied, those it allocated past its fresh result,
-   and the calls of the step evaluated instead of compiled. *)
+   their memory, the bytes it copied and those it allocated past its fresh
+   result. *)
 type seen = {
   out : Witness.codes;
   cache : Witness.codes list;
   moved : string list;
   copied : int;
   excess : int;
-  evaluated : int;
 }
 
 (* The cache prints as a digest of each leaf's codes: its pools have 4,096
@@ -174,19 +173,18 @@ let seen_t =
   let digest c = Digest.to_hex (Digest.string (Marshal.to_string c [])) in
   let pp ppf s =
     Format.fprintf ppf
-      "@[<v>out %a@,cache %s@,moved [%s]@,copied %d@,excess %d@,evaluated %d@]"
+      "@[<v>out %a@,cache %s@,moved [%s]@,copied %d@,excess %d@]"
       (Testable.pp Witness.codes_t)
       s.out
       (String.concat " "
          (List.map (fun c -> String.sub (digest c) 0 8) s.cache))
       (String.concat "; " s.moved)
-      s.copied s.excess s.evaluated
+      s.copied s.excess
   in
   Testable.make ~pp ~equal:(fun a b ->
       Testable.equal Witness.codes_t a.out b.out
       && Testable.equal codes a.cache b.cache
-      && a.moved = b.moved && a.copied = b.copied && a.excess = b.excess
-      && a.evaluated = b.evaluated)
+      && a.moved = b.moved && a.copied = b.copied && a.excess = b.excess)
 
 let leaves (k, v, n) = [ Witness.codes k; Witness.codes v; Witness.codes n ]
 
@@ -205,7 +203,6 @@ let model_call m c =
     moved = [];
     copied = 0;
     excess = 0;
-    evaluated = 0;
   }
 
 (* The step keeps both programs and their storage across seeds. Warm each once,
@@ -259,11 +256,9 @@ let machine (module S : Nx.Devices) =
       let x = args c in
       let before = !state in
       let at = addresses before in
-      let evaluations = Rune.evaluations () in
       let ((k', v', n'), out), grew, copied =
         peak (fun () -> g (T.donate cache before, x))
       in
-      let evaluated = Rune.evaluations () - evaluations in
       state := (k', v', n');
       let fresh = Rig.allocation device (4 * Array.length c.tokens) in
       let after = addresses (k', v', n') in
@@ -280,7 +275,6 @@ let machine (module S : Nx.Devices) =
         moved;
         copied;
         excess = Int.max 0 (grew - fresh);
-        evaluated;
       }
 
 let programs ?(count = 10) name devices =

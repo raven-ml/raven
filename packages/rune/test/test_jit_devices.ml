@@ -126,12 +126,10 @@ let value ?(seed = 0) shape =
 
 (* [f] compiled over [x] and [y] gives [eager], computing no call evaluated. *)
 let compiled f x y =
-  let before = Rune.evaluations () in
   let r =
     outcome (fun () -> Rune.jit T.(tensor @-> tensor @-> returns tensor) f x y)
   in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   r
 
 (* [compiled] of the function [set] keeps under [key], [f] compiled at its first
@@ -139,10 +137,8 @@ let compiled f x y =
 let compiled_as set key f x y =
   let sig2 = T.(tensor @-> tensor @-> returns tensor) in
   let g = kept set.calls key (fun () -> Rune.jit sig2 f) in
-  let before = Rune.evaluations () in
   let r = outcome (fun () -> g x y) in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   r
 
 (* Functions of the same arguments whose results share no intermediate value
@@ -153,11 +149,9 @@ let compiled_all set key fs xs =
   let s = T.(list tensor @-> returns (list tensor)) in
   let all xs = List.map (fun f -> f xs) fs in
   let g = kept set.lists key (fun () -> Rune.jit s all) in
-  let before = Rune.evaluations () in
   match g xs with
   | rs ->
       Compiled.here ();
-      equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
       Some rs
   | exception Invalid_argument _ -> None
 
@@ -434,12 +428,10 @@ let expert_product set c =
       f
   in
   let eager = f (fst args) (snd args) in
-  let before = Rune.evaluations () in
   let jit = step (fst args) (snd args) in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
-  (* Each row's magnitudes: the codes without their sign bits by [|x|],
-     summed at float64, whose values are exact. *)
+  (* Each row's magnitudes: the codes without their sign bits by [|x|], summed
+     at float64, whose values are exact. *)
   let magnitudes = Nx.bitwise_and codes (Nx.scalar_like codes 0x77) in
   let mass =
     Nx_quant.apply_experts ~ids
@@ -883,10 +875,8 @@ let eigh_batch set =
   in
   let x = Nx.place (at set (Split 0)) (Nx.create f32 [| 4; n; n |] data) in
   let eager = Nx.eigvalsh f32 x in
-  let before = Rune.evaluations () in
   let jit = Rune.jit T.(tensor @-> returns tensor) (Nx.eigvalsh f32) x in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   let norm k =
     let s = ref 0. in
     for i = 0 to n - 1 do
@@ -906,10 +896,7 @@ let eigh_batch set =
      within three [g = γ(8 k (p (p + 6) + 8 R))] of the norm, [R] at most 10
      sweeps of 5 rounds, and eager's own [γ(16 p + 100)]. *)
   let eager = Nx.svdvals f32 x in
-  let before = Rune.evaluations () in
   let jit = Rune.jit T.(tensor @-> returns tensor) (Nx.svdvals f32) x in
-  Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   let g = gamma (8 * n * ((n * (n + 6)) + (8 * 50))) in
   let tol k = ((3. *. g) +. gamma ((16 * n) + 100)) *. norm k in
   let bound =
@@ -961,25 +948,17 @@ let loop_cases = drawn ~pp:pp_loop_case seeded_loop loop_forms
 (* [f] under jit over [x] and [y], compiled, computing no call evaluated,
    where [compiles]. *)
 let jit_pair ~compiles f x y =
-  let before = Rune.evaluations () in
   let s = T.(tensor @-> tensor @-> returns (pair tensor tensor)) in
   let r = outcome (fun () -> Rune.jit s f x y) in
-  if compiles then begin
-    Compiled.here ();
-    equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before)
-  end;
+  if compiles then Compiled.here ();
   r
 
 (* [jit_pair] of the function [set] keeps under [key]. *)
 let jit_pair_as set key ~compiles f x y =
   let s = T.(tensor @-> tensor @-> returns (pair tensor tensor)) in
   let g = kept set.pairs key (fun () -> Rune.jit s f) in
-  let before = Rune.evaluations () in
   let r = outcome (fun () -> g x y) in
-  if compiles then begin
-    Compiled.here ();
-    equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before)
-  end;
+  if compiles then Compiled.here ();
   r
 
 let same_pair eager jit =
@@ -1934,7 +1913,6 @@ let few_matrices set =
     (product (), product ~init ())
   in
   let args = (on x, Nx.place (at set (Split 0)) w, on init) in
-  let before = Rune.evaluations () in
   let bare, joined =
     Rune.jit
       T.(
@@ -1944,7 +1922,6 @@ let few_matrices set =
       terms (on ids) args
   in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   let bare', joined' = terms (on ids) args in
   let same msg host eager jit =
     equal ~msg (placement ()) (Nx.placement eager) (Nx.placement jit);
@@ -2126,7 +2103,6 @@ let held set =
     run (compile ());
     let g = compile () in
     let none = Memory.settled_all held_rigs in
-    let calls = Rune.evaluations () in
     let holds what =
       equal
         ~msg:(name ^ ": bytes on the other set " ^ what)
@@ -2138,8 +2114,6 @@ let held set =
     run g;
     holds "after the second";
     Compiled.here ();
-    equal ~msg:(name ^ ": no call evaluated") int 0
-      (Rune.evaluations () - calls);
     ignore (Sys.opaque_identity (g, x))
   in
   stays "computed" computed;
@@ -2186,14 +2160,12 @@ let kernels set n rows =
 let searched set c =
   let x = Nx.place (at set c) (value [| 8; 3 |]) in
   let f x = Nx.add_s (Nx.mul x x) 0.5 in
-  let before = Rune.evaluations () in
   let y =
     Tolk.Setting.context
       [ B (Tolk.Setting.ignore_beam_cache, true) ]
       (fun () -> Rune.jit' ~beam:1 f x)
   in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   equal bits_t (bits (f x)) (bits y)
 
 (* Moves
@@ -2264,7 +2236,6 @@ let placed_constants set =
     in
     (y, List.fold_left count 0 events)
   in
-  let before = Rune.evaluations () in
   List.iteri
     (fun i expected ->
       let step = Nx.place (at set On) (Nx.scalar Nx.int32 (Int32.of_int i)) in
@@ -2272,8 +2243,7 @@ let placed_constants set =
       Compiled.here ();
       equal ~msg:(Printf.sprintf "bytes copied, call %d" i) int expected bytes;
       equal ~msg:"bits" bits_t (bits (f step)) (bits y))
-    [ 6 * 4 * List.length devices; 0; 0; 0 ];
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before)
+    [ 6 * 4 * List.length devices; 0; 0; 0 ]
 
 (* Keys
 
@@ -2396,10 +2366,8 @@ let programs ?(inner = 32) ?hidden n =
       T.(tensor @-> pair tensor tensor @-> returns (pair tensor tensor))
       step
   in
-  let evaluated = Rune.evaluations () in
   let programs = keys (fun () -> ignore (f x (w1, w2))) in
   Compiled.here ();
-  equal ~msg:"calls evaluated" int evaluated (Rune.evaluations ());
   programs
 
 (* Devices of host memory read their pieces of a host value where they lie, at
@@ -2532,10 +2500,8 @@ let partials set =
     Rune.vmap' ~axis:around (fun x -> Rune.grad' (loss x) w) x
   in
   let step = Rune.jit T.(tensor @-> tensor @-> returns tensor) stacked in
-  let before = Rune.evaluations () in
   let p = step x w in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   equal ~msg:"partials' placement" (placement ()) (at set (Split 0))
     (Nx.placement p);
   equal ~msg:"partials" bits_t (bits (stacked x w)) (bits p);
@@ -2608,7 +2574,6 @@ let mapped_programs n =
     descend w (Nx.sum ~axes:[ 0 ] g1, Nx.sum ~axes:[ 0 ] g2)
   in
   let count f =
-    let evaluated = Rune.evaluations () in
     let step =
       Rune.jit
         T.(tensor @-> pair tensor tensor @-> returns (pair tensor tensor))
@@ -2616,7 +2581,6 @@ let mapped_programs n =
     in
     let programs = keys (fun () -> ignore (step x (w1, w2))) in
     Compiled.here ();
-    equal ~msg:"calls evaluated" int evaluated (Rune.evaluations ());
     programs
   in
   let per_device = count per_device in
@@ -2672,13 +2636,9 @@ let partial_programs n =
   in
   List.map
     (fun (name, f) ->
-      let evaluated = Rune.evaluations () in
       let y = ref None in
       let made = keys (fun () -> y := Some (Rune.jit' f x)) in
       Compiled.here ();
-      equal
-        ~msg:(name ^ ": calls evaluated")
-        int evaluated (Rune.evaluations ());
       let y = Option.get !y and e = f x in
       equal ~msg:(name ^ ": placement") (placement ()) (Nx.placement e)
         (Nx.placement y);
@@ -2730,10 +2690,8 @@ let emitted set c =
         fun x _ -> j x)
   in
   let eager = offers p (fun () -> g x) in
-  let before = Rune.evaluations () in
   let jit = offers p (fun () -> jitted x x) in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   same_offers eager jit
 
 (* Rows cut inside a row, whole on each device or on one, of the loops' forms,
@@ -2759,7 +2717,6 @@ let emitted_scan set (c : loop_case) =
         (p, fun xs -> Rune.scan' step ~init:(Nx.get [ 0 ] xs) xs))
   in
   let eager = offers p (fun () -> f xs) in
-  let before = Rune.evaluations () in
   let s = T.(tensor @-> returns (pair tensor tensor)) in
   let jitted =
     kept set.pairs ("emitted scan, " ^ key) (fun () ->
@@ -2768,7 +2725,6 @@ let emitted_scan set (c : loop_case) =
   in
   let jit = offers p (fun () -> jitted xs xs) in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   same_offers eager jit
 
 (* What stays declined
@@ -2951,7 +2907,6 @@ let checked_case set c =
     Nx.add data data
   in
   let eager = waited (fun () -> f ok data) in
-  let before = Rune.evaluations () in
   let key = Format.asprintf "%a" pp_check_case { c with falses = [] } in
   let g =
     kept set.checks key (fun () ->
@@ -2959,7 +2914,6 @@ let checked_case set c =
   in
   let jit = waited (fun () -> g ok data) in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   equal check_outcome_t eager jit
 
 (* Two checks made in order fail as the first made, wherever each lies. *)
@@ -3155,17 +3109,13 @@ let totals set c =
   (* An addition at another placement than its total's running value is
      evaluated. *)
   let along = Nx.Placement.equal (Nx.placement init) (Nx.placement x) in
-  let before = Rune.evaluations () in
   let call () = Rune.jit' f x in
   let jit =
     outcome (fun () ->
         Rune.Total.collect t ~init
           (if along then call else fun () -> Compiled.evaluated call))
   in
-  if along then begin
-    Compiled.here ();
-    equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before)
-  end;
+  if along then Compiled.here ();
   match (eager, jit) with
   | Value (a, e), Value (b, j) ->
       equal ~msg:"result" bits_t (bits a) (bits b);
@@ -3273,10 +3223,8 @@ let same_switch eager jit =
 (* An evaluation that must compile, read at a wait so that a deferred failure
    surfaces; its failure's message, the index out of range, is [Raised]. *)
 let compile_read f =
-  let before = Rune.evaluations () in
   let r = outcome f in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   r
 
 let switched set c =
@@ -3377,10 +3325,8 @@ let nested_switch set =
     (inner, ys)
   in
   let eager = f x xs in
-  let before = Rune.evaluations () in
   let jit = Rune.jit s f x xs in
   Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   equal ~msg:"carry" bits_t (bits (fst eager)) (bits (fst jit));
   equal ~msg:"rows" bits_t (bits (snd eager)) (bits (snd jit))
 

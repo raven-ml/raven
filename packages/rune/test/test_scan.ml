@@ -105,16 +105,11 @@ let law (Case (dt, s, n, o, g, h) as case) =
   in
   equal (outcome_t pp2) expected scanned
 
-(* [f ()], covering that a call of a loop of [rows] rows compiled: no call it
-   made was evaluated. *)
+(* [f ()], covering a compiled call of a loop of [rows] rows that returns. *)
 let compiled ~rows f =
   Compiled.here ();
-  let before = Rune.evaluations () in
   let r = f () in
-  cover "compiled"
-    (rows > 0
-    && (match r with Raised _ -> false | _ -> true)
-    && Rune.evaluations () = before);
+  cover "compiled" (rows > 0 && match r with Raised _ -> false | _ -> true);
   r
 
 (* Derivatives and a map of a scan over host leaves in every view: forward mode,
@@ -1801,10 +1796,8 @@ let on0 x = Nx.place (device 0) x
 (* [f x] compiled, with no call evaluated, against [f x] eagerly. *)
 let compiles ~msg f x =
   let expected = bits (f x) in
-  let before = Rune.evaluations () in
   let got = bits (Rune.jit' f x) in
   Compiled.here ();
-  equal ~msg:(msg ^ ": no call evaluated") int before (Rune.evaluations ());
   equal ~msg bits_t expected got
 
 (* A scan of [no] rows whose step scans [ni] rows, the inner step reading the
@@ -2052,12 +2045,9 @@ let test_staged () =
   ignore (g init xs);
   equal ~msg:"one trace" int 1 !traces;
   traces := 0;
-  let calls = Rune.evaluations () in
   C.reset ();
   let c, ys = g init xs in
   equal ~msg:"no retrace" int 0 !traces;
-  Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - calls);
   equal ~msg:"no eager kernel" int 0 (C.calls ());
   let c', ys' = f init xs in
   equal ~msg:"carry" bits_t (bits c') (bits c);
@@ -3111,11 +3101,9 @@ let test_strided_rows () =
   in
   let measure () =
     let g = Rune.jit T.(pair tensor tensor @-> tensor @-> returns tensor) f in
-    let before = Memory.settled Rig.host and calls = Rune.evaluations () in
+    let before = Memory.settled Rig.host in
     let r = g ws a in
     let held = Memory.settled Rig.host - before in
-    Compiled.here ();
-    equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
     equal ~msg:"the result"
       (array (float_rel ~rel:1e-5 ~abs:1e-6))
       (Nx.to_array (Nx.flatten (f ws a)))

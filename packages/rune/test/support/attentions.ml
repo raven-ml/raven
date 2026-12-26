@@ -1617,10 +1617,7 @@ let subsets_law (module S : Nx.Devices) c =
       Rune.grad Nx.Ptree.(list tensor) (fun ys -> loss (whole picked ys)) ys
     in
     let g = Rune.jit Nx.Ptree.(list tensor @-> returns (list tensor)) f in
-    let before = Rune.evaluations () in
     let gs = g (List.map (List.nth xs) picked) in
-    equal ~msg:"compiled, not evaluated" Testable.int 0
-      (Rune.evaluations () - before);
     List.map (fun x -> Nx.to_array (Nx.place Nx.Host.on x)) gs
   in
   Compiled.set S.v;

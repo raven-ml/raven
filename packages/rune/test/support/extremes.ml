@@ -113,7 +113,7 @@ let by_constants (type d) subnormals (module S : Nx.Devices with type d = d)
   let eager = extremes captured x in
   let there = List.map (Nx.place S.on) captured in
   let compiled =
-    Compiled.jit
+    Rune.jit
       Nx.Ptree.(tensor @-> returns (list tensor))
       (fun x -> List.map snd (extremes there x))
       (Nx.place S.on x)

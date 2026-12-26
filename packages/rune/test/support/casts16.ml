@@ -78,10 +78,7 @@ let law (type s) (module S : Nx.Devices) (dt : (float, s) Nx.dtype) =
   let f = format dt in
   let compiled g x =
     Compiled.set S.v;
-    let before = Rune.evaluations () in
-    let y = Rune.jit Nx.Ptree.(tensor @-> returns tensor) g (Nx.place S.on x) in
-    equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
-    y
+    Rune.jit Nx.Ptree.(tensor @-> returns tensor) g (Nx.place S.on x)
   in
   let codes = Array.init 0x10000 Fun.id in
   let x16 = Nx.bitcast dt (Nx.create Nx.uint16 [| 0x10000 |] codes) in

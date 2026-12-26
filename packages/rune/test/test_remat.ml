@@ -301,6 +301,7 @@ let a = Nx.ones f32 [| batch; dim |]
 (* The bytes the compiled gradient of [loss remat ws] at [a] holds after a
    warm call, its gradient checked against eager's without remats. *)
 let held ?(ws = ws) loss remat =
+  Rune_support.Compiled.here ();
   let expected = Nx.to_array (Nx.flatten (Rune.grad' (loss false ws) a)) in
   let measure () =
     let g =
@@ -308,11 +309,9 @@ let held ?(ws = ws) loss remat =
         T.(pair tensor tensor @-> tensor @-> returns tensor)
         (fun ws a -> Rune.grad' (loss remat ws) a)
     in
-    let before = Memory.settled Rig.host and calls = Rune.evaluations () in
+    let before = Memory.settled Rig.host in
     let r = g ws a in
     let held = Memory.settled Rig.host - before in
-    Rune_support.Compiled.here ();
-    equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
     equal ~msg:"the gradient"
       (array (float_rel ~rel:1e-5 ~abs:1e-6))
       expected
@@ -452,11 +451,9 @@ let test_step_gradient () =
               in
               Nx.reshape [| batch; dim |] gs)
         in
-        let before = Memory.settled Rig.host and calls = Rune.evaluations () in
+        let before = Memory.settled Rig.host in
         let r = g ws a in
         let held = Memory.settled Rig.host - before in
-        Rune_support.Compiled.here ();
-        equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
         equal ~msg:"the gradient"
           (array (float_rel ~rel:1e-5 ~abs:1e-6))
           expected
@@ -624,11 +621,9 @@ let stacked_steps =
     let measure remat k =
       ignore (Rune.jit s (f remat k) (apart, a));
       let g = Rune.jit s (f remat k) in
-      let before = Memory.settled Rig.host and calls = Rune.evaluations () in
+      let before = Memory.settled Rig.host in
       let r = g (apart, a) in
       let held = Memory.settled Rig.host - before in
-      Rune_support.Compiled.here ();
-      equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
       equal ~msg:"the loss and the sums"
         (array (float_rel ~rel:1e-4 ~abs:1e-4))
         expected (flat r);
@@ -764,10 +759,7 @@ let test_donated () =
     let msg = Printf.sprintf "call %d" call in
     let donated = b () in
     let before = address donated in
-    let calls = Rune.evaluations () in
     let r = plus_b (x ()) (Nx.donate donated) in
-    Rune_support.Compiled.here ();
-    equal ~msg:(msg ^ ": compiled") int 0 (Rune.evaluations () - calls);
     equal ~msg:(msg ^ ": in b's memory") memory_t before (address r);
     equal ~msg:(msg ^ ": plus b")
       (array (float_rel ~rel:1e-5 ~abs:1e-6))

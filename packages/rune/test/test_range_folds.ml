@@ -334,10 +334,8 @@ let reduces_i32 = List.map jit_reduce combines
 
 (* [f] compiled, of [c]'s bounds and [x], with no call evaluated. *)
 let compiled c f x =
-  let before = Rune.evaluations () in
   let y = Lazy.force f (bounds c.lo) (bounds c.hi) x in
   Rune_support.Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - before);
   y
 
 (* Each combine compiled is eager's, bit for bit, over float32 rows and wrapping

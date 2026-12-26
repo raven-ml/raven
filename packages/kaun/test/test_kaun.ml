@@ -198,11 +198,9 @@ let split_batch_follows_one_device () =
     (fun k (x, y) ->
       let pre = to_host two_state host_state ~like !s in
       let cut = Two.split ~axis:0 in
-      let before = Rune.evaluations () in
       let next, l2 =
         split (Nx.Ptree.donate two_state !s) (Nx.place cut x, Nx.place cut y)
       in
-      equal ~msg:"calls evaluated" int 0 (Rune.evaluations () - before);
       s := next;
       let (p1, _), l1 = one pre (x, y) in
       follows_one_device ~t:(k + 1) host_model pre (x, y)

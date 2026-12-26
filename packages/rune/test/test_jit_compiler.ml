@@ -52,10 +52,8 @@ let evaluated (Unlowered (_, f, x)) =
    [eager ()]: each program computes exactly ({!Rune} Numerics). *)
 let compiles ~eager compiled =
   let want = eager () in
-  let before = Rune.evaluations () in
   let got = compiled () in
   Compiled.here ();
-  equal ~msg:"evaluated" int 0 (Rune.evaluations () - before);
   equal (list codes_t) want got
 
 (* A compiled call that adds to a total, under reverse mode: its known part
@@ -186,9 +184,7 @@ let without_a_compiler () =
     skip ~reason:"no renderer writes this host's instructions" ();
   let x = host_x () in
   let f x = Nx.add x (Nx.sum (Nx.mul x x)) in
-  let before = Rune.evaluations () in
   let got = codes (Rune.jit' f x) in
-  equal ~msg:"evaluated" int 0 (Rune.evaluations () - before);
   equal codes_t (codes (f x)) got
 
 (* This machine's first GPU and a set of it, where its kernels compile with
@@ -240,9 +236,7 @@ let without_gpu_compiler () =
       skip ~reason:why ());
   let x = host_x () in
   let f x = Nx.add x (Nx.sum (Nx.mul x x)) in
-  let before = Rune.evaluations () in
   let got = codes (Rune.jit' f (Nx.place S.on x)) in
-  equal ~msg:"evaluated" int 0 (Rune.evaluations () - before);
   equal codes_t (codes (f x)) got
 
 let () =

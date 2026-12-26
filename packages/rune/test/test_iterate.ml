@@ -42,15 +42,11 @@ let looped ~max ~until f init =
   in
   go 0 init
 
-(* [f ()], covering that a call of a loop compiled: no call it made was
-   evaluated. *)
+(* [f ()], covering a compiled call of a loop that returns. *)
 let compiled f =
   Compiled.here ();
-  let before = Rune.evaluations () in
   let r = f () in
-  cover "compiled"
-    ((match r with Raised _ -> false | _ -> true)
-    && Rune.evaluations () = before);
+  cover "compiled" (match r with Raised _ -> false | _ -> true);
   r
 
 (* Eagerly *)
@@ -358,12 +354,9 @@ let test_staged () =
   ignore (g x);
   equal ~msg:"one trace" int 1 !traces;
   traces := 0;
-  let calls = Rune.evaluations () in
   C.reset ();
   let y = g x in
   equal ~msg:"no retrace" int 0 !traces;
-  Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - calls);
   equal ~msg:"no eager kernel" int 0 (C.calls ());
   equal bits_t (bits (Rune.iterate' ~max:50 ~until halve x)) (bits y);
   let y = Rune.jit' (fun x -> Rune.iterate' ~max:3 ~until halve x) x in
@@ -606,7 +599,6 @@ let deriv_agree ~jit (Case c) =
          an infinite partial derivative. Its bits are the written loop's. *)
       let le = if constant ge then loop_bits ~nan:true else bits_t in
       let le_capture = if c.max > c.trips then loop_bits ~nan:true else le in
-      let calls = Rune.evaluations () in
       equal ~msg:"jit of grad"
         (outcome_t (Testable.pair le le_capture))
         (grad (written ge))
@@ -615,16 +607,12 @@ let deriv_agree ~jit (Case c) =
                  let gx, gw = Lazy.force jit_grad xw in
                  (bits gx, bits gw))));
       Compiled.here ();
-      equal ~msg:"grad compiled" int 0 (Rune.evaluations () - calls);
       (* A linearization's record compiles as forward mode's steps. *)
       let tangent = function Value (_, t) -> Value t | Raised m -> Raised m in
-      let calls = Rune.evaluations () in
       equal ~msg:"jit of a linearization" (outcome_t le)
         (tangent (jvp (written ge)))
         (compiled (fun () ->
              outcome (fun () -> bits (Lazy.force jit_linearized xw txw))));
-      Compiled.here ();
-      equal ~msg:"linearization compiled" int 0 (Rune.evaluations () - calls);
       equal ~msg:"jit of jvp"
         (outcome_t (Testable.pair bits_t le))
         (jvp (written ge))
@@ -1060,22 +1048,17 @@ let lanes_agree ~jit (Lanes c) =
           outcome (fun () ->
               bits (one_by_one (grad (written ~g ~y w)) n (x, t)))
         in
-        let calls = Rune.evaluations () in
         equal ~msg:"jit of vmap of grad" l exact_lanes
           (outcome (fun () -> bits (Lazy.force jit_vmap_grad (x, t) w)));
         equal ~msg:"jit of grad of vmap" l exact_lanes
           (outcome (fun () -> bits (Lazy.force jit_grad_vmap x t w)));
         Compiled.here ();
-        equal ~msg:"grad compiled" int 0 (Rune.evaluations () - calls);
         (* On the same step: a tie's share of a maximum sums the tied tangents,
            in an order a compiled call may change. *)
-        let calls = Rune.evaluations () in
         equal ~msg:"jit of jvp of vmap" l
           (outcome (fun () ->
                bits (one_by_one (jvp (written ~g ~y w)) n (x, t))))
-          (outcome (fun () -> bits (Lazy.force jit_jvp_vmap x t w)));
-        Compiled.here ();
-        equal ~msg:"jvp compiled" int 0 (Rune.evaluations () - calls)
+          (outcome (fun () -> bits (Lazy.force jit_jvp_vmap x t w)))
       end
       else begin
         let per_lane =
@@ -1383,11 +1366,9 @@ let apart_agree (Apart (dt, s, lanes, _, max, g, _)) =
     let x = Operand.make dt (Array.append lanes s) co in
     let t = Nx.create Nx.int32 lanes (Array.map Int32.of_int trips) in
     let expected = outcome (fun () -> codes (mapped (x, t))) in
-    let calls = Rune.evaluations () in
     equal ~msg:"compiled" (outcome_t codes_t) expected
       (outcome (fun () -> codes (Lazy.force jitted (x, t))));
-    Compiled.here ();
-    equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - calls)
+    Compiled.here ()
 
 (* The law's programs are the examples', each compiled once, at the first case
    that draws it; a case draws a program, its lanes' trips and its elements, in
@@ -1696,11 +1677,8 @@ let test_nested () =
   in
   equal codes_t expected (codes (Rune.vmap' outer x));
   (* Compiled, the inner loop's lanes are held inside the outer's. *)
-  let calls = Rune.evaluations () in
   equal ~msg:"compiled" codes_t expected
-    (codes (Rune.jit' (Rune.vmap' outer) x));
-  Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - calls)
+    (codes (Rune.jit' (Rune.vmap' outer) x))
 
 (* A map of the derivative of an iterate in a loop's step: the step's tape
    stacks every step the loop may take, and counts those each lane takes. *)
@@ -1831,14 +1809,11 @@ let test_complex_carry () =
   let per_lane = Nx.stack [ grad (Nx.get [ 0 ] c); grad (Nx.get [ 1 ] c) ] in
   equal codes_t (codes per_lane) (codes (Rune.vmap' grad c));
   (* Compiled, its stacked steps and the backward loop's rows are complex. *)
-  let calls = Rune.evaluations () in
   equal ~msg:"jit of grad" codes_t
     (codes (grad (Nx.get [ 0 ] c)))
     (codes (Rune.jit' grad (Nx.get [ 0 ] c)));
   equal ~msg:"jit of vmap of grad" codes_t (codes per_lane)
-    (codes (Rune.jit' (Rune.vmap' grad) c));
-  Compiled.here ();
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - calls)
+    (codes (Rune.jit' (Rune.vmap' grad) c))
 
 (* A map of one lane is the loop, and lanes of lanes are each lane's loop. *)
 let test_one_lane () =
@@ -1931,10 +1906,7 @@ let law_unread mask =
   in
   let x = v [| 16.; 4. |] in
   Compiled.here ();
-  let evaluations = Rune.evaluations () in
-  let y = Rune.jit' chosen x in
-  equal ~msg:"compiled" int evaluations (Rune.evaluations ());
-  equal bits_t (bits (chosen x)) (bits y)
+  equal bits_t (bits (chosen x)) (bits (Rune.jit' chosen x))
 
 (* A check on a carry nothing else reads still fails the loop. *)
 let test_unread_check () =
@@ -2402,12 +2374,10 @@ let rows_agree ~jit (Rows_case c) =
       equal ~msg:"eagerly" quad expected
         (outcome (fun () -> codes4 (loop table init)))
     else begin
-      let calls = Rune.evaluations () in
       equal ~msg:"compiled" quad expected
         (compiled (fun () ->
              outcome (fun () -> codes4 (Lazy.force jitted table init))));
-      Compiled.here ();
-      equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - calls)
+      Compiled.here ()
     end
 
 let law_rows (Rows_case c as case) = rows_agree ~jit:false case c.table c.into
@@ -2586,13 +2556,9 @@ let test_rows_grad () =
   let loss f x = Nx.sum (Nx.mul weights (f x)) in
   let x = vec [| 0.5; -2.; 3.25 |] in
   let expected = Rune.grad' (loss written) x in
-  equal ~msg:"grad" bits_t (bits expected)
-    (bits (Rune.grad' (loss iterated) x));
-  let calls = Rune.evaluations () in
+  equal ~msg:"grad" bits_t (bits expected) (bits (Rune.grad' (loss iterated) x));
   equal ~msg:"compiled" bits_t (bits expected)
     (bits (Rune.jit' (Rune.grad' (loss iterated)) x));
-  Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - calls);
   let xs = Nx.stack [ x; Nx.neg x ] in
   let per_lane = Nx.stack [ written x; written (Nx.neg x) ] in
   equal ~msg:"lanes" bits_t (bits per_lane) (bits (Rune.vmap' iterated xs));
@@ -2613,15 +2579,9 @@ let test_rows_read_carry () =
   in
   let expected = v [| 20.; 10. |] in
   equal ~msg:"eagerly" bits_t (bits expected) (bits (swapped a));
-  let calls = Rune.evaluations () in
   equal ~msg:"compiled" bits_t (bits expected) (bits (Rune.jit' swapped a));
-  Compiled.here ();
-  equal ~msg:"swap compiled" int 0 (Rune.evaluations () - calls);
-  let calls = Rune.evaluations () in
   equal ~msg:"a donated swap" bits_t (bits expected)
     (bits (Rune.jit' (fun a -> fst (swap a ())) (Nx.donate (Nx.copy a))));
-  Compiled.here ();
-  equal ~msg:"a donated swap compiled" int 0 (Rune.evaluations () - calls);
   (* An array that is its own positions. *)
   let own a _ = (Nx.scatter ~axis:0 a (Nx.flip a) a, ()) in
   let a = Nx.create Nx.int64 [| 5 |] [| 3L; 0L; 4L; 1L; 1L |] in
@@ -2630,12 +2590,8 @@ let test_rows_read_carry () =
   in
   let expected = fst (own (fst (own (fst (own a ())) ())) ()) in
   equal ~msg:"own positions" codes_t (codes expected) (codes (placed a));
-  let calls = Rune.evaluations () in
   equal ~msg:"own positions compiled" codes_t (codes expected)
     (codes (Rune.jit' placed a));
-  Compiled.here ();
-  equal ~msg:"own positions, no call evaluated" int 0
-    (Rune.evaluations () - calls);
   (* Rows read where they lie: a slice of the carry, then one of the first
      scatter's result, and two carries that trade slices. *)
   let row k a = Nx.slice [ R (k, k + 1) ] a in
@@ -2653,11 +2609,8 @@ let test_rows_read_carry () =
     fst (Rune.scan c t T.unit step ~init (Nx.zeros Nx.int32 [| 3 |]))
   in
   let thrice step x = fst (step (fst (step (fst (step x ())) ())) ()) in
-  let calls = Rune.evaluations () in
   let m' = Rune.jit' (loop3 t moved) m in
   let a', b' = Rune.jit T.(both @-> returns both) (loop3 both traded) (m, n) in
-  Compiled.here ();
-  equal ~msg:"slices, no call evaluated" int 0 (Rune.evaluations () - calls);
   equal ~msg:"slices of the carry" bits_t (bits (thrice moved m)) (bits m');
   equal ~msg:"slices of a donated argument" bits_t
     (bits (fst (moved m ())))
@@ -2687,12 +2640,8 @@ let test_rows_read_carry () =
   let three = Testable.triple bits_t bits_t codes_t in
   let loop init = Rune.iterate c ~max:5 ~until step init in
   equal ~msg:"eagerly" three expected (codes3 (loop init));
-  let calls = Rune.evaluations () in
   equal ~msg:"compiled" three expected
-    (codes3 (Rune.jit T.(c @-> returns c) loop init));
-  Compiled.here ();
-  equal ~msg:"carries that read each other compiled" int 0
-    (Rune.evaluations () - calls)
+    (codes3 (Rune.jit T.(c @-> returns c) loop init))
 
 (* Steps that read the rows of arrays they write: two arrays that trade rows,
    two rows of one swapped by two writes, and values that mix one array as the
@@ -2728,10 +2677,8 @@ let test_rows_traded () =
   let loop init = Rune.iterate c ~max:5 ~until step init in
   equal ~msg:"eagerly" all_t expected (all (loop init));
   Compiled.here ();
-  let calls = Rune.evaluations () in
   equal ~msg:"compiled" all_t expected
-    (all (Rune.jit T.(c @-> returns c) loop init));
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - calls)
+    (all (Rune.jit T.(c @-> returns c) loop init))
 
 let () =
   exit

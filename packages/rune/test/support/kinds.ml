@@ -2232,9 +2232,7 @@ let arity_error () = invalid_arg "Kinds: operands of another arity"
    evaluate no call. *)
 let result set call =
   Compiled.set set;
-  let before = Rune.evaluations () in
   let y = call () in
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   Nx.place Nx.Host.on y
 
 (* [compiler s k] is [k] compiled on [s]'s first device, a function of host
@@ -2613,9 +2611,7 @@ let folded_at (type s d) (module S : Nx.Devices with type d = d) k
   let x = Nx.full dt [| 1 |] 1. in
   let e = Nx.to_array (f x) in
   Compiled.set S.v;
-  let before = Rune.evaluations () in
   let c = Nx.to_array (Nx.place Nx.Host.on (Rune.jit' f (Nx.place S.on x))) in
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   let code v = code wide v in
   List.concat
     (List.mapi
@@ -2667,9 +2663,7 @@ let cfolded_at (type c d) (module S : Nx.Devices with type d = d) k
   let x = Nx.full dt [| 1 |] Complex.one in
   let e = Nx.to_array (f x) in
   Compiled.set S.v;
-  let before = Rune.evaluations () in
   let c = Nx.to_array (Nx.place Nx.Host.on (Rune.jit' f (Nx.place S.on x))) in
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   let code v = code wide v in
   let show (z : Complex.t) = Printf.sprintf "(%h, %h)" z.re z.im in
   List.concat

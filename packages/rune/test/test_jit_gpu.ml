@@ -1123,9 +1123,7 @@ let test_stack () =
   let bits x = Nx.to_array (Nx.bitcast Nx.int32 (Nx.place Nx.Host.on x)) in
   let doubled rows = Nx.stack (List.map (fun r -> Nx.mul_s r 2.) rows) in
   let f = Rune.jit Nx.Ptree.(list tensor @-> returns tensor) doubled in
-  let before = Rune.evaluations () in
   let y = f (List.map (Nx.place S.on) rows) in
-  equal ~msg:"compiled" Testable.int 0 (Rune.evaluations () - before);
   equal (Testable.array Testable.int32) (bits (doubled rows)) (bits y)
 
 (* A compiled [Nx.eigh] on the GPU, which runs every sweep, of a batch of 6 x 6
@@ -1158,9 +1156,7 @@ let test_eigh () =
       Nx.Ptree.(tensor @-> returns (pair tensor tensor))
       (Nx.eigh Nx.float32)
   in
-  let before = Rune.evaluations () in
   let w, v = f (Nx.place S.on a) in
-  equal ~msg:"compiled" Testable.int 0 (Rune.evaluations () - before);
   let host x = Nx.to_array (Nx.cast Nx.float64 (Nx.place Nx.Host.on x)) in
   let w = host w and v = host v in
   let eager = Nx.to_array (Nx.cast Nx.float64 (Nx.eigvalsh Nx.float32 a)) in
@@ -1233,10 +1229,8 @@ let test_ranges () =
   let placed = (on starts, on ends) in
   let bits y = Nx.to_array (Nx.bitcast Nx.int32 (Nx.place Nx.Host.on y)) in
   let ints = Testable.array Testable.int32 in
-  let before = Rune.evaluations () in
   let y = Rune.jit' (gather placed) (on x) in
   let g = Rune.jit' (Rune.grad' (loss placed (on w))) (on x) in
-  equal ~msg:"compiled" Testable.int 0 (Rune.evaluations () - before);
   equal ~msg:"gather" ints (bits (gather (starts, ends) x)) (bits y);
   equal ~msg:"gradient" ints
     (bits (Rune.grad' (loss (starts, ends) w) x))
@@ -1278,12 +1272,10 @@ let test_deferred () =
   in
   let x = Nx.place S.on (Nx.zeros Nx.float32 [| n; n |]) in
   let g = Rune.jit' step in
-  let before = Rune.evaluations () in
   (* The first call compiles. *)
   (try Nx.sync (g x) with Big _ -> ());
   let y = g x in
   let signaled = Rig.signaled d and submitted = Rig.submitted d in
-  equal ~msg:"compiled" Testable.int 0 (Rune.evaluations () - before);
   less ~msg:"the call returned before its work completed" Testable.int
     ~than:submitted signaled;
   raises ~msg:"the next wait raises the check"
@@ -1332,11 +1324,9 @@ let test_split_memory () =
   (* The first call compiles. *)
   Nx.sync (fst (g (x, (w, z))));
   let before = Memory.settled gpu in
-  let evaluated = Rune.evaluations () in
   let y, _ = g (x, (w, z)) in
   let held = Rig.allocated gpu - before in
   let signaled = Rig.signaled gpu and submitted = Rig.submitted gpu in
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - evaluated);
   less ~msg:"the call returned before its work completed" int ~than:submitted
     signaled;
   let product = chain_n * chain_n * 4 in
@@ -1355,9 +1345,7 @@ let detour () =
     let y = Nx.place S.on x in
     Nx.place Nx.Host.on (Nx.add (Nx.mul y y) y)
   in
-  let before = Rune.evaluations () in
   let y = Rune.jit' f x in
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   equal bits_t (bits (Nx.add (Nx.mul x x) x)) (bits y)
 
 (* A detour that adds on the host compiles where rig links host code, and the
@@ -1372,9 +1360,7 @@ let host_step () =
   in
   if Rig.Image.links Rig.host then begin
     Compiled.here ();
-    let before = Rune.evaluations () in
     let y = Rune.jit' f x in
-    equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
     equal bits_t (bits (Nx.add (Nx.mul x x) x)) (bits y)
   end
   else
@@ -1391,9 +1377,7 @@ let host_view () =
     let y = Nx.place S.on (Nx.reshape [| 3; 2 |] x) in
     Nx.place Nx.Host.on (Nx.add (Nx.mul y y) y)
   in
-  let before = Rune.evaluations () in
   let y = Rune.jit' f x in
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   let x = Nx.reshape [| 3; 2 |] x in
   equal bits_t (bits (Nx.add (Nx.mul x x) x)) (bits y)
 
@@ -1413,9 +1397,7 @@ let software_sum () =
   let f x = Nx.add x x in
   if Rig.Image.links mem then begin
     Compiled.here ~on:mem ();
-    let before = Rune.evaluations () in
-    ignore (Rune.jit' f x);
-    equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before)
+    ignore (Rune.jit' f x)
   end
   else
     raises_match (Exn.invalid_arg ~sub:"the compiler declines this program")
@@ -1710,9 +1692,7 @@ let check (type d e) (mixed : d set) (memory : e set) c =
   equal ~msg:"eager's placement" (placement ()) (at memory c.result)
     (Nx.placement eager);
   let f = Rune.jit Nx.Ptree.(tensor @-> tensor @-> returns tensor) c.f in
-  let before = Rune.evaluations () in
   let jit = f (Nx.place (at mixed cx) x) (Nx.place (at mixed cy) y) in
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   equal ~msg:"placement" (placement ()) (at mixed c.result) (Nx.placement jit);
   c.close x y (host eager) (host jit);
   let ps = pieces jit
@@ -1774,12 +1754,6 @@ let on_mixed { law } =
       law (set_of S.v))
     [ 0; 1 ]
 
-let no_call_evaluated f =
-  let before = Rune.evaluations () in
-  let r = f () in
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
-  r
-
 (* Pieces of a cut argument on devices of two targets keep their own starts.
    Over the GPU beside a software device, a value of 6 floats cut in two puts a
    copy on the GPU, which starts on 16 bytes, and a view 12 bytes into the host
@@ -1816,10 +1790,7 @@ let emission set =
     Nx.add x x
   in
   let placed = Nx.place (at set (Split 0)) x in
-  let r, offers =
-    no_call_evaluated (fun () ->
-        Rune.Probe.collect p (fun () -> Rune.jit' f placed))
-  in
+  let r, offers = Rune.Probe.collect p (fun () -> Rune.jit' f placed) in
   (match r with
   | Ok y -> equal bits_t (bits (Nx.add x x)) (bits (host y))
   | Error (e, bt) -> Printexc.raise_with_backtrace e bt);
@@ -1847,7 +1818,7 @@ let codes_text y = bits (host y)
 
 let compiled_or_eager ~jit f x y =
   let s = Nx.Ptree.(tensor @-> tensor @-> returns tensor) in
-  if jit then no_call_evaluated (fun () -> Rune.jit s f x y) else f x y
+  if jit then Rune.jit s f x y else f x y
 
 (* The outcome of [f]: its bits at a wait, or a failure at the wait. *)
 let waited f =
@@ -1913,7 +1884,7 @@ let total set ~jit =
   in
   let a, e =
     Rune.Total.collect t ~init:(Nx.zeros_like x) (fun () ->
-        if jit then no_call_evaluated (fun () -> Rune.jit' f x) else f x)
+        if jit then Rune.jit' f x else f x)
   in
   (codes_text a, codes_text e)
 
@@ -2130,13 +2101,11 @@ let within_bound (Narrow (dt, u, tiny), (m, k, n), seed) =
     Nx.cast dt (Nx.sub_s (Nx.mul_s x 4.) 2.)
   in
   let a = draw seed [| m; k |] and b = draw (seed + 1) [| k; n |] in
-  let before = Rune.evaluations () in
   let y =
     Rune.jit
       Nx.Ptree.(tensor @-> tensor @-> returns tensor)
       Nx.matmul (Nx.place S.on a) (Nx.place S.on b)
   in
-  equal ~msg:"compiled" int 0 (Rune.evaluations () - before);
   let y = Nx.to_array (Nx.cast Nx.float64 (host y)) in
   let a = Nx.cast Nx.float64 a and b = Nx.cast Nx.float64 b in
   let exact = Nx.to_array (Nx.matmul a b) in
@@ -4198,7 +4167,7 @@ let () =
        [
          group "the first row of a batch, whatever the other rows hold"
            (Nx_rows_support.tests ~count:10
-              { compile = Compiled.jit }
+              { compile = (fun s f -> Rune.jit s f) }
               (fun () -> snd (on_gpu ())));
          group "parts stored mapped"
            [

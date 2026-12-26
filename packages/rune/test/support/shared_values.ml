@@ -161,7 +161,7 @@ let holds c a b =
 let law (module S : Nx.Devices) =
   let s = Nx.Ptree.(tensor @-> tensor @-> returns (pair tensor tensor)) in
   let compiled =
-    List.map (fun form -> (form, Compiled.jit s (functions S.on form))) forms
+    List.map (fun form -> (form, Rune.jit s (functions S.on form))) forms
   in
   fun c ->
     Compiled.set S.v;

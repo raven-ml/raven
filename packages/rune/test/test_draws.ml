@@ -62,10 +62,7 @@ let compiled_lanes =
   let spec () = Nx.Ptree.(Nx.Rng.ptree @-> tensor @-> returns tensor) in
   let checked f k a =
     Compiled.here ();
-    let before = Rune.evaluations () in
-    let y = f k a in
-    equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
-    y
+    f k a
   in
   let l32 : Nx.host Nx.Rng.key -> (float, Nx.float32_elt, Nx.host) Nx.t -> _ =
     Rune.jit (spec ()) lanes

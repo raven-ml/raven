@@ -56,9 +56,6 @@ let () =
              let rows = Nx.zeros f64 [| 2; 1 |] in
              let x = Nx.create f64 [| 1 |] [| 0.25 |] in
              let expected = bits (nested rows x) in
-             let calls = Rune.evaluations () in
              let got = bits (Rune.jit' (nested rows) x) in
-             Compiled.here ();
-             equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - calls);
              equal bits_t expected got);
        ])

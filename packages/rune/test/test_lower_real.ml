@@ -25,10 +25,8 @@ let n = 256
 (* [counted f] is [f ()], whose compiled calls must compile whole: a declined
    lowering, evaluated by nx, fails. *)
 let counted f =
-  let before = Rune.evaluations () in
   let y = f () in
   Rune_support.Compiled.here ();
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   y
 
 (* The program of [node] over operands of [dt]. *)

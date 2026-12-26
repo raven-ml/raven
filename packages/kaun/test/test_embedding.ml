@@ -127,11 +127,9 @@ let law_compiled ids =
   cover "an id below 0" (Array.exists (fun i -> i < 0L) ids);
   cover "an id at or above vocab" (Array.exists (fun i -> i >= 4L) ids);
   cover "an id in [0, vocab)" (Array.exists (fun i -> i >= 0L && i < 4L) ids);
-  let evaluated = Rune.evaluations () in
   let y =
     Lazy.force compiled_lookup (Nx.create Nx.float32 [| 4; 3 |] table) ids'
   in
-  equal ~msg:"calls evaluated by nx" int evaluated (Rune.evaluations ());
   equal value ([| 3; 3 |], lookup ~vocab:4 ~dim:3 table ids) (value_of y)
 
 (* The gradient of [Σ apply p ids * c], [c] small integers: each row's cotangent

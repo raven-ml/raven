@@ -157,12 +157,12 @@ let law (module S : Nx.Devices) c =
   | Gradient ->
       let g (w, x) = Rune.grad' (loss c w) x in
       let compiled =
-        Compiled.jit T.(pair tensor tensor @-> returns tensor) g (on w, on x)
+        Rune.jit T.(pair tensor tensor @-> returns tensor) g (on w, on x)
       in
       equal bits_t (bits (g (w, x))) (bits compiled)
   | _ ->
       let compiled =
-        Compiled.jit
+        Rune.jit
           T.(triple tensor tensor tensor @-> returns (list tensor))
           (outputs c)
           (on w, on x, on y)
@@ -188,7 +188,7 @@ let divided (module S : Nx.Devices) =
     [ top; Nx.div_s (Nx.slice [ R (4, 8) ] d) (-1l) ]
   in
   let compiled =
-    Compiled.jit
+    Rune.jit
       T.(pair tensor tensor @-> returns (list tensor))
       f
       (Nx.place S.on w, Nx.place S.on x)

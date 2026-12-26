@@ -226,9 +226,7 @@ let law ren (module S : Nx.Devices) c =
   let host_x = x in
   let x = if c.donated then Nx.donate (put (Nx.copy x)) else put x in
   Compiled.set S.v;
-  let before = Rune.evaluations () in
   let y = raw (Nx.place Nx.Host.on (g (put i) (put u) x)) in
-  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   equal codes_t eager y;
   if added then begin
     let x = host_x in
