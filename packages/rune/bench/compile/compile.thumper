@@ -67,8 +67,8 @@ cuda/sin-nested-8	wall_time	batch=1	n=3	3.334e-01	3.327e-01 3.334e-01 3.336e-01
 devices/dirichlet-f16-2	wall_time	batch=1	n=3	3.439e-01	3.417e-01 3.439e-01 3.464e-01
 devices/dp-step-16	wall_time	batch=1	n=3	5.267e-01	5.197e-01 5.267e-01 5.287e-01
 devices/partials-16	wall_time	batch=1	n=3	1.933e+00	1.917e+00 1.933e+00 1.935e+00
-lanes/held-fp8-36	wall_time	batch=1	n=3	1.584e-01	1.582e-01 1.584e-01 1.594e-01
-lanes/selected-sums-5x5	wall_time	batch=1	n=3	3.873e-02	3.827e-02 3.873e-02 3.882e-02
+lanes/held-fp8-36	wall_time	batch=1	n=3	1.432e-01	1.422e-01 1.432e-01 1.433e-01
+lanes/selected-sums-5x5	wall_time	batch=1	n=3	3.224e-02	3.107e-02 3.224e-02 3.258e-02
 linalg/eigh-f64-32x32	wall_time	batch=1	n=3	1.353e-02	1.352e-02 1.353e-02 1.464e-02
 linalg/solve-32	wall_time	batch=1	n=3	2.171e-02	2.083e-02 2.171e-02 2.250e-02
 long/pendulum-200	wall_time	batch=1	n=3	6.766e+00	6.738e+00 6.766e+00 6.821e+00
