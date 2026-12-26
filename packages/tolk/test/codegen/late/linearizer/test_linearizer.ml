@@ -323,10 +323,20 @@ let operations_gen =
     (fun ppf k -> Format.pp_print_string ppf (Graph.to_string k))
     (Gen.map operations (Gen.list ~size:(Gen.int_range 1 5) (step 3)))
 
+(* The nodes of [nodes] that read [u], one for each source of theirs that is
+   [u]. *)
+let readers nodes u =
+  let reading v =
+    List.filter_map
+      (fun s -> if s == u then Some v else None)
+      (Ops.src_without_body v)
+  in
+  List.concat_map reading nodes
+
 (* Which nodes of a kernel run in the range [r]: those that depend on it, and
    those that others alone which do read. *)
 let runs_in nodes r =
-  let readers = Linearizer.readers nodes and found = Ops.Tbl.create 64 in
+  let readers = readers nodes and found = Ops.Tbl.create 64 in
   let visit u =
     let by_readers =
       match List.filter (( != ) r) (readers u) with
@@ -843,9 +853,9 @@ let read_only_by =
             Ops.Tbl.mem found
           in
           let is_given = nth given and stays = nth staying in
-          let readers = Linearizer.readers nodes in
+          let readers = readers nodes and uses = Linearizer.uses nodes in
           let found =
-            Linearizer.read_only_by ~stays ~readers (List.filter is_given nodes)
+            Linearizer.read_only_by ~stays ~uses (List.filter is_given nodes)
           in
           let is_in u = Ops.Nodes.mem u found in
           let is_read_alone u =

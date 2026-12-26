@@ -41,8 +41,9 @@
    sum of 8,000 loads, written as several functions, and lowers to NVIDIA's
    instructions a chain of 100 divisions, each a branch, one whose store has a
    gate, a branch around them all, one block of 500 chains of 16 operations, a
-   copy of 4,000 elements one by one, and a store of 500 selections: their costs
-   grow with the chain, the block, the copy or the selections, not its square.
+   copy of 4,000 elements one by one, and a store of 500 selections, summed or
+   each in the next: their costs grow with the chain, the block, the copy or the
+   selections, not its square.
 
    [host] runs, on the host, kernels whose lanes the host's register budget and
    vector width decide, each with the hand-coded optimisations, as the host's
@@ -1242,7 +1243,8 @@ let outputs =
    would wait, and [lower-copies] copies [copies] consecutive elements, each by
    its own load and store, which merge. [lower-selections] lowers a loop whose
    store sums [selections] selections, each by a flag that no trip changes and
-   that could split the store. *)
+   that could split the store, and [lower-nested-selections] one whose
+   selections are each a side of the next. *)
 let chain_length = 10_000
 let summed_loads = 8_000
 let registers = 4_000
@@ -1325,7 +1327,7 @@ let copied () =
   in
   Ops.sink ~kernel:(Ops.kernel_info ~name:"copies" ()) (List.init copies copy)
 
-let selected () =
+let selected ~nested () =
   let open Ops.O in
   let i = Ops.range ~axis_type:Loop (Int 64) [ 0 ] in
   let at slot = Ops.index (Shape.param ~shape:[ Int 64 ] slot Float32) [ i ] in
@@ -1333,7 +1335,8 @@ let selected () =
   let add sum k =
     let c = Ops.float ~dtype:Float32 (Float.of_int k) in
     let flag = Ops.load (element 2 selections k) [] < c in
-    sum + Ops.where flag (x * c) (x + c)
+    if nested then Ops.where flag (sum * c) (x + c)
+    else sum + Ops.where flag (x * c) (x + c)
   in
   let sum = List.fold_left add x (List.init selections Fun.id) in
   Ops.sink
@@ -1378,7 +1381,9 @@ let chains =
     @ staged ~setup:copied "lower-copies" (fun k -> Codegen.linearize k nvidia)
     @ staged ~setup:chains_apart "lower-apart" (fun k ->
         Codegen.linearize k nvidia)
-    @ staged ~setup:selected "lower-selections" (fun k ->
+    @ staged ~setup:(selected ~nested:false) "lower-selections" (fun k ->
+        Codegen.linearize k nvidia)
+    @ staged ~setup:(selected ~nested:true) "lower-nested-selections" (fun k ->
         Codegen.linearize k nvidia))
 
 (* These groups compile kernels in their setups. Warm the disk cache in

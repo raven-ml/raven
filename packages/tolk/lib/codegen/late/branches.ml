@@ -120,7 +120,7 @@ let is_private registers within buf =
    or of a register that another trip or another node reads, a loop that a node
    outside runs in, and what the threads that skip the branch must run with
    those that take it. What such a node reads then stays with it. *)
-let branch nodes readers registers members clauses =
+let branch nodes uses registers members clauses =
   let within = ranges (List.hd members) in
   let rec run e =
     e :: (if is Op.End e then List.concat_map run (effects (nth e 0)) else [])
@@ -156,7 +156,7 @@ let branch nodes readers registers members clauses =
   in
   let rec settle outside =
     let stays u = List.memq u outside in
-    let alone = Linearizer.read_only_by ~stays ~readers (Nodes.to_list run) in
+    let alone = Linearizer.read_only_by ~stays ~uses (Nodes.to_list run) in
     let owned u = Nodes.mem u alone in
     let outlives = outlives owned (lazy (ranges_outside owned)) in
     match List.filter outlives (Nodes.to_list alone) with
@@ -295,7 +295,7 @@ let paying ~may_part nodes { members; clauses; skipped; _ } =
    the outermost first: of them all, under the clauses that they share, then of
    those under the same clauses. Then that of each store by itself. *)
 let candidates sink nodes =
-  let held = held nodes and readers = Linearizer.readers nodes in
+  let held = held nodes and uses = Linearizer.uses nodes in
   let registers = registers nodes in
   let may_part =
     lazy
@@ -319,7 +319,7 @@ let candidates sink nodes =
       if List.compare_lengths kept clauses = 0 then Some b else by kept members
     in
     if clauses = [] then None
-    else Option.bind (branch nodes readers registers members clauses) paid
+    else Option.bind (branch nodes uses registers members clauses) paid
   in
   let branch members = by (meet (List.map held members)) members in
   let of_body u =
@@ -479,28 +479,25 @@ let values_of st =
   visit (nth st 1);
   values
 
+let is_memory st = is_store st && addrspace (nth st 0) <> Some Dtype.Reg
+
+(* Tables by the clauses that a selection selects by. *)
+module By_clauses = Hashtbl.Make (struct
+  type t = Ops.t list
+
+  let equal = List.equal ( == )
+  let hash = List.fold_left (fun h c -> (31 * h) + Ops.hash c) 0
+end)
+
 (* Those of the stores [sts], whose runs the ranges [apart] tell apart, that
    select in their value by some clauses that are the same along those ranges,
    each with these clauses, if a store of each side leaves enough work out of
    these stores together. Of several, by those that leave out most. *)
-let splitting readers nodes apart sts =
+let splitting uses nodes apart sts =
   let changes = changes apart in
   let is_fixed c = shape c = [] && (not (is_literal c)) && not (changes c) in
   let fixed u =
     if is Op.Where u then List.filter is_fixed (clauses_of u) else []
-  in
-  let same = List.equal ( == ) in
-  let skipped (clauses, choices) =
-    (* The clauses are computed for either side, and no branch skips what the
-       threads run together. *)
-    let stays u = List.memq u clauses || Uniform.is_collective u in
-    let readers = Lazy.force readers in
-    let is_work u =
-      (is_load u || Op.Set.mem (op u) Op.Set.elementwise)
-      && List.for_all (runs_in u) apart
-    in
-    Linearizer.read_only_by ~stays ~readers (List.map snd choices)
-    |> Nodes.to_list |> List.filter is_work |> List.length
   in
   (* The selections in the value of [st], each with its clauses. *)
   let choices st =
@@ -510,31 +507,75 @@ let splitting readers nodes apart sts =
     |> List.filter (fun (clauses, _) -> clauses <> [])
   in
   let sts = List.map (fun st -> (st, choices st)) sts in
-  let most_first (n, _) (m, _) = Int.compare m n in
-  let taken =
-    Helpers.group_by fst same (List.concat_map snd sts)
-    |> List.map (fun choice -> (skipped choice, fst choice))
-    |> List.filter (fun (n, _) -> n >= worthwhile)
-    |> List.stable_sort most_first
-    |> List.map snd
-  in
-  let split (st, choices) =
-    let is_own clauses =
-      List.exists (fun (own, _) -> same clauses own) choices
+  let all = List.concat_map snd sts in
+  (* The selections by each clauses, and the number of the clauses. *)
+  let selections = By_clauses.create 64 in
+  let add (clauses, u) =
+    let number, us =
+      Option.value
+        (By_clauses.find_opt selections clauses)
+        ~default:(By_clauses.length selections, [])
     in
-    List.find_opt is_own taken |> Option.map (fun clauses -> (st, clauses))
+    By_clauses.replace selections clauses (number, u :: us)
+  in
+  List.iter add all;
+  (* The work that the sides of the selections by some clauses leave out, and
+     the opposite of the number of the clauses. If all of these selections are
+     in what computes for others alone, they leave out less than those, and a
+     store that selects by them selects by those too: their work counts as none.
+     A chain of selections, each a side of the next, is then walked once, and
+     [inside] says for which clauses a node was first met. *)
+  let work = By_clauses.create 64 and inside = Tbl.create 256 in
+  let are_inside us =
+    match List.map (Tbl.find_opt inside) us with
+    | Some _ :: _ as others -> Helpers.all_same (Option.equal ( == )) others
+    | _ -> false
+  in
+  let is_work u =
+    (is_load u || Op.Set.mem (op u) Op.Set.elementwise)
+    && List.for_all (runs_in u) apart
+  in
+  let left_out clauses us =
+    (* The clauses are computed for either side, and no branch skips a store to
+       memory, whose value selects for itself, or what the threads run
+       together. *)
+    let stays u =
+      List.memq u clauses || is_memory u || Uniform.is_collective u
+    in
+    let enter u n =
+      if not (Tbl.mem inside u) then Tbl.replace inside u clauses;
+      if is_work u then n + 1 else n
+    in
+    let uses = Lazy.force uses in
+    Nodes.fold enter (Linearizer.read_only_by ~stays ~uses us) 0
+  in
+  let weigh (clauses, _) =
+    if not (By_clauses.mem work clauses) then
+      let number, us = By_clauses.find selections clauses in
+      let n = if are_inside us then 0 else left_out clauses us in
+      By_clauses.replace work clauses (n, -number)
+  in
+  (* Those that read others come before them. *)
+  List.iter weigh (List.rev all);
+  (* Of clauses that leave out alike, the first: the stores that select by them
+     all are split alike, and can share a branch. *)
+  let split (st, choices) =
+    let most (best, chosen) (clauses, _) =
+      let found = By_clauses.find work clauses in
+      if found > best then (found, Some clauses) else (best, chosen)
+    in
+    let _, chosen = List.fold_left most ((worthwhile - 1, 0), None) choices in
+    Option.map (fun clauses -> (st, clauses)) chosen
   in
   List.filter_map split sts
-
-let is_memory st = is_store st && addrspace (nth st 0) <> Some Dtype.Reg
 
 (* The stores of the kernel of [nodes] to split by a selection, each with the
    clauses that tell its two sides. *)
 let selections nodes =
-  let readers = lazy (Linearizer.readers nodes) in
+  let uses = lazy (Linearizer.uses nodes) in
   (* A store that runs once has no trips to spare work on. *)
   let of_ranges (apart, sts) =
-    if apart = [] then [] else splitting readers nodes apart sts
+    if apart = [] then [] else splitting uses nodes apart sts
   in
   let selects st =
     is_memory st

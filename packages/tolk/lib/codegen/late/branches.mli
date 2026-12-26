@@ -29,7 +29,8 @@ val split : Ops.t -> Ops.t
       innermost loop;
     - the two sides of the loop's stores that select by them leave out, between
       them, at least 8 operations of that loop, loads included, not counting
-      what a workgroup's threads run together.
+      what a workgroup's threads run together, nor what a store to memory that
+      the value loads after computes.
 
     What may trap keeps the guard that its own operands state, unless a branch
     that is made holds it: no side is chosen in the place or the gate of a load,

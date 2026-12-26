@@ -864,6 +864,20 @@ let around =
       ~branches:2 ~gates:0 any;
     shape "stores of selections that leave out enough together are two each"
       (rowwise little) ~branches:2 ~gates:0 any;
+    (let is_low = O.(read b i < i32 2) in
+     let x = read b cell in
+     let most = Ops.where is_low (busy (busy x j) i) zero in
+     let first = write out cell O.(most + chosen (x + j) zero) in
+     let left = read (Ops.after out [ first ]) cell in
+     let second = write other cell (chosen (busy left j) zero) in
+     shape "what a store computes counts for no selection of what it leaves"
+       ~nodes:grouped_nodes (rowwise [ second ]) ~branches:4 ~gates:0
+       (fun _ found ->
+         let is_by c r =
+           Option.equal ( == ) (Isa.branch_condition r) (Some c)
+         in
+         equal int ~msg:"branches by the first store's own selection" 1
+           (List.length (List.filter (is_by is_low) found))));
     shape "a store of what loads read under its own gate is one"
       (rowwise [ write out (if_ in_row cell) far_sum ])
       ~branches:1 ~gates:0 any;
@@ -871,6 +885,139 @@ let around =
       (rowwise [ write out cell (chosen (read b cell) zero) ])
       ~branches:0 ~gates:0 any;
   ]
+
+(* The conditions that the selections of a drawn value select by: three, and
+   both of the first two. *)
+let flags =
+  let low k = O.(read a i < i32 k) in
+  [ low 1; low 2; low 3; Ops.(O.( land ) (low 1) (low 2)) ]
+
+(* One more value of those before it, counted from the last: what a flag selects
+   of two, one computed on, or their sum. *)
+type step = Select of int * int * int * int | Total of int * int
+
+let step =
+  let open Gen in
+  let nth = int_range 0 3 in
+  let pp ppf = function
+    | Select (flag, more, on, off) ->
+        Format.fprintf ppf "select %d (%d on %d) %d" flag more on off
+    | Total (x, y) -> Format.fprintf ppf "%d + %d" x y
+  in
+  with_pp pp
+  @@ one_of
+       [
+         map
+           (fun ((flag, more), (on, off)) -> Select (flag, more, on, off))
+           (pair (pair nth (int_range 0 9)) (pair nth nth));
+         map (fun (x, y) -> Total (x, y)) (pair nth nth);
+       ]
+
+(* The values of the steps [drawn], the last first. *)
+let values_of drawn =
+  let add xs v =
+    let nth n = List.nth xs (n mod List.length xs) in
+    let x =
+      match v with
+      | Total (x, y) -> O.(nth x + nth y)
+      | Select (flag, more, on, off) ->
+          let step x k = O.(x lxor (j + i32 k)) in
+          let on = List.fold_left step (nth on) (List.init more succ) in
+          Ops.where (List.nth flags flag) on (nth off)
+    in
+    x :: xs
+  in
+  List.fold_left add [ read b cell; read b i ] drawn
+
+let clauses_of c = Ops.split_uop c Op.And
+let same = List.equal ( == )
+
+let selects clauses u =
+  Ops.is Op.Where u && same clauses (clauses_of (Ops.nth u 0))
+
+(* The nodes of the kernel of [nodes] that compute for its selections by
+   [clauses] alone, these among them. *)
+let alone nodes clauses =
+  let alone = Ops.Tbl.create 64 in
+  let visit u =
+    let readers = List.filter (fun v -> List.memq u (Ops.src v)) nodes in
+    let is_read_alone =
+      readers <> [] && List.for_all (Ops.Tbl.mem alone) readers
+    in
+    if selects clauses u || (is_read_alone && not (List.memq u clauses)) then
+      Ops.Tbl.replace alone u ()
+  in
+  List.iter visit (List.rev nodes);
+  List.filter (Ops.Tbl.mem alone) nodes
+
+(* Those of them that are operations of the loop over [j]. *)
+let left_out nodes clauses =
+  let is_work u =
+    runs_in j u && (Ops.is Op.Load u || Op.Set.mem (Ops.op u) Op.Set.elementwise)
+  in
+  List.length (List.filter is_work (alone nodes clauses))
+
+let least_left_out = 8
+
+let most_left_out =
+  prop "each store selects by what leaves out most" ~count:300
+    (Gen.pair (Gen.list ~size:(Gen.int_range 1 12) step) (Gen.int_range 0 3))
+    (fun (drawn, n) ->
+      let values = values_of drawn in
+      let stored =
+        [
+          (out, List.hd values);
+          (other, List.nth values (n mod List.length values));
+        ]
+      in
+      let k = rowwise (List.map (fun (buf, x) -> write buf cell x) stored) in
+      let nodes = Ops.toposort ~calls:Skip in
+      let split = nodes (Branches.split k) in
+      let work = left_out (nodes k) in
+      let is_inside c c' =
+        let alone = alone (nodes k) c' in
+        (not (same c c'))
+        && List.for_all (Fun.flip List.memq alone)
+             (List.filter (selects c) (nodes k))
+      in
+      let check (buf, x) =
+        let selected =
+          List.filter (Ops.is Op.Where) (nodes x)
+          |> List.map (fun u -> clauses_of (Ops.nth u 0))
+        in
+        let is_stored u =
+          Ops.is Op.Store u && Ops.buf_uop (Ops.nth u 0) == Ops.buf_uop buf
+        in
+        let stores = List.filter is_stored split in
+        let conditions =
+          List.filter (fun r -> List.exists (runs_in r) stores) (branches split)
+          |> List.map (fun r ->
+              clauses_of (Option.get (Isa.branch_condition r)))
+        in
+        let chosen =
+          List.filter (fun c -> List.exists (same c) conditions) selected
+        in
+        let most cs = List.fold_left (fun n c -> Int.max n (work c)) 0 cs in
+        let n = most selected in
+        cover "a store split" (n >= least_left_out);
+        cover "a store kept that selects" (selected <> [] && n < least_left_out);
+        cover "several to choose from"
+          (List.length
+             (List.filter (fun c -> work c >= least_left_out) selected)
+          > 1);
+        cover "one in what another leaves out, of work enough"
+          (List.exists
+             (fun c ->
+               work c >= least_left_out && List.exists (is_inside c) selected)
+             selected);
+        equal int ~msg:"operations left out"
+          (if n >= least_left_out then n else 0)
+          (most chosen);
+        equal int ~msg:"stores"
+          (if n >= least_left_out then 2 else 1)
+          (List.length stores)
+      in
+      List.iter check stored)
 
 (* Kernels that have a branch to choose, and kernels that have none. *)
 let to_split =
@@ -1060,6 +1207,7 @@ let () =
          group "a branch" around;
          group "a foreseen gate on" spared;
          group "a kernel to split has" to_split;
+         group "of several selections" [ most_left_out ];
          group "a group's threads"
            [ products_stay; staged_product; padded_product; threads_write ];
        ]

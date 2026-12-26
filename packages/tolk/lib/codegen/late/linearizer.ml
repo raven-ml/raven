@@ -70,13 +70,21 @@ let rec sift_down (a : int array) n i =
 
 (* Branches *)
 
+(* The nodes of [nodes] that read each node, once for each source that it is. *)
 let readers nodes =
   let readers = Tbl.create 256 in
   let read u s = Tbl.push readers s u in
   List.iter (fun u -> List.iter (read u) (src_without_body u)) nodes;
   Tbl.listed readers
 
-let read_only_by ~stays ~readers us =
+let uses nodes =
+  let uses = Tbl.create 256 in
+  let found u = Option.value (Tbl.find_opt uses u) ~default:0 in
+  let use s = Tbl.replace uses s (found s + 1) in
+  List.iter (fun u -> List.iter use (src_without_body u)) nodes;
+  found
+
+let read_only_by ~stays ~uses us =
   let found = Tbl.create 64 and unmet = Tbl.create 64 and order = ref [] in
   let rec add u =
     if not (Tbl.mem found u) then begin
@@ -85,8 +93,7 @@ let read_only_by ~stays ~readers us =
       List.iter read (src_without_body u)
     end
   and read s =
-    let unmet_of s = List.length (readers s) in
-    let n = Option.value (Tbl.find_opt unmet s) ~default:(unmet_of s) - 1 in
+    let n = Option.value (Tbl.find_opt unmet s) ~default:(uses s) - 1 in
     Tbl.replace unmet s n;
     if n = 0 && not (stays s) then add s
   in

@@ -132,19 +132,16 @@ val by_wait : workgroups:int -> threads:int -> Isa.t -> Ops.t list -> Ops.t list
 
 (** {1:alone Work of one reader} *)
 
-val readers : Ops.t list -> Ops.t -> Ops.t list
-(** [readers nodes u] is the nodes of [nodes] that have [u] as a source, but for
-    calls whose body it is. Apply it to [nodes] once: the application makes the
-    table it reads. *)
+val uses : Ops.t list -> Ops.t -> int
+(** [uses nodes u] is how many sources of [nodes] are [u], but for the bodies of
+    calls. Apply it to [nodes] once: the application makes the table that it
+    reads. *)
 
 val read_only_by :
-  stays:(Ops.t -> bool) ->
-  readers:(Ops.t -> Ops.t list) ->
-  Ops.t list ->
-  Ops.Nodes.t
-(** [read_only_by ~stays ~readers us] is [us] and each other node whose
-    {!readers}, of which it has some, are all in the set: what computes for [us]
-    alone.
+  stays:(Ops.t -> bool) -> uses:(Ops.t -> int) -> Ops.t list -> Ops.Nodes.t
+(** [read_only_by ~stays ~uses us] is [us] and each other node whose {!uses}, of
+    which it has some, are all by nodes of the set: what computes for [us]
+    alone. It takes time in proportion to the sources of the set's nodes.
 
     [stays u] excludes [u], and what [u] computes from with it. Having one
     reader does not make an effect its reader's alone: what a store leaves is

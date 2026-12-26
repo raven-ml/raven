@@ -243,6 +243,10 @@ covers files.
 
 ### Tolk (new)
 
+- A kernel whose selections are nested, each `where` a side of the next, compiles
+  in time that grows with their number, for every target. One of 2,000 lowers to
+  NVIDIA's instructions in 0.9 s, where it took 25 s, and one of 43,000 to
+  riscv64's in 43 s, where it had not ended after 30 minutes.
 - A kernel for the host where a loop over a row waits for another over the same
   row no longer raises because vectors leave elements of the row, as
   `graph_rewrite does not terminate` or `attempting multiple stores`. Where one
