@@ -540,6 +540,104 @@ let runs_the_same_across predicates =
       in
       cover "two files written in a loop" (List.exists in_loop nest))
 
+(* Where a thread waits
+
+   A fill stands as early as its register and its slot let it, in its block. *)
+
+let waiting isa =
+  let room _ ~workgroups:_ ~threads:_ held = held in
+  let latency = Fun.const 1 and kept = Fun.const [] in
+  { isa with Isa.pace = Some (Waits { latency; kept; room }) }
+
+let units_of r = List.init (Isa.units r) (Isa.part r)
+
+(* Whether [u] reads or writes the physical unit [p]. *)
+let names p u =
+  let read = List.filter_map Isa.vdef (Ops.src_without_body u) in
+  let of_call = if Ops.is Op.Call u then Isa.regs u @ read else [] in
+  List.exists (fun r -> List.memq p (units_of r)) of_call
+
+let is_loop u = Ops.is Op.Range u || Ops.is Op.If u
+
+(* Whether ways part or meet at [u]. *)
+let is_bound u = Isa.is_label u || is_loop u || List.exists is_loop (Ops.src u)
+let is_fill u = Isa.code u = Some "fill"
+
+(* What allocation puts between two lines, or leaves of one: a fill, a constant
+   made again, a store, a copy between files. *)
+let is_beside u =
+  let is_made = function "imm" | "arg" -> true | _ -> false in
+  let is_move = function "fill" | "spill" -> true | code -> is_made code in
+  Option.fold (Isa.code u) ~none:(Ops.is Op.Noop u) ~some:is_move
+  || Isa.is_copy u
+
+(* Whether no line of the list lies between [fill] and what holds it below
+   [above], the lines before it from the nearest on. *)
+let rec is_early fill above =
+  let slot = Ops.src_without_body fill in
+  let spills u =
+    Isa.code u = Some "spill"
+    && List.equal ( == ) (List.tl (Ops.src_without_body u)) slot
+  in
+  match above with
+  | u :: above ->
+      names (Isa.rdef fill) u
+      || spills u || is_bound u
+      || (is_beside u && is_early fill above)
+  | [] -> true
+
+(* Each line of [lines] that [is_one], with those before it, from the nearest
+   on, and those after it. *)
+let around is_one lines =
+  let rec go found above = function
+    | u :: below ->
+        let found = if is_one u then (u, above, below) :: found else found in
+        go found (u :: above) below
+    | [] -> found
+  in
+  go [] [] lines
+
+(* A fill that each trip runs first, of a register that the trip then writes. *)
+let starts_trip (fill, above, below) =
+  let is_start =
+    match List.drop_while is_beside above with
+    | u :: _ ->
+        Isa.is_label u && Ops.is Op.Range (List.hd (Ops.src_without_body u))
+    | [] -> false
+  in
+  let p = Isa.rdef fill in
+  let writes u =
+    Ops.is Op.Call u && List.memq p (List.concat_map units_of (Isa.regs u))
+  in
+  is_start && List.exists writes (List.take_while (Fun.negate is_bound) below)
+
+let precedes_gone (_, _, below) =
+  match List.drop_while is_fill below with
+  | u :: _ -> Ops.is Op.Noop u
+  | [] -> false
+
+(* A fill of a register that another line put before the same one fills too. *)
+let fills_again (fill, above, _) =
+  let beside = List.take_while is_beside above in
+  List.exists (fun u -> Ops.is Op.Call u && names (Isa.rdef fill) u) beside
+
+let fills_early name isa ?examples ~covers list_of nests =
+  let isa = waiting isa in
+  prop name ~count:400 ?examples nests (fun nest ->
+      let before, after =
+        Allocation.allocate ~sets_flags:Toy.sets_flags isa (list_of nest)
+      in
+      equal (list store) (Toy.run before) (Toy.run after);
+      let after =
+        Regalloc.allocate ~threads:1 isa (Isa.linear_ctx before) before
+      in
+      let fills = around is_fill after in
+      let is_late (fill, above, _) = not (is_early fill above) in
+      equal int ~msg:"fills that stand late" 0
+        (List.length (List.filter is_late fills));
+      let check (what, holds) = cover what (List.exists holds fills) in
+      List.iter check covers)
+
 (* Where every register fits *)
 
 (* The most registers in use at a line, of each file. One is in use from the
@@ -1636,6 +1734,35 @@ let runs_law =
         { units = 12; others = [ Toy.predicates narrow ] };
     ]
 
+(* The inner loop's trips take the register that a unit read in each had before
+   it: that unit is filled as each starts. *)
+let filled_every_trip =
+  let inner =
+    [ Single (2, false); Single (0, false); Store_own 2; Sub_runs (0, 0) ]
+  in
+  let outer = [ Into (0, 0, 0); While (6, 0, inner) ] in
+  (1, [ Store_run 0; Single (0, false); Predicate 0; While (0, 0, outer) ])
+
+let fills_early_law =
+  let o = { Toy.predicates = 1; scalars = 0; tokens = 0 } in
+  let twelve = { few with general = 12 } in
+  group "where a thread waits"
+    [
+      fills_early "a fill stands where its register is free" (Toy.isa few)
+        ~covers:[ ("a fill before a line that is gone", precedes_gone) ]
+        (list_of few) nests;
+      fills_early "a fill stands so beside a file that overflows into registers"
+        (with_predicates o)
+        ~covers:[ ("two fills of a register before a line", fills_again) ]
+        (list_of ~other:(Toy.predicates o) few)
+        nests_across;
+      fills_early "a fill of a unit of a run stands so" (Toy.isa twelve)
+        ~examples:[ filled_every_trip ]
+        ~covers:[ ("a fill that starts a trip", starts_trip) ]
+        (runs_list twelve { units = 12; others = [] })
+        run_nests;
+    ]
+
 (* Lists refused *)
 
 let refused name ~sub lines =
@@ -1739,4 +1866,4 @@ let registers =
 let () =
   exit
     (run "Tolk.Regalloc"
-       [ values; registers; units_of_runs; runs_law; refusals ])
+       [ values; registers; fills_early_law; units_of_runs; runs_law; refusals ])

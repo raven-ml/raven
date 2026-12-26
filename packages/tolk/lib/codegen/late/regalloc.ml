@@ -1209,6 +1209,51 @@ let find_stores ~file lines count =
   in
   Array.iteri store lines
 
+(* Fills from the frame
+
+   A thread that waits for what a line reads starts nothing meanwhile. A unit is
+   then filled from its slot as soon as the slot holds it and no line before its
+   reader names its physical unit, so that the lines from there to the reader
+   run during the load. A fill stays where the same threads run it as often:
+   after the last line at which ways part or meet. Where threads meet again,
+   that is the label that follows {!Isa.meeting}'s [leave]. *)
+let raise_fills lines =
+  let start = ref 0 in
+  (* The last line that names a physical unit, or that stores in a slot. *)
+  let named = Hashtbl.create 64 and stored = Hashtbl.create 64 in
+  let after last k =
+    match Hashtbl.find_opt last k with Some i -> i + 1 | None -> 0
+  in
+  let line i l =
+    let now = l.placed in
+    let name p = Hashtbl.replace named p i in
+    let place f =
+      let first =
+        match f.unit.home with
+        | Some (Slot slot) ->
+            Int.max !start (Int.max (after named f.into) (after stored slot))
+        | _ -> i
+      in
+      name f.into;
+      name f.from;
+      let above = lines.(Int.min i first).placed in
+      above.fills <- above.fills @ [ f ]
+    in
+    let store (r, _) =
+      match r.home with
+      | Some (Slot slot) -> Hashtbl.replace stored slot i
+      | _ -> ()
+    in
+    let fills = now.fills in
+    now.fills <- [];
+    List.iter place fills;
+    List.iter (fun (_, p) -> name p) (now.read @ now.written);
+    List.iter store now.stored;
+    if Isa.is_label l.node || Option.is_some l.opens || ends_loop i l then
+      start := i + 1
+  in
+  Array.iteri line lines
+
 (* Rewriting *)
 
 (* What the allocation of [file] sees of a line, after the files before: the
@@ -1294,7 +1339,7 @@ let rewrite (isa : Isa.t) lines =
     in
     let placed u =
       let u = Option.fold now.from_memory ~none:u ~some:(in_memory u) in
-      (u, List.map fill now.fills @ (u :: List.filter_map store now.stored))
+      (u, u :: List.filter_map store now.stored)
     in
     let u', lines =
       if is_merged l then (operand_of (List.hd (src_without_body u)), [ gone ])
@@ -1303,7 +1348,7 @@ let rewrite (isa : Isa.t) lines =
       else placed (replace u ~src:(List.map operand_of (src u)))
     in
     if u' != u then Tbl.replace replaced u u';
-    lines
+    List.map fill now.fills @ lines
   in
   List.concat (List.mapi line (Array.to_list lines))
 
@@ -1337,4 +1382,7 @@ let allocate ~threads (isa : Isa.t) ctx nodes =
     find_stores ~file:index lines count
   in
   List.iteri allocate_file files;
+  (match isa.pace with
+  | Some (Waits _) -> raise_fills lines
+  | Some (Holds _) | None -> ());
   rewrite isa lines

@@ -16,7 +16,9 @@
     - {b Evictions.} A value still to be read leaves its register, for a
       definition or a fill, only where each register that could be taken holds
       one too, in one of its units if it has several. Fills that end a loop put
-      back what it started with, and are left out.
+      back what it started with, and are left out. A fill that stands early, as
+      where a thread {{!Tolk.Isa.Waits}waits}, is judged where it was chosen, at
+      the line that reads its register.
     - {b Finished lists.} A program's list holds {{!Tolk.Isa.is_line}lines}
       alone, and every register that an instruction one reaches defines is
       physical. *)

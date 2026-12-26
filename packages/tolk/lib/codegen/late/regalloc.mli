@@ -53,6 +53,12 @@
     written over the first, or over the second where only that one is read for
     the last time.
 
+    A value in the frame is filled right before the line that reads it. Where a
+    thread {{!Isa.Waits}waits} for what a line reads, it is filled as soon as
+    the frame holds it and no line before that one names its register, but after
+    the last line at which ways part or meet: the lines from there to the reader
+    run during the load.
+
     {b Where ways meet.} A loop's first line is reached from above and from its
     last line, and the line after a branch from its last line and from the jump
     past it. Both ways find the registers as they were at the loop's {!Op.Range}
