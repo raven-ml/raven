@@ -243,6 +243,10 @@ covers files.
 
 ### Tolk (new)
 
+- On NVIDIA, AMD and Metal GPUs, a float sum of more than 256 terms no longer
+  gives a wrong value to what else its loop computes: another reduction over the
+  same axis, such as `max` or an integer sum, or a cell that each step stores
+  to, which kept what a step past the last one computed.
 - A kernel whose `where` picks by loaded values compiles faster where it has an
   output axis of 7 or fewer: tolk no longer writes both sides out for every
   output. A sum of 16 such terms for 5 by 5 outputs compiles on a CPU in 34 ms,

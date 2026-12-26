@@ -10257,7 +10257,7 @@ folded to another value.
 - **tinygrad:** `codegen/opt/postrange.py` `Scheduler.apply_opt`'s `PADTO`
   (every access whose index reads the padded range takes its validity, a
   load as a store: `i.get_idx().valid(valid&i.get_valid())`).
-- **tolk:** `Postrange.Scheduler.apply_opt`'s `pad_buf`.
+- **tolk:** `Postrange.Scheduler.apply_opt`, `Padding.idle`'s `unwritten`.
 - **Differs:** on a renderer of the `CPU` device, where no reduce of the
   kernel sums the padded range, a load whose index reads it reads the
   padded steps at the range's last real index, `where (r < n) r (n - 1)`,

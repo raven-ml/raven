@@ -853,27 +853,15 @@ module Scheduler = struct
       replace rng ~src:[ const_like (nth rng 0) (`Int new_sz) ]
     in
     let valid_ = O.(replaced_rng < z sz) in
-    let gate b =
-      let i = nth b 1 in
-      replace b ~src:[ nth b 0; valid (get_idx i) O.(valid_ land get_valid i) ]
-    in
     (* On the host, where no reduce sums the padded range, a load reads its
        padded steps at the range's last real index instead of under the gate:
-       the values reach only padded outputs, whose stores {!pad_effect} gates,
-       and a gated load is a select of each lane in every step of the reduce
-       around it, about a third of a padded product's time. A load of an index a
-       store writes keeps the gate. So does every load where a reduce sums the
-       range, which selects its source under the gate already, or a loop's bound
-       reads it, and a load whose index an effect is ordered into: the
-       substitution would rebuild the loop or the effect. *)
-    let stores =
-      List.filter_map
-        (fun u ->
-          match (op u, src u) with
-          | Op.Store, i :: _ when op i = Op.Index -> Some i
-          | _ -> None)
-        (slice k)
-    in
+       the values reach only padded outputs, whose stores are gated, and a gated
+       load is a select of each lane in every step of the reduce around it,
+       about a third of a padded product's time. A load of an index a store
+       writes keeps the gate. So does every load where a reduce sums the range,
+       which selects its source under the gate already, or a loop's bound reads
+       it, and a load whose index an effect is ordered into: the substitution
+       would rebuild the loop or the effect. *)
     let clamps =
       k.ren.target.device = "CPU"
       && (not (List.memq rng (read_by_bounds k)))
@@ -890,52 +878,20 @@ module Scheduler = struct
     let last =
       O.(where (replaced_rng < z sz) replaced_rng (z Bigint.(pred sz)))
     in
-    let clamp b =
-      replace b
-        ~src:
-          [
-            nth b 0; substitute ~calls:Skip ~pass:Once (nth b 1) [ (rng, last) ];
-          ]
-    in
-    let pad_buf b =
-      if not (mem_ranges rng (nth b 1)) then []
-      else if clamps && not (List.memq b stores || ordered b) then
-        [ (b, clamp b) ]
-      else [ (b, gate b) ]
-    in
-    (* The padded steps are no-ops: an indexed store's index and a loop's back
-       edge are gated; any other effect but a barrier cannot be gated. *)
-    let pad_effect u =
-      if not (mem_ranges rng u) then []
+    let unwritten b =
+      if (not clamps) || ordered b then None
       else
-        match (op u, src u) with
-        | Op.Store, i :: rest when op i = Op.Index ->
-            [ (u, replace u ~src:(gate i :: rest)) ]
-        | Op.Backedge, [ x; loop; cond ] ->
-            [ (u, replace u ~src:[ x; loop; O.(valid_ land cond) ]) ]
-        | Op.Barrier, _ -> []
-        | o, _ ->
-            if Op.Set.mem o Op.Set.effectful then
-              refuse
-                (lazy
-                  (Format.asprintf "cannot gate %a in a padded range" Op.pp o))
-            else []
+        let i = substitute ~calls:Skip ~pass:Once (nth b 1) [ (rng, last) ] in
+        Some (replace b ~src:[ nth b 0; i ])
     in
-    (* A padded step adds the reduction's identity. *)
-    let pad_reduce r =
-      if List.memq rng (List.tl (src r)) then
-        let rop = match arg r with Reduce { op; _ } -> op | _ -> Op.Add in
-        let identity =
-          const ~dtype:(dtype r) (identity_element rop (dtype r))
+    (match Padding.idle ~unwritten k.ast rng ~inside:valid_ with
+    | Ok idle ->
+        k.ast <- substitute ~calls:Skip ~pass:Once idle [ (rng, replaced_rng) ]
+    | Error u ->
+        let why =
+          lazy (Format.asprintf "cannot gate %a in a padded range" Op.pp (op u))
         in
-        [ (r, with_first r (where valid_ (nth r 0) identity)) ]
-      else []
-    in
-    k.ast <-
-      substitute ~calls:Skip ~pass:Fixed_point k.ast
-        (((rng, replaced_rng) :: List.concat_map pad_buf (bufs k))
-        @ List.concat_map pad_effect (slice k)
-        @ List.concat_map pad_reduce (reduceops k));
+        refuse why);
     replaced_rng
 
   let swap k ~axis ~with_axis =

@@ -7,8 +7,6 @@
 open Ops
 open Shape
 
-let rule = Pattern_matcher.rule
-let pm = Pattern_matcher.v
 let srcs u = List.tl (src u)
 
 (* Chains
@@ -190,42 +188,13 @@ let splits ren sink =
       (x, n, divisor n room))
     !wanted
 
-(* [sink] with the trips of [x] gated to those [inside] holds at: the others
-   index no memory and add [+0] to each sum over [x]. *)
-let gate ren sink x inside =
-  let zero u = const ~dtype:(dtype u) (identity_element Op.Add (dtype u)) in
-  let gate_index u =
-    if List.length (src u) = 2 && Nodes.mem x (ranges (nth u 1)) then
-      let i = nth u 1 in
-      let i = valid (get_idx i) O.(inside land get_valid i) in
-      Some (replace u ~src:[ nth u 0; i ])
-    else None
-  in
-  let gate_reduce u =
-    if caps ren u && List.memq x (srcs u) then
-      let t = nth u 0 in
-      Some (with_first u (where inside t (zero t)))
-    else None
-  in
-  (* Every index over the range is gated, in any memory, and each sum over it
-     after its sources: rewritten bottom-up, a sum is built from its gated
-     loads, and a buffer that a trip writes and reads takes one gated index for
-     both. *)
-  graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink
-    (After_sources
-       (pm (fun () ->
-            [
-              rule (Upat.op Op.Index ~name:"u") (fun m -> gate_index (m "u"));
-              rule (Upat.op Op.Reduce ~name:"u") (fun m -> gate_reduce (m "u"));
-            ])))
-
 (* [sink] with the range [x] of [n] trips read in blocks of [d], at [o d + b]
    for a range [o] of [⌈n / d⌉] trips and [b] of [d]. Where [d] does not divide
    [n] the last block is short, [75] trips in blocks of [64] being [64] and
    [11]. On the host [b]'s bound is the trips of its block, so that every block
    runs the body of a full one. On a GPU such a bound took up to 1.4 times the
    time (float32 sums of one output a thread, sm_89): [b] runs [d] trips there,
-   those past [x]'s bound gated ({!gate}). *)
+   those past [x]'s bound idle, unless an effect over [x] has no gate. *)
 let split_range (ren : Renderer.t) sink (x, n, d) =
   let bound = nth x 0 in
   let blocks t = const_like bound (`Int (Bigint.of_int ((t + d - 1) / d))) in
@@ -236,14 +205,20 @@ let split_range (ren : Renderer.t) sink (x, n, d) =
   in
   let o = replace x ~src:[ count ] in
   let full = n / d and left = n mod d in
-  let padded = left > 0 && ren.has_local in
+  let start = O.(o * int d) in
+  let padded =
+    if left = 0 || not ren.has_local then None
+    else
+      let inside = O.(start + block_range x (Int d) < bound) in
+      Result.to_option (Padding.idle sink x ~inside)
+  in
   let trips =
-    if left = 0 || padded then Int d
+    if left = 0 || Option.is_some padded then Int d
     else Sym O.(where (o < int full) (int d) (int left))
   in
-  let start = O.(o * int d) and b = block_range x trips in
-  let sink = if padded then gate ren sink x O.(start + b < bound) else sink in
-  rerun sink [ split_loop x ~outer:[ o ] ~start b ]
+  rerun
+    (Option.value padded ~default:sink)
+    [ split_loop x ~outer:[ o ] ~start (block_range x trips) ]
 
 let split ren sink = List.fold_left (split_range ren) sink (splits ren sink)
 
