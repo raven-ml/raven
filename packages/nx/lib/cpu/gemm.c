@@ -124,7 +124,9 @@
    moves a byte: the float32 vector kernels' on mochi's core 4
    (gemm_avx2.c), taken for lane order's own kernels in every dtype. A
    float32 product of 8 × 8 outputs over 16384 products took 0.56 of the
-   cost it gives. */
+   cost it gives, but the speed that gives, 3.2, made products of
+   4 × 64 × 64 take 1.06 to 1.08 times as long and one of 4 elements
+   1.16. */
 #define LANE_SPEED 1.8
 
 /* The slowest kernels' speed: gemm_generic.c's, each fused multiply-add a

@@ -100,7 +100,9 @@
 
 /* The rows a block's pass takes between looks at whether its answer is
    known: once a block passes its cap, or its keys' span the direct limit,
-   every block stops. */
+   every block stops. Looks every 1024 rows made unique of 1M int32,
+   float16 and float32 keys of 1000 values take 1.05 times as long; every
+   16384, 1.00 to 1.04, with a later stop. */
 #define LOOK_ROWS 4096
 
 /* What a row takes (cpu.h, Calls and jobs): its key's hash, a probe and

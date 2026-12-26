@@ -280,7 +280,9 @@ static int64_t chunk(int64_t u, int64_t per, int64_t n, int64_t *a,
 #define HALF_COST 1.3
 
 /* A plan's cost, in copies of a line's bytes times its line_cost
-   (plan_cost): plans of 65535 to 2^20 points took 0.24 to 2.7. */
+   (plan_cost): plans of 65535 to 2^20 points took 0.24 to 2.7. Their
+   geometric mean, 0.8, made transforms of 16K × 64 and 32 × 64K complex64
+   points take 1.04 and 1.09 times as long. */
 #define PLAN_LINES 1.1
 
 /* The fewest points of an even real line that goes through complex lines

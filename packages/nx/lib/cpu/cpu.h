@@ -566,7 +566,10 @@ _Static_assert(2 * (NX_CPU_START_BYTES + NX_CPU_THREAD_BYTES) >=
 /* A cache line's fetch for an element or term that touches its own, on
    top of the term's own price: a sum of terms 256 bytes apart or more, 4
    to 32 MiB of them, over an adjacent one's, 91 for int8 to 298 for
-   complex128 a term. */
+   complex128 a term. Their geometric mean, 165, made a cumulative maximum
+   along axis 0 of 1024 × 4096 float32 take 1.13 times as long and a
+   variance of 1M float32 0.95, and moved 50 other reductions, scans and
+   uniques less than their spread. */
 #define NX_CPU_LINE 200
 
 /* Costs by a dtype's class (rows.c): a real dtype of up to 4 bytes, one
