@@ -607,6 +607,23 @@ let gaussian () =
         (Rune.value_and_grad params density))
     (fun g -> synced_all out (g p))
 
+(* The outer product of a vector taken from the lower triangle of each of 256
+   covariances of 11 variables in float64, as an observation takes it from a
+   Gaussian's. They fill 250 kB, past a core's first cache, where a row is best
+   stored upwards. *)
+let downdate () =
+  let n = 256 and m = 11 in
+  let covs = between f64 36 (-1.) 1. [| n; m; m |]
+  and gains = between f64 37 (-1.) 1. [| n; m |] in
+  warm
+    (Printf.sprintf "downdate-lower-float64-%dx%dx%d" n m m)
+    (fun () ->
+      Rune.jit (pair_fn ()) (fun p k ->
+          let column = Nx.reshape [| n; m; 1 |] k
+          and row = Nx.reshape [| n; 1; m |] k in
+          Nx.sub p (Nx.tril (Nx.mul column row))))
+    (fun f -> synced (f covs gains))
+
 (* [n] software devices of one set, named apart from every other set's. *)
 let software_set =
   let sets = ref 0 in
@@ -1350,6 +1367,7 @@ let jit_rows () =
       (fun () -> Rune.jit (svd_fn ()) (fun a -> Nx.svd f64 a))
       (fun f -> synced3 (f sym128));
     gaussian ();
+    downdate ();
     (* Sines of a buffer's angles in [[-30, 30]]; sines of angles a tanh
        bounds to [[-30, 30]], which need no long reduction, read net of the
        tanh row; and tanh, one exponential each. *)

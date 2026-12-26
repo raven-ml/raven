@@ -11664,16 +11664,20 @@ folded to another value.
   `host/gpt_oss_prefill_router`, whose two divisions came 100 lines apart, takes
   0.86 of the time by time, and rune's `Jit/matmul-f32-1024`, eight sums, 0.91.
   Stores by time would alternate between buffers. A kernel of jera's
-  `quad-cubature-3d-4-budget-2k` took 1.4 times as long so, and as long with only
-  its stores put so. A store leaves nothing held to sort it by, so they keep the
-  order of the graph where registers allow. A row of one axis then goes up in
-  memory, as a processor fetches ahead: of 11 `float64` under a gate, with its
-  data outside the first cache, it takes 0.74 of the time that it did with its
-  last 3 stored first, as by need. Lanes of two axes are not in the order of
-  memory in the graph. Of 4,178 recorded kernels 100 change: 55 have fewer stores
-  below the one before, 117 to 56 in all, and `91a13ebf` has 5 for none. It takes
-  1.34 times as long, 4 ns, and `271f7986` 1.17, 0.4 ns. All 100 take 1.00
-  (geometric mean), their data in cache.
+  `quad-cubature-3d-4-budget-2k` took 1.4 times as long so, and as long with
+  only its stores put so. A store leaves nothing held to sort it by, so they
+  keep the order of the graph where registers allow. A row of one axis then goes
+  up in memory, as a processor fetches ahead: of 11 `float64` under a gate, with
+  its data outside the first cache, it takes 0.74 of the time that it did with
+  its last 3 stored first, as by need. rune's
+  `Jit/downdate-lower-float64-256x11x11`, a rank-one update of lower triangles,
+  measures it. In whole programs that hold such rows, the gradient of a batch's
+  log determinant and a Gaussian process of 256 chains, the gain is below noise.
+  Lanes of two axes are not in the order of memory in the graph. Of 4,178
+  recorded kernels 100 change: 55 have fewer stores below the one before, 117 to
+  56 in all, and `91a13ebf` has 5 for none. It takes 1.34 times as long, 4 ns,
+  and `271f7986` 1.17, 0.4 ns. All 100 take 1.00 (geometric mean), their data in
+  cache.
   Chained, the branches of divisions run those that depend on the fewest others
   first, and no line moves past one. `Nx.betainc` on NVIDIA, 401 divisions and
   roots, then holds 253 registers and stores 491 more, for 146 and none.
