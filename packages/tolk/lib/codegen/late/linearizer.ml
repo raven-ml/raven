@@ -291,8 +291,8 @@ type held = {
   hold : Ops.t -> Ops.t list;
 }
 
-(* The most units that each of [files] holds of [lines] of [isa] in their order,
-   and what files of given units hold of them, from none placed. *)
+(* The most units that each of [files] holds of [lines] of [isa] in an order of
+   them, and what files of given units hold of them, from none placed. *)
 let holding ~files (isa : Isa.t) ~own ~sources lines =
   let file_of = Isa.file_of files and count = List.length files in
   (* The registers of no file, as flags, are [None]. *)
@@ -351,18 +351,21 @@ let holding ~files (isa : Isa.t) ~own ~sources lines =
     r.is_held <- r.to_read > 0
   in
   (* What each line adds to what each file holds, in the order of the list. *)
-  unplaced ();
-  let add u =
-    let freed = freed u in
-    List.iter read (Tbl.find named u);
-    Array.map Int.neg freed
+  let added lines =
+    unplaced ();
+    let add u =
+      let freed = freed u in
+      List.iter read (Tbl.find named u);
+      Array.map Int.neg freed
+    in
+    let added = Array.of_list (List.map add lines) in
+    Array.init count (fun k -> Array.map (fun by_file -> by_file.(k)) added)
   in
-  let added = Array.of_list (List.map add lines) in
-  let added_to k = Array.map (fun by_file -> by_file.(k)) added in
   let most_of added =
     let add (held, most) n = (held + n, Int.max most (held + n)) in
     snd (Array.fold_left add (0, 0) added)
   in
+  let most lines = Array.map most_of (added lines) in
   let hold_in size =
     let place_of = Tbl.create 256 in
     let place i u =
@@ -371,8 +374,8 @@ let holding ~files (isa : Isa.t) ~own ~sources lines =
       List.iter begins (Tbl.find named u)
     in
     List.iteri place lines;
+    let added = added lines in
     unplaced ();
-    let added = Array.init count added_to in
     let room = Array.copy size and lines = Array.of_list lines in
     let placed = Tbl.create 256 in
     let is_left u = not (Tbl.mem placed u) in
@@ -419,7 +422,7 @@ let holding ~files (isa : Isa.t) ~own ~sources lines =
     in
     { freed; fits; hold }
   in
-  (Array.init count (fun k -> most_of (added_to k)), hold_in)
+  (most, hold_in)
 
 (* The instructions of a part of [lines] that are there for their effects, which
    keep their order: each with the one before it in that part. *)
@@ -450,7 +453,8 @@ let effects ~own lines =
    [held] instructions of these latencies and starts [starts] a cycle: of the
    lines it is given, which are of [lines], those that [is_left]. [sequence]
    lists lines, each after its [operands], or what it reads [in_order], [place]
-   places a list, and [fits] compares the registers that two take. *)
+   places a list, and [fits] compares the registers that two orders of the same
+   lines take. *)
 let beside ~latency ~held ~starts ~own ~in_order ~operands ~with_ ~is_left
     ~sequence ~fits ~place lines =
   (* The cycle by which each line ends, where the lines that no other reads end
@@ -532,6 +536,7 @@ let beside ~latency ~held ~starts ~own ~in_order ~operands ~with_ ~is_left
      whatever the others hold. *)
   let place_row row =
     let needed = sequence ~operands row in
+    let fits = fits needed in
     let timed stored best =
       let us = by_time needed ~stored in
       if fits us ~than:best then us else Lazy.force best
@@ -600,17 +605,18 @@ let rec by_need ~threads (isa : Isa.t) lines =
         Tbl.replace placed u ();
         order := List.rev_append (own u) !order)
   in
-  (* Whether the list [us] holds no more registers of a file than there are, or
-     than the list [than] of the same lines. *)
+  (* Whether the order [us] of [lines] holds no more registers of a file than
+     there are, or than the order [than]. *)
   let files = isa.files threads in
   let count (file : Isa.file) = List.length file.registers in
   let size = Array.of_list (List.map count files) in
-  let fits us ~than =
-    let most us = fst (holding ~files isa ~own ~sources us) in
-    let held = most us in
-    Array.for_all2 ( <= ) held size
-    || Array.for_all2 ( <= ) held
-         (Array.map2 Int.max size (most (Lazy.force than)))
+  let fits lines =
+    let most, _ = holding ~files isa ~own ~sources lines in
+    fun us ~than ->
+      let held = most us in
+      Array.for_all2 ( <= ) held size
+      || Array.for_all2 ( <= ) held
+           (Array.map2 Int.max size (most (Lazy.force than)))
   in
   (* A register that holds a value before the list starts does from the
      start. *)
@@ -798,8 +804,8 @@ let by_wait ~workgroups ~threads (isa : Isa.t) lines =
       let size =
         let own u = [ u ] and sources = src_without_body in
         let count (file : Isa.file) = List.length file.registers in
-        fst (holding ~files isa ~own ~sources lines)
-        |> Array.to_list
+        let most, _ = holding ~files isa ~own ~sources lines in
+        Array.to_list (most lines)
         |> room lines ~workgroups ~threads
         |> List.map2 Int.min (List.map count files)
         |> Array.of_list
