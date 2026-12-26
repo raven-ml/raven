@@ -24,8 +24,8 @@
       extensions that a profile requires are not read: no kernel uses them;
     - [native], which is [rv64g].
 
-    Its features are extensions, each by its own name: [zba] and [zbb], as [b]
-    is read in the processor's name alone.
+    Its features are extensions, each by its own name. [b] is no feature: write
+    [zba] and [zbb].
 
     An arm64 processor's name brings no features: [fp16] is asked for by itself,
     as in ["arm64,apple-m1,fp16"], and halves are computed as floats without it.
