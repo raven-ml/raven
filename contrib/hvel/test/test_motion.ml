@@ -410,6 +410,17 @@ let reading =
         let q = Motion.to_quaternion_wxyz (motion m) in
         equal (Windtrap.array int) [| 4 |] (Nx.shape q);
         same 1e-15 (motion m) (Motion.of_quaternion_wxyz q));
+    prop "scale_translation keeps rotation and distributes over chain"
+      (Gen.triple rigid rigid (Gen.float_range 0.2 5.))
+      (fun (a, b, f) ->
+        let ma = motion a and mb = motion b and s = scalar f in
+        let sa = Motion.scale_translation ma s in
+        let sb = Motion.scale_translation mb s in
+        same 1e-13 (Motion.to_quaternion_wxyz ma) (Motion.to_quaternion_wxyz sa);
+        same 1e-13 (of_v (f *: a.shift)) (Motion.translation sa);
+        same 1e-12
+          (Motion.scale_translation (Motion.chain [ ma; mb ]) s)
+          (Motion.chain [ sa; sb ]));
   ]
 
 let () =

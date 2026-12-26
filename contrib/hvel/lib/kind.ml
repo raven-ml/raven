@@ -102,6 +102,7 @@ let several f k xs =
 (* Elements *)
 
 let read kind x = Algebra.read kind.blades x
+let blades kind = kind.blades
 let write_by f kind a = Algebra.write_by ~by:("Hvel." ^ f) kind.blades a
 let write kind a = Algebra.write kind.blades a
 

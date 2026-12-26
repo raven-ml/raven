@@ -318,27 +318,54 @@ let to_number a = number_by ~by:"Hvel.Algebra.to_number" a
 (* For the kinds, whose elements hold tensors on batches that broadcast. None of
    these raises then. *)
 
-let by = "Hvel.Algebra"
-let inner a b = number_by ~by (multiply ~by ~keep:(fun _ _ k -> k = []) a b)
-let norm2 a = inner a (reverse a)
+let inner_by ~by a b = number_by ~by (multiply ~by ~keep:(fun _ _ k -> k = []) a b)
+let inner a b = inner_by ~by:"Hvel.Algebra.inner" a b
+let norm2 a = inner_by ~by:"Hvel.Algebra.norm2" a (reverse a)
 
 let coefficient b a =
+  let by = "Hvel.Algebra.coefficient" in
   let s, k = key ~by b in
   let c, x = Option.value (Blades.find_opt k a.parts) ~default:(0., None) in
   numbers ~by a (s *. c, x)
 
 let without basis a =
+  let by = "Hvel.Algebra.without" in
   let keys = keys ~by basis in
   select (fun k -> not (List.exists (fun (_, k') -> k = k') keys)) a
 
 let where c a b =
-  let source = join ~by a b in
-  let _, like = source_of ~by { a with source } in
+  let by = "Hvel.Algebra.where" in
+  let c = Nx.Prim.lent ~by c in
+  let batch, like = source_of ~by { a with source = join ~by a b } in
+  let batch =
+    match Nx.broadcast_shapes [ Nx.shape c; batch ] with
+    | batch -> batch
+    | exception Invalid_argument _ ->
+        invalid_argf "%s: condition %a and batch %a do not broadcast" by
+          Nx.pp_shape (Nx.shape c) Nx.pp_shape batch
+  in
   let choose _ x y =
     let tensor x = tensor ~like (Option.value x ~default:(0., None)) in
     Some (1., Some (Nx.where c (tensor x) (tensor y)))
   in
-  { parts = Blades.merge choose a.parts b.parts; source }
+  { parts = Blades.merge choose a.parts b.parts; source = Some (batch, like) }
+
+let matrix basis f =
+  let by = "Hvel.Algebra.matrix" in
+  let ks = keys ~by basis in
+  let columns =
+    List.map (fun (s, k) -> f (of_terms None [ (k, (s, None)) ])) ks
+  in
+  let source =
+    List.fold_left
+      (fun acc col -> join ~by { col with source = acc } col)
+      None columns
+  in
+  let source = Some (source_of ~by { parts = Blades.empty; source }) in
+  let tensors =
+    List.map (fun col -> write_by ~by basis { col with source }) columns
+  in
+  Nx.stack ~axis:(-1) tensors
 
 (* The exponential *)
 

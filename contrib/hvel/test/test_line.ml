@@ -354,6 +354,16 @@ let rounding =
         | _ -> fail "four columns");
   ]
 
+let scaling =
+  [
+    prop "scale matches Line.make on scaled point"
+      (Gen.triple place direction (Gen.float_range 0.2 5.))
+      (fun (p, d, f) ->
+        let l = line p d in
+        let expected = Line.make ~point:(of_v (f *: p)) ~direction:(of_v d) in
+        same 1e-13 expected (Line.scale l (scalar f)));
+  ]
+
 let () =
   exit
     (run "hvel line"
@@ -365,4 +375,5 @@ let () =
          group "meet_sphere" spheres;
          group "normalize" normalizing;
          group "rounding" rounding;
+         group "scaling" scaling;
        ])

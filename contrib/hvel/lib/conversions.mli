@@ -7,6 +7,13 @@
 
 type ('b, 'd) x := (float, 'b, 'd) Nx.t
 
+val point_basis : Algebra.basis
+val line_basis : Algebra.basis
+val plane_basis : Algebra.basis
+val sphere_basis : Algebra.basis
+val circle_basis : Algebra.basis
+val motion_basis : Algebra.basis
+
 val of_motion : ('b, 'd) x -> ('b, 'd) Algebra.t
 val to_motion : ('b, 'd) Algebra.t -> ('b, 'd) x
 val of_point : ('b, 'd) x -> ('b, 'd) Algebra.t

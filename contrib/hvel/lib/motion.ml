@@ -159,6 +159,16 @@ let interpolate a b t =
 
 let normalize m = Kind.normalize "Motion.normalize" Kind.motion m
 
+let scale_translation m factor =
+  let m, factor =
+    Kind.(two "Motion.scale_translation" motion m number factor)
+  in
+  let q = Numbers.part 0 4 m in
+  let d = Numbers.scale factor (Numbers.part 4 8 m) in
+  match Nx.broadcast_arrays [ q; d ] with
+  | [ q; d ] -> Nx.concatenate ~axis:(-1) [ q; d ]
+  | _ -> assert false
+
 (* Reading *)
 
 (* The image of the origin. *)

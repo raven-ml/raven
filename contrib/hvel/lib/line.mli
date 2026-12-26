@@ -10,6 +10,7 @@ type ('b, 'd) x := (float, 'b, 'd) Nx.t
 val make : point:('b, 'd) x -> direction:('b, 'd) x -> ('b, 'd) x
 val through : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 val move : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
+val scale : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 val distance : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 val closest : ('b, 'd) x -> ('b, 'd) x -> ('b, 'd) x
 

@@ -3,6 +3,15 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+(* Bases *)
+
+let point_basis = Kind.blades Kind.point
+let line_basis = Kind.blades Kind.line
+let plane_basis = Kind.blades Kind.plane
+let sphere_basis = Kind.blades Kind.sphere
+let circle_basis = Kind.blades Kind.circle
+let motion_basis = Kind.blades Kind.motion
+
 (* To elements *)
 
 let of_kind f kind x = Kind.read kind (Kind.one f kind x)

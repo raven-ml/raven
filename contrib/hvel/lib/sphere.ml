@@ -5,6 +5,11 @@
 
 let read s = Kind.read Kind.sphere s
 let weight s = Algebra.coefficient [ Origin ] s
+let axis x = Nx.unsqueeze ~axes:[ -1 ] x
+
+let tiny x =
+  let eps = (Nx.Dtype.float_format (Nx.dtype x)).epsilon in
+  eps *. eps
 
 (* Building *)
 
@@ -16,6 +21,24 @@ let of_plane p =
   let p = Kind.(one "Sphere.of_plane" plane p) in
   let p = Kind.(read plane p) in
   Kind.write Kind.sphere Algebra.(-p)
+
+let of_surface ~point:p ~normal ~curvature =
+  let p, normal, curvature =
+    Kind.(three "Sphere.of_surface" point p vector normal number curvature)
+  in
+  let n = Numbers.unit normal in
+  let v = Nx.sub (Numbers.scale curvature p) n in
+  let k =
+    Nx.sub
+      (Nx.mul_s (Nx.mul curvature (Numbers.square p)) 0.5)
+      (Nx.vecdot p n)
+  in
+  let k, curvature =
+    match Nx.broadcast_arrays [ k; curvature ] with
+    | [ k; curvature ] -> (k, curvature)
+    | _ -> assert false
+  in
+  Nx.concatenate ~axis:(-1) [ v; axis k; axis curvature ]
 
 let around center square_radius =
   let half = Algebra.of_number (Nx.mul_s square_radius 0.5) in
@@ -37,6 +60,46 @@ let through p q r s =
 
 let move m s = Kind.move "Sphere.move" Kind.sphere m s
 
+let scale s factor =
+  let s, factor = Kind.(two "Sphere.scale" sphere s number factor) in
+  let o = Nx.ones_like factor in
+  let weights = Nx.stack ~axis:(-1) [ o; o; o; factor; Nx.recip factor ] in
+  Nx.mul s weights
+
+(* In the orthonormal coordinates [o4 = k - w / 2] and [o5 = k + w / 2],
+   [norm2 s = |v|² + o4² - o5²]. Where that is positive, dividing by its root
+   keeps the surface; otherwise [(v, o4)] is scaled onto the sphere
+   [|v'|² + o4'² = 1 + o5²], falling back to [+z] at [v = o4 = 0]. *)
+let normalize_by f s =
+  let s = Kind.one f Kind.sphere s in
+  let v = Numbers.part 0 3 s in
+  let k = Numbers.item 3 s in
+  let w = Numbers.item 4 s in
+  let o4 = Nx.sub k (Nx.mul_s w 0.5) in
+  let o5 = Nx.add k (Nx.mul_s w 0.5) in
+  let u4_sq = Nx.add (Numbers.square v) (Nx.square o4) in
+  let o5_sq = Nx.square o5 in
+  (* Compute norm2 via Algebra to avoid O(d^4) cancellation in o4^2 - o5^2. *)
+  let n2 = Algebra.norm2 (read s) in
+  let eps2 = tiny s in
+  let spacelike = Nx.greater_s n2 eps2 in
+  let safe_n2 = Nx.where spacelike n2 (Nx.ones_like n2) in
+  let radial = Numbers.scale (Nx.recip (Nx.sqrt safe_n2)) s in
+  let has_u4 = Nx.greater_s u4_sq eps2 in
+  let safe_u4_sq = Nx.where has_u4 u4_sq (Nx.ones_like u4_sq) in
+  let r_target = Nx.sqrt (Nx.add_s o5_sq 1.) in
+  let scale4 = Nx.div r_target (Nx.sqrt safe_u4_sq) in
+  let z = Nx.zeros_like o5 in
+  let fallback_v = Nx.stack ~axis:(-1) [ z; z; r_target ] in
+  let v' = Nx.where (axis has_u4) (Numbers.scale scale4 v) fallback_v in
+  let o4' = Nx.where has_u4 (Nx.mul o4 scale4) z in
+  let k' = axis (Nx.mul_s (Nx.add o4' o5) 0.5) in
+  let w' = axis (Nx.sub o5 o4') in
+  let cone_proj = Nx.concatenate ~axis:(-1) [ v'; k'; w' ] in
+  Nx.where (axis spacelike) radial cone_proj
+
+let normalize s = normalize_by "Sphere.normalize" s
+
 (* Reading *)
 
 let center s = Conversions.to_point (read Kind.(one "Sphere.center" sphere s))
@@ -44,6 +107,47 @@ let square_radius s = Nx.div (Algebra.norm2 s) (Nx.square (weight s))
 
 let radius s =
   Numbers.root (square_radius (read Kind.(one "Sphere.radius" sphere s)))
+
+let curvature s =
+  let s = Kind.(one "Sphere.curvature" sphere s) in
+  let n2 = Algebra.norm2 (read s) in
+  let ok = Nx.greater_s n2 0. in
+  Numbers.quotient ok (Numbers.item 4 s) (Numbers.root n2)
+
+let normal_at s p =
+  let s, p = Kind.(two "Sphere.normal_at" sphere s point p) in
+  let v = Numbers.part 0 3 s in
+  let w = Numbers.item 4 s in
+  let g = Nx.sub (Numbers.scale w p) v in
+  let g2 = Numbers.square g in
+  let has = Nx.greater_s g2 (tiny s) in
+  let safe_g2 = Nx.where has g2 (Nx.ones_like g2) in
+  let z = Nx.zeros_like g2 in
+  let fallback = Nx.stack ~axis:(-1) [ z; z; Nx.ones_like g2 ] in
+  Nx.where (axis has) (Numbers.scale (Nx.recip (Nx.sqrt safe_g2)) g) fallback
+
+(* For a unit-norm sphere [(v, k, w)], [|v|² - 1 = 2 k w], so the signed step
+   [(|v| - 1) / w] from the origin along [v / |v|] is [2 k / (|v| + 1)], which
+   stays finite at [w = 0]. *)
+let closest s =
+  let s = normalize_by "Sphere.closest" s in
+  let v = Numbers.part 0 3 s in
+  let k = Numbers.item 3 s in
+  let v2 = Numbers.square v in
+  let has_v = Nx.greater_s v2 (tiny s) in
+  let v_norm =
+    Nx.where has_v
+      (Nx.sqrt (Nx.where has_v v2 (Nx.ones_like v2)))
+      (Nx.zeros_like v2)
+  in
+  let safe_v_norm = Nx.where has_v v_norm (Nx.ones_like v_norm) in
+  let z = Nx.zeros_like v_norm in
+  let fallback = Nx.stack ~axis:(-1) [ z; z; Nx.ones_like v_norm ] in
+  let dir =
+    Nx.where (axis has_v) (Numbers.scale (Nx.recip safe_v_norm) v) fallback
+  in
+  let t = Nx.div (Nx.mul_s k 2.) (Nx.add_s v_norm 1.) in
+  Numbers.scale t dir
 
 (* Measures *)
 
