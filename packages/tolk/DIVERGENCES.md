@@ -8899,8 +8899,8 @@ folded to another value.
   the sources), as tinygrad compared them before 57f9e9e. The kernel's nodes
   are numbered in that order once, by inserting them, sources first, into a
   treap over an order-maintenance list, where a node's sources compare by their
-  numbers; ties then compare numbers. `TUPLE_ORDER=0` keeps tinygrad's order,
-  and so does a kernel in instructions.
+  numbers; ties then compare numbers. `TUPLE_ORDER=0` keeps tinygrad's order.
+  `Linearizer.by_need` lists a kernel in instructions anew (D568).
 - **Reason:** (d): the order of the statements reaches NVRTC's scheduler and
   Clang's, which keep much of it. On mochi's RTX 5000 Ada (to re-measure on
   fudge), in toposort order against this one: `stream/q8_0-512` 173 µs and 147,
