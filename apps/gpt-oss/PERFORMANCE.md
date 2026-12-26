@@ -197,8 +197,8 @@ multiplies them as integers, as above.
   the host with Q8_0.
 
 ```bash
-dune build @apps/gpt-oss/bench/bench   # raven, on the first GPU that opens
-GPT_OSS_DEVICE=cpu dune build @apps/gpt-oss/bench/bench   # raven on the host
+dune build --profile release @apps/gpt-oss/bench/bench   # raven, on the first GPU that opens
+GPT_OSS_DEVICE=cpu dune build --profile release @apps/gpt-oss/bench/bench   # raven on the host
 apps/gpt-oss/bench/llama_cpp.sh        # llama.cpp
 apps/gpt-oss/bench/llama_cpp.sh cpu    # llama.cpp on the host
 uv run apps/gpt-oss/bench/vllm_offline.py

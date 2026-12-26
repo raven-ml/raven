@@ -1,6 +1,8 @@
 ; mynd's rows: sowilo's, timing the calls that replace them, and mynd's own.
-; Not attached to runtest: run it with `dune build @contrib/mynd/bench/bench`,
-; or run the built exe (`list` prints the rows, `bless` records them).
+; Not attached to runtest: run it with `dune build --profile release
+; @contrib/mynd/bench/bench`, or run the built exe (`list` prints the rows,
+; `bless` records them). Baselines are of the release profile: dev inlines
+; nothing across modules.
 
 (executable
  (name bench_mynd)

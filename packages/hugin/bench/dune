@@ -14,8 +14,9 @@
  (modules bench_plot)
  (libraries hugin hugin.vg.raster nx thumper))
 
-; Not attached to runtest on purpose: run with
-; `dune build --profile release @packages/hugin/bench/bench`.
+; Not attached to runtest on purpose: run with `dune build --profile release
+; @packages/hugin/bench/bench`. Baselines are of the release profile: dev
+; inlines nothing across modules.
 
 (rule
  (alias bench)

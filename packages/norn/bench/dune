@@ -10,8 +10,9 @@
  (name bench_norn)
  (libraries nx norn norn.model posteriordb rig rig.gpus rune thumper))
 
-; Not attached to runtest on purpose: run with `dune build @bench`
-; (or run the built exe directly; `list` prints case ids).
+; Not attached to runtest on purpose: run with `dune build --profile release
+; @bench` (or run the built exe directly; `list` prints case ids). Baselines
+; are of the release profile: dev inlines nothing across modules.
 
 (rule
  (alias bench)

@@ -37,7 +37,7 @@
    outside the bench suite: run it by hand on a GPU, with the weights in raven's
    cache (README.md says how to fetch them):
 
-   dune build apps/gpt-oss/bench/serve_bench.exe
+   dune build --profile release apps/gpt-oss/bench/serve_bench.exe
    ./_build/default/apps/gpt-oss/bench/serve_bench.exe --memory 12 *)
 
 let default_repo = "openai/gpt-oss-20b"

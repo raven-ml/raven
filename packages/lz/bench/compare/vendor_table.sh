@@ -7,7 +7,7 @@
 # minutes apart at most. VENDORS defaults to ~/wt/lz-vendors. Run from
 # the tree's root:
 #
-#   dune build packages/lz/bench/compare/vendor_table.exe
+#   dune build --profile release packages/lz/bench/compare/vendor_table.exe
 #   packages/lz/bench/compare/vendor_table.sh OUT [CORPUS...]
 #
 # OUT receives the vendor builds, the corpora and table.tsv. CORPUS

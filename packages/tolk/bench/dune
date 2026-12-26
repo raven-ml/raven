@@ -1,7 +1,8 @@
 ; The stage benchmarks of tolk's compiler, over programs recorded from
-; tinygrad. They are not attached to runtest: run them with `dune build @bench`,
-; or run the executable directly, never through `dune exec`, which sets
-; INSIDE_DUNE and redirects `--bless`.
+; tinygrad. They are not attached to runtest: run them with `dune build
+; --profile release @bench`, or run the executable directly, never through
+; `dune exec`, which sets INSIDE_DUNE and redirects `--bless`. Baselines are of
+; the release profile: dev inlines nothing across modules.
 
 (executable
  (name bench_tolk)

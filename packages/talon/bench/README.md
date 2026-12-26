@@ -78,7 +78,7 @@ escaped quotes. Each trial builds its input before measurement.
 ## Running the benchmarks
 
 ```bash
-dune build @packages/talon/bench/bench
+dune build --profile release @packages/talon/bench/bench
 ```
 
 Before measuring, the executable checks row counts and amounts for the

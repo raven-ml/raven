@@ -1,6 +1,7 @@
 ; Whisper's rows in PERFORMANCE.md, over the released checkpoints and a
 ; LibriSpeech recording that fetch.py fetches. Not attached to runtest:
-;   WHISPER_DEVICE=cuda dune build @apps/whisper/bench/bench
+;   WHISPER_DEVICE=cuda dune build --profile release @apps/whisper/bench/bench
+; Baselines are of the release profile: dev inlines nothing across modules.
 ; WHISPER_DEVICE (cpu, the default, or a GPU) chooses the rows. Each device
 ; keeps a baseline file of its own: whisper.thumper for the host's rows,
 ; whisper-cuda.thumper for CUDA's.

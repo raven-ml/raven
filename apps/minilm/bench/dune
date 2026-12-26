@@ -1,7 +1,8 @@
 ; minilm's rows: all-MiniLM-L6-v2 embedding a sentence on the
 ; host, over the checkpoint the command fetches. Not attached to runtest:
-;   dune build @apps/minilm/bench/bench
-; Its baseline, minilm.thumper on fudge, is not recorded yet.
+;   dune build --profile release @apps/minilm/bench/bench
+; Its baseline, minilm.thumper on fudge, is not recorded yet. Baselines are of
+; the release profile: dev inlines nothing across modules.
 
 ; A row whose program rune's compiler declines fails, in release too, where
 ; benches record: it would time nx's operations under a compiled row's name.

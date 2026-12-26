@@ -1,6 +1,7 @@
 ; AION-1's rows in ../PERFORMANCE.md that a suite holds, against pytorch.py's
 ; timings of AION-1's own code. Not attached to runtest:
-;   AION_DEVICE=cuda dune build @apps/aion/bench/bench
+;   AION_DEVICE=cuda dune build --profile release @apps/aion/bench/bench
+; Baselines are of the release profile: dev inlines nothing across modules.
 ; AION_DEVICE (cpu or a GPU), AION_EAGER and AION_BATCH choose the rows.
 ; [--warm] compiles the kernels into tolk's disk cache first, in a process of
 ; its own, so the measurement compiles nothing.

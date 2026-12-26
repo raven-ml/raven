@@ -186,7 +186,7 @@ kernels as raven joins its launches, 969 ms with them kept apart, which
 ```bash
 dune exec apps/tessera/bin/main.exe -- preprocess \
   --polygons apps/tessera/bench/tile.geojson --year 2024 --out tile
-TESSERA_TILE=tile TESSERA_DEVICE=cuda dune build @apps/tessera/bench/bench
+TESSERA_TILE=tile TESSERA_DEVICE=cuda dune build --profile release @apps/tessera/bench/bench
 uv run apps/tessera/bench/pytorch.py UPSTREAM tile cuda
 apps/tessera/bench/whole.sh UPSTREAM tile DIR
 DEBUG=2 dune exec apps/tessera/bin/main.exe -- encode --model DIR/student_medium.pt \

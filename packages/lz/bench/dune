@@ -1,5 +1,6 @@
-; lz's bench suite, not attached to runtest: run it with `dune build
-; @packages/lz/bench/bench`, or run the built exe from this directory.
+; lz's bench suite, not attached to runtest: run it with `dune build --profile
+; release @packages/lz/bench/bench`, or run the built exe from this directory.
+; Baselines are of the release profile: dev inlines nothing across modules.
 ; Every bench rule takes the workspace lock %{workspace_root}/bench.
 
 (executable

@@ -16,7 +16,7 @@ of zeros, one long match, into a destination of exactly its size and into
 one with room past its output. One row decodes 8 MiB of base64's digits,
 literals of 6 bits each. Run from the tree's root on a quiet machine:
 
-    dune build @packages/lz/bench/bench
+    dune build --profile release @packages/lz/bench/bench
 
 or run `bench_lz.exe` from this directory (`list` prints the rows,
 `bless` records them in `lz.thumper`).
@@ -70,7 +70,7 @@ there:
 
     mkdir -p OUT
     curl -fLo OUT/silesia.zip https://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip
-    dune build packages/lz/bench/compare/vendor_table.exe
+    dune build --profile release packages/lz/bench/compare/vendor_table.exe
     packages/lz/bench/compare/vendor_table.sh OUT silesia text columns random
 
 | row | lz MB/s | vendor MB/s | lz / vendor | lz bytes | vendor bytes | zlib MB/s | text | columns | random |

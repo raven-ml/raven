@@ -1,8 +1,9 @@
 ; TESSERA's rows on a tile, against pytorch.py's timings of TESSERA's own
 ; code (../PERFORMANCE.md). Not attached to runtest:
-;   TESSERA_TILE=DIR TESSERA_DEVICE=cuda dune build @apps/tessera/bench/bench
-; Each device keeps a baseline file of its own: tessera.thumper for the
-; host's rows, tessera-cuda.thumper for CUDA's.
+;   TESSERA_TILE=DIR TESSERA_DEVICE=cuda dune build --profile release @apps/tessera/bench/bench
+; Baselines are of the release profile: dev inlines nothing across modules.
+; Each device keeps a baseline file of its own: tessera.thumper for the host's
+; rows, tessera-cuda.thumper for CUDA's.
 
 ; A row whose program rune's compiler declines fails, in release too, where
 ; benches record: it would time nx's operations under a compiled row's name.

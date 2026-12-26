@@ -79,7 +79,7 @@ cd apps/gpt-oss/test && ../../../_build/default/apps/gpt-oss/test/test_stream.ex
 ## Benchmarks
 
 ```bash
-dune build @apps/gpt-oss/bench/bench
+dune build --profile release @apps/gpt-oss/bench/bench
 ```
 
 times gpt-oss-20b over its weights in raven's cache, fetched as above, on the

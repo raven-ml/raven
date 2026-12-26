@@ -1,6 +1,7 @@
-; hvel's rows. Not attached to runtest: run it with `dune build
-; @contrib/hvel/bench/bench`, or run the built exe (`list` prints the rows,
-; `bless` records them).
+; hvel's rows. Not attached to runtest: run it with `dune build --profile
+; release @contrib/hvel/bench/bench`, or run the built exe (`list` prints the
+; rows, `bless` records them). Baselines are of the release profile: dev
+; inlines nothing across modules.
 
 ; A row whose program rune's compiler declines fails, in release too, where
 ; benches record: it would time nx's operations under a compiled row's name.

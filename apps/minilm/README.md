@@ -47,5 +47,5 @@ sentence-transformers 6.3.0 on a tiny random model of the same
 architecture that `test/gen/tiny.py` writes, and holds the index to
 exhaustive scoring. `test/check/released.py` compares the command with
 sentence-transformers on the released weights; it needs them, so it runs
-outside runtest. `dune build @apps/minilm/bench/bench` times an
-embedding of one sentence; its fudge baseline is not recorded yet.
+outside runtest. `dune build --profile release @apps/minilm/bench/bench` times
+an embedding of one sentence; its fudge baseline is not recorded yet.

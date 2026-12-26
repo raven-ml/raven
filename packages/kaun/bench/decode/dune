@@ -2,9 +2,10 @@
  (name bench_decode)
  (libraries nx rig rig.gpus nx.quant rune kaun kaun.engine thumper unix))
 
-; Not attached to runtest on purpose: run with `dune build @bench`. [--warm]
-; compiles every case into tolk's disk cache first, in a process of its own, so
-; the measurement compiles nothing.
+; Not attached to runtest on purpose: run with `dune build --profile release
+; @bench`. Baselines are of the release profile: dev inlines nothing across
+; modules. [--warm] compiles every case into tolk's disk cache first, in a
+; process of its own, so the measurement compiles nothing.
 
 (rule
  (alias bench)

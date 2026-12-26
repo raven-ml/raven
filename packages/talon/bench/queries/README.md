@@ -134,9 +134,9 @@ case ids that end in `/talon`, such as `groupby/1e8/q03/talon`:
 
 ```sh
 export TALON_BENCH_DATA=DATA
-dune exec packages/talon/bench/queries/bench_h2o.exe -- list
-dune exec packages/talon/bench/queries/bench_h2o.exe -- check -f groupby/1e7
-dune exec packages/talon/bench/queries/bench_decision.exe -- bless -f decision/sf1
+dune exec --profile release packages/talon/bench/queries/bench_h2o.exe -- list
+dune exec --profile release packages/talon/bench/queries/bench_h2o.exe -- check -f groupby/1e7
+dune exec --profile release packages/talon/bench/queries/bench_decision.exe -- bless -f decision/sf1
 ```
 
 Each case loads its workload's tables before thumper measures it, and each

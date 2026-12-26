@@ -1,6 +1,8 @@
 ; jord's rows: each rasterizing rule over a landmask tile's grid. Not attached
-; to runtest: run it with `dune build @contrib/jord/bench/bench`, or run the
-; built exe (`list` prints the rows, `bless` records them).
+; to runtest: run it with `dune build --profile release
+; @contrib/jord/bench/bench`, or run the built exe (`list` prints the rows,
+; `bless` records them). Baselines are of the release profile: dev inlines
+; nothing across modules.
 
 (executable
  (name bench_jord)

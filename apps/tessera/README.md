@@ -88,7 +88,7 @@ TESSERA's commit e368539f.
 ```bash
 dune exec apps/tessera/bin/main.exe -- preprocess \
   --polygons apps/tessera/bench/tile.geojson --year 2024 --out tile
-TESSERA_TILE=tile TESSERA_DEVICE=cuda dune build @apps/tessera/bench/bench
+TESSERA_TILE=tile TESSERA_DEVICE=cuda dune build --profile release @apps/tessera/bench/bench
 ```
 
 times TESSERA on a real tile, 5 × 5 km south of Vienna in 2024, at random

@@ -221,5 +221,5 @@ CPU's C renderer, and, as `warm`, what a later process does instead: reading
 the schedule and the programs back from the disk cache. Its programs are graphs recorded from tinygrad for the
 `Prepare` suite (`test/codegen/prepare`), among them a block of gpt-oss
 prefilling and decoding. `bench/tolk.thumper` is its baseline. Run it with
-`dune build @packages/tolk/bench/bench`, or directly from `_build`, never
-through `dune exec`.
+`dune build --profile release @packages/tolk/bench/bench`, or directly from
+`_build`, never through `dune exec`.

@@ -190,7 +190,7 @@ record the fixtures in `test/upstream` and `test/mmu`, as `test/dune` says.
 ## Benchmarks
 
 ```bash
-AION_DEVICE=cuda dune build @apps/aion/bench/bench
+AION_DEVICE=cuda dune build --profile release @apps/aion/bench/bench
 uv run apps/aion/bench/pytorch.py cuda
 ```
 

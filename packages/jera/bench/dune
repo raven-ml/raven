@@ -10,9 +10,10 @@
  (name bench_jera)
  (libraries jera rune nx thumper))
 
-; Not attached to runtest on purpose: run with `dune build @bench`, or run the
-; built exe directly. [--warm] runs each compiled setup once to fill tolk's
-; disk cache before the measurement workers start.
+; Not attached to runtest on purpose: run with `dune build --profile release
+; @bench`, or run the built exe directly. Baselines are of the release profile:
+; dev inlines nothing across modules. [--warm] runs each compiled setup once to
+; fill tolk's disk cache before the measurement workers start.
 
 (rule
  (alias bench)
