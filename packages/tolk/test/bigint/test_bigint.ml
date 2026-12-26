@@ -690,6 +690,8 @@ let each_bit op f (a, b) =
   cover "an operand past int" (not (B.fits_int a && B.fits_int b));
   equal (list int) (List.map2 op (bits a w) (bits b w)) (bits r w)
 
+let minus_3_70 = B.neg (B.pow (B.of_int 3) 70) (* of 111 bits *)
+
 let field_examples =
   [
     (B.minus_one, 0, Sys.int_size - 1);
@@ -697,7 +699,13 @@ let field_examples =
     (B.minus_one, 3, 100);
     (int_min, 0, 64);
     (int_min, Sys.int_size - 1, 1);
+    (int_min, 0, Sys.int_size);
+    (int_max, 0, Sys.int_size);
     (B.zero, 0, 1);
+    (* on a limb's edge, inside one, and past the last *)
+    (minus_3_70, 30, 60);
+    (minus_3_70, 29, 31);
+    (minus_3_70, 300, 90);
   ]
 
 let bits_section =

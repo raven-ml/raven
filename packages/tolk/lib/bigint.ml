@@ -347,7 +347,17 @@ let check_field fn off len =
       (Printf.sprintf "Bigint.%s: bits %d to %d are not a field" fn off
          (off + len - 1))
 
-let field n off len = logand (shift_right n off) (pred (shift_left one len))
+(* The bits of a field in limbs, the last with a clear sign: a field of [len]
+   bits leaves at least one bit of its [len / bits + 1] limbs. *)
+let field n off len =
+  let l = limbs n and q = off / bits and r = off mod bits in
+  let last = len / bits in
+  normalize
+    (Array.init (last + 1) (fun j ->
+         let low = limb l (j + q) lsr r in
+         let high = limb l (j + q + 1) lsl (bits - r) in
+         let kept = if j < last then mask else (1 lsl (len mod bits)) - 1 in
+         low lor high land kept))
 
 let extract n off len =
   check_field "extract" off len;
@@ -360,9 +370,9 @@ let extract n off len =
 
 let signed_extract n off len =
   check_field "signed_extract" off len;
-  if is_small n && len <= Sys.int_size then
+  if is_small n then
     let v = to_small n asr Int.min off (Sys.int_size - 1) in
-    let s = Sys.int_size - len in
+    let s = Int.max 0 (Sys.int_size - len) in
     of_small ((v lsl s) asr s)
   else
     let e = extract n off len in
