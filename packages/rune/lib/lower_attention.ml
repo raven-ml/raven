@@ -1195,12 +1195,12 @@ let block id (n, w) =
     let g = range Global (Int n) id in
     ([ g ], Ops.O.(g * int w))
 
-(* [across u ~warp ~slot ~rows acc ~inside ~op ~init x] is, for each slot [s] of
-   a lane, [op]'s fold from [init s] of [x s] over the lanes that share the
-   slot's row, through workgroup memory at [slot] of [acc], a cell for each lane
-   of each of the workgroup's [rows] rows, written through [inside]; and the
-   memory after the writes. *)
-let across u ~warp ~slot ~rows acc ~inside ~op ~init x =
+(* [across u ~warp ~slot ~rows acc ~inside ~op x] is, for each slot [s] of a
+   lane, [op]'s fold of [x s] over the lanes that share the slot's row, from the
+   first lane's, through workgroup memory at [slot] of [acc], a cell for each
+   lane of each of the workgroup's [rows] rows, written through [inside]; and
+   the memory after the writes. *)
+let across u ~warp ~slot ~rows acc ~inside ~op x =
   let f = u.f and tc = u.tc and lane = u.lane in
   let sharers = 1 lsl count Nb tc.frag_c.lanes in
   let buf = Shape.placeholder ~slot ~addrspace:Local [ rows * sharers ] acc in
@@ -1215,8 +1215,8 @@ let across u ~warp ~slot ~rows acc ~inside ~op ~init x =
   in
   let got = Ops.after buf [ put ] in
   let total s =
-    List.fold_left op (init s)
-      (List.init sharers (fun i -> ld got (at s + int i)))
+    let shared = List.init sharers (fun i -> ld got (at s + int i)) in
+    List.fold_left op (List.hd shared) (List.tl shared)
   in
   (Array.init f.slots total, got)
 
@@ -1463,14 +1463,14 @@ let core c a xs =
     let x2 = Array.map (Array.map fst) x2 in
     let m_old = Array.init slots (fun s -> ld (inside m_j) (int s)) in
     let l_old = Array.init slots (fun s -> ld (inside l_j) (int s)) in
-    (* Each row's maximum over its lane's scores, then over its sharers'. *)
+    (* Each row's maximum over m_old and its lane's scores, then over its
+       sharers'. *)
     let part s =
       List.fold_left Ops.maximum m_old.(s)
         (of_slot u ~tiles:ntiles s (fun nt e -> x2.(nt).(e)))
     in
     let mx, red_r =
-      across u ~warp ~slot:slot_red ~rows:bq acc ~inside ~op:Ops.maximum
-        ~init:(Array.get m_old) part
+      across u ~warp ~slot:slot_red ~rows:bq acc ~inside ~op:Ops.maximum part
     in
     let mu =
       Array.map
@@ -1526,7 +1526,6 @@ let core c a xs =
   (* Each row's sum over its sharers, through workgroup memory. *)
   let total, _ =
     across u ~warp ~slot:slot_sum ~rows:bq acc ~inside:Fun.id ~op:( + )
-      ~init:(fun _ -> fl acc 0.)
       (fun s -> ld l_out (int s))
   in
   let out = Arith.dtype a.out in
@@ -2364,9 +2363,7 @@ let derivative c a tr (part, cols) xs =
     | Some r ->
         let total, _ =
           across u ~warp ~slot:slot_rises ~rows:count acc ~inside:Fun.id
-            ~op:( + )
-            ~init:(fun _ -> fl acc 0.)
-            (r.out loop)
+            ~op:( + ) (r.out loop)
         in
         Array.get total
   in
