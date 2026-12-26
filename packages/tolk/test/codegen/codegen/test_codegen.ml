@@ -12026,6 +12026,15 @@ let splits_rows_of_vectors () =
 
 (* [out[a * 4096 + b * 64] = 1] for [a] and [b] below 64: both loops fill a
    host, and every trip of either moves the store past a line. *)
+let loops_in_blocks sink =
+  (* The bound of the loop that splits is the launch's. *)
+  let is_block u =
+    Ops.is Range u
+    && Ops.op_in_backward_slice_with_self ~calls:Skip (Ops.nth u 0) [ Param ]
+  in
+  List.filter is_block (Ops.toposort ~calls:Skip (Blocks.split sink))
+  |> List.map Ops.axis_id
+
 let splits_the_first_of_alike_loops first =
   let loop k = Ops.range ~axis_type:Weak ~dtype:Int32 (Int 64) [ k ] in
   let a = loop first and b = loop (1 - first) in
@@ -12034,17 +12043,31 @@ let splits_the_first_of_alike_loops first =
   let at = Ops.O.((a * n 4096) + (b * n 64)) in
   let store = Ops.store (Ops.index out [ at ]) (Ops.float 1.) in
   let kernel = Ops.kernel_info () in
-  let split = Blocks.split (Ops.sink ~kernel [ Ops.end_ store [ a; b ] ]) in
-  (* The bound of the loop that splits is the launch's. *)
-  let is_block u =
-    Ops.is Range u
-    && Ops.op_in_backward_slice_with_self ~calls:Skip (Ops.nth u 0) [ Param ]
-  in
   equal
     (list (list int))
     [ [ first ] ]
-    (List.filter is_block (Ops.toposort ~calls:Skip split)
-    |> List.map Ops.axis_id)
+    (loops_in_blocks (Ops.sink ~kernel [ Ops.end_ store [ a; b ] ]))
+
+(* [out[15 - k + row * 16] = 1] for [row] and [k] below 16, the place computed
+   in [dt]: blocks of rows hold a line each, and those of [k] share them all. In
+   uint8 a step of -1 is 255. With [past], the place is [k + row * 16] past a
+   parameter of [dt]: a step of 1, whether or not the place wraps. The place
+   reads [k] first, the loop that runs in blocks where the steps are unknown. *)
+let splits_rows_at_an_index_of (dt, past) =
+  let loop k = Ops.range ~axis_type:Weak ~dtype:Int32 (Int 16) [ k ] in
+  let k = loop 0 and row = loop 1 in
+  let at =
+    if past then
+      let p = Ops.variable ~dtype:dt "p" (Dtype.min dt) (Dtype.max dt) in
+      Ops.O.(p + Ops.cast (k + (row * int 16)) dt)
+    else Ops.cast Ops.O.(int 15 - k + (row * int 16)) dt
+  in
+  let store = Ops.store (Ops.index (float_param 256 0) [ at ]) (Ops.float 1.) in
+  let kernel = Ops.kernel_info () in
+  equal
+    (list (list int))
+    [ [ 1 ] ]
+    (loops_in_blocks (Ops.sink ~kernel [ Ops.end_ store [ k; row ] ]))
 
 (* A kernel whose buffers take the slots 0 and 2, and which reads a variable:
    the block's bounds take the first two slots past the buffers', and the
@@ -12363,6 +12386,19 @@ let blocks =
         splits_rows_of_vectors;
       cases "of loops alike in all of it, the first splits"
         ~id:(Printf.sprintf "loop %d") [ 0; 1 ] splits_the_first_of_alike_loops;
+      cases "a store moves by the signed step of its index, whatever its type"
+        ~id:(fun (dt, past) ->
+          Dtype.name dt ^ if past then ", past a parameter" else ", going down")
+        [
+          (Uint8, false);
+          (Int16, false);
+          (Uint16, false);
+          (Int32, false);
+          (Uint32, false);
+          (Uint8, true);
+          (Int32, true);
+        ]
+        splits_rows_at_an_index_of;
       test "stores of separate loops split none" leaves_separate_loops;
       test "a store of no loop splits none" leaves_a_store_of_no_loop;
       test "a reduction's loop is never split" leaves_a_reduction;

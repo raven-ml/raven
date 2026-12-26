@@ -1838,6 +1838,70 @@ let long_shifts_gen =
   and+ ks = array ~size:(constant long_lanes) (of_list counts) in
   (dt, cdt, xs, ks)
 
+(* 300 longs at an index loaded from memory, whose type counts them but not
+   their 600 words: [out[k] = x[at[k]]], or [out[at[k]] = x[k]] if [writes]. *)
+let long_access ~writes at_type n =
+  let k = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let buffer slot size dt = Shape.placeholder ~slot [ size ] dt in
+  let at = Ops.index (buffer 2 n at_type) [ k ] in
+  let few = Ops.index (buffer 0 n Int64) [ k ]
+  and many = Ops.index (buffer 1 300 Int64) [ at ] in
+  let store = if writes then Ops.store many few else Ops.store few many in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~name:"long_access" ~opts_to_apply:[] ())
+    [ Ops.end_ store [ k ] ]
+
+let run_long_access ~writes at_type places ~few ~many =
+  let i n : Dtype.value = `Int (Bigint.of_int n) in
+  let words xs = in_words Dtype.Int64 (Array.map i xs) in
+  let prg =
+    Codegen.to_program
+      (long_access ~writes at_type (List.length places))
+      (Kernel_opts.target_of_cell "EMULATED_DTYPES=long" (Run.renderer Rig.host))
+  in
+  let out =
+    Run.on Rig.host prg
+      [
+        (0, words few); (1, words many); (2, Array.of_list (List.map i places));
+      ]
+  in
+  let slot = if writes then 1 else 0 in
+  Array.map as_int (of_long_words Dtype.Int64 (List.assoc slot out))
+
+let long_indices =
+  let places =
+    Dtype.
+      [
+        (Uint8, [ 0; 127; 128; 200; 255 ]);
+        (Int8, [ 0; 63; 64; 100; 127 ]);
+        (Uint16, [ 0; 127; 128; 200; 299 ]);
+        (Int32, [ 0; 127; 128; 200; 299 ]);
+      ]
+  in
+  let id (dt, _) = Dtype.name dt in
+  group "an emulated long lies where an index of a narrow type says"
+    [
+      cases "read" ~id places (fun (dt, places) ->
+          let n = List.length places in
+          equal (list int)
+            (List.map (fun p -> 1000 + p) places)
+            (Array.to_list
+               (run_long_access ~writes:false dt places ~few:(Array.make n 0)
+                  ~many:(Array.init 300 (fun p -> 1000 + p)))));
+      cases "written" ~id places (fun (dt, places) ->
+          let written =
+            run_long_access ~writes:true dt places
+              ~few:(Array.init (List.length places) (fun k -> k + 1))
+              ~many:(Array.make 300 0)
+          in
+          equal
+            (list (pair int int))
+            (List.mapi (fun k p -> (p, k + 1)) places)
+            (List.filter
+               (fun (_, x) -> x <> 0)
+               (List.mapi (fun p x -> (p, x)) (Array.to_list written))));
+    ]
+
 let long_shifts_prop =
   prop "an emulated 64-bit shift reads the whole of its count" ~count:60
     (Gen.with_pp
@@ -2045,6 +2109,7 @@ let sixty_four_bits =
                (undefined_casts ~on:on_32_bits k [ values ])));
       long_to_narrow_prop;
       long_shifts_prop;
+      long_indices;
     ]
 
 (* Goldens *)

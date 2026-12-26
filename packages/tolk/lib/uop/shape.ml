@@ -123,11 +123,19 @@ let split_sints ss =
     (function Sym u -> Either.Left u | Int n -> Either.Right n)
     ss
 
+(* One of 32 bits is left in its type: cast, the size [(o + 3) - o] would no
+   longer simplify, as [o + 3] may wrap. *)
+let unwrapped ?dtype:(wide = Dtype.Weak_int) u =
+  if Dtype.is_int (dtype u) && Dtype.bitsize (dtype u) < 32 then cast u wide
+  else u
+
 module Sint = struct
   type node = t
   type t = sint
 
   let node : t -> node = function Int n -> int n | Sym u -> u
+
+  let wide s = unwrapped (node s)
 
   (* Integers compute exactly, as Python's do, and a result past [int] raises
      rather than wraps. *)
@@ -138,7 +146,7 @@ module Sint = struct
   let arith fz fu a b =
     match (a, b) with
     | Int x, Int y -> of_z (fz (Bigint.of_int x) (Bigint.of_int y))
-    | _ -> Sym (fu (node a) (node b))
+    | _ -> Sym (fu (wide a) (wide b))
 
   let ( + ) = arith Bigint.add add
   let ( - ) = arith Bigint.sub sub
@@ -150,7 +158,7 @@ module Sint = struct
       (div ~rounding:`Floor)
 
   let ( % ) = arith (fun x y -> Value.to_z Value.(`Int x % `Int y)) mod_
-  let neg = function Int n -> Int 0 - Int n | Sym u -> Sym (neg u)
+  let neg = function Int n -> Int 0 - Int n | s -> Sym (neg (wide s))
 
   (* A product of integers is taken whole, so that a zero makes it zero past
      partial products that do not fit. *)
@@ -164,7 +172,7 @@ module Sint = struct
   let compare fi fu a b =
     match (a, b) with
     | Int x, Int y -> Known (fi x y)
-    | _ -> Cond (fu (node a) (node b))
+    | _ -> Cond (fu (wide a) (wide b))
 
   let ( < ) = compare Stdlib.( < ) lt
   let ( <= ) = compare Stdlib.( <= ) le
@@ -191,8 +199,10 @@ let smax_smin ~name ~combine ~pick ss =
   | [], None -> invalid_argf "%s of nothing" name
   | [], Some n -> Int n
   | u :: rest, n ->
-      ssimplify
-        (List.fold_left combine u (rest @ List.map int (Option.to_list n)))
+      let others =
+        List.map (fun u -> unwrapped u) rest @ List.map int (Option.to_list n)
+      in
+      ssimplify (List.fold_left combine (unwrapped u) others)
 
 let smax ss = smax_smin ~name:"smax" ~combine:maximum ~pick:Stdlib.max ss
 let smin ss = smax_smin ~name:"smin" ~combine:minimum ~pick:Stdlib.min ss

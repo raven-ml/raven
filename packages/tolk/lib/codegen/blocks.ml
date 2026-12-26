@@ -38,8 +38,9 @@ let pm_keep_loads =
 (* The bytes by which the address of the store [st] moves at a trip of [r], the
    ranges [rs] other than [r] at 0: its offset at [r] = 1 less its offset at [r]
    = 0, simplified. A store of a vector writes through a shrink of the buffer
-   from that offset. [None] where the difference is no constant, as an offset
-   read from memory makes it.
+   from that offset. The difference is a value of the signed type of the
+   offset's width: a step of -1 is 255 in uint8. [None] where it is no constant,
+   as an offset read from memory makes it.
 
    Loads stay whole. One may be ordered after a loop that runs no trip at [r] =
    1, as the whole vectors do where only a rest is left, and whose accesses at
@@ -58,8 +59,11 @@ let step rs r st =
       let next = offset_at 1 in
       if Nodes.mem r (ranges next) then None
       else
-        match ssimplify (alu next Op.Sub [ offset_at 0 ]) with
-        | Int d -> Some (abs d * Dtype.itemsize (dtype buf))
+        match ssimplify O.(next - offset_at 0) with
+        | Int d ->
+            let bits = Dtype.bitsize (dtype next) in
+            let d = Bigint.(to_int (signed_extract (of_int d) 0 bits)) in
+            Some (abs d * Dtype.itemsize (dtype buf))
         | Sym _ -> None)
   | _ -> None
 

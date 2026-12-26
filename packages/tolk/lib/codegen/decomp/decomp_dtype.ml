@@ -161,9 +161,11 @@ let reindex ?(mul = 1) idx off =
   match (op idx, src idx) with
   | Op.Shrink, buf :: i :: _ ->
       if mul <> 1 then invalid_arg "can't reindex SHRINK with mul != 1";
-      replace idx ~op:Op.Index ~src:[ buf; O.(i + int off) ]
+      replace idx ~op:Op.Index
+        ~src:[ buf; O.(unwrapped ~dtype:Int32 i + int off) ]
   | _, buf :: i :: rest ->
-      replace idx ~src:(buf :: O.((i * int mul) + int off) :: rest)
+      replace idx
+        ~src:(buf :: O.((unwrapped ~dtype:Int32 i * int mul) + int off) :: rest)
   | _ -> invalid_arg "reindex needs a buffer and an index"
 
 (* A long as its two words, low first. [dt], where an operation takes it, is the

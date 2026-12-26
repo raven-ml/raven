@@ -99,6 +99,13 @@ val ssimplify : Ops.t -> Ops.sint
 (** [ssimplify u] is [simplify u] as an [Int] if it is an integer constant, a
     [Sym] otherwise. *)
 
+val unwrapped : ?dtype:Dtype.t -> Ops.t -> Ops.t
+(** [unwrapped ~dtype u] is [u] cast to [dtype], by default {!Dtype.Weak_int},
+    if [u] is of an integer type of 8 or 16 bits, and [u] otherwise. An offset
+    of such a type may lie in an axis its type does not count to the end of, and
+    wraps beside a constant: [3 + 254] is [1] in 8 bits. One of 32 bits counts
+    every axis of less than 2{^ 31} elements. *)
+
 val smax : Ops.sint list -> Ops.sint
 (** [smax ss] is the greatest of [ss], a {!Op.Max} node if some are symbolic,
     simplified.
@@ -123,7 +130,7 @@ val to_z : Ops.t -> Bigint.t
     symbolic. It is exact: a result that does not fit an [int] raises
     [Invalid_argument], and a quotient or remainder of integers by [0] raises
     [Division_by_zero]. A divisor [0] with a symbolic operand builds the node,
-    as any divisor does. *)
+    as any divisor does. A symbolic operand computes {!unwrapped}. *)
 module Sint : sig
   type node := Ops.t
   type t = Ops.sint

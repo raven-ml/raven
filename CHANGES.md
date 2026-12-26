@@ -248,6 +248,10 @@ covers files.
   `graph_rewrite does not terminate` or `attempting multiple stores`. Where one
   of them also loads what a later loop stores, a kernel may still raise the
   first, and a few that compiled now do.
+- `Shape.pad` and `Shape.shrink` at an offset of 8 or 16 bits no longer give
+  wrong elements or sizes in an axis longer than its type counts, and with
+  `EMULATED_DTYPES=long` a kernel no longer reads or writes a wrong 64-bit
+  integer, or past its buffer, at an index of 8 or 16 bits.
 - On NVIDIA, AMD and Metal GPUs, a float sum of more than 256 terms no longer
   gives a wrong value to what else its loop computes: another reduction over the
   same axis, such as `max` or an integer sum, or a cell that each step stores

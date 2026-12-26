@@ -13026,3 +13026,28 @@ folded to another value.
 - **Pinned by:** the Ops suite's `at_trip` and `assuming › assumes nothing of the
   range of a node inside that closes it`; the Codegen suite's `a loop inside
   another over its range runs trips of its own, by instructions`.
+
+## D753. Sizes and offsets of 8 or 16 bits compute in a wider type
+
+- **tinygrad:** `mixin/movement.py` and `uop/ops.py`, which add, subtract and
+  compare a movement's offsets and sizes in their own types; `codegen/decomp/dtype.py`
+  `reindex`, which computes the place of a long's words in its index's type.
+- **tolk:** `Shape.unwrapped`, in `Shape.Sint`, `Shape.smax`, `Shape.smin` and
+  `Decomp_dtype.reindex`.
+- **Differs:** an operand of an integer type under 32 bits is cast first, to a
+  weak integer or, once weak integers have their types, to `int32`. One of 32
+  bits keeps its type, which counts every axis of less than 2^31 elements: cast,
+  a shrink from `o` to `o + 3` would no longer be known to hold 3. An emulated
+  long is two words, so the places of 2^30 longs or more still wrap in 32 bits.
+- **Reason:** (e): beside a constant an offset wrapped in its own type, where 256
+  is 0. At a `uint8` offset of 254 a pad of 3 elements into 300 held zeros alone,
+  and a shrink from 3 on, shrunk again, read the elements 1 to 3 for 257 to 259.
+  3 elements padded by 200 before and 100 after were 47, from an offset of 0 to
+  256 were 0, and a run of 3 of 256, its offset known to be under 100, raised
+  `invalid SHRINK bounds`. Under `EMULATED_DTYPES=long` the long at a loaded
+  `uint8` 200 was the 72nd, and one at an `int8` past 63 lay outside its buffer.
+- **Pinned by:** the Indexing suite's `at an offset of a type that does not count
+  the axis`; the Shape suite's `an index of a narrow type reaches an axis of more
+  elements than it` and `a run past the last element raises, whatever its index's
+  type`; the Decomp_dtype suite's `an emulated long lies where an index of a
+  narrow type says`.

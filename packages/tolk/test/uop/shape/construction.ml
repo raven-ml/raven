@@ -488,6 +488,34 @@ let movement =
         (fun () ->
           rejects (fun () -> Shape.flip p [ 0; 0 ]);
           rejects (fun () -> Shape.flip (Shape.param 1 Float32) [ 0 ]));
+      cases "an index of a narrow type reaches an axis of more elements than it"
+        ~id:(fun (dt, n, run) ->
+          Format.asprintf "%d of %d by %a" run n Dtype.pp dt)
+        Dtype.
+          [
+            (Uint8, 255, 1);
+            (Uint8, 256, 1);
+            (Uint8, 256, 3);
+            (Uint8, 300, 3);
+            (Int8, 128, 1);
+            (Int8, 128, 3);
+            (Uint16, 65_536, 4);
+            (Int16, 32_768, 4);
+          ]
+        (fun (dt, n, run) ->
+          let i = Ops.Sym (Ops.variable ~dtype:dt "i" (i 0) (i 99)) in
+          let moved from m =
+            Shape.shape (Shape.mop (param [ from ] 0 Int8) m)
+          in
+          equal shape (ints [ run ]) (moved n (Shrink [ (i, Int run) ]));
+          equal shape (ints [ n ]) (moved run (Pad [ (i, Int n) ])));
+      cases "a run past the last element raises, whatever its index's type"
+        ~id:(fun (dt, n, _) -> Format.asprintf "of %d by %a" n Dtype.pp dt)
+        Dtype.[ (Uint8, 256, 254); (Int8, 128, 126) ]
+        (fun (dt, n, least) ->
+          let i = Ops.variable ~dtype:dt "i" (i least) (Dtype.max dt) in
+          let run : Ops.movement = Shrink [ (Sym i, Int 3) ] in
+          rejects (fun () -> Shape.shape (Shape.mop (param [ n ] 0 Int8) run)));
       test
         "shrink, shrink_to, pad and pad_to raise for a list of another length"
         (fun () ->

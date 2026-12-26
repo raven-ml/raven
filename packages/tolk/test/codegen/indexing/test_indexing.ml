@@ -367,9 +367,188 @@ let loaded_row () =
        (Reshape (ints [ 12 ]))
        [ Ops.O.((row * int 4) + j) ])
 
+(* Movements at an offset of a type that does not count to the end of the axis.
+   The elements of a source are the numbers from 1, and 0 pads them. *)
+
+let offset dt = Ops.variable ~dtype:dt "offset" (z 0) (Dtype.max dt)
+let elements_of n = Shape.param ~shape:[ Int n ] 0 Int32
+
+(* The element at the place [k] of [moved], movements of a source of [n], the
+   offset being [at]. *)
+let element n moved ~at k =
+  let rec read u idxs =
+    if Ops.op u = Op.Param then Ops.index u idxs
+    else
+      let x = Ops.nth u 0 in
+      read x (Indexing.apply_movement_op (Shape.shape x) (Shape.marg u) idxs)
+  in
+  let place = Ops.variable "place" (z 0) (z (1 lsl 20)) in
+  Interpreter.eval
+    ~vars:[ ("offset", z at); ("place", z k) ]
+    ~buffers:[ (0, elements [ n ]) ]
+    (read (Shape.simplify ~rules:Shape.mop_cleanup moved) [ place ])
+
+let at_offset (dt, n, at, _) = Format.asprintf "%d of %d by %a" at n Dtype.pp dt
+let consts = list Dtypes.const
+
+let pads_at (dt, n, at, cells) =
+  let moved = Shape.mop (elements_of 3) (Pad [ (Sym (offset dt), Int n) ]) in
+  let holds k = element 3 moved ~at k in
+  equal consts
+    (List.map (fun (_, v) -> z v) cells)
+    (List.map (fun (k, _) -> holds k) cells);
+  let others =
+    List.filter
+      (fun k -> not (List.mem_assoc k cells))
+      (List.init (min n 300) Fun.id)
+  in
+  equal consts (List.map (fun _ -> z 0) others) (List.map holds others)
+
+let shrinks_at first (dt, n, at, cells) =
+  let source = Shape.shrink (elements_of n) [ Some (Int first, Int n) ] in
+  let moved = Shape.mop source (Shrink [ (Sym (offset dt), Int 3) ]) in
+  equal consts (List.map z cells) (List.init 3 (element n moved ~at))
+
+let holds_the_rest (dt, n, at, left) =
+  match
+    Shape.shape (Shape.shrink (elements_of n) [ Some (Sym (offset dt), Int n) ])
+  with
+  | [ Sym size ] ->
+      equal Dtypes.const (z left)
+        (Interpreter.eval ~vars:[ ("offset", z at) ] size)
+  | _ -> fail "one symbolic size"
+
+(* A pad of 3 elements by an offset before them and by the rest after. *)
+let pads_around (dt, n, at, cells) =
+  let after = n - at - 3 in
+  let moved = Shape.pad (elements_of 3) [ Some (Sym (offset dt), Int after) ] in
+  (match Shape.shape moved with
+  | [ Sym size ] ->
+      equal ~msg:"its size" Dtypes.const (z n)
+        (Interpreter.eval ~vars:[ ("offset", z at) ] size)
+  | _ -> fail "one symbolic size");
+  equal consts
+    (List.map (fun (_, v) -> z v) cells)
+    (List.map (fun (k, _) -> element 3 moved ~at k) cells)
+
+let keeps_a_run dt =
+  let o : Ops.sint = Sym (offset dt) in
+  let stop = Shape.Sint.(o + Int 3) in
+  match Shape.shape (Shape.shrink (elements_of 300) [ Some (o, stop) ]) with
+  | [ Int size ] -> equal int 3 size
+  | _ -> fail "a size that is not known"
+
+(* A pad by less than nothing drops the first elements. *)
+let drops (dt, n, by, left, first) =
+  let before = Ops.variable ~dtype:dt "offset" (Dtype.min dt) (z (-1)) in
+  let moved = Shape.pad (elements_of n) [ Some (Sym before, Int 0) ] in
+  (match Shape.shape moved with
+  | [ Sym size ] ->
+      equal ~msg:"its size" Dtypes.const (z left)
+        (Interpreter.eval ~vars:[ ("offset", z by) ] size)
+  | _ -> fail "one symbolic size");
+  equal ~msg:"its first" Dtypes.const (z first) (element n moved ~at:by 0)
+
+(* An end that a caller writes with the operations of nodes, in the offset's own
+   type, whatever the offset. *)
+let keeps_a_built_run () =
+  let o =
+    Ops.variable ~dtype:Int32 "offset" (Dtype.min Int32) (Dtype.max Int32)
+  in
+  let stop = Ops.O.(o + Ops.int 3) in
+  match
+    Shape.shape (Shape.shrink (elements_of 300) [ Some (Sym o, Sym stop) ])
+  with
+  | [ Int size ] -> equal int 3 size
+  | _ -> fail "a size that is not known"
+
+let past_the_type =
+  group "at an offset of a type that does not count the axis"
+    Dtype.
+      [
+        cases "a pad holds the elements it moves" ~id:at_offset
+          [
+            (Uint8, 300, 0, [ (0, 1); (1, 2); (2, 3) ]);
+            (Uint8, 300, 254, [ (254, 1); (255, 2); (256, 3) ]);
+            (Uint8, 300, 255, [ (255, 1); (256, 2); (257, 3) ]);
+            (Int8, 172, 126, [ (126, 1); (127, 2); (128, 3) ]);
+            (Int8, 172, 127, [ (127, 1); (128, 2); (129, 3) ]);
+            ( Uint16,
+              65_836,
+              65_534,
+              [
+                (65_533, 0); (65_534, 1); (65_535, 2); (65_536, 3); (65_537, 0);
+              ] );
+            ( Int16,
+              33_068,
+              32_766,
+              [
+                (32_765, 0); (32_766, 1); (32_767, 2); (32_768, 3); (32_769, 0);
+              ] );
+          ]
+          pads_at;
+        cases "a shrink reads the elements it moves" ~id:at_offset
+          [
+            (Uint8, 300, 0, [ 1; 2; 3 ]);
+            (Uint8, 300, 254, [ 255; 256; 257 ]);
+            (Int8, 172, 127, [ 128; 129; 130 ]);
+            (Uint16, 65_836, 65_535, [ 65_536; 65_537; 65_538 ]);
+            (Int16, 33_068, 32_767, [ 32_768; 32_769; 32_770 ]);
+          ]
+          (shrinks_at 0);
+        cases "a shrink of all but 3 elements reads those it moves"
+          ~id:at_offset
+          [
+            (Uint8, 300, 0, [ 4; 5; 6 ]);
+            (Uint8, 300, 254, [ 258; 259; 260 ]);
+            (Int8, 172, 126, [ 130; 131; 132 ]);
+            (Uint16, 65_836, 65_534, [ 65_538; 65_539; 65_540 ]);
+            (Int16, 33_068, 32_766, [ 32_770; 32_771; 32_772 ]);
+          ]
+          (shrinks_at 3);
+        cases "a pad by an offset and more holds the elements it moves"
+          ~id:at_offset
+          [
+            (Uint8, 303, 200, [ (199, 0); (200, 1); (202, 3); (203, 0) ]);
+            (Uint8, 358, 255, [ (254, 0); (255, 1); (257, 3); (258, 0) ]);
+            (Int8, 230, 127, [ (126, 0); (127, 1); (129, 3); (130, 0) ]);
+            (Uint16, 65_638, 65_535, [ (65_535, 1); (65_537, 3); (65_538, 0) ]);
+            (Int16, 32_870, 32_767, [ (32_767, 1); (32_769, 3); (32_770, 0) ]);
+          ]
+          pads_around;
+        cases "a shrink from an offset to 3 past it holds 3 elements"
+          ~id:Dtype.name
+          [ Uint8; Int8; Uint16; Int16; Int32 ]
+          keeps_a_run;
+        test "a shrink from any int32 to a node 3 past it holds 3 elements"
+          keeps_a_built_run;
+        cases "a pad by a negative offset drops the elements before it"
+          ~id:(fun (dt, n, by, _, _) ->
+            Format.asprintf "%d of %d by %a" by n Dtype.pp dt)
+          [
+            (Int8, 300, -1, 299, 2);
+            (Int8, 300, -127, 173, 128);
+            (Int8, 300, -128, 172, 129);
+            (Int16, 33_000, -32_768, 232, 32_769);
+          ]
+          drops;
+        cases "a shrink to the end holds what is left" ~id:at_offset
+          [
+            (Uint8, 256, 0, 256);
+            (Uint8, 256, 255, 1);
+            (Uint8, 300, 10, 290);
+            (Int8, 128, 0, 128);
+            (Int8, 172, 127, 45);
+            (Uint16, 65_536, 0, 65_536);
+            (Int16, 32_768, 1, 32_767);
+          ]
+          holds_the_rest;
+      ]
+
 let apply_movement_op =
   group "apply_movement_op"
     [
+      past_the_type;
       movement_goldens;
       prop "a shrink's index reads the element it moves" (one `Shrink) index_law;
       prop "a permute's index reads the element it moves" (one `Permute)
