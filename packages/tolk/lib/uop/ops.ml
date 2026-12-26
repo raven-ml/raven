@@ -2996,15 +2996,29 @@ let rec ranges u =
     ~compute:compute_ranges u
 
 (* The node itself if it is a range, then the ranges of its sources in order of
-   first appearance, minus those it ends. *)
+   first appearance, minus those it ends. Sources mostly run inside the same
+   ranges, and the node then shares their set. *)
 and compute_ranges u =
+  let some rs = if Nodes.cardinal rs = 0 then None else Some rs in
   let all =
-    dedup_nodes (List.concat_map (fun s -> Nodes.to_list (ranges s)) u.src)
+    match List.filter_map (fun s -> some (ranges s)) u.src with
+    | [] -> Nodes.of_list []
+    | rs :: others -> (
+        let added rs' =
+          if rs' == rs then []
+          else List.filter (fun r -> not (Nodes.mem r rs)) (Nodes.to_list rs')
+        in
+        match List.concat_map added others with
+        | [] -> rs
+        | more -> Nodes.of_list (Nodes.to_list rs @ dedup_nodes more))
   in
-  let ended = ended_ranges u in
-  let inner = List.filter (fun r -> not (List.memq r ended)) all in
-  Nodes.of_list
-    (if u.op = Op.Range then u :: List.filter (fun r -> r != u) inner else inner)
+  let without ended =
+    List.filter (fun r -> not (List.memq r ended)) (Nodes.to_list all)
+  in
+  match ended_ranges u with
+  | _ when u.op = Op.Range -> Nodes.of_list (u :: without [ u ])
+  | [] -> all
+  | ended -> Nodes.of_list (without ended)
 
 let range_arg u =
   match (u.op, u.arg) with

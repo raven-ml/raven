@@ -243,6 +243,8 @@ covers files.
 
 ### Tolk (new)
 
+- Lowering a kernel to machine code takes 2 to 3% less time, and allocates 6%
+  less.
 - A kernel on short axes, as one over a batch of 2 by 2 matrices, fills a CPU's
   vector registers with whole matrices, and shuffles less. Scaling them by row
   and column takes 0.78 of the time on one core, where they fit its first cache.
