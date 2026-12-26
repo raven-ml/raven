@@ -391,7 +391,8 @@ let register_bytes (r : Renderer.t) g =
    computes as a mask and stores as bytes: Clang writes a run of constants one
    by one, at a third of the speed of a register at a time, and may a vector's
    lanes too. For an instruction set every type merges, but for loads that
-   scalars alone read, each of which would be taken out of its register. *)
+   scalars alone read, each of which would be taken out of its register, and in
+   any length where one instruction moves it. *)
 let lengths (r : Renderer.t) s g register =
   let dt = dtype g.key.buf in
   let read_alone () =
@@ -401,8 +402,14 @@ let lengths (r : Renderer.t) s g register =
     op u = Op.Load && List.for_all (( = ) Alone) (Tbl.listed s.readings u)
   in
   let fills = Renderer.fills_vectors r in
+  let any_length =
+    match r.output with Instructions i -> i.any_length | Source _ -> false
+  in
   match register with
   | _ when fills && all_accesses is_lone g -> [ 1 ]
+  | Some bytes when fills && any_length ->
+      let most = bytes / Dtype.itemsize dt in
+      List.init most (fun shorter -> most - shorter)
   | Some bytes
     when fills
          || Dtype.mem dt Dtype.(Float64 :: Int8 :: Uint8 :: merged)
@@ -542,12 +549,12 @@ let merge_group r s g =
     Option.is_some (divides (at first) (Bigint.of_int l))
   in
   let wraps = wraps g.key in
-  (* An instruction's access starts at any element. Where the index may wrap,
-     the lengths, which are powers of two, divide its values' count, so that an
-     access that starts at a multiple of its own ends before the index wraps. *)
+  (* An instruction's access starts at any element. Where the index may wrap, a
+     length that is a power of two divides its values' count, so that an access
+     that starts at a multiple of its own ends before the index wraps. *)
   let starts first l =
     (Renderer.fills_vectors r || is_multiple (Bigint.add first lead) l)
-    && ((not wraps) || is_multiple first l)
+    && ((not wraps) || (l land (l - 1) = 0 && is_multiple first l))
   in
   let fits run l =
     List.compare_length_with run l >= 0 && starts (fst (List.hd run)) l

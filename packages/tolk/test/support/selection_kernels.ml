@@ -722,6 +722,14 @@ let held dt = 32 / Dtype.itemsize dt
 (* The [n] elements of a buffer of [dt], as one address. *)
 let elements slot dt n = Ops.v Shrink ~src:[ buffer slot n dt; i32 0; i32 n ]
 
+(* The [n] elements of a buffer negated, written to another, all in one vector:
+   nothing past them is either buffer's. *)
+let negative_run dt n =
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let x = at (buffer 1 n dt) i in
+  let store = Ops.store (at (buffer 0 n dt) i) (Ops.neg x) in
+  sink ~opts:[ upcast 0 0 ] "negative_run" [ Ops.end_ store [ i ] ]
+
 (* The ways a vector is made of others that kernels have: a run, one lane in
    each, every other one, two vectors' lanes in turn, any half of one and any of
    another, the pairs of two, lanes of two in no order, and a column of rows of

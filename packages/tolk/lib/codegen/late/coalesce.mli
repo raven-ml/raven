@@ -62,7 +62,8 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
       ({!Renderer.t.byte_words}).
 
     Where tolk fills [r]'s vector registers ({!Renderer.fills_vectors}),
-    accesses of every type merge up to a register. A load of a float alone fills
+    accesses of every type merge up to a register, in any number if one
+    instruction moves it ({!Isa.t.any_length}). A load of a float alone fills
     every lane of a register, so an ungated one that is only read so, by an
     operation on vectors or in a stack that repeats it, merges with nothing,
     unless such an operation can read one lane of a register for all of its own
@@ -92,8 +93,9 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
     buffer is taken to start on a boundary of one vector register, or of 16
     bytes where [r] does not know its registers. No group is wider than that
     alignment. An unsigned index that reaches its type's last value inside the
-    buffer wraps to the first element: an access then also starts at a multiple
-    of its own length, and accesses of register memory do not merge.
+    buffer wraps to the first element: an access then is of a power of two
+    elements and starts at a multiple of its length, and accesses of register
+    memory do not merge.
 
     A merged load is a {!Op.Shrink} of the buffer from its first access's index,
     gate included, whose elements each former load reads by index; a merged

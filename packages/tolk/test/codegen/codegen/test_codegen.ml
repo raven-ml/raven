@@ -1853,6 +1853,7 @@ let stores_only see =
         { Isa.isel_matcher = rules select; jump = (fun ~holds:_ c _ -> c) };
     meeting = None;
     reads_lanes = false;
+    any_length = false;
     pre_regalloc_matcher = nothing;
     files = Fun.const [];
     guards = false;

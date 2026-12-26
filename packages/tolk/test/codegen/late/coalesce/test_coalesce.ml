@@ -28,6 +28,12 @@ let gpu8 =
 (* A renderer that selects instructions, on vector registers of 32 bytes. *)
 let selecting = Toy.renderer { general = 18; vector = 16 }
 
+(* The same, whose accesses move any number of elements. *)
+let any_length =
+  Toy.renderer
+    ~wrap:(fun isa -> { isa with any_length = true })
+    { general = 18; vector = 16 }
+
 let coalesce ?(renderer = vector) sink =
   Coalesce.memory_coalescing sink renderer
 
@@ -253,6 +259,47 @@ let lengths =
           equal runs
             (List.init 32 (fun o -> (o, 1)))
             (accesses Op.Load (coalesce ~renderer sink)));
+      cases "a run of any length is one access where one instruction moves it"
+        ~id:(fun (renderer, access, dtype, first, n, _) ->
+          Format.asprintf "%s %d %a from %d%s" (Op.name access) n Dtype.pp dtype
+            first
+            (if renderer == any_length then "" else ", by powers of two"))
+        [
+          (selecting, Op.Load, Dtype.Float32, 0, 3, [ (0, 2); (2, 1) ]);
+          (any_length, Load, Float32, 0, 3, [ (0, 3) ]);
+          (any_length, Store, Float32, 0, 3, [ (0, 3) ]);
+          (any_length, Load, Float32, 1, 3, [ (1, 3) ]);
+          (any_length, Load, Float32, 61, 3, [ (61, 3) ]);
+          (any_length, Load, Float32, 0, 7, [ (0, 4); (4, 3) ]);
+          (any_length, Load, Uint8, 0, 13, [ (0, 13) ]);
+          (any_length, Store, Uint8, 0, 13, [ (0, 13) ]);
+        ]
+        (fun (renderer, access, dtype, first, n, expected) ->
+          let b = Shape.param ~shape:[ Int 64 ] 0 dtype in
+          let offsets = List.init n (( + ) first) in
+          let sink =
+            if access = Op.Load then
+              Ops.sink [ Shape.stack (List.map (load_at b) offsets) ]
+            else stores b offsets
+          in
+          equal runs expected (accesses access (coalesce ~renderer sink)));
+      test
+        "3 elements from an index of 8 bits that wraps after the first stay \
+         apart" (fun () ->
+          let b = Shape.param ~shape:[ Int 256 ] 0 Dtype.Float32 in
+          let of_byte = Ops.int ~dtype:Dtype.Uint8 in
+          let i = Ops.range ~axis_type:Weak ~dtype:Uint8 (Int 86) [ 0 ] in
+          let place k = Ops.O.((i * of_byte 3) + of_byte k) in
+          let read k = Ops.load (at b (place k)) [] in
+          let sink = Ops.sink [ Shape.stack (List.init 3 read) ] in
+          let lanes =
+            Ops.toposort ~calls:Enter (coalesce ~renderer:any_length sink)
+            |> List.filter (Ops.is Op.Load)
+            |> List.map (fun u ->
+                let p = Ops.nth u 0 in
+                if Ops.is Op.Shrink p then int_of (Ops.nth p 2) else 1)
+          in
+          equal (list int) [ 1; 1; 1 ] lanes);
       cases "the rows of a matrix of odd rows are, with a compiler or without,"
         ~id:(fun (name, _, _, _, _) -> name)
         [

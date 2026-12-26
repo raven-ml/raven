@@ -405,6 +405,10 @@ val half_around : Ops.t
 val runs : (Dtype.t * int) list
 (** [runs] is types, each with the numbers of lanes between powers of two. *)
 
+val negative_run : Dtype.t -> int -> Ops.t
+(** [negative_run dt n] stores the [n] elements of the buffer 1, negated, in the
+    buffer 0, of [n] too, all in one vector. *)
+
 val runs_of_frame : Dtype.t * int -> Ops.t
 (** [runs_of_frame (dt, n)] doubles the first [n] elements of a copy of the
     buffer 1 in its frame, and stores their sums with the [n] after them in the

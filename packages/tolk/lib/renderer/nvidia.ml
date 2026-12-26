@@ -2660,7 +2660,7 @@ module Make () : S = struct
         general;
       ]
     in
-    Lines.isa ~reads_lanes:false ~selection ~guards:true
+    Lines.isa ~reads_lanes:false ~any_length:false ~selection ~guards:true
       ~meeting:(Some { enter; leave; waits = true })
       ~files ~spill ~fill ~framed
       ~pace:(Waits { latency; kept; room })

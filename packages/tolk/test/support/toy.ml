@@ -249,6 +249,7 @@ let isa m : Isa.t =
     selection = Fun.const { Isa.isel_matcher; jump };
     meeting = None;
     reads_lanes = false;
+    any_length = false;
     pre_regalloc_matcher = each (before_allocation m);
     files =
       Fun.const

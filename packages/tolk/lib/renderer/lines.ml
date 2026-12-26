@@ -378,7 +378,7 @@ let operations =
       Mulacc;
     ]
 
-let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
+let isa ~reads_lanes ~any_length ~selection ?(allocated = fun _ -> None)
     ?(from_memory = fun _ _ _ -> None) ?(guards = false) ~meeting ~files ~spill
     ~fill ~framed ?pace ?(joins = fun _ ~threads:_ -> true) ~asm set =
   let selection sink =
@@ -394,6 +394,7 @@ let isa ~reads_lanes ~selection ?(allocated = fun _ -> None)
     Isa.selection;
     meeting;
     reads_lanes;
+    any_length;
     pre_regalloc_matcher = each (before_allocation set);
     files;
     guards;

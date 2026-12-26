@@ -11290,7 +11290,9 @@ folded to another value.
 - **tolk:** `Coalesce.memory_coalescing`.
 - **Differs:** where tolk fills the target's vector registers
   (`Renderer.fills_vectors`):
-  - consecutive loads and stores of any type merge up to a vector register;
+  - consecutive loads and stores of any type merge up to a vector register, in
+    any number where one instruction moves it (`Isa.t`'s `any_length`, on
+    riscv64), and else in powers of two;
   - they merge from any element, whatever the index they start at is a multiple
     of, unless the index may wrap inside the buffer;
   - loads that scalar operations alone read stay apart;
@@ -11308,11 +11310,17 @@ folded to another value.
   element, and rows cut alike are moved to columns together: blocks of 34 bytes,
   a scale and 32 weights each, were read two bytes at a time, and
   `host/decode_8_bits` takes 0.61 times as long since they merge, on one x86-64
-  machine.
+  machine. A riscv64 vector has the length it is given, and 3 elements loaded as
+  2 and 1 were joined by a slide: `a * b + c` on 3 float64 values in one vector
+  takes 12 instructions of 27. x86-64 and arm64 move 3 elements by two
+  instructions, and values computed apart would be joined only to be parted.
 - **Pinned by:** the Coalesce suite, `the rows of a matrix of odd rows are`,
   `where instructions are selected, 16 bytes move as one from the second
   element`, `eight consecutive loads of floats, each repeated in a vector of 32
-  bytes, are`; the X86 selection suite, whose rows for lanes of 8, 16 and 64 bits
+  bytes, are`, `a run of any length is one access where one
+  instruction moves it` and `3 elements from an index of 8 bits that wraps after
+  the first stay apart`; the Riscv64 selection suite, `a vector of any length is
+  one access`; the X86 selection suite, whose rows for lanes of 8, 16 and 64 bits
   `every row is selected` reaches.
 
 ## D548. A loop that tests as it ends keeps its `Backedge` until it is a list

@@ -148,22 +148,28 @@ let covers_halves a =
       covers "starts within one" (in_order && k mod half > 0)
   | _ -> ()
 
+(* [n] values of [dt], the numbers from [from]. *)
+let counted dt from n =
+  Array.init n (fun k ->
+      if Dtype.is_bool dt then `Bool ((from + k) mod 3 = 0)
+      else of_int dt (from + k))
+
+let negative dt = function
+  | `Bool b -> `Bool (not b)
+  | #Dtype.value as v -> Dtype.truncate dt Dtype.Value.(~-v)
+
+let negates m (dt, n) =
+  let x = counted dt 10 n in
+  let out = m.run (compile m (negative_run dt n)) [ (1, x) ] in
+  equal_stored (Array.map (negative dt) x) (List.assoc 0 out)
+
 let gathers_its_lanes m a =
   let n = held a.dt in
-  let count from =
-    Array.init n (fun k ->
-        if Dtype.is_bool a.dt then `Bool ((from + k) mod 3 = 0)
-        else of_int a.dt (from + k))
-  in
-  let first = count 10 and second = count 60 in
-  let negated = function
-    | `Bool b -> `Bool (not b)
-    | #Dtype.value as v -> Dtype.truncate a.dt Dtype.Value.(~-v)
-  in
+  let first = counted a.dt 10 n and second = counted a.dt 60 n in
   let want =
     List.map
       (fun lane ->
-        negated
+        negative a.dt
           (match lane with
           | First k -> first.(k)
           | Second k -> second.(k)
@@ -1070,6 +1076,12 @@ let kernels m =
       ~id:Dtype.name
       Dtype.[ Int8; Uint16; Int32; Uint64 ]
       (stores_converted m);
+    cases "a vector is read and written in its buffer alone"
+      ~id:(fun (dt, n) -> Format.asprintf "%d %a" n Dtype.pp dt)
+      (List.concat_map
+         (fun dt -> List.map (fun n -> (dt, n)) [ 3; 5; 6; 7; 13 ])
+         every)
+      (negates m);
     prop "a vector holds the lanes it is made of" ~count:300
       ~examples:(List.concat_map patterns every)
       (Gen.with_pp pp_arrangement arrangement) (fun a ->

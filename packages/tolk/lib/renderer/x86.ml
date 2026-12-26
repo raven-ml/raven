@@ -2563,8 +2563,8 @@ module Make () : S = struct
   let em_x86_64 = 62 (* ELF's number of the machine *)
 
   let isa =
-    Lines.isa ~reads_lanes:false ~selection ~allocated ~from_memory
-      ~meeting:None
+    Lines.isa ~reads_lanes:false ~any_length:false ~selection ~allocated
+      ~from_memory ~meeting:None
       ~files:
         (Fun.const
            [

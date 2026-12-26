@@ -264,6 +264,7 @@ val operations : Op.Set.t
 
 val isa :
   reads_lanes:bool ->
+  any_length:bool ->
   selection:(Ops.t -> ('operand, 'code) selection) ->
   ?allocated:(Ops.t -> (Ops.t * Ops.t list) option) ->
   ?from_memory:(Ops.t -> int -> Ops.t -> Ops.t option) ->
@@ -278,18 +279,18 @@ val isa :
   asm:(Ops.t -> Ops.t list -> string) ->
   ('operand, 'code) set ->
   Isa.t
-(** [isa ~reads_lanes ~selection ~allocated ~from_memory ~guards ~meeting ~files
-     ~spill ~fill ~framed ~pace ~joins ~asm set] is the instruction set of a
-    machine:
+(** [isa ~reads_lanes ~any_length ~selection ~allocated ~from_memory ~guards
+     ~meeting ~files ~spill ~fill ~framed ~pace ~joins ~asm set] is the
+    instruction set of a machine:
     - the instructions of a kernel [sink] are those of
       [{!isel_matcher} (selection sink)], and its jumps [selection sink]'s;
     - [set]'s rules make the list ready and allocated ({!before_allocation},
       {!after_allocation}), after [allocated], the set's own rewrite of an
       allocated line where it has one (defaults to none);
-    - [reads_lanes], [from_memory] (defaults to none), [guards] (defaults to
-      [false]), [meeting], [files], [spill], [fill] and [framed] are {!Isa.t}'s
-      [reads_lanes], [from_memory], [guards], [meeting], [files], [spill],
-      [fill] and [insert_linearized], [pace] is its own, [None] if absent, and
-      [joins] is its [joins] (defaults to always);
+    - [reads_lanes], [any_length], [from_memory] (defaults to none), [guards]
+      (defaults to [false]), [meeting], [files], [spill], [fill] and [framed]
+      are {!Isa.t}'s [reads_lanes], [any_length], [from_memory], [guards],
+      [meeting], [files], [spill], [fill] and [insert_linearized], [pace] is its
+      own, [None] if absent, and [joins] is its [joins] (defaults to always);
     - the object of the program [prg] is [asm prg lines], with [lines] its
       allocated lines. *)

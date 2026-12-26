@@ -349,6 +349,10 @@ type t = {
       (** Whether an operation on vectors can read one lane of a register for
           all of its own. Where none can, a load of a float that fills a
           register is made alone ({!Coalesce.memory_coalescing}). *)
+  any_length : bool;
+      (** Whether one instruction loads or stores any number of elements up to a
+          register. Where it moves a power of two of them, so do the accesses
+          that {!Coalesce.memory_coalescing} makes. *)
   pre_regalloc_matcher : lines;
       (** The rewrites that make the list of selected instructions
           {{!lists}ready}, but for its loops and branches: each compare is put

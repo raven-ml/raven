@@ -2198,7 +2198,7 @@ module Make () : S = struct
   let em_riscv = 243 (* ELF's number of the machine *)
 
   let isa cpu =
-    Lines.isa ~reads_lanes:false
+    Lines.isa ~reads_lanes:false ~any_length:true
       ~selection:(Fun.const (selection cpu))
       ~meeting:None
       ~files:

@@ -209,11 +209,35 @@ let recorded k =
   print_string (listing (compile k));
   expect (output ())
 
+(* A vector of any length is one access, whose length the processor is set. *)
+let sets_its_length (dt, n) =
+  let code = lines (listing (compile (negative_run dt n))) in
+  let having part = List.filter (contains part) code in
+  let bits = Dtype.bitsize dt in
+  let length = Printf.sprintf "vsetivli zero, %d, e%d," n bits in
+  let moves = Printf.sprintf "v%ce%d.v" in
+  equal ~msg:"lengths set" int 1 (List.length (having "vset"));
+  equal ~msg:"the length" int 1 (List.length (having length));
+  equal ~msg:"reads" int 1 (List.length (having (moves 'l' bits)));
+  equal ~msg:"writes" int 1 (List.length (having (moves 's' bits)))
+
 let () =
   let tile (h, w) = Printf.sprintf "%d x %d" h w in
   exit
   @@ run "riscv64 selection"
        [
+         cases "a vector of any length is one access"
+           ~id:(fun (dt, n) -> Format.asprintf "%d %a" n Dtype.pp dt)
+           Dtype.
+             [
+               (Float64, 3);
+               (Float32, 3);
+               (Float32, 5);
+               (Float32, 7);
+               (Uint8, 13);
+               (Uint8, 15);
+             ]
+           sets_its_length;
          cases "a kernel of any length computes vectors"
            ~id:(fun (k : kernel) -> k.name)
            [

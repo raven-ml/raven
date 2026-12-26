@@ -1822,7 +1822,7 @@ module Make () : S = struct
   let em_aarch64 = 183 (* ELF's number of the machine *)
 
   let isa =
-    Lines.isa ~reads_lanes:true ~selection ~meeting:None
+    Lines.isa ~reads_lanes:true ~any_length:false ~selection ~meeting:None
       ~files:
         (Fun.const
            [

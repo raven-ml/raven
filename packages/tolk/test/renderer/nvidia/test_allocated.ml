@@ -95,6 +95,7 @@ let isa general =
       Isa.selection = (fun _ -> invalid_arg "nothing is selected");
       meeting = None;
       reads_lanes = false;
+      any_length = false;
       pre_regalloc_matcher = rules (ready ~choices);
       files =
         Fun.const

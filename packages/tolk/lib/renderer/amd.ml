@@ -2609,7 +2609,8 @@ module Make () : S = struct
       in
       [ masks; scalars; vectors ]
     in
-    Lines.isa ~reads_lanes:false ~selection ~allocated ~guards:true
+    Lines.isa ~reads_lanes:false ~any_length:false ~selection ~allocated
+      ~guards:true
       ~meeting:(Some { enter; leave = set_executing; waits = false })
       ~files ~spill ~fill ~framed ~joins ~asm set
 
