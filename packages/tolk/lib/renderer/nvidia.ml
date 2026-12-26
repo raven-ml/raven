@@ -2620,12 +2620,32 @@ module Make () : S = struct
   let quarter_registers = 512
   let registers_step = 8
 
-  let groups = function
+  (* The most processors of a chip that runs these instructions, among which a
+     launch shares its workgroups: the 144 of the full AD102 (NVIDIA Ada GPU
+     Architecture, Ada AD102 GPU). One value serves all the set's architectures,
+     so that a kernel's code is the same for every card. The full GA100 has 128
+     (NVIDIA A100 Tensor Core GPU Architecture). *)
+  let most_processors = 144
+  let quarters = 4
+  let threads_in_step = 32
+
+  let room lines ~workgroups ~threads = function
     | [ _; _; general ] ->
-        let registers =
-          Helpers.round_up (general + 1 + kept_by_processor) registers_step
+        let kept = 1 + kept_by_processor in
+        let registers = Helpers.round_up (general + kept) registers_step in
+        let shared_bytes = Gpu.bytes Local lines in
+        let at_once =
+          Int.max 1 (Rig_nv_abi.Launch.max_blocks ~shared_bytes)
+          |> Int.min (Helpers.ceildiv workgroups most_processors)
         in
-        Int.min most_groups (quarter_registers / registers)
+        let given = at_once * Helpers.ceildiv threads threads_in_step in
+        let groups =
+          Int.min most_groups (quarter_registers / registers)
+          |> Int.min (Helpers.ceildiv given quarters)
+          |> Int.max 1
+        in
+        let most = quarter_registers / groups in
+        [ max_int; max_int; most - (most mod registers_step) - kept ]
     | _ -> invalid_arg "held registers are not of the set's three files"
 
   let isa =
@@ -2643,7 +2663,7 @@ module Make () : S = struct
     Lines.isa ~reads_lanes:false ~selection ~guards:true
       ~meeting:(Some { enter; leave; waits = true })
       ~files ~spill ~fill ~framed
-      ~pace:(Waits { latency; kept; groups })
+      ~pace:(Waits { latency; kept; room })
       ~joins ~asm set
 
   let extra_matcher =

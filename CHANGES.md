@@ -253,7 +253,7 @@ covers files.
 - With `GPU_RENDERERS=NVIDIA`, mixture-of-experts layers of MXFP4 weights run
   faster: a sum keeps one register through all its steps, and a weight takes
   fewer instructions to decode. On an RTX 5000 Ada gpt-oss-20b reads a prompt of
-  512 tokens in 55 ms, where it took 75, and in 42 ms with NVRTC.
+  512 tokens in 51 ms, where it took 75, and in 42 ms with NVRTC.
 - Two loops over one range that runs in order (`Axis_type.Loop`), neither after
   the other, are refused by name where one loads what the other stores. Such a
   load could read what earlier trips had stored: a sum of `o[3 - j]` beside an

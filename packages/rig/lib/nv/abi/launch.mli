@@ -64,6 +64,12 @@ val dynamic_shared : t -> int
     beside its own ({!Qmd.field-shared}): {!max_shared_bytes} less
     {!shared_bytes}[ l]. *)
 
+val max_blocks : shared_bytes:int -> int
+(** [max_blocks ~shared_bytes] is the most blocks of a kernel of [shared_bytes]
+    of shared memory that one processor has the memory to run at once: those
+    whose {!val-shared_bytes} are {!max_shared_bytes} together, or [0] if a
+    launch can't take one. *)
+
 val max_threads : t -> int
 (** [max_threads l] is the most threads a block of [l] may have: [1024], or
     fewer for the registers its threads use. *)

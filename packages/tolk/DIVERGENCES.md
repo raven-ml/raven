@@ -12349,13 +12349,14 @@ folded to another value.
 - **Differs:** a target may state that a thread waits, and how long after an
   instruction another can read what it returns. Its lines are then ordered once
   more, after `by_need` (D568): where the next would wait, the first that would
-  not comes up, if the registers it writes leave no file with more than a thread
-  has. Of the lines that could come next, the first that reads at no cost what
-  the line before it kept comes before any other, unless fewer groups of threads
-  would then run than without this. A branch that gives a value is one line of
-  these, as in `by_need`, and its own lines are ordered likewise. NVIDIA's
-  threads wait. A processor that holds instructions (D568) runs others while one
-  waits, and its lines are left as they are.
+  not comes up, if nowhere up to its old place a file then holds more registers
+  than a thread's room. The room is what a thread has of the file, or what lets
+  as many of the launch's groups of threads run at once as the whole list does
+  in the order of `by_need`. Of the lines that could come next, the first that reads at no
+  cost what the line before it kept comes before any other. A branch that gives
+  a value is one line of these, as in `by_need`, and its own lines are ordered
+  likewise. NVIDIA's threads wait. A processor that holds instructions (D568)
+  runs others while one waits, and its lines are left as they are.
 - **Reason:** (d): `by_need` lists a load where it is read, so a thread waits
   for each load alone. On an RTX 5000 Ada, 200 recorded kernels took 1.52 times
   as long as NVRTC's code (geometric mean) before the pass and 1.17 with it, and
@@ -12376,22 +12377,45 @@ folded to another value.
   | one that names 71 | 1.00 | 1.10 | 1.11 | 1.15 | 1.21 | 1.42 | 1.42 | 1.90 | 1.79 |
 
   Within the table's scatter, about 6%, they cost nothing until one warp fewer
-  fits. The second kernel takes 19 us, and the card's clock ticks every 1 us. A
-  lost warp may cost nothing: four of eight such kernels take no longer with 2
-  warps than with 3 or 6. Nor is a warp worth any wait: where a line comes up
-  only if as many warps fit as in the order of `by_need`, four products of the
-  aion app take 1.96 times NVRTC's time, where they take 1.4.
+  fits. The second kernel takes 19 us, and the card's clock ticks every 1 us.
+- **The launch:** a warp that never comes costs nothing. On the same card, of
+  100 processors, 56 recorded kernels of 10 us or more were timed with all the
+  registers of a thread and with the warps of `by_need`'s order kept. The six
+  that gained over 10% from keeping them bring a quarter over 5 warps. Of the 40
+  that bring it 4 or fewer, none gained over 7% and 21 lost over 10%, one of
+  which took 3.3 times as long. The code of one kernel, 2 warps or 3, over parts
+  of its launch, us:
+
+  | workgroups, each one warp | 600 | 901 | 1100 | 1300 | 1597 | 2048 |
+  |---|---|---|---|---|---|---|
+  | 2 warps | 27.6 | 54.2 | 52.2 | 53.2 | 55.2 | 85.0 |
+  | 3 warps | 28.4 | 29.4 | 29.7 | 54.3 | 53.2 | 59.1 |
+
+  The time goes by rounds, the warps of a quarter by those that fit. A launch's
+  share is counted over 144 processors, the most of a chip that runs these
+  instructions, so that the code is the same for every card. On one of 100, a
+  launch of 801 to 1152 warps then gets no third warp where 2 rounds become 1.
+  Any count from 64 to 200 would give the 56 kernels the same mean time, within
+  0.2%.
+- **Shared memory:** a warp doesn't come either while its workgroup has no room
+  in shared memory, of which a processor has 100 KiB. On the same card, a kernel
+  made to state more bytes a workgroup, its code the same, takes these times:
+
+  | KiB stated | 16 to 18 | 19.1 to 24 | 32 | 34 to 48 |
+  |---|---|---|---|---|
+  | workgroups that fit, with 1 KiB each for the driver | 5 | 4 | 3 | 2 |
+  | us | 50 | 60 | 72 | 99 |
+
 - **Sources kept:** a register is read by one instruction at a time, unless the
   one before has kept it, so a processor that its warps fill waits for reads. A
   product of matrices multiplies each value by several of a row. On an RTX 5000
   Ada, putting those products in turn takes 0.96 to 0.97 of the time of the
   three programs of the aion app, 0.92 to 0.98 of that of their long products,
   and 0.986 in the mean of the 41 recorded kernels of 10 us or more whose code
-  moves. Held registers decide between the two orders, which the pass counts:
-  the registers that the code names, known once it is allocated, choose
-  otherwise for 11 of 336 kernels, and gain less.
-- **Pinned by:** the group `by_wait` of the linearizer suite; `scattered` and
-  `products_in_turn` of NVIDIA's selection suite;
+  moves.
+- **Pinned by:** the group `by_wait` of the linearizer suite; `scattered`,
+  `products_in_turn`, `room_for_groups` and `blocks_at_once` of NVIDIA's
+  selection suite;
   `gated-nv/sum-of-quotients-16384` and `gated-nv/matmul-16x383x768x768` in
   `bench/bench_tolk.ml`, and `chains/lower-apart` there for the time the pass
   takes.

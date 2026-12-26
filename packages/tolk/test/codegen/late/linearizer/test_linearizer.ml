@@ -1089,6 +1089,7 @@ and pp_entries ppf = Format.(pp_print_list ~pp_sep:pp_print_space pp_entry) ppf
 type waits = {
   entries : entry list;
   cycles : int list; (* of each kind of instruction *)
+  launch : int; (* its workgroups *)
 }
 
 let kinds = 4
@@ -1121,15 +1122,17 @@ let waits =
     list ~size:(int_range 0 14)
       (frequency (if depth = 0 then straight else loop () :: straight))
   in
-  let pp ppf { entries; cycles } =
-    Format.fprintf ppf "@[<v>%a@,cycles %a@]" pp_entries entries
+  let pp ppf { entries; cycles; launch } =
+    Format.fprintf ppf "@[<v>%a@,cycles %a@,launch %d@]" pp_entries entries
       Format.(pp_print_list ~pp_sep:pp_print_space pp_print_int)
-      cycles
+      cycles launch
   in
+  let launch = of_list [ 1; 2; 3; 4; 6; 12 ] in
   let any =
     let+ entries = entries 2
+    and+ launch = launch
     and+ cycles = list ~size:(constant kinds) (of_list [ 1; 2; 7; 40 ]) in
-    { entries; cycles }
+    { entries; cycles; launch }
   in
   (* Where no line waits, only kept sources bring lines up, which costs the
      readers of one value registers and those within a branch none. *)
@@ -1138,8 +1141,10 @@ let waits =
     let arm = map (fun x -> Arm (x, x)) index in
     let+ each = each
     and+ arm = arm
+    and+ launch = launch
     and+ more = list ~size:(int_range 0 2) (one_of [ each; arm ]) in
-    { entries = each :: arm :: more; cycles = List.init kinds (Fun.const 1) }
+    let entries = each :: arm :: more in
+    { entries; cycles = List.init kinds (Fun.const 1); launch }
   in
   with_pp pp (frequency [ (2, any); (1, without_wait) ])
 
@@ -1311,8 +1316,8 @@ let held (isa : Isa.t) before after =
   let sum file = List.fold_left (fun n d -> n + units_in file d) 0 live in
   List.map sum (isa.files 1)
 
-(* The most units of each file held after a row of [lines]. *)
-let most_held (isa : Isa.t) lines =
+(* The most units of each file held after one of [rows]. *)
+let most_held (isa : Isa.t) rows =
   let rec at_most most before = function
     | [] -> most
     | u :: after ->
@@ -1320,18 +1325,26 @@ let most_held (isa : Isa.t) lines =
         at_most (List.map2 Int.max most (held isa before after)) before after
   in
   let none = List.map (Fun.const 0) (isa.files 1) in
-  at_most none [] (rows ~body:Fun.id lines)
+  at_most none [] rows
 
-(* The order that [by_wait]'s documentation states where a line keeps what
-   [kept] gives, a row at a time, and [body] orders a branch's lines. *)
-let one_order ~body ~kept (isa : Isa.t) lines =
-  let latency =
+(* The registers of each file that a launch of [workgroups] lets a thread hold
+   in the lists that [by_wait] makes of [lines]. *)
+let room ~workgroups (isa : Isa.t) lines =
+  let size (f : Isa.file) = List.length f.registers in
+  match isa.pace with
+  | Some (Waits { room; _ }) ->
+      room lines ~workgroups ~threads:1
+        (most_held isa (List.map (fun u -> [ u ]) lines))
+      |> List.map2 Int.min (List.map size (isa.files 1))
+  | _ -> invalid_arg "no thread waits"
+
+(* The order that [by_wait]'s documentation states, a row at a time, where
+   [body] orders a branch's lines and files hold [sizes]. *)
+let one_order ~body ~sizes (isa : Isa.t) lines =
+  let latency, kept =
     match isa.pace with
-    | Some (Waits { latency; _ }) -> latency
+    | Some (Waits { latency; kept; _ }) -> (latency, kept)
     | _ -> invalid_arg "no thread waits"
-  in
-  let sizes =
-    List.map (fun (f : Isa.file) -> List.length f.registers) (isa.files 1)
   in
   let is_compare c =
     let reads u =
@@ -1359,16 +1372,24 @@ let one_order ~body ~kept (isa : Isa.t) lines =
     | u :: rest when starts_block u -> go (u :: placed) [] 0 rest
     | left -> (
         let block = List.take_while (Fun.negate starts_block) left in
-        let fits u =
-          let now = held isa placed left in
+        let fits i u =
+          let after j =
+            held isa (List.take j left @ placed) (List.drop j left)
+          in
           let then_ = held isa (u :: placed) (List.filter (( != ) u) left) in
-          List.for_all2 ( >= ) (List.map2 Int.max now sizes) then_
+          let adds = List.map2 ( - ) then_ (after 0) in
+          let has_room size (held, n) = n <= 0 || held + n <= size in
+          let is_open j =
+            List.for_all2 has_room sizes (List.combine (after j) adds)
+          in
+          List.for_all (( >= ) 0) adds
+          || List.for_all is_open (List.init (i + 1) Fun.id)
         in
         let may i u =
           let is_read (v, cycle) = (not (comes_after u v)) || cycle <= clock in
           (not (List.exists (comes_after u) (List.take i block)))
           && (instructions u = 0 || List.for_all is_read ends)
-          && (i = 0 || fits u)
+          && (i = 0 || fits i u)
         in
         let keeps_same u =
           match (ends, u) with
@@ -1405,24 +1426,10 @@ let one_order ~body ~kept (isa : Isa.t) lines =
   in
   go [] [] 0 all
 
-let are_fewer (isa : Isa.t) lines than =
-  match isa.pace with
-  | Some (Waits { groups; _ }) ->
-      groups (most_held isa lines) < groups (most_held isa than)
-  | _ -> invalid_arg "no thread waits"
-
-(* The two orders that the documentation compares, and the one it takes, by
-   which a branch's own lines are ordered in both. *)
-let rec both_orders (isa : Isa.t) lines =
-  match isa.pace with
-  | Some (Waits { kept; _ }) ->
-      let order kept = one_order ~body:(by_rule isa) ~kept isa lines in
-      (order (Fun.const []), order kept)
-  | _ -> invalid_arg "no thread waits"
-
-and by_rule isa lines =
-  let apart, in_turn = both_orders isa lines in
-  if are_fewer isa in_turn apart then apart else in_turn
+let by_rule ~workgroups isa lines =
+  let sizes = room ~workgroups isa lines in
+  let rec order lines = one_order ~body:order ~sizes isa lines in
+  order lines
 
 let by_wait =
   let lines = Testable.(list (make ~equal:( == ) ~pp:Ops.pp)) in
@@ -1441,8 +1448,11 @@ let by_wait =
           List.mapi (fun i s -> (i, s)) (Ops.src_without_body u)
       | _ -> []
     in
-    let groups held = 12 / List.fold_left Int.max 1 held in
-    let pace = Some (Isa.Waits { latency; kept; groups }) in
+    let room _ ~workgroups ~threads:_ held =
+      let groups = Int.max 1 (12 / List.fold_left Int.max 1 held) in
+      List.map (Fun.const (12 / Int.min groups workgroups)) held
+    in
+    let pace = Some (Isa.Waits { latency; kept; room }) in
     { (Toy.with_others few machine) with pace }
   in
   let count = ref 0 in
@@ -1454,15 +1464,16 @@ let by_wait =
     Ops.ins ~regs:[ Isa.one_of (Toy.general machine) ] (fresh ()) name xs
   in
   let ordered =
-    let isa = isa_of { entries = []; cycles = [ 1; 9; 1; 1 ] } in
-    Linearizer.by_wait ~threads:1 isa
+    let isa = isa_of { entries = []; cycles = [ 1; 9; 1; 1 ]; launch = 12 } in
+    fun ?(workgroups = 1) -> Linearizer.by_wait ~workgroups ~threads:1 isa
   in
   group "by_wait"
     [
       test "a set that states no wait keeps the order" (fun () ->
           let before = list_of machine [ Made (3, []); Made (0, [ 0 ]) ] in
           equal lines before
-            (Linearizer.by_wait ~threads:1 (Toy.isa machine) before));
+            (Linearizer.by_wait ~workgroups:1 ~threads:1 (Toy.isa machine)
+               before));
       (* Three registers: [first] takes the last of them, and [second] then
          frees [x]'s as it takes its own. *)
       test "a line comes up once it is the last to read a register" (fun () ->
@@ -1473,6 +1484,17 @@ let by_wait =
           equal lines
             [ x; slow; first; second; waits; last ]
             (ordered [ x; slow; waits; first; second; last ]));
+      (* [early] would find a register now, and none beside [waits], [a] and
+         [b]. *)
+      test "a line comes up only where each it passes has room" (fun () ->
+          let slow = made "m1" [] in
+          let waits = made "m0" [ slow ] in
+          let a = made "m0" [ waits ] and b = made "m0" [ waits ] in
+          let c = made "m0" [ waits ] in
+          let sum = made "m0" [ a; b; c ] and early = made "m0" [] in
+          let last = made "m0" [ sum; early ] in
+          let before = [ slow; waits; a; b; c; sum; early; last ] in
+          equal lines before (ordered before));
       test "a line comes up that takes what the one before it kept" (fun () ->
           let x = made "m0" [] and y = made "m0" [] in
           let first = made "m0" [ x ] and other = made "m0" [ y ] in
@@ -1481,19 +1503,26 @@ let by_wait =
           equal lines
             [ x; y; first; same; other; last ]
             (ordered [ x; y; first; other; same; last ]));
-      (* Of [x]'s three readers, two would hold their values beside it. *)
-      test "none does for its sources where fewer groups would run" (fun () ->
+      (* The list holds two registers, so that six groups run. The last of [x]'s
+         readers takes the place of [x], and the others hold their values beside
+         it. *)
+      test "none does where fewer of the launch's groups would run" (fun () ->
           let x = made "m0" [] in
-          let stored () =
-            let u = made "m0" [ x ] in
-            [ u; Ops.ins ~dtype:Void (fresh ()) "store" [ u ] ]
-          in
-          let before = x :: List.concat (List.init 3 (fun _ -> stored ())) in
-          equal lines before (ordered before));
+          let read () = made "m0" [ x ] in
+          let a = read () and b = read () and c = read () in
+          let store u = Ops.ins ~dtype:Void (fresh ()) "store" [ u ] in
+          let to_a = store a and to_b = store b and to_c = store c in
+          let before = [ x; a; to_a; b; to_b; c; to_c ] in
+          let of_six = [ x; a; to_a; b; c; to_b; to_c ] in
+          equal lines of_six (ordered ~workgroups:6 before);
+          equal lines of_six (ordered ~workgroups:12 before);
+          let of_four = [ x; a; b; c; to_a; to_b; to_c ] in
+          equal lines of_four (ordered ~workgroups:4 before));
       prop "lines come up by the rule it states" ~count:100 waits (fun w ->
           let isa = isa_of w in
           let before = list_of machine w.entries in
-          let after = Linearizer.by_wait ~threads:1 isa before in
+          let workgroups = w.launch in
+          let after = Linearizer.by_wait ~workgroups ~threads:1 isa before in
           let has is_entry = List.exists is_entry w.entries in
           cover "a line comes up" (not (List.equal ( == ) before after));
           cover "a loop" (has (function Loop _ -> true | _ -> false));
@@ -1519,25 +1548,26 @@ let by_wait =
             { isa with files = (fun n -> List.map file (isa.files n)) }
           in
           cover "a line that a file has no room for"
-            (not (List.equal ( == ) after (by_rule roomy before)));
-          let apart, in_turn = both_orders isa before in
+            (not (List.equal ( == ) after (by_rule ~workgroups roomy before)));
+          let without_kept =
+            match isa.pace with
+            | Some (Waits w) ->
+                { isa with pace = Some (Waits { w with kept = Fun.const [] }) }
+            | _ -> isa
+          in
           cover "a line that takes what the one before it kept"
-            (not (List.equal ( == ) apart in_turn));
-          let bodies = ref [] in
-          let body lines =
-            bodies := lines :: !bodies;
-            lines
-          in
-          ignore (rows ~body before);
-          let is_in_turn lines =
-            not
-              (List.equal ( == )
-                 (fst (both_orders isa lines))
-                 (by_rule isa lines))
-          in
-          cover "a branch that keeps sources in a list that does not"
-            (are_fewer isa in_turn apart && List.exists is_in_turn !bodies);
-          equal lines (by_rule isa before) after);
+            (not
+               (List.equal ( == ) after
+                  (by_rule ~workgroups without_kept before)));
+          cover "a launch too small for the groups that the list lets run"
+            (room ~workgroups isa before <> room ~workgroups:12 isa before);
+          let room = room ~workgroups isa before in
+          let most lines = most_held isa (rows ~body:Fun.id lines) in
+          let than = List.map2 Int.max room (most before) in
+          List.iter2
+            (fun than held -> at_most ~msg:"held at most" int ~than held)
+            than (most after);
+          equal lines (by_rule ~workgroups isa before) after);
     ]
 
 (* Kernels of a workgroup of two, for what their lists store: what each entry
@@ -1811,8 +1841,11 @@ let workgroup =
           in
           let by_need = listed None
           and by_wait =
-            let kept = Fun.const [] and groups = Fun.const 1 in
-            listed (Some (Waits { latency; kept; groups }))
+            let kept = Fun.const [] in
+            let room _ ~workgroups:_ ~threads:_ =
+              List.map (Fun.const max_int)
+            in
+            listed (Some (Waits { latency; kept; room }))
           in
           let count = List.length entries + 1 in
           let of_store (s : Toy.store) =

@@ -1291,6 +1291,10 @@ let allocate_registers ~threads (isa : Isa.t) lines =
   let lines = List.filter Isa.is_line lines in
   line_rewrite lines (Isa.after_allocation isa) ctx
 
+(* The most workgroups that the program [info] runs. *)
+let workgroups (info : program_info) =
+  Helpers.prod (to_max_shape info.global_size)
+
 (* The threads of a workgroup of the program [info]. *)
 let threads (info : program_info) =
   let on_axis = function
@@ -1308,10 +1312,10 @@ let do_linearize (ren : Renderer.t) info sink =
     match ren.output with
     | Source _ -> (last lines, lines)
     | Instructions isa ->
-        let threads = threads info in
+        let threads = threads info and workgroups = workgroups info in
         let listed = Linearizer.by_need ~threads isa lines in
         let lines =
-          Linearizer.by_wait ~threads isa listed
+          Linearizer.by_wait ~workgroups ~threads isa listed
           |> allocate_registers ~threads isa
         in
         (* Allocated lines reach nothing of the kernel as it was selected, which

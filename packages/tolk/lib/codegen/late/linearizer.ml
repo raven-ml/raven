@@ -265,36 +265,37 @@ let whole r = match Isa.part_of r with Some (r, _, _) -> r | None -> r
 type register = {
   file : int;
   units : int;
-  mutable readers : Ops.t list;
+  mutable first : Ops.t option; (* the first line to name it *)
+  mutable readers : Ops.t list; (* the last first *)
+  mutable unread : Ops.t list; (* those from the last not yet placed on *)
   mutable to_read : int;
   mutable is_held : bool;
 }
 
-(* What files hold as lines are placed one after another. [freed u] is the units
-   of each file that placing [u] frees, and [fits freed] whether no file then
-   holds more, or no more than it has. [hold u] places [u], and is the lines
-   that free more for it: each is now the last to read a register. [most] is the
-   most units that each file has held. *)
+(* What files hold as lines are placed one after another, those not yet placed
+   to follow in the order of the list. [freed u] is the units of each file that
+   placing [u] frees. [fits freed u] is whether a file for which [u] frees less
+   than none has that many left there and after each line that [u] passes. [hold
+   u] places [u], and is the lines that free more for it: each is now the last
+   to read a register. *)
 type held = {
   freed : Ops.t -> int array;
-  fits : int array -> bool;
+  fits : int array -> Ops.t -> bool;
   hold : Ops.t -> Ops.t list;
-  most : int array;
 }
 
-(* What [files] hold of [lines] of [isa], from none placed at each application
-   to [()]. *)
+(* The most units that each of [files] holds of [lines] of [isa] in their order,
+   and what files of given units hold of them, from none placed. *)
 let holding ~files (isa : Isa.t) ~own ~sources lines =
-  let file_of = Isa.file_of files in
-  let count (file : Isa.file) = List.length file.registers in
-  let size = Array.of_list (List.map count files) in
+  let file_of = Isa.file_of files and count = List.length files in
   (* The registers of no file, as flags, are [None]. *)
   let registers = Tbl.create 256 in
   let register name = Option.join (Tbl.find_opt registers (whole name)) in
   let define { Isa.name; choices } =
     let of_file file =
       let units = Isa.units (List.hd choices) in
-      { file; units; readers = []; to_read = 0; is_held = false }
+      let first = None and readers = [] and unread = [] in
+      { file; units; first; readers; unread; to_read = 0; is_held = false }
     in
     if not (Tbl.mem registers (whole name)) then
       Tbl.replace registers (whole name) (Option.map of_file (file_of choices))
@@ -305,56 +306,108 @@ let holding ~files (isa : Isa.t) ~own ~sources lines =
     let add rs r = if List.memq r rs then rs else r :: rs in
     List.fold_left add [] rs
   in
-  (* The registers a line names, each with how many of its readers the line
-     is. *)
-  let named = Tbl.create 256 in
-  let name u =
+  (* The place of a line, and the registers it names, each with how many of its
+     readers the line is. *)
+  let place_of = Tbl.create 256 and named = Tbl.create 256 in
+  let name i u =
     let read s = Option.bind (Isa.vdef s) register in
     let again = List.concat_map Isa.listed_again (own u) in
     let operands = sources u @ List.concat_map src_without_body again in
     let reads = distinct (List.filter_map read operands) in
     let writes = List.filter_map (fun d -> register d.Isa.name) (defined u) in
+    let names = distinct (reads @ writes) in
     List.iter (fun r -> r.readers <- u :: r.readers) reads;
+    List.iter (fun r -> if Option.is_none r.first then r.first <- Some u) names;
     let with_reads r = (r, Bool.to_int (List.memq r reads)) in
-    Tbl.replace named u (List.map with_reads (distinct (reads @ writes)))
+    Tbl.replace place_of u i;
+    Tbl.replace named u (List.map with_reads names)
   in
-  List.iter name lines;
-  fun () ->
-    let room = Array.copy size and most = Array.map (Fun.const 0) size in
-    let placed = Tbl.create 256 in
-    let start r =
+  List.iteri name lines;
+  let unplaced () =
+    let unplaced r =
+      r.unread <- r.readers;
       r.to_read <- List.length r.readers;
       r.is_held <- false
     in
-    Tbl.iter (fun _ r -> Option.iter start r) registers;
-    let freed u =
-      let by_file = Array.map (Fun.const 0) room in
-      let free (r, reads) =
-        let is_held = Bool.to_int (r.to_read > reads) in
-        by_file.(r.file) <-
-          by_file.(r.file) + (r.units * (Bool.to_int r.is_held - is_held))
-      in
-      List.iter free (Tbl.find named u);
-      by_file
+    Tbl.iter (fun _ r -> Option.iter unplaced r) registers
+  in
+  let freed u =
+    let by_file = Array.make count 0 in
+    let free (r, reads) =
+      let is_held = Bool.to_int (r.to_read > reads) in
+      by_file.(r.file) <-
+        by_file.(r.file) + (r.units * (Bool.to_int r.is_held - is_held))
     in
-    let fits = Array.for_all2 (fun room n -> n >= 0 || room + n >= 0) room in
+    List.iter free (Tbl.find named u);
+    by_file
+  in
+  let read (r, reads) =
+    r.to_read <- r.to_read - reads;
+    r.is_held <- r.to_read > 0
+  in
+  (* What each line adds to what each file holds, in the order of the list. *)
+  unplaced ();
+  let add u =
+    let freed = freed u in
+    List.iter read (Tbl.find named u);
+    Array.map Int.neg freed
+  in
+  let added = Array.of_list (List.map add lines) in
+  let added_to k = Array.map (fun by_file -> by_file.(k)) added in
+  let most_of added =
+    let add (held, most) n = (held + n, Int.max most (held + n)) in
+    snd (Array.fold_left add (0, 0) added)
+  in
+  let hold_in size =
+    unplaced ();
+    let added = Array.init count added_to in
+    let room = Array.copy size and lines = Array.of_list lines in
+    let placed = Tbl.create 256 in
+    let is_left u = not (Tbl.mem placed u) in
+    (* The first line not yet placed: those before it add nothing. *)
+    let first = ref 0 in
+    let fits freed u =
+      let place = Tbl.find place_of u in
+      let fits k n =
+        let rec has i left =
+          left >= 0 && (i >= place || has (i + 1) (left - added.(k).(i)))
+        in
+        n >= 0 || has !first (room.(k) + n)
+      in
+      Array.for_all Fun.id (Array.mapi fits freed)
+    in
+    (* Where a register is held from an earlier line on than in the list, or
+       until an earlier one, its [first] line or its last reader left no longer
+       adds what it did. *)
     let hold u =
+      let held = List.map (fun (r, _) -> r.is_held) (Tbl.find named u) in
       let free k n =
         room.(k) <- room.(k) + n;
-        most.(k) <- Int.max most.(k) (size.(k) - room.(k))
+        added.(k).(Tbl.find place_of u) <- 0
       in
       Array.iteri free (freed u);
       Tbl.replace placed u ();
-      let read (r, reads) =
-        r.to_read <- r.to_read - reads;
-        r.is_held <- r.to_read > 0;
-        if r.to_read = 1 then
-          List.find_opt (Fun.negate (Tbl.mem placed)) r.readers
-        else None
+      while !first < Array.length lines && not (is_left lines.(!first)) do
+        incr first
+      done;
+      let less r v =
+        let i = Tbl.find place_of v and added = added.(r.file) in
+        added.(i) <- added.(i) - r.units
       in
-      List.filter_map read (Tbl.find named u)
+      let place was_held (r, reads) =
+        read (r, reads);
+        if r.is_held && not was_held then
+          Option.iter (fun v -> if is_left v then less r v) r.first;
+        let is_last = match r.unread with v :: _ -> v == u | [] -> false in
+        r.unread <- List.drop_while (Fun.negate is_left) r.unread;
+        if is_last && r.is_held then less r (List.hd r.unread);
+        if r.to_read = 1 then List.find_opt is_left r.readers else None
+      in
+      List.filter_map Fun.id (List.map2 place held (Tbl.find named u))
     in
-    { freed; fits; hold; most }
+    { freed; fits; hold }
+  in
+  (Array.init count (fun k -> most_of (added_to k)), hold_in)
 
 (* The instructions of a part of [lines] that are there for their effects, which
    keep their order: each with the one before it in that part. *)
@@ -530,15 +583,10 @@ let rec by_need ~threads (isa : Isa.t) lines =
   (* Whether the list [us] holds no more registers of a file than there are, or
      than the list [than] of the same lines. *)
   let files = isa.files threads in
+  let count (file : Isa.file) = List.length file.registers in
+  let size = Array.of_list (List.map count files) in
   let fits us ~than =
-    let start = holding ~files isa ~own ~sources us in
-    let most us =
-      let held = start () in
-      List.iter (fun u -> ignore (held.hold u : Ops.t list)) us;
-      held.most
-    in
-    let count (file : Isa.file) = List.length file.registers in
-    let size = Array.of_list (List.map count files) in
+    let most us = fst (holding ~files isa ~own ~sources us) in
     Array.for_all2 ( <= ) (most us) (Array.map2 Int.max size (most than))
   in
   (* A register that holds a value before the list starts does from the
@@ -607,7 +655,7 @@ let spread ~own ~sources ~latency lines =
     Tbl.replace place_of u i
   in
   Array.iteri link lines;
-  fun ~kept { freed; fits; hold; _ } ->
+  fun ~kept { freed; fits; hold } ->
     let left = Array.copy follows and cycle = Array.make count 0 in
     let clock = ref 0 and order = ref [] in
     let first = ref 0 and placed = Array.make count false in
@@ -691,7 +739,7 @@ let spread ~own ~sources ~latency lines =
     let next () =
       let earlier found (freed, places) =
         match Places.min_elt_opt !places with
-        | Some i when i < found && (i = !first || fits freed) -> i
+        | Some i when i < found && (i = !first || fits freed lines.(i)) -> i
         | _ -> found
       in
       let earliest found ready = List.fold_left earlier found !ready in
@@ -718,35 +766,42 @@ let spread ~own ~sources ~latency lines =
     go ();
     List.rev !order
 
-let rec by_wait ~threads (isa : Isa.t) lines =
+let by_wait ~workgroups ~threads (isa : Isa.t) lines =
   match isa.pace with
-  | Some (Waits { latency; kept; groups }) ->
-      let lines, own, sources = folded ~list:(by_wait ~threads isa) lines in
-      let start = holding ~files:(isa.files threads) isa ~own ~sources lines in
-      (* Each part, a bound or the lines between two, lists itself after the
-         lines before it. *)
-      let close (parts, block) =
-        let walk = spread ~own ~sources ~latency (List.rev block) in
-        (fun ~kept held order -> List.rev_append (walk ~kept held) order)
-        :: parts
+  | Some (Waits { latency; kept; room }) ->
+      let files = isa.files threads in
+      (* What a launch lets files hold is of all its lines, those of a branch
+         among them. *)
+      let size =
+        let own u = [ u ] and sources = src_without_body in
+        let count (file : Isa.file) = List.length file.registers in
+        fst (holding ~files isa ~own ~sources lines)
+        |> Array.to_list
+        |> room lines ~workgroups ~threads
+        |> List.map2 Int.min (List.map count files)
+        |> Array.of_list
       in
-      let bound u ~kept:_ held order =
-        ignore (held.hold u : Ops.t list);
-        u :: order
+      let rec list lines =
+        let lines, own, sources = folded ~list lines in
+        let held = snd (holding ~files isa ~own ~sources lines) size in
+        (* Each part, a bound or the lines between two, lists itself after the
+           lines before it. *)
+        let close (parts, block) =
+          let walk = spread ~own ~sources ~latency (List.rev block) in
+          (fun order -> List.rev_append (walk ~kept held) order) :: parts
+        in
+        let bound u order =
+          ignore (held.hold u : Ops.t list);
+          u :: order
+        in
+        let add (parts, block) u =
+          if is_bound u then (bound u :: close (parts, block), [])
+          else (parts, u :: block)
+        in
+        let parts = List.rev (close (List.fold_left add ([], []) lines)) in
+        List.rev (List.fold_left (fun order part -> part order) [] parts)
       in
-      let add (parts, block) u =
-        if is_bound u then (bound u :: close (parts, block), [])
-        else (parts, u :: block)
-      in
-      let parts = List.rev (close (List.fold_left add ([], []) lines)) in
-      let order kept =
-        let held = start () in
-        let order = List.fold_left (fun o part -> part ~kept held o) [] parts in
-        (List.rev order, groups (Array.to_list held.most))
-      in
-      let apart, groups_apart = order (Fun.const []) in
-      let in_turn, groups_in_turn = order kept in
-      if groups_in_turn < groups_apart then apart else in_turn
+      list lines
   | Some (Holds _) | None -> lines
 
 (* Chaining loops *)

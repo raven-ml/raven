@@ -170,33 +170,85 @@ let products_in_turn =
    thread takes all up to the highest, with two that the processor keeps. A
    group in step in each quarter of a processor is 128 threads, and a launch
    admits 1024. *)
-let groups_admitted =
-  test "as many groups run as a launch admits with the registers held"
+let room_for_groups =
+  test "a thread may hold what the groups that a launch admits leave it"
     (fun () ->
       let isa =
         match (Lazy.force renderer).output with
         | Instructions isa -> isa
         | Source _ -> fail "a compiler writes the instructions"
       in
-      let groups =
+      let room ?(shared = 0) ~workgroups held =
+        let buffer = Shape.placeholder ~slot:0 ~addrspace:Local [ shared ] in
+        let lines = if shared = 0 then [] else [ buffer Dtype.Uint8 ] in
         match isa.pace with
-        | Some (Waits { groups; _ }) -> groups
+        | Some (Waits { room; _ }) ->
+            List.nth (room lines ~workgroups ~threads:128 [ 0; 0; held ]) 2
         | _ -> fail "no thread waits"
       in
-      let general = List.nth (isa.files 1) 2 in
-      List.iteri
-        (fun i r ->
-          let taken = (Ops.param_arg_of r).slot + 1 + 2 in
-          let admits n =
-            taken <= Rig_nv_abi.Launch.max_registers ~threads:(128 * n)
-          in
-          let admitted = List.length (List.filter admits (List.init 8 succ)) in
-          let held = i + 1 in
-          equal int
-            ~msg:(Printf.sprintf "%d registers held" held)
-            admitted
-            (Int.min 8 (groups [ 0; 0; held ])))
-        general.registers)
+      let registers = Array.of_list (List.nth (isa.files 1) 2).registers in
+      let most = Array.length registers in
+      let admitted held =
+        let taken = (Ops.param_arg_of registers.(held - 1)).slot + 1 + 2 in
+        let admits n =
+          taken <= Rig_nv_abi.Launch.max_registers ~threads:(128 * n)
+        in
+        List.length (List.filter admits (List.init 8 succ))
+      in
+      for held = 1 to most do
+        let msg = Printf.sprintf "%d registers held" held in
+        let may = Int.min most (room ~workgroups:1_000_000 held) in
+        equal int ~msg (admitted held) (admitted may);
+        if may < most && admitted held < 8 then
+          less int ~msg ~than:(admitted held) (admitted (may + 1));
+        (* A workgroup is one group in each quarter of a processor. *)
+        at_least int ~msg ~than:most (room ~workgroups:1 held);
+        (* As many run at once as have their shared memory. *)
+        let shares (kib, n) =
+          let may = room ~shared:(kib * 1024) ~workgroups:1_000_000 held in
+          equal int ~msg
+            (Int.min n (admitted held))
+            (admitted (Int.min most may))
+        in
+        List.iter shares [ (24, 4); (32, 3); (48, 2) ]
+      done;
+      (* An order may hold more than a thread has, some of it on the stack: one
+         group runs. *)
+      let past held =
+        at_least int
+          ~msg:(Printf.sprintf "%d registers held" held)
+          ~than:most
+          (room ~workgroups:1_000_000 held)
+      in
+      List.iter past [ most + 1; 509; 510; 100_000 ])
+
+(* The sizes at which one kernel, made to state them, took an RTX 5000 Ada the
+   same time or longer, and the last of each step with the next, where the
+   blocks' own and the driver's 1 KiB are 100 KiB. *)
+let blocks_at_once =
+  cases "a processor runs the workgroups that have their shared memory"
+    ~id:(fun (bytes, n) -> Printf.sprintf "%d of %d bytes" n bytes)
+    [
+      (16384, 5);
+      (18432, 5);
+      (19456, 5);
+      (19457, 4);
+      (19600, 4);
+      (24576, 4);
+      (24577, 3);
+      (32768, 3);
+      (32784, 3);
+      (33024, 3);
+      (33025, 2);
+      (34816, 2);
+      (49152, 2);
+      (50176, 2);
+      (50177, 1);
+      (101376, 1);
+      (101377, 0);
+    ]
+    (fun (shared_bytes, n) ->
+      equal int n (Rig_nv_abi.Launch.max_blocks ~shared_bytes))
 
 let machine kind = Vendor.machine kind ~widths:[ 1 ] ~threads:[ 1 ]
 
@@ -564,7 +616,8 @@ let () =
          extrema;
          rare_after_exit;
          products_in_turn;
-         groups_admitted;
+         room_for_groups;
+         blocks_at_once;
          shared_places;
          gated_copies;
          on "CUDA";

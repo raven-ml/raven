@@ -113,6 +113,14 @@ let local_bytes l = l.kernel.stack_bytes + reserved_local
 let shared_bytes l = round_up (reserved_shared + l.kernel.shared_bytes) 128
 let dynamic_shared l = max_shared_bytes - shared_bytes l
 
+(* That a processor has the same 100 KiB for all the blocks it runs, and that
+   the driver's 1 KiB is each block's, is measured on compute capability 8.9, by
+   the time of one kernel that states more bytes than it uses: 4 blocks of 24
+   KiB run at once and 5 of 19,600 bytes don't, 3 of 32,784 do and 3 of 34 KiB
+   don't. *)
+let max_blocks ~shared_bytes =
+  max_shared_bytes / round_up (reserved_shared + shared_bytes) 128
+
 (* A block's threads are at most 1024; fewer when their registers fill the
    register file of 65536: registers are allocated per warp of 32 threads in
    units of 256, and warps in units of 4. *)

@@ -91,27 +91,33 @@ val by_need : threads:int -> Isa.t -> Ops.t list -> Ops.t list
     Raises [Invalid_argument] if a line reads what only a branch that gives a
     value computes. *)
 
-val by_wait : threads:int -> Isa.t -> Ops.t list -> Ops.t list
-(** [by_wait ~threads isa lines] is [lines], instructions of [isa] each after
-    its sources, in an order that waits less, or [lines] unless [isa] states
-    that a thread {{!Isa.type-pace}waits}. Where the next line would wait for
-    what it reads, the first that would not, and whose registers fit as below,
-    comes up in its place.
+val by_wait : workgroups:int -> threads:int -> Isa.t -> Ops.t list -> Ops.t list
+(** [by_wait ~workgroups ~threads isa lines] is [lines], instructions of [isa]
+    each after its sources, in an order that waits less in a launch of
+    [workgroups] of [threads] threads, or [lines] unless [isa] states that a
+    thread {{!Isa.type-pace}waits}. Where the next line would wait for what it
+    reads, the first that would not, and whose registers fit as below, comes up
+    in its place.
 
     Of the lines that could come next, the first that reads a source the line
     before it {{!Isa.type-pace}kept}, which costs nothing, comes before any
-    other, unless fewer groups of threads would then run than without this.
+    other.
 
-    A line that comes up leaves no {{!Isa.type-file}file} with more registers
-    held than before and more than a thread has of it in a workgroup of
-    [threads]. A register is held where a line before writes it and one after
-    reads it, in the list or where it is listed again ({!Isa.listed_again}):
-    that a loop's next trip reads it is not counted.
+    A line comes up only if nowhere, from its new place to its old one, a
+    {{!Isa.type-file}file} then has more registers held than before and more
+    than a thread may hold: what it has of the file, or less where fewer of the
+    launch's groups of threads would then run at once than with [lines]
+    ({!Isa.type-pace}). A register is held where a line before writes it and one
+    after reads it, in the list or where it is listed again
+    ({!Isa.listed_again}): that a loop's next trip reads it is not counted. What
+    the line takes is counted on top of what each line that it passes held
+    before, so a register that it would have freed counts until its old place.
 
     A branch that gives a value counts as one line, as for {!by_need}, whose
     value can be read once its instructions have started. Its own lines are put
-    in order by the same rule, as a list of their own: the registers held across
-    the branch are not counted there.
+    in order by the same rule, within what a thread may hold of the whole list:
+    the registers held across the branch are not counted there, nor is what it
+    holds inside for a line that passes it.
 
     Ranges, the ends of loops and branches and the sink keep their places, and
     each line stays between the same two of them, where the wait for what an

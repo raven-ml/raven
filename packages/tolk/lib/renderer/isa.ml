@@ -489,7 +489,7 @@ type pace =
   | Waits of {
       latency : Ops.t -> int;
       kept : Ops.t -> (int * Ops.t) list;
-      groups : int list -> int;
+      room : Ops.t list -> workgroups:int -> threads:int -> int list -> int list;
     }
   | Holds of { latency : Ops.t -> int; held : int; starts : int }
 
