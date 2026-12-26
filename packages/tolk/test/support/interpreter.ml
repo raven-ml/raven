@@ -847,7 +847,10 @@ let run ~buffers u =
   in
   (* [u] without the effects it waits for, which ran in their own turn. *)
   let alone u =
-    let has_run d = Ops.op d = Op.Range || Ops.Tbl.mem ran d in
+    (* A trip of a loop is the constant that replaced its range. *)
+    let has_run d =
+      List.mem (Ops.op d) Op.[ Range; Const ] || Ops.Tbl.mem ran d
+    in
     if not (List.for_all has_run (awaited u)) then
       invalid_arg "a store runs before an effect it waits for";
     let bare u =

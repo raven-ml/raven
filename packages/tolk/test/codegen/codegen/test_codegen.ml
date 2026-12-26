@@ -15964,14 +15964,6 @@ let allocation_beside_buffer n () =
   in
   effect_kernel [ Ops.end_ (Ops.store (element b i) sum) [ i ] ]
 
-external called : unit -> int = "tolk_test_called"
-external added : unit -> int = "tolk_test_added"
-
-(* The address of a function, a variable of the run. *)
-let entry =
-  Ops.variable ~dtype:Int64 "entry" (`Int Bigint.zero)
-    (`Int (Bigint.of_int max_int))
-
 (* [x = A[0]] and [y = F[0]], a call that reads [x] and writes [A[0]] and [O],
    then [A[1] = x + A[0]] and [F[1] = y]: [x] and [y] outlive the call. *)
 let calls_an_address () =
@@ -15986,7 +15978,7 @@ let calls_an_address () =
     Ops.call
       (Ops.native ~writes:[ 1; 2 ] Ops.Address)
       [
-        entry;
+        Called.entry;
         first_cell o;
         first_cell (Ops.after a [ x; y ]);
         first_cell table;
@@ -16004,7 +15996,7 @@ let calls_an_address () =
 
 let writes_by_address () =
   let held = [ (1, int_values [ 5; 0 ]); (2, floats [| 1.5; 0. |]) ] in
-  let vars = [ ("entry", called ()) ] in
+  let vars = [ ("entry", Called.called ()) ] in
   match effects_of ~vars calls_an_address held [ 0; 1; 2 ] with
   | [ o; a; f ] ->
       equal (array Dtypes.value) ~msg:"its arguments, and an aligned frame"
@@ -16014,14 +16006,8 @@ let writes_by_address () =
       equal (array Dtypes.value) ~msg:"floats" (floats [| 1.5; 1.5 |]) f
   | _ -> assert false
 
-(* [added] called to add one to each of the [bytes] from [p]. *)
-let add_one p bytes =
-  Ops.call
-    (Ops.native ~writes:[ 1 ] Ops.Address)
-    [ entry; p; Ops.int ~dtype:Int64 bytes; Ops.const ~dtype:Bool (`Bool true) ]
-
 let added_to k inputs expected () =
-  writes ~vars:[ ("entry", added ()) ] k inputs expected ()
+  writes ~vars:[ ("entry", Called.added ()) ] k inputs expected ()
 
 (* [x_k = A[3k]] over [k < 16], a call that writes each of [A], then [O[k] =
    x_k]. *)
@@ -16029,7 +16015,9 @@ let loads_before_a_call dt () =
   let o = Shape.param ~shape:[ Int 16 ] ~name:"O" 0 dt
   and a = Shape.param ~shape:[ Int 64 ] ~name:"A" 1 dt in
   let xs = List.init 16 (fun k -> Ops.load (element a (Ops.int (3 * k))) []) in
-  let call = add_one (first_cell (Ops.after a xs)) (64 * Dtype.itemsize dt) in
+  let call =
+    Called.add_one (first_cell (Ops.after a xs)) (64 * Dtype.itemsize dt)
+  in
   let o = Ops.after o [ call ] in
   effect_kernel (List.mapi (fun k x -> Ops.store (element o (Ops.int k)) x) xs)
 
@@ -16041,14 +16029,14 @@ let registers_passed_to_a_call () =
   let at u k = element u (Ops.int k) in
   let four f = List.init 4 f in
   let set = Ops.after r (four (fun k -> Ops.store (at r k) (i32 k))) in
-  let r = Ops.after r [ add_one (first_cell set) 16 ] in
+  let r = Ops.after r [ Called.add_one (first_cell set) 16 ] in
   effect_kernel (four (fun k -> Ops.store (at o k) (Ops.load (at r k) [])))
 
 (* [A[k] += 0x01010101] over [k < 4], each by a call, the kernel's only
    effects. *)
 let calls_in_a_loop () =
   let a = int_param ~name:"A" 0 4 and k = effect_loop 4 0 in
-  effect_kernel [ Ops.end_ (add_one (element a k) 4) [ k ] ]
+  effect_kernel [ Ops.end_ (Called.add_one (element a k) 4) [ k ] ]
 
 (* [B[i] = i] over an [int64] [i < 4]. *)
 let counts_in_int64 () =
@@ -16322,7 +16310,7 @@ let hand_written =
           let values n f = Array.init n (fun k -> value (f k)) in
           match
             effects_of
-              ~vars:[ ("entry", added ()) ]
+              ~vars:[ ("entry", Called.added ()) ]
               (loads_before_a_call dt)
               [ (1, values 64 succ) ]
               [ 0 ]

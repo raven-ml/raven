@@ -55,8 +55,11 @@
 
 (library
  (name tolk_run)
- (modules run selection_suite)
+ (modules run called selection_suite)
  (wrapped false)
+ (foreign_stubs
+  (language c)
+  (names called_stubs))
  (libraries tolk tolk.engine tolk_test rig unix windtrap))
 
 ; The GPUs the suites run on, apart so that only the suites that open them

@@ -19,10 +19,7 @@
   rig.nv.nvidia
   rig.amd.amdgpu
   rig.elf
-  unix)
- (foreign_stubs
-  (language c)
-  (names called_stubs)))
+  unix))
 
 (rule
  (alias runtest)

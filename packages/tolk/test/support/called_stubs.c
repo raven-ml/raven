@@ -12,18 +12,8 @@
 #define CALLED
 #endif
 
-/* Writes 7 over [a]'s element, and into [out] its other arguments, then how far
-   its frame is past a multiple of 16 bytes: 0 where the stack pointer was one
-   at the call, as both conventions ask. No register that it may write keeps
-   what it held. */
-static CALLED void called(int64_t *out, int32_t *a, const uint8_t *table,
-                          int32_t small, int64_t wide, int32_t x) {
-  out[0] = table[1];
-  out[1] = small;
-  out[2] = wide;
-  out[3] = x;
-  out[4] = (int64_t)((uintptr_t)__builtin_frame_address(0) % 16);
-  *a = 7;
+/* Writes over each register that a function may write. */
+static inline void overwrite_registers(void) {
 #if defined(__x86_64__)
   __asm__ volatile(
       "mov $-1, %%rax\n mov $-1, %%rcx\n mov $-1, %%rdx\n mov $-1, %%rsi\n"
@@ -42,6 +32,8 @@ static CALLED void called(int64_t *out, int32_t *a, const uint8_t *table,
       : "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "xmm0",
         "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8",
         "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc");
+  /* The upper half of each vector of 32 bytes. */
+  if (__builtin_cpu_supports("avx")) __asm__ volatile("vzeroupper");
 #elif defined(__aarch64__)
   __asm__ volatile(
       "mov x0, #-1\n mov x1, #-1\n mov x2, #-1\n mov x3, #-1\n"
@@ -51,7 +43,11 @@ static CALLED void called(int64_t *out, int32_t *a, const uint8_t *table,
       "mov x16, #-1\n mov x17, #-1\n"
       "movi v0.16b, #255\n movi v1.16b, #255\n movi v2.16b, #255\n"
       "movi v3.16b, #255\n movi v4.16b, #255\n movi v5.16b, #255\n"
-      "movi v6.16b, #255\n movi v7.16b, #255\n movi v16.16b, #255\n"
+      "movi v6.16b, #255\n movi v7.16b, #255\n"
+      /* A call keeps the lower halves of these: the compiler saves them. */
+      "movi v8.16b, #255\n movi v9.16b, #255\n movi v10.16b, #255\n"
+      "movi v11.16b, #255\n movi v12.16b, #255\n movi v13.16b, #255\n"
+      "movi v14.16b, #255\n movi v15.16b, #255\n movi v16.16b, #255\n"
       "movi v17.16b, #255\n movi v18.16b, #255\n movi v19.16b, #255\n"
       "movi v20.16b, #255\n movi v21.16b, #255\n movi v22.16b, #255\n"
       "movi v23.16b, #255\n movi v24.16b, #255\n movi v25.16b, #255\n"
@@ -61,7 +57,8 @@ static CALLED void called(int64_t *out, int32_t *a, const uint8_t *table,
       :
       : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
         "x11", "x12", "x13", "x14", "x15", "x16", "x17", "v0", "v1", "v2", "v3",
-        "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22",
+        "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14",
+        "v15", "v16", "v17", "v18", "v19", "v20", "v21", "v22",
         "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc");
 #elif defined(__riscv) && __riscv_xlen == 64
   __asm__ volatile(
@@ -95,9 +92,24 @@ static CALLED void called(int64_t *out, int32_t *a, const uint8_t *table,
 #endif
 }
 
+/* Writes 7 over [a]'s element, and into [out] its other arguments, then how far
+   its frame is past a multiple of 16 bytes: 0 where the stack pointer was one
+   at the call, as both conventions ask. */
+static CALLED void called(int64_t *out, int32_t *a, const uint8_t *table,
+                          int32_t small, int64_t wide, int32_t x) {
+  out[0] = table[1];
+  out[1] = small;
+  out[2] = wide;
+  out[3] = x;
+  out[4] = (int64_t)((uintptr_t)__builtin_frame_address(0) % 16);
+  *a = 7;
+  overwrite_registers();
+}
+
 /* Adds [by] to each of the [n] bytes from [a]. */
 static CALLED void added(uint8_t *a, int64_t n, bool by) {
   for (int64_t i = 0; i < n; i++) a[i] += by;
+  overwrite_registers();
 }
 
 value tolk_test_called(value unit) {
