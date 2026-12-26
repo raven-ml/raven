@@ -684,11 +684,22 @@ let light_registers = 4
    setup. *)
 let cut_vectors = 8
 
-(* Whether an axis of [k] may be cut ({!K.cut}): each is an output's, and none
-   has taken lanes. *)
-let cuts k =
+(* Whether the axis [r] of [k] may be cut ({!K.cut}): each axis is an output's,
+   none has taken lanes, and no loop over [r] waits for another over it. *)
+let cuts k r =
+  let runs_in_turn () =
+    let ends =
+      toposort ~calls:Skip (K.ast k)
+      |> List.filter (fun u -> is Op.End u && List.memq r (ended_ranges u))
+    in
+    let waits u =
+      List.exists (fun v -> v != u && reaches ~calls:Skip u v) ends
+    in
+    List.exists waits ends
+  in
   List.compare_lengths (K.upcastable_dims k) (K.rngs k) = 0
   && List.is_empty (K.reduceops k)
+  && not (runs_in_turn ())
 
 (* The last output axis that a power of two of lanes divides is upcast by the
    largest that fits the vector beside the lanes already upcast, and again while
@@ -717,9 +728,9 @@ let upcast_vectors k =
         | Some size -> Bigint.(gt size (of_int n))
         | None -> false
       in
+      let r = List.nth (K.rngs k) axis in
       match List.find_opt is_longer (pow2s_within room) with
-      | Some lanes when selects && (not (divisible size lanes)) && cuts k ->
-          let r = List.nth (K.rngs k) axis in
+      | Some lanes when selects && (not (divisible size lanes)) && cuts k r ->
           Some (fun () -> K.cut k r ~lanes ~vectors:cut_vectors)
       | _ ->
           let take_lanes n () =

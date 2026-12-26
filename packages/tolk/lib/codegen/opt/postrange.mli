@@ -177,9 +177,10 @@ module Scheduler : sig
   (** [cut k r ~lanes ~vectors] runs the output axis [r] of [k], of a constant
       size, in blocks of [vectors] vectors of [lanes] lanes: a block is a loop
       of its vectors, the last block's followed by a vector of the lanes left
-      over, which loads and stores after them. [k] must reduce nothing, [lanes]
-      must not divide [r]'s size, and [vectors] must be [2] or more. No {!Opt.t}
-      states it, so {!applied_opts} leaves it out. *)
+      over, which loads and stores after them. [k] must reduce nothing and run
+      no loop over [r] after another, [lanes] must not divide [r]'s size, and
+      [vectors] must be [2] or more. No {!Opt.t} states it, so {!applied_opts}
+      leaves it out. *)
 
   val cut_reduce : t -> Ops.t -> lanes:int -> unit
   (** [cut_reduce k r ~lanes] reduces [k]'s reduce axis [r], of a constant size

@@ -287,17 +287,26 @@ type closing = {
    says, and its own output as each of its trips finds it. *)
 let closing_one_range =
   let axis = of_list Ops.Axis_type.[ Loop; Weak ] in
-  let* axis_type = axis
-  and+ around = frequency [ (2, constant None); (1, map Option.some axis) ] in
-  let* n = of_list [ 1; 3; 4; 7; 8; 9; 16; 33; 40 ]
+  (* One in ten is a weak loop that adds to a row, between a sum of what the row
+     held and one of what it holds then. *)
+  let* is_between = map (( = ) 0) (int_range 0 9) in
+  let* axis_type = if is_between then constant Ops.Axis_type.Weak else axis
+  and+ around =
+    if is_between then constant None
+    else frequency [ (2, constant None); (1, map Option.some axis) ]
+  in
+  let* n =
+    if is_between then constant 33 else of_list [ 1; 3; 4; 7; 8; 9; 16; 33; 40 ]
   and+ dt = of_list (Dtype.ints @ [ Float32; Float64 ]) in
   let outer = if around = None then 1 else 3 in
   let* closers =
-    list ~size:(int_range 2 4)
-      (frequency
-         ([ (6, constant Ends); (3, constant Sums); (1, constant Stores) ]
-         (* Two trips of a weak range store no cell. *)
-         @ if axis_type = Loop then [ (1, constant Fills) ] else []))
+    if is_between then constant [ Sums; Ends; Sums ]
+    else
+      list ~size:(int_range 2 4)
+        (frequency
+           ([ (6, constant Ends); (3, constant Sums); (1, constant Stores) ]
+           (* Two trips of a weak range store no cell. *)
+           @ if axis_type = Loop then [ (1, constant Fills) ] else []))
   in
   let count = List.length closers in
   let numbers = List.init count Fun.id in
@@ -308,18 +317,20 @@ let closing_one_range =
     let is_filled = List.nth closers by = Fills in
     let others = List.filter (fun i -> not (is_filled && i = by)) stored in
     let* from = of_list (count :: others) in
-    (* No trip of a weak range loads elsewhere what another stores. *)
+    (* No trip of a weak range loads elsewhere what another stores. A store in
+       no loop may load any trip's. *)
     let move axis_type =
       if from = by || (axis_type = Some Ops.Axis_type.Weak && from <> count)
       then constant Own
       else of_list [ Own; Mirrored; Next; Halved ]
     in
+    let is_store = List.nth closers by = Stores in
     let may_sum =
       n < 10 && from <> by
       && List.nth closers by <> Stores
       && (axis_type = Loop || from = count)
     in
-    let+ move = move (Some axis_type)
+    let+ move = move (if is_store then None else Some axis_type)
     and+ across = move around
     and+ is_summed =
       if may_sum then map (( = ) 0) (int_range 0 3) else constant false
@@ -328,6 +339,14 @@ let closing_one_range =
   in
   let reads by = list ~size:(int_range 1 3) (read by) in
   let* reads = all (List.map reads numbers) in
+  let reads =
+    let each from by =
+      { by; from; move = Own; across = Own; is_summed = false }
+    in
+    if is_between then
+      [ [ each 1 0 ]; [ each 1 1; each count 1 ]; [ each 1 2 ] ]
+    else reads
+  in
   (* A value that is an index is a load of it that lowering adds. *)
   let* order = permutation numbers and+ is_bare = bool in
   let sink ~is_bare range around order =
@@ -429,7 +448,24 @@ let beside_each_other k =
   writes_what_it_computes few k
 
 let is_later r = r.from > r.by
-let is_weak c = c.axis_type = Weak || c.around = Some Weak
+
+(* Whether loops over a weak range may be joined where they have no place, since
+   what a load finds before a later store is an order that joining does not see:
+   the loops around one that runs between them, or the first and the last of two
+   orders with the last and the first. *)
+let may_join_in_a_circle c =
+  let order r = if is_later r then (r.by, r.from) else (r.from, r.by) in
+  let clash r r' =
+    let u, v = order r and u', v' = order r' in
+    let is_apart = List.for_all (fun x -> x <> u' && x <> v') [ u; v ] in
+    (is_later r || is_later r') && (v = u' || is_apart)
+  in
+  (c.axis_type = Weak || c.around = Some Weak)
+  && List.exists (fun r -> List.exists (clash r) c.reads) c.reads
+
+(* What lowering says of a loop that comes after itself. *)
+let runs_in_a_circle =
+  "graph_rewrite does not terminate: a node's rewrite depends on itself"
 
 (* Whether one of two loops over an ordered range, neither after the other,
    loads what the other, or what that comes after, stores later. *)
@@ -487,16 +523,18 @@ let with_a_range_each c =
   let is_refused = Option.is_some (Own_ranges.unordered c.kernel.sink) in
   if is_refused then
     equal ~msg:"two loops in no order" Testable.bool true (is_unordered c);
-  (* A loop over a weak range that must run between two others may not
-     compile. *)
   let fails =
     match leaves (Run.instructions ()) c.kernel want with
     | () -> false
-    | exception Invalid_argument _ when is_refused || is_weak c -> true
+    | exception Invalid_argument _ when is_refused -> true
+    | exception Invalid_argument m
+      when m = runs_in_a_circle && may_join_in_a_circle c ->
+        true
   in
   cover "ordered loops that are refused" is_refused;
   cover "ordered loops of indices that are refused" (is_refused && c.is_bare);
-  cover "weak loops that do not compile" (fails && not is_refused);
+  cover "weak loops that are joined in a circle, which do not compile"
+    (fails && not is_refused);
   cover "loops that compile where one reads what is stored later"
     (List.exists is_later c.reads && not fails);
   cover "a loop within one reads what is stored later"

@@ -3648,6 +3648,53 @@ let keeps_a_range_apart name renderer =
            (fun (a, _) (b, _) -> Int.compare a b)
            (List.remove_assoc 1 left)))
 
+(* A loop doubles a row of [n] cells, which vectors leave lanes of, and another
+   over its range adds to each cell's own number the cell doubled, or what a
+   store between the two loops leaves of the row. *)
+let loops_in_turn name renderer =
+  let after_a_store f n x r =
+    let filled = Shape.param ~shape:[ Int 1 ] 2 Dtype.Int32 in
+    let cell = Ops.index filled [ Ops.int 0 ] in
+    let store = Ops.store cell (f n x r) in
+    Ops.load (Ops.index (Ops.after filled [ store ]) [ Ops.int 0 ]) []
+  in
+  let load x i = Ops.load (Ops.index x [ i ]) [] in
+  let forms =
+    [
+      ("its cell", (fun _ -> load), fun _ i -> 2 * i);
+      ( "the last cell",
+        after_a_store (fun n x _ -> load x (Ops.int (n - 1))),
+        fun n _ -> 2 * (n - 1) );
+      ( "the row's sum",
+        after_a_store (fun _ x r -> Ops.reduce (load x r) Op.Add [ r ]),
+        fun n _ -> n * (n - 1) );
+    ]
+  in
+  cases
+    ("a loop after another over a row that vectors leave lanes of, by " ^ name)
+    ~id:(fun ((form, _, _), n) -> Printf.sprintf "%s of %d" form n)
+    (List.concat_map (fun f -> List.map (fun n -> (f, n)) [ 3; 9; 35 ]) forms)
+    (fun ((_, read, value), n) ->
+      let r = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+      let row slot = Shape.param ~shape:[ Int n ] slot Dtype.Int32 in
+      let store slot v =
+        Ops.end_ (Ops.store (Ops.index (row slot) [ r ]) v) [ r ]
+      in
+      let doubled = store 0 Ops.O.(load (row 0) r + load (row 0) r) in
+      let given = read n (Ops.after (row 0) [ doubled ]) r in
+      let sums = store 1 (Ops.add (load (row 3) r) given) in
+      let sink = Ops.sink ~kernel:(Ops.kernel_info ~name:"turns" ()) [ sums ] in
+      let cells f = Array.init n (fun i -> `Int (Bigint.of_int (f i))) in
+      let left =
+        Run.on_host
+          (Codegen.to_program sink (renderer ()))
+          [ (0, cells Fun.id); (3, cells Fun.id) ]
+      in
+      equal (array Dtypes.value) (cells (( * ) 2)) (List.assoc 0 left);
+      equal (array Dtypes.value)
+        (cells (fun i -> i + value n i))
+        (List.assoc 1 left))
+
 (* The statements of a loop's trip, which run in turn over two cells. *)
 type act =
   | Keep  (** Stores the cell's own value. *)
@@ -16462,6 +16509,8 @@ let () =
            counts_trips_of_two "Clang" Run.clang;
            keeps_a_range_apart "instructions" Run.instructions;
            keeps_a_range_apart "Clang" Run.clang;
+           loops_in_turn "instructions" Run.instructions;
+           loops_in_turn "Clang" Run.clang;
            after_idle_stores "instructions" Run.instructions;
            after_idle_stores "Clang" Run.clang;
            trips_run_in_turn "instructions" Run.instructions;

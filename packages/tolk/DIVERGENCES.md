@@ -11373,8 +11373,9 @@ folded to another value.
   independent operations, or of axes of odd lengths, keeps. Where the renderer
   selects instructions, the first takes the lanes of one register, and the last
   axis that is longer than a split and that its lanes do not divide is cut:
-  blocks of 8 vectors, the last followed by one vector of the lanes left over. A
-  `cut` is no `Opt.t`.
+  blocks of 8 vectors, the last followed by one vector of the lanes left over.
+  An axis over which one loop waits for another is left whole. A `cut` is no
+  `Opt.t`.
 - **Reason:** (d): nothing makes vectors after selection. `host/multiply_add_1027`
   in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Postrange suite, `cut keeps the kernel's writes`; the X86,

@@ -698,8 +698,7 @@ module Scheduler = struct
     let lane_left = upcast (n mod lanes) in
     let run body ranges at =
       let at = O.((block * int per_block) + at) in
-      let here = substitute ~calls:Skip ~pass:Fixed_point body [ (rng, at) ] in
-      end_ here ranges
+      end_ (at_trip body [ (rng, at) ]) ranges
     in
     let closes e = List.memq rng (List.tl (src e)) in
     let ends = List.filter closes (of_op k Op.End) in

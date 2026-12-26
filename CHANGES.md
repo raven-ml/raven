@@ -243,6 +243,11 @@ covers files.
 
 ### Tolk (new)
 
+- A kernel for the host where a loop over a row waits for another over the same
+  row no longer raises because vectors leave elements of the row, as
+  `graph_rewrite does not terminate` or `attempting multiple stores`. Where one
+  of them also loads what a later loop stores, a kernel may still raise the
+  first, and a few that compiled now do.
 - On NVIDIA, AMD and Metal GPUs, a float sum of more than 256 terms no longer
   gives a wrong value to what else its loop computes: another reduction over the
   same axis, such as `max` or an integer sum, or a cell that each step stores
