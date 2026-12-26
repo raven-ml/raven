@@ -4710,11 +4710,16 @@ let arm64 = "CPU:CLANG:arm64,generic"
 
 (* The upcasts of [k] once optimised on [t]: each split's axis and amount, [0]
    for an axis taken whole. *)
-let upcasts_on t k =
+let upcasts_on ?(pinned = false) t k =
+  let k = if pinned then Simplify.pin_effects k else k in
   let target = Kernel_calls.target_of_string t in
   let ren =
-    if target.renderer = "AMD" then Amd.renderer target
-    else Cstyle.without_compiler target
+    match target.renderer with
+    | "AMD" -> Amd.renderer target
+    | "X86" -> X86.renderer target
+    | "ARM64" -> Arm64.renderer target
+    | "RISCV64" -> Riscv64.renderer target
+    | _ -> Cstyle.without_compiler target
   in
   let k = K.v k ren in
   K.convert_weak_to_global k;
@@ -6209,6 +6214,112 @@ let wide c x =
   let term k = Ops.O.(x * Ops.float ~dtype:Float32 (c +. float_of_int k)) in
   total (List.init 16 term)
 
+(* [rows] by [columns] outputs of a row's value plus a column's, through [f].
+   The columns are a loop of the kernel's own if [own]. *)
+let crossed ?(f = Fun.id) ?(own = false) dt (rows, columns) =
+  let i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 0 ]
+  and j =
+    Ops.range ~axis_type:(if own then Loop else Weak) (Ops.Int columns) [ 1 ]
+  in
+  let param slot size = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let x =
+    Ops.O.(Ops.index (param 1 rows) [ i ] + Ops.index (param 2 columns) [ j ])
+  in
+  let out = Ops.index (param 0 (rows * columns)) in
+  let at = Ops.O.((i * int columns) + j) in
+  let store = Ops.store (out [ at ]) (f x) in
+  let rows =
+    if own then Ops.end_ (Ops.end_ store [ j ]) [ i ]
+    else Ops.end_ store [ i; j ]
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ rows ]
+
+(* Four registers hold 128 bytes on x86-64 and on a riscv64 of 256 bits, and 64
+   on arm64: a map takes its columns whole where they hold a row, and as many
+   rows as fit beside it. One of many operations a step has one register's. A
+   row that they do not hold, or of 17, past a split's 16, is cut, which is no
+   split. *)
+let short_axes =
+  let x86 = "CPU:X86:x86_64,x86-64-v3" in
+  let arm64 = "CPU:ARM64:arm64,generic" in
+  let riscv64 = "CPU:RISCV64:riscv64,rv64gc,v,zvl256b" in
+  cases
+    "a host's short output axis is upcast whole, and the next fills the lanes"
+    ~id:(fun (t, f, dt, (rows, columns), _) ->
+      Format.asprintf "%d by %d %a%s on %s" rows columns Dtype.pp dt
+        (if Option.is_none f then "" else " of many operations")
+        t)
+    [
+      (x86, None, Dtype.Float32, (7, 3), [ (1, 3); (0, 7) ]);
+      (x86, None, Float32, (5, 5), [ (1, 5); (0, 5) ]);
+      (x86, None, Float32, (7, 7), [ (1, 7) ]);
+      (x86, None, Float32, (64, 7), [ (1, 7); (0, 4) ]);
+      (x86, None, Float32, (64, 8), [ (1, 8); (0, 4) ]);
+      (x86, None, Float32, (64, 12), [ (1, 12); (0, 2) ]);
+      (x86, None, Float32, (64, 13), [ (1, 13); (0, 2) ]);
+      (x86, None, Float32, (64, 17), []);
+      (x86, None, Float64, (3, 3), [ (1, 3); (0, 3) ]);
+      (x86, None, Float64, (64, 7), [ (1, 7); (0, 2) ]);
+      (x86, Some (wide 1.), Float32, (64, 7), [ (1, 7) ]);
+      (arm64, None, Float32, (64, 3), [ (1, 3); (0, 4) ]);
+      (arm64, None, Float32, (64, 7), [ (1, 7); (0, 2) ]);
+      (arm64, None, Float64, (64, 7), [ (1, 7) ]);
+      (arm64, Some (wide 1.), Float32, (64, 7), []);
+      (riscv64, None, Float32, (64, 7), [ (1, 7); (0, 4) ]);
+      (riscv64, None, Float64, (64, 7), [ (1, 7); (0, 2) ]);
+    ]
+    (fun (t, f, dt, shape, expected) ->
+      equal (list (pair int int)) expected (upcasts_on t (crossed ?f dt shape)))
+
+(* [columns] values stored at each of 100 steps, a loop of the kernel's own,
+   from those of the last. *)
+let state columns =
+  let j = Ops.range ~axis_type:Weak (Ops.Int columns) [ 0 ]
+  and s = Ops.range ~axis_type:Loop (Ops.Int 100) [ 1 ] in
+  let values = Shape.param ~shape:[ Ops.Int (101 * columns) ] 0 Dtype.Float32 in
+  let at step = Ops.index values [ Ops.O.((step * int columns) + j) ] in
+  let store =
+    Ops.O.(Ops.store (at (s + int 1)) (at s * Ops.float ~dtype:Float32 0.5))
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.end_ store [ j ]) [ s ] ]
+
+(* [columns] values stored, then 1027 of a loop of the kernel's own that reads
+   none of them. *)
+let apart columns =
+  let store axis_type size id slot =
+    let r = Ops.range ~axis_type (Ops.Int size) [ id ] in
+    let at slot =
+      Ops.index (Shape.param ~shape:[ Ops.Int size ] slot Dtype.Float32) [ r ]
+    in
+    let source = at (slot + 1) in
+    let value = Ops.O.(source * Ops.float ~dtype:Float32 0.5) in
+    Ops.end_ (Ops.store (at slot) value) [ r ]
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ store Weak columns 0 0; store Loop 1027 1 2 ]
+
+(* A loop that only stores takes vectors itself, if it has their trips, and
+   lanes around it would stop them. No vector takes the steps of a state. *)
+let beside_loops =
+  let own = crossed ~own:true Dtype.Float32 in
+  cases "a host's short axis is upcast whole but around a loop of vectors"
+    ~id:(fun (name, _, _) -> name)
+    [
+      ("3 rows, each a loop of 1027", own (3, 1027), []);
+      ("3 rows, each a loop of 5", own (3, 5), [ (0, 3) ]);
+      ("7 columns before a loop of 1027", apart 7, [ (0, 7) ]);
+      ("a state of 7 in a loop", state 7, [ (0, 7) ]);
+      ( "7 columns beside a masked axis",
+        gated (3, 1, 7) (fun i _ _ _ -> Ops.O.(i < int 2)),
+        [ (0, 0); (0, 7) ] );
+    ]
+    (fun (_, k, expected) ->
+      equal
+        (list (pair int int))
+        expected
+        (upcasts_on ~pinned:true "CPU:X86:x86_64,x86-64-v3" k))
+
 (* 8 operations in 8 steps. *)
 let chain x =
   List.fold_left
@@ -6294,6 +6405,8 @@ let () =
              few_inside;
              long_padded;
              masked_axes;
+             short_axes;
+             beside_loops;
              mapped_within_registers;
              mapped_short;
              starved;

@@ -103,9 +103,13 @@ val upcast_vectors : Postrange.Scheduler.t -> unit
 (** [upcast_vectors k] upcasts the last output axes of [k], a kernel without a
     reduce, while its lanes have room: those of 64 bytes or, where [k]'s
     renderer selects instructions, of four registers for a kernel of chains and
-    copies, and of one for a kernel of many independent operations. There, it
-    cuts the first axis it meets that is longer than those lanes and that they
-    do not divide. *)
+    copies, and of one for a kernel of many independent operations. There, an
+    axis of at most 16 that they hold goes whole, unless
+    {!Store_lanes.takes_within} holds of it, and another that they do not divide
+    is cut. An axis that a power of two divides takes its lanes even from such a
+    loop: what the rows compute outside it would have none, and over many rows
+    they run several long chains at once, where the loop has the lanes of one
+    register. *)
 
 val upcast_contiguous : packed:bool -> Postrange.Scheduler.t -> unit
 (** [upcast_contiguous ~packed k] upcasts the axis [k]'s stores write at unit

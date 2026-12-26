@@ -11371,15 +11371,32 @@ folded to another value.
 - **tolk:** `Heuristic_host.upcast_vectors`, `Scheduler.cut`.
 - **Differs:** a compiler makes vectors of the loops that a kernel of many
   independent operations, or of axes of odd lengths, keeps. Where the renderer
-  selects instructions, the first takes the lanes of one register, and the last
-  axis that is longer than a split and that its lanes do not divide is cut:
-  blocks of 8 vectors, the last followed by one vector of the lanes left over.
-  An axis over which one loop waits for another is left whole. A `cut` is no
-  `Opt.t`.
-- **Reason:** (d): nothing makes vectors after selection. `host/multiply_add_1027`
-  in `bench/bench_tolk.ml` measures it.
+  selects instructions, the first takes the lanes of one register. An axis of at
+  most 16 that the lanes hold is upcast whole, and the next fills the rest,
+  unless a loop within it takes vectors of its own (D576). Another that the
+  lanes do not divide is cut: blocks of 8 vectors, the last followed by one
+  vector of the lanes left over, unless one loop over it waits for another. A
+  `cut` is no `Opt.t`.
+- **Reason:** (d): nothing makes vectors after selection.
+  `host/multiply_add_1027` in `bench/bench_tolk.ml` measures it. A short axis
+  was cut too, into one register's lanes and a rest, and each row waited for the
+  one before: 3 by 3, 5 by 5 and 7 by 3 chains of 200 float32 operations took
+  0.43, 0.67 and 0.91 µs, and take 0.14, the time of one chain. 1024 rows of 7
+  take 0.23 of the time in float32 and 0.46 in float64, and 7 by 7 float64
+  outputs 0.74. rune's `Jit/selected-series-f32-1024x7` measures it.
+  3 to 11 rows around a loop that carries a value take 0.11 to 0.42.
+  The costs: copies of 7 by 11 and 7 by 12 take 5 ns more, of 17 to 18, and
+  float32 copies of 4097 by 7 and by 13 take 1.15, where no second axis fills
+  the lanes. A scan in one kernel that stores a state of 3 to 7 float32 values
+  takes 1.16 to 1.62 at two operations a step and 1.03 to 1.09 at twenty, since
+  the state moves between a register's halves; it was made by hand, and states
+  of 3, 5 and 7 in jera's solvers and norn's samplers take 0.97 to 1.02. arm64
+  and riscv64 are not timed.
 - **Pinned by:** the Postrange suite, `cut keeps the kernel's writes`; the X86,
-  Arm64 and Riscv64 selection suites, `a kernel of any length computes vectors`.
+  Arm64 and Riscv64 selection suites, `a kernel of any length computes vectors`;
+  the Heuristic suite, `a host's short output axis is upcast whole, and the next
+  fills the lanes` and `a host's short axis is upcast whole but around a loop of
+  vectors`.
 
 ## D552. Where tolk fills vector registers, places and booleans are vectors
 
@@ -11810,8 +11827,8 @@ folded to another value.
 - **tolk:** `Heuristic_host.upcast_vectors`.
 - **Differs:** a kernel without a reduce whose values are each a copy, a constant or
   one chain of operations takes the lanes of four registers, unless it reads at
-  positions it loads. An axis is cut by the most lanes it is longer than, where
-  they do not divide it.
+  positions it loads. An axis not taken whole (D551) is cut by the most lanes it
+  is longer than, where they do not divide it.
 - **Reason:** (d): Clang unrolls such loops four times. One vector a trip spends as
   long on the loop as on the copy: a fill of 10,000 bytes took 3.6 times Clang's
   time. Lanes read at loaded positions gain nothing and hold registers.

@@ -269,6 +269,9 @@ covers files.
   came out wrong, and so did a value read after a loop over it; a sum after such
   a loop, or one under a gate, raised or left stores out.
   `Ops.at_trip` is a node in one trip of a range.
+- Kernels on a CPU whose last output axis is short and no power of two, such as
+  1024 rows of 7 values, run up to 4 times as fast: their rows no longer wait
+  for one another.
 - A kernel whose `where` picks by loaded values compiles faster where it has an
   output axis of 7 or fewer: tolk no longer writes both sides out for every
   output. A sum of 16 such terms for 5 by 5 outputs compiles on a CPU in 34 ms,

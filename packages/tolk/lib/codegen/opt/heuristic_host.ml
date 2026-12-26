@@ -710,9 +710,12 @@ let cuts k r =
    of many independent operations takes the lanes of one register, and one whose
    values are each a chain, or copies, those of [light_registers], unless it
    reads at positions it loads, lane by lane: the loop costs a copy as much as
-   its vector. An axis is cut where the most lanes it is longer than do not
-   divide it: 1026 would else take 2, and 64 rows of 1027 the rows of a
-   column. *)
+   its vector. An axis they hold is taken whole, as 7 columns, and the next
+   fills the rest: the rows would else wait for one another, each as long as its
+   chain. Not where it would cost a loop within it its vectors
+   ({!Store_lanes.takes_within}). Another is cut where the most lanes it is
+   longer than do not divide it: 1026 would else take 2, and 64 rows of 1027 the
+   rows of a column. *)
 let upcast_vectors k =
   let values = stored_operations k in
   let dtypes = value_dtypes k (List.concat values) in
@@ -720,7 +723,7 @@ let upcast_vectors k =
   let selects = Renderer.selects (K.ren k) in
   let widest = widest_bytes k in
   let rec upcast room =
-    let sizes = pow2s_within (min room split_lanes) in
+    let most = min room split_lanes in
     let take axis =
       let size = shape_at k axis in
       let is_longer n =
@@ -728,16 +731,23 @@ let upcast_vectors k =
         | Some size -> Bigint.(gt size (of_int n))
         | None -> false
       in
+      let take_lanes n () =
+        ignore (split k axis n Opt.Upcast);
+        upcast (room / n)
+      in
       let r = List.nth (K.rngs k) axis in
-      match List.find_opt is_longer (pow2s_within room) with
-      | Some lanes when selects && (not (divisible size lanes)) && cuts k r ->
-          Some (fun () -> K.cut k r ~lanes ~vectors:cut_vectors)
-      | _ ->
-          let take_lanes n () =
-            ignore (split k axis n Opt.Upcast);
-            upcast (room / n)
-          in
-          Option.map take_lanes (List.find_opt (divisible size) sizes)
+      if
+        selects && is_longer 1
+        && (not (is_longer most))
+        && not (Store_lanes.takes_within (K.ren k) (K.ast k) r)
+      then Some (take_lanes (Bigint.to_int (size_at k axis)))
+      else
+        match List.find_opt is_longer (pow2s_within room) with
+        | Some lanes when selects && (not (divisible size lanes)) && cuts k r ->
+            Some (fun () -> K.cut k r ~lanes ~vectors:cut_vectors)
+        | _ ->
+            Option.map take_lanes
+              (List.find_opt (divisible size) (pow2s_within most))
     in
     List.find_map take (List.rev (K.upcastable_dims k))
     |> Option.iter (fun take -> take ())

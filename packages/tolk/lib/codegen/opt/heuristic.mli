@@ -401,9 +401,10 @@
 
     A compiler then makes vectors of the loops left. Where the renderer selects
     instructions itself ({!Renderer.selects}), such a kernel of many operations
-    takes the lanes of one register. Before any upcast, an axis longer than the
-    lanes that have room, which they do not divide, is cut into vectors of them
-    and a rest ({!Postrange.Scheduler.cut}). *)
+    takes the lanes of one register. An axis of at most 16 that they hold goes
+    whole, unless a loop within it keeps its vectors
+    ({!Store_lanes.takes_within}). Before any upcast, another that they do not
+    divide is cut into vectors and a rest ({!Postrange.Scheduler.cut}). *)
 
 val hand_coded_optimizations : Postrange.Scheduler.t -> Postrange.Scheduler.t
 (** [hand_coded_optimizations k] is a copy of [k] with the optimisations these

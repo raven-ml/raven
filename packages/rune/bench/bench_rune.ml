@@ -845,6 +845,8 @@ let jit_rows () =
   and widths k = between f64 71 0.1 1. [| k; 1 |] in
   let points5 = points 5 and widths5 = widths 5 in
   let points7 = points 7 and widths7 = widths 7 in
+  let columns7 = between f32 73 (-1.) 1. [| 7 |]
+  and rows1024 = between f32 74 0.1 1. [| 1024; 1 |] in
   let nodes = between f64 72 (-1.) 1. [| 16; 1; 1 |] in
   let zs = host (Nx.cast Nx.complex64 xs) in
   let m = Nx.reshape [| 64; 64 |] xs in
@@ -1504,13 +1506,19 @@ let jit_rows () =
       (fun () -> Rune.jit (pair_fn ()) (fun x m -> Nx.matmul (Nx.rms_norm x) m))
       (fun f -> synced (f normed normed_by));
     (* One of two series of 25 terms by the sign of a point moved by a width,
-       for 7 points and 7 widths: the selection reads data, so every output
-       computes both. Then the sum of one over 16 nodes, for 5 and 5. *)
+       for 7 points and 7 widths, then 1024: the selection reads data, so every
+       output computes both, and outputs in vectors of their own wait on none.
+       Then the sum of one over 16 nodes, for 5 and 5. *)
     warm "selected-series-f64-7x7"
       (fun () ->
         Rune.jit (pair_fn ()) (fun points widths ->
             selected_series (Nx.add points widths)))
       (fun f -> synced (f points7 widths7));
+    warm "selected-series-f32-1024x7"
+      (fun () ->
+        Rune.jit (pair_fn ()) (fun points widths ->
+            selected_series (Nx.add points widths)))
+      (fun f -> synced (f columns7 rows1024));
     warm "selected-series-summed-f64-16x5x5"
       (fun () ->
         Rune.jit (tri_fn ()) (fun points widths nodes ->

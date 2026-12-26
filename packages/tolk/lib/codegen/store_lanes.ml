@@ -145,20 +145,35 @@ let in_vectors { body; r; around; trips; lanes } =
   in
   if around = [] then both else end_ both around
 
-let take (ren : Renderer.t) sink =
+(* The loops of [sink] to run in vectors, each with its end. *)
+let loops (ren : Renderer.t) sink =
   match ren.registers with
   | Some { bytes; _ }
     when Renderer.fills_vectors ren && not (Setting.value Setting.noopt) ->
       let nodes = toposort ~calls:Skip sink in
       let emulated = Decomp_dtype.emulates ren in
-      if List.exists (fun u -> emulated (dtype u)) nodes then sink
+      if List.exists (fun u -> emulated (dtype u)) nodes then []
       else
         let can_split = Blocks.can_split nodes in
         let loop u =
-          Option.map
-            (fun l -> (u, in_vectors l))
-            (vector_loop ~can_split bytes u)
+          Option.map (fun l -> (u, l)) (vector_loop ~can_split bytes u)
         in
-        substitute ~calls:Skip ~pass:Fixed_point sink
-          (List.filter_map loop nodes)
-  | _ -> sink
+        List.filter_map loop nodes
+  | _ -> []
+
+(* The optimisations see effects pinned to their ranges, and [take] bare
+   ones. *)
+let takes_within ren sink axis =
+  let sink =
+    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
+      (After_sources Simplify.pm_unpin_effects)
+  in
+  let within (_, { body; r; _ }) = r != axis && Nodes.mem axis (ranges body) in
+  List.exists within (loops ren sink)
+
+let take ren sink =
+  match loops ren sink with
+  | [] -> sink
+  | loops ->
+      let vectors (u, l) = (u, in_vectors l) in
+      substitute ~calls:Skip ~pass:Fixed_point sink (List.map vectors loops)

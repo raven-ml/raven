@@ -33,3 +33,9 @@ val take : Renderer.t -> Ops.t -> Ops.t
 
     The trips left over run in a loop of their own after it. Both loops keep the
     range's type, within the other ranges the end closes. *)
+
+val takes_within : Renderer.t -> Ops.t -> Ops.t -> bool
+(** [takes_within ren sink axis] is [true] iff {!take} gives vectors to a loop
+    of [sink] whose trips compute from the range [axis] around it, once the
+    effects of [sink] are bare ({!Simplify.pin_effects}). Lanes along [axis]
+    would leave that loop without. *)
