@@ -20,6 +20,7 @@ type kind =
   | Constant
   | Bits of int
   | Halves
+  | In_order of string
   | Signed of int
   | Signs of string
   | Sum_signs of string
@@ -465,6 +466,9 @@ let to_bits row ~distance ({ Word.kind; _ } as operand) arg =
   | Halves, Immediate n ->
       if n lsr 16 <> 0 then refuse row (strf "%d is no half" n);
       (n lsl 16) lor n
+  | In_order letters, Immediate n ->
+      (* The word has a bit where a source gives its low half to both lanes. *)
+      lnot n land ((1 lsl String.length letters) - 1)
   | Signed _, Immediate n -> signed n
   | Sum_signs letters, Immediate n ->
       if String.starts_with letters ~prefix:"ab" && n land 3 = 3 then
@@ -481,6 +485,8 @@ let of_bits ~next ({ Word.kind; _ } as operand) bits =
   | P | Pd -> Register (predicate bits)
   | Bd | B -> Register (convergence bits)
   | Halves -> Immediate (bits land 0xffff)
+  | In_order letters ->
+      Immediate (lnot bits land ((1 lsl String.length letters) - 1))
   | Signed _ -> Immediate signed
   | Constant | Bits _ | Signs _ | Sum_signs _ | Compare | Special | When ->
       Immediate bits
@@ -604,12 +610,16 @@ let add_arg b row { Word.kind; _ } arg =
       if n = always then add "pt" else add "p%d" (n - predicate 0)
   | (Bd | B), Register n -> add "b%d" (n - convergence 0)
   | Constant, Immediate n -> add "c[%#x]" n
-  | (Signs letters | Sum_signs letters), Immediate n ->
-      let is_negated i _ = n land (1 lsl i) <> 0 in
-      let negated =
-        String.to_seqi letters |> Seq.filter (fun (i, c) -> is_negated i c)
+  | (Signs letters | Sum_signs letters | In_order letters), Immediate n ->
+      let is_named (i, _) = n land (1 lsl i) <> 0 in
+      let named =
+        String.to_seqi letters |> Seq.filter is_named |> Seq.map snd
+        |> String.of_seq
       in
-      if n = 0 then add "+" else add "-%s" (String.of_seq (Seq.map snd negated))
+      let none, some =
+        match kind with In_order _ -> ("low", "") | _ -> ("+", "-")
+      in
+      if n = 0 then add "%s" none else add "%s%s" some named
   | Compare, Immediate n -> add "%s" (List.nth comparisons n)
   | Special, Immediate n -> (
       match List.assoc_opt n specials with
@@ -660,6 +670,7 @@ let kind_name { Word.kind; _ } =
   | Constant -> "c[]"
   | Bits _ | Halves | Signed _ -> "imm"
   | Signs _ | Sum_signs _ -> "signs"
+  | In_order _ -> "lanes"
   | Compare -> "cmp"
   | Special -> "sr"
   | When -> "when"
@@ -760,21 +771,22 @@ module Make () : S = struct
     | Third Imm -> (0x400, moved, word)
     | Third Const -> (0x600, moved, from_constants)
 
-  (* Which sources are negated, each by the bit that its place has: 72 for the
-     first, 63 for what stands at 32 and 75 at 64. An immediate has none. *)
-  let signs ?(kind = fun letters -> Signs letters) named =
-    let place (_, { Word.kind; places }) =
+  (* A bit for each of the sources [named], by where it stands: at 24, 32 or 64.
+     An immediate has none. *)
+  let bit_each kind (at24, at32, at64) named =
+    let place (letter, { Word.kind; places }) =
       match (kind, places) with
       | (R _ | Constant), (at, _) :: _ ->
-          Some (if at = 24 then 72 else if at = 64 then 75 else 63)
+          let bit = if at = 24 then at24 else if at = 64 then at64 else at32 in
+          Some (letter, (bit, 1))
       | _ -> None
     in
-    let named = List.filter (fun s -> place s <> None) named in
-    let letters = String.concat "" (List.map fst named) in
-    operand (kind letters)
-      (List.filter_map
-         (fun s -> Option.map (fun at -> (at, 1)) (place s))
-         named)
+    let letters, places = List.split (List.filter_map place named) in
+    operand (kind (String.concat "" letters)) places
+
+  (* Which sources are negated. *)
+  let signs ?(kind = fun letters -> Signs letters) ?(at64 = 75) named =
+    bit_each kind (72, 63, at64) named
 
   (* Moves *)
 
@@ -1049,42 +1061,39 @@ module Make () : S = struct
           [ no_result 84; is_true 87 ]
           [ pd; pair; b; compare_at 76 4 ])
 
-  (* Float16 and bfloat16, in the low half of a register
+  (* Float16 and bfloat16, a lane in each half of a register
 
-     These compute on both halves. Every source takes the low half for both, so
-     the halves of a result are alike. *)
+     These compute two lanes. A register gives each lane its own half, or its
+     low half to both. The halves of a scalar's result are alike. *)
 
   let low_a = field 74 2 2
   let low_b = field 60 2 2
-  let low_c = field 81 2 2
   let in_halves = operand Halves [ (32, 32) ]
+
+  (* Which sources give each lane its own half. *)
+  let in_order = bit_each (fun letters -> In_order letters) (75, 61, 82)
 
   let hadd2 =
     family [ Reg; Imm ] (fun s ->
         let form, b = as_third ~word:in_halves s in
-        let low = if s = Reg then [ low_a; low_b ] else [ low_a ] in
-        row "hadd2" Half (form lor 0x030) low
-          [ rd (); ra; b; signs [ ("a", ra); ("b", b) ] ])
+        let named = [ ("a", ra); ("b", b) ] in
+        row "hadd2" Half (form lor 0x030) []
+          [ rd (); ra; b; signs named; in_order named ])
 
   let hmul2 =
     family [ Reg; Imm ] (fun s ->
         let form, b = second ~word:in_halves s in
-        let low = if s = Reg then [ low_a; low_b ] else [ low_a ] in
-        row "hmul2" Half (form lor 0x032) low [ rd (); ra; b ])
+        row "hmul2" Half (form lor 0x032) []
+          [ rd (); ra; b; in_order [ ("a", ra); ("b", b) ] ])
 
   let hfma2 mnemonic fixed =
     family [ Registers; Second Imm; Third Imm ] (fun s ->
         let form, b, c = second_and_third ~word:in_halves s in
-        let low = if s = Registers then [ low_b ] else [] in
-        (* A half at 64 has its sign at 84. *)
-        let place = if s = Third Imm then "b" else "c" in
-        let signs =
-          if s = Registers then operand (Signs "bc") [ (63, 1); (84, 1) ]
-          else operand (Signs place) [ (84, 1) ]
-        in
-        row mnemonic Half (form lor 0x031)
-          ((low_a :: low_c :: low) @ fixed)
-          [ rd (); ra; b; c; signs ])
+        let named = [ ("b", b); ("c", c) ] in
+        row mnemonic Half (form lor 0x031) fixed
+          [
+            rd (); ra; b; c; signs ~at64:84 named; in_order (("a", ra) :: named);
+          ])
 
   let hfma2_f16 = hfma2 "hfma2" []
   let hfma2_bf16 = hfma2 "hfma2.bf16" [ bit 85 ]
@@ -2048,28 +2057,47 @@ module Make () : S = struct
 
   let negated_second = imm 2
 
+  (* What a row of [family] reads past its sources: of the wider floats nothing,
+     and of 16 bits which of the registers [xs] give each lane its own half. *)
+  let alone _ = []
+
+  let by_lanes xs =
+    let own i x = if lanes x > 1 then 1 lsl i else 0 in
+    [ imm (List.fold_left ( + ) 0 (List.mapi own xs)) ]
+
   (* The sum of [a] and [b], or their difference. An immediate has no sign of
      its own to change. *)
-  let float_sum source family dt ~negated a b =
+  let float_sum source halves family dt ~negated a b =
     let a, b = if negated then (a, b) else constant_last a b in
-    let s, b = if negated then (Reg, general b) else source b in
-    ins dt (of_width s family)
-      [ general a; b; (if negated then negated_second else as_is) ]
+    let s, second = if negated then (Reg, general b) else source b in
+    let signs = if negated then negated_second else as_is in
+    let read = halves (if s = Reg then [ a; b ] else [ a ]) in
+    ins dt (of_width s family) (general a :: second :: signs :: read)
 
-  let float_product source family dt a b =
+  let float_product source halves family dt a b =
     let a, b = constant_last a b in
-    let s, b = source b in
-    ins dt (of_width s family) [ general a; b ]
+    let s, second = source b in
+    let read = halves (if s = Reg then [ a; b ] else [ a ]) in
+    ins dt (of_width s family) (general a :: second :: read)
 
   (* The row changes the sign of the product and of [c], but none of an
      immediate, whose operand is then negated before. *)
-  let float_mulacc source family dt u =
+  let float_mulacc source halves family dt u =
     let of_ (a, b, c) signs =
       let a, b = constant_last a b in
-      let s, b, c = two_sources source b c in
-      Option.map
-        (fun signs -> ins dt (of_width s family) [ general a; b; c; imm signs ])
-        (signs s)
+      let s, second, third = two_sources source b c in
+      let read =
+        halves
+          (match s with
+          | Registers -> [ a; b; c ]
+          | Second _ -> [ a; c ]
+          | Third _ -> [ a; b ])
+      in
+      let of_signs signs =
+        ins dt (of_width s family)
+          (general a :: second :: third :: imm signs :: read)
+      in
+      Option.map of_signs (signs s)
     in
     let (product, addend), operands = Selection.multiply_add u in
     let product = Bool.to_int product and addend = Bool.to_int addend in
@@ -2082,35 +2110,38 @@ module Make () : S = struct
     | Some _ as folded -> folded
     | None -> of_ (nth u 0, nth u 1, nth u 2) (fun _ -> Some 0)
 
-  let on_floats ~source ~sum ~product ~mulacc u =
+  let on_floats ?(halves = alone) ~source ~sum ~product ~mulacc u =
     let dt = dtype u and a = nth u 0 in
     match Ops.op u with
-    | Op.Add -> Some (float_sum source sum dt ~negated:false a (nth u 1))
-    | Op.Sub -> Some (float_sum source sum dt ~negated:true a (nth u 1))
-    | Op.Mul -> Some (float_product source product dt a (nth u 1))
-    | Op.Mulacc -> float_mulacc source mulacc dt u
+    | Op.Add -> Some (float_sum source halves sum dt ~negated:false a (nth u 1))
+    | Op.Sub -> Some (float_sum source halves sum dt ~negated:true a (nth u 1))
+    | Op.Mul -> Some (float_product source halves product dt a (nth u 1))
+    | Op.Mulacc -> float_mulacc source halves mulacc dt u
     | _ -> None
 
   let bf16_one = imm 0x3f80
-  let half_negative_zero = imm 0x8000
 
-  (* Bfloat16 has one instruction: a sum multiplies by one, and a product adds a
-     negative zero, which leaves every number as it is. *)
+  (* Bfloat16 has one instruction: a sum multiplies by one, and a product
+     subtracts zero, which leaves every number as it is. *)
   let on_bf16 u =
-    let a = nth u 0 and dt = Dtype.Bfloat16 in
+    let a = nth u 0 and b = nth u 1 and dt = Dtype.Bfloat16 in
     let sum signs =
-      let srcs = [ general a; bf16_one; general (nth u 1); imm signs ] in
-      Some (ins dt (of_width (Second Imm) hfma2_bf16) srcs)
+      let srcs = [ general a; bf16_one; general b; imm signs ] in
+      let row = of_width (Second Imm) hfma2_bf16 in
+      Some (ins dt row (srcs @ by_lanes [ a; b ]))
     in
     match Ops.op u with
     | Op.Add -> sum 0
     | Op.Sub -> sum 1
     | Op.Mul ->
-        let srcs =
-          [ general a; general (nth u 1); half_negative_zero; as_is ]
+        let a, b = constant_last a b in
+        let s, second = source16 b in
+        let sources, minus_zero, read =
+          if s = Reg then (Registers, 2, [ a; b ]) else (Second s, 1, [ a ])
         in
-        Some (ins dt (of_width (Third Imm) hfma2_bf16) srcs)
-    | Op.Mulacc -> float_mulacc source16 hfma2_bf16 dt u
+        let srcs = [ general a; second; rz; imm minus_zero ] in
+        Some (ins dt (of_width sources hfma2_bf16) (srcs @ by_lanes read))
+    | Op.Mulacc -> float_mulacc source16 by_lanes hfma2_bf16 dt u
     | _ -> None
 
   let truncated u =
@@ -2129,7 +2160,8 @@ module Make () : S = struct
     | _, Float64 ->
         on_floats u ~source:source64 ~sum:dadd ~product:dmul ~mulacc:dfma
     | _, Float16 ->
-        on_floats u ~source:source16 ~sum:hadd2 ~product:hmul2 ~mulacc:hfma2_f16
+        on_floats u ~halves:by_lanes ~source:source16 ~sum:hadd2 ~product:hmul2
+          ~mulacc:hfma2_f16
     | _, Bfloat16 -> on_bf16 u
     | _ -> None
 
@@ -2249,9 +2281,14 @@ module Make () : S = struct
 
   let computed u =
     let dt = dtype u in
+    (* Two halves, which one instruction computes. *)
+    let is_pair = lanes u = 2 && Dtype.mem dt Dtype.[ Float16; Bfloat16 ] in
     match Ops.op u with
-    | Op.Stack -> Some (packed dt (Ops.src u))
-    | _ when lanes u > 1 -> None
+    | Op.Cast when is_pair && Dtype.equal (dtype (nth u 0)) Float32 ->
+        let half k = general (Selection.lane k (nth u 0)) in
+        let row = if Dtype.equal dt Bfloat16 then f2fp_bf16 else f2fp_f16 in
+        Some (ins dt row [ half 1; half 0 ])
+    | _ when lanes u > 1 -> if is_pair then on_float u else None
     | Op.Cast -> Some (converted u)
     | Op.Where -> Some (selected u)
     | _ when Dtype.is_bool dt ->
@@ -2368,6 +2405,90 @@ module Make () : S = struct
     | Op.Buffer -> Some places.shared.segment
     | _ -> None
 
+  (* Two halves at once
+
+     The instructions on halves compute two. Where a stack reads two results of
+     one operation side by side, one instruction computes both, and their
+     operands are put side by side instead, by the same rule, where that takes
+     fewer lines. A result that something else reads too is computed alone: all
+     that it is computed from would be computed twice. *)
+  let by_two sink =
+    let known = Ops.Tbl.create 64 in
+    let is_read_once = Selection.is_read_once sink in
+    let are_alike a b =
+      Ops.op a = Ops.op b
+      && Dtype.equal (dtype a) (dtype b)
+      && Dtype.mem (dtype a) Dtype.[ Float16; Bfloat16 ]
+      && lanes a = 1
+      && lanes b = 1
+    in
+    let is_float32 u = Dtype.equal (dtype u) Dtype.Float32 in
+    (* What [a] and [b] negate, if they are negations that one node reads. *)
+    let negated a b =
+      let is_own x = is Op.Neg x && is_read_once x in
+      if is_own a && is_own b then Some (nth a 0, nth b 0) else None
+    in
+    let rec are_paired a b =
+      a != b && are_alike a b && is_read_once a && is_read_once b
+      &&
+      match Ops.op a with
+      | Op.Cast -> is_float32 (nth a 0) && is_float32 (nth b 0)
+      | Op.Add | Op.Sub | Op.Mul | Op.Mulacc ->
+          (* The pair saves an instruction and a permutation. *)
+          let lines = List.map2 joining (Ops.src a) (Ops.src b) in
+          List.fold_left ( + ) 0 lines < 2
+      | _ -> false
+    and is_paired a b =
+      match List.assq_opt b (Ops.Tbl.listed known a) with
+      | Some answer -> answer
+      | None ->
+          let answer = are_paired a b in
+          Ops.Tbl.push known a (b, answer);
+          answer
+    (* The lines that [a] and [b] take side by side beyond those that they take
+       apart: a permutation, but where they lie so already. Apart, a constant
+       takes none, nor does a multiply-add's negation, where each takes one to
+       be put in a register, or one for two constants. The upper half of a
+       register takes a shift apart, which is there anyway for another
+       reader. *)
+    and joining a b =
+      let taken x = Bool.to_int (Ops.is_literal x || is Op.Neg x) in
+      let (v, i), (w, j) = (Gpu.place a, Gpu.place b) in
+      let shift x at = Bool.to_int (at > 0 && is_read_once x) in
+      let shifts = shift a i + shift b j in
+      match negated a b with
+      | _ when a == b -> 0
+      | _ when (v == w && i = 0 && j = 2) || is_paired a b -> -shifts
+      | Some (a, b) -> joining a b
+      | None when Ops.is_literal a && Ops.is_literal b -> 1
+      | None when taken a + taken b > 0 -> 1 + taken a + taken b
+      | None -> 1 - shifts
+    in
+    let rec side_by_side a b =
+      match (literal a, literal b, negated a b) with
+      | _ when a == b -> a
+      | Some low, Some high, _ ->
+          let bits x = Int64.logand x 0xffffL in
+          let word = Int64.(logor (bits low) (shift_left (bits high) 16)) in
+          let word = Ops.const ~dtype:Uint32 (`Int (Bigint.of_int64 word)) in
+          Ops.bitcast (Shape.stack [ word ]) (dtype a)
+      | _, _, Some (a, b) -> Ops.alu (side_by_side a b) Op.Neg []
+      | _ -> Shape.stack [ a; b ]
+    in
+    let rec paired = function
+      | a :: b :: rest when is_paired a b ->
+          (* A conversion reads two registers, and is given both. *)
+          let join a b =
+            if is_float32 a then Shape.stack [ a; b ] else side_by_side a b
+          in
+          let src = List.map2 join (Ops.src a) (Ops.src b) in
+          let both = Ops.replace a ~src in
+          Lanes.at both [ 0 ] :: Lanes.at both [ 1 ] :: paired rest
+      | a :: b :: rest -> a :: b :: paired rest
+      | rest -> rest
+    in
+    paired
+
   let selection sink =
     let is_copy u = Option.is_some (Cuda_plan.async_bytes u) in
     let places =
@@ -2377,6 +2498,7 @@ module Make () : S = struct
         copies = List.exists is_copy (Ops.toposort ~calls:Skip sink);
       }
     in
+    let paired = by_two sink in
     {
       Lines.name = "NVIDIA";
       as_c = "GPU_RENDERERS=CUDA";
@@ -2385,7 +2507,10 @@ module Make () : S = struct
       stored = stored places;
       indexed;
       reinterpreted;
-      computed;
+      computed =
+        (fun u ->
+          if is Op.Stack u then Some (packed (dtype u) (paired (Ops.src u)))
+          else computed u);
       jump;
       own = own places;
     }

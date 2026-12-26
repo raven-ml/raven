@@ -170,21 +170,22 @@ let rec comparison u =
       let b = cconst Dtype.Bool (`Bool false) in
       complement { dt = Bool; a = u; b; holds = equal }
 
-let in_turn ~by_flags sink =
-  (* How many nodes read each boolean joined of others. *)
+let is_read_once sink =
   let readers =
     lazy
-      (let readers = Tbl.create 16 in
-       let count c =
-         let n = Option.value (Tbl.find_opt readers c) ~default:0 in
-         Tbl.replace readers c (n + 1)
+      (let readers = Tbl.create 256 in
+       let count x =
+         let n = Option.value (Tbl.find_opt readers x) ~default:0 in
+         Tbl.replace readers x (n + 1)
        in
-       let is_joined c = (is Op.And c || is Op.Or c) && is_bool c in
-       let note u = List.iter count (List.filter is_joined (src u)) in
+       let note u = List.iter count (dedup_nodes (src u)) in
        List.iter note (toposort ~calls:Skip sink);
        readers)
   in
-  let is_read_once c = Tbl.find_opt (Lazy.force readers) c = Some 1 in
+  fun x -> Tbl.find_opt (Lazy.force readers) x = Some 1
+
+let in_turn ~by_flags sink =
+  let is_read_once = is_read_once sink in
   let rec are_by_flags u c =
     by_flags u c
     ||

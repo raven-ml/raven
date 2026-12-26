@@ -30,7 +30,7 @@ let arg kind =
   | Special -> constant (i tid)
   | When -> map i (int_range 0 1)
   | Target -> map (fun l -> Label l) (int_range 0 (labels - 1))
-  | Bits _ | Halves | Signed _ | Signs _ | Sum_signs _ | Compare ->
+  | Bits _ | Halves | In_order _ | Signed _ | Signs _ | Sum_signs _ | Compare ->
       constant (i 1)
 
 let line_of times = drawn_line ~arg:(fun { Word.kind; _ } -> arg kind) times
@@ -178,7 +178,9 @@ let keeping =
   let ffma = signed "ffma r, r, r, r, signs" in
   let sum = signed "iadd3 r, r, r, r, signs" in
   let wide = one "imad.wide.u32 r64, r, r, r64" in
-  let half = signed "hfma2 r, r, r, r, signs" in
+  let half args =
+    ins "hfma2 r, r, r, r, signs, lanes" (List.map r args @ [ i 0; i 0 ])
+  in
   let of_matrices = one long_product in
   let keeps name slots line next =
     test name (fun () ->

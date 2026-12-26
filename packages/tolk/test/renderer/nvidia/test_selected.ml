@@ -97,6 +97,121 @@ let comparisons =
       equal int (if is_long then 2 else 1) (count is_compare);
       equal int 0 (count (contains "plop3")))
 
+(* What the elements of three buffers, at the place [i] or another, give. *)
+type 'a by_elements = (?at:Ops.t -> int -> Ops.t) -> i:Ops.t -> 'a
+
+(* Halves computed from elements by the place [i], halves that are stored as
+   float32s too, and the lines that four of them all take besides loads and
+   stores: two for each operation, one that puts two elements side by side or
+   two constants in a register, and one that moves an upper half down. *)
+type halves = {
+  shape : string;
+  from : Ops.t by_elements;
+  widened : Ops.t list by_elements;
+  taken : int;
+}
+
+let halves_of dt =
+  let halves ?(widened = fun _ ~i:_ -> []) shape taken from =
+    { shape; from; widened; taken }
+  in
+  let half x = Ops.const ~dtype:dt (`Float x) in
+  let in_turn i x y =
+    Ops.where (Ops.eq (Ops.alu i Op.And [ Ops.int 1 ]) (Ops.int 0)) x y
+  in
+  let mulacc x y z = Ops.alu x Op.Mulacc [ y; z ] in
+  let negated x = Ops.alu x Op.Neg [] in
+  (* The other of the two halves in one register. *)
+  let neighbour i = Ops.alu i Op.Xor [ Ops.int 1 ] in
+  let float x = Ops.cast x Dtype.Float32 in
+  [
+    halves "a sum" 2 (fun x ~i:_ -> Ops.add (x 1) (x 2));
+    halves "a difference" 2 (fun x ~i:_ -> Ops.alu (x 1) Op.Sub [ x 2 ]);
+    halves "a product" 2 (fun x ~i:_ -> Ops.mul (x 1) (x 2));
+    halves "a multiply-add" 2 (fun x ~i:_ -> mulacc (x 1) (x 2) (x 3));
+    halves "a multiply-add of a negated factor" 2 (fun x ~i:_ ->
+        mulacc (negated (x 1)) (x 2) (x 3));
+    halves "a product by -0" 2 (fun x ~i:_ -> Ops.mul (x 1) (half (-0.)));
+    halves "a sum with a constant"
+      (if Dtype.equal dt Bfloat16 then 3 else 2)
+      (fun x ~i:_ -> Ops.add (x 1) (half 3.));
+    halves "a product by one of two constants" 3 (fun x ~i ->
+        Ops.mul (x 1) (in_turn i (half 3.) (half (-0.))));
+    halves "a multiply-add of one of two constants" 3 (fun x ~i ->
+        mulacc (x 1) (x 2) (in_turn i (half (-0.)) (half 0x1p-14)));
+    halves "a multiply-add of a factor negated in turn" 8 (fun x ~i ->
+        mulacc (in_turn i (x 1) (negated (x 1))) (x 2) (x 3));
+    halves "a sum with neighbours" 4 (fun x ~i ->
+        Ops.add (x 1) (x ~at:(neighbour i) 2));
+    halves "a sum of neighbours" 6 (fun x ~i ->
+        Ops.add (x ~at:(neighbour i) 1) (x ~at:(neighbour i) 2));
+    halves "a multiply-add by one element" 2 (fun x ~i:_ ->
+        mulacc (x 1) (x ~at:(Ops.int 0) 2) (x 3));
+    halves "a product of a sum by itself" 4 (fun x ~i:_ ->
+        let sum = Ops.add (x 1) (x 2) in
+        Ops.mul sum sum);
+    halves "a conversion" 18 (fun x ~i:_ ->
+        Ops.cast (Ops.mul (float (x 1)) (float (x 2))) dt);
+    halves "a conversion of a negation" 22 (fun x ~i:_ ->
+        Ops.cast (negated (Ops.mul (float (x 1)) (float (x 2)))) dt);
+    halves "a sum widened too" 14
+      ~widened:(fun x ~i:_ -> [ Ops.add (x 1) (x 2) ])
+      (fun x ~i:_ -> Ops.add (x 1) (x 2));
+    (* Another multiply-add reads what is negated, so a pair would compute the
+       products for itself alone. *)
+    (let product x = Ops.mul (Ops.mul (Ops.mul (x 1) (x 2)) (x 3)) (x 2) in
+     halves "a multiply-add of a negated factor that another reads" 32
+       ~widened:(fun x ~i:_ ->
+         [ mulacc (negated (product (fun k -> x k))) (x 2) (x 3) ])
+       (fun x ~i:_ -> mulacc (negated (product (fun k -> x k))) (x 1) (x 2)));
+    (* A pair would take a line more than the two alone. *)
+    halves "a product of every other element" 6 (fun x ~i ->
+        let at = Ops.mul i (Ops.int 2) in
+        Ops.mul (x ~at 1) (x ~at 2));
+    halves "a multiply-add of upper halves widened too" 42
+      ~widened:(fun x ~i ->
+        let low = Ops.mul i (Ops.int 2) in
+        let both k = [ x ~at:low k; x ~at:(Ops.add low (Ops.int 1)) k ] in
+        both 1 @ both 2 @ both 3)
+      (fun x ~i ->
+        let at = Ops.add (Ops.mul i (Ops.int 2)) (Ops.int 1) in
+        mulacc (x ~at 1) (x ~at 2) (x ~at 3));
+  ]
+
+(* [halves] at each of [n] places, [width] lanes a trip, from buffers of [2n]
+   elements. *)
+let halves_kernel dt { from; widened; _ } ~n ~width =
+  let i = range n in
+  let element ?at:(place = i) k = at (buffer k (2 * n) dt) place in
+  let store slot y = Ops.store (at (buffer slot n (Ops.dtype y)) i) y in
+  let as_float k y = store (4 + k) (Ops.cast y Float32) in
+  let stores =
+    store 0 (from element ~i) :: List.mapi as_float (widened element ~i)
+  in
+  let opts = if width = 1 then [] else [ upcast 0 width ] in
+  sink ~opts "halves" [ Ops.end_ (Ops.group stores) [ i ] ]
+
+(* Whether [line] computes: it neither reads nor writes a buffer or an argument,
+   nor ends the kernel. *)
+let is_computing line =
+  let others = [ "ldg."; "stg."; ", c[0x"; "exit" ] in
+  line <> "" && not (List.exists (fun name -> contains name line) others)
+
+let types_of_halves = Dtype.[ Float16; Bfloat16 ]
+let name_halves (dt, h) = Format.asprintf "%s, of %a" h.shape Dtype.pp dt
+
+let every_halves =
+  List.concat_map
+    (fun dt -> List.map (fun h -> (dt, h)) (halves_of dt))
+    types_of_halves
+
+let halves_at_once =
+  cases "one instruction computes two halves" ~id:name_halves every_halves
+    (fun (dt, h) ->
+      let k = halves_kernel dt h ~n:4 ~width:4 in
+      let listed = lines (listing (compile (Lazy.force renderer) k)) in
+      equal int h.taken (List.length (List.filter is_computing listed)))
+
 (* The lesser and the greater of an integer and another, or a constant, as the
    selections that ask for them. *)
 let extrema =
@@ -585,6 +700,118 @@ let small_floats kind =
   in
   List.map of_type every
 
+(* Each half keeps the bits it has where it is computed alone, a NaN's
+   included. *)
+let halves_as_alone kind =
+  let n = 1024 in
+  let machine = Vendor.machine kind ~widths:[] ~threads:[] in
+  let drawn dt =
+    let any = Gen.map (Dtype.bitcast Uint16 dt) (Dtypes.value_of Uint16) in
+    Gen.array
+      ~size:(Gen.constant (2 * n))
+      (Gen.frequency [ (1, Gen.of_list (edges dt)); (1, any) ])
+  in
+  let of_halves (dt, h) =
+    let drawn = Gen.triple (drawn dt) (drawn dt) (drawn dt) in
+    let compiled width =
+      lazy (compile (machine.renderer ()) (halves_kernel dt h ~n ~width))
+    in
+    let alone = compiled 1 and at_once = compiled 4 in
+    prop
+      (name_halves (dt, h))
+      ~count:4 drawn
+      (fun (a, b, c) ->
+        let run k =
+          let bits (slot, xs) =
+            let from, into =
+              if slot = 0 then (dt, Dtype.Uint16) else (Float32, Uint32)
+            in
+            (slot, Array.map (Dtype.bitcast from into) xs)
+          in
+          let written (slot, _) = slot = 0 || slot >= 4 in
+          machine.run (Lazy.force k) [ (1, a); (2, b); (3, c) ]
+          |> List.filter written |> List.map bits
+        in
+        equal (list (pair int (array Dtypes.value))) (run alone) (run at_once))
+  in
+  List.map of_halves every_halves
+
+(* Vectors of two lanes, or of a register's worth, that no one instruction
+   computes: each lane is computed alone. *)
+let lanes_of_no_pair kind =
+  let machine = Vendor.machine kind ~widths:[] ~threads:[] in
+  let of_ints = List.map (fun n -> (`Int (Bigint.of_int n) : Dtype.value))
+  and of_floats = List.map (fun x -> (`Float x : Dtype.value)) in
+  let negated x = Ops.alu x Op.Neg [] in
+  let to_ dt x = Ops.cast x dt in
+  cases "a vector of others is computed lane by lane"
+    ~id:(fun (name, _, _, _, _, _) -> name)
+    Dtype.
+      [
+        ( "int32 to int16",
+          Int32,
+          Int16,
+          to_ Int16,
+          of_ints [ 70000; -2 ],
+          of_ints [ 4464; -2 ] );
+        ( "int32 to float16",
+          Int32,
+          Float16,
+          to_ Float16,
+          of_ints [ 3; -5 ],
+          of_floats [ 3.; -5. ] );
+        ( "float64 to float16",
+          Float64,
+          Float16,
+          to_ Float16,
+          of_floats [ 0.1; -65504. ],
+          of_floats [ 0x1.998p-4; -65504. ] );
+        ( "the negation of int16s",
+          Int16,
+          Int16,
+          negated,
+          of_ints [ 5; -32768 ],
+          of_ints [ -5; -32768 ] );
+        ( "the negation of int8s",
+          Int8,
+          Int8,
+          negated,
+          of_ints [ 1; -128; 0; -7 ],
+          of_ints [ -1; -128; 0; 7 ] );
+      ]
+    (fun (_, from, into, f, given, want) ->
+      let n = List.length given in
+      let whole slot dt =
+        Ops.v Shrink ~src:[ buffer slot n dt; i32 0; i32 n ]
+      in
+      let x = Ops.load (whole 1 from) [] in
+      let k = sink "lanes" [ Ops.store (whole 0 into) (f x) ] in
+      let given = [ (1, Array.of_list given) ] in
+      let got = machine.run (compile (machine.renderer ()) k) given in
+      equal (array Dtypes.value) (Array.of_list want) (List.assoc 0 got))
+
+(* The inputs make a sum of one and a half [step]s, that from 1 to the next
+   half. Were the product rounded first, it would be two. *)
+let mulacc_rounds_once kind =
+  let machine = Vendor.machine kind ~widths:[] ~threads:[] in
+  let name (dt, step) = Format.asprintf "of %a, by %h" Dtype.pp dt step in
+  cases "a multiply-add rounds once" ~id:name
+    Dtype.[ (Float16, 0x1p-10); (Bfloat16, 0x1p-7) ]
+    (fun (dt, step) ->
+      let is_mulacc h = String.equal h.shape "a multiply-add" in
+      let mulacc = List.find is_mulacc (halves_of dt) in
+      let all n x = Array.make n (`Float x : Dtype.value) in
+      let given =
+        [ (1, all 8 (1. +. step)); (2, all 8 1.5); (3, all 8 (-1.5)) ]
+      in
+      let computed width =
+        let k = halves_kernel dt mulacc ~n:4 ~width in
+        List.assoc 0 (machine.run (compile (machine.renderer ()) k) given)
+      in
+      let once = array Dtypes.value in
+      equal once ~msg:"alone" (all 4 (1.5 *. step)) (computed 1);
+      equal once ~msg:"two at once" (all 4 (1.5 *. step)) (computed 4))
+
 let () =
   let on kind =
     group ("on " ^ kind)
@@ -600,6 +827,9 @@ let () =
           @ copies_ahead kind);
         group "tensor cores" (tensor_products kind);
         group "floats of 8 bits" (small_floats kind);
+        group "two halves at once"
+          (mulacc_rounds_once kind :: lanes_of_no_pair kind
+         :: halves_as_alone kind);
       ]
   in
   (* An operation on 4 lanes is selected as 4 on one, and [copies] loads and
@@ -614,6 +844,7 @@ let () =
          lists;
          comparisons;
          extrema;
+         halves_at_once;
          rare_after_exit;
          products_in_turn;
          room_for_groups;

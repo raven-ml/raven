@@ -165,14 +165,15 @@ let encoding_tests =
     test "a listing says what each word waits for, raises and keeps" (fun () ->
         let half =
           word ~cycles:5 ~waits:[ 0; 1 ] ~written:2 ~read:3 ~kept:[ 0; 1 ]
-            (ins "hfma2 r, r, r, r, signs" [ r 0; r 1; r 2; r 3; i 2 ])
+            (ins "hfma2 r, r, r, r, signs, lanes"
+               [ r 0; r 1; r 2; r 3; i 2; i 1 ])
         in
         print_string (print [ At 1; half; word (jump 1) ]);
         expect (output ())
         @@ __POS_OF__
              {|
           .L1:
-                  hfma2   r0, r1, r2, r3, -c                       ; wait sb0, wait sb1, write sb2, read sb3, keep 0 1, stall 5
+                  hfma2   r0, r1, r2, r3, -c, a                    ; wait sb0, wait sb1, write sb2, read sb3, keep 0 1, stall 5
                   bra     .L1
           |});
     test "a label before a jump and one after" (fun () ->

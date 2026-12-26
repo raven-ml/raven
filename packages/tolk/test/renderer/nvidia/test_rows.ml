@@ -211,13 +211,9 @@ let shift_rules =
 let float_rules =
   (* A result of 16 bits is in both halves. *)
   let arithmetic format dt ~add ~mul ~fma:fused ~compare =
-    let bits x =
-      let x = to_bits dt x in
-      if Dtype.bitsize dt = 16 then Int64.logor x (Int64.shift_left x 16) else x
-    in
-    let on f x y = bits (f (of_bits dt x) (of_bits dt y)) in
+    let on f x y = to_bits dt (f (of_bits dt x) (of_bits dt y)) in
     let sum_of_product x y z =
-      bits (fma dt (of_bits dt x) (of_bits dt y) (of_bits dt z))
+      to_bits dt (fma dt (of_bits dt x) (of_bits dt y) (of_bits dt z))
     in
     let compared x y how =
       of_bool (float_holds (of_bits dt x) (of_bits dt y) how)
@@ -349,11 +345,13 @@ let rules =
     ]
 
 (* A choice of an argument, with what the instruction reads of it, given the
-   words of its thread, and the sources that it negates. *)
+   words of its thread, and the sources that it negates and those of which each
+   lane reads its own half. *)
 type choice = {
   arg : arg;
   read : (int64 * int64 * int64 -> int64) option;
   negated : string;
+  in_order : string;
 }
 
 let comparisons_of rule =
@@ -362,7 +360,9 @@ let comparisons_of rule =
   else ordered @ List.map (( + ) 8) ordered
 
 let choices (row : row) rule (registers, predicates) { Word.kind; _ } =
-  let choice ?read ?(negated = "") arg = { arg; read; negated } in
+  let choice ?read ?(negated = "") ?(in_order = "") arg =
+    { arg; read; negated; in_order }
+  in
   let constant n = choice (i n) ~read:(fun _ -> Int64.of_int n) in
   let rest = (registers, predicates) in
   match kind with
@@ -388,13 +388,14 @@ let choices (row : row) rule (registers, predicates) { Word.kind; _ } =
   | Bits 16 -> (rest, List.map constant [ 0x6240; 0x7351 ])
   | Bits _ -> (rest, List.map constant [ 0xca; 0x10; 0x02; 0x96; 0x80 ])
   | Compare -> (rest, List.map constant (comparisons_of rule))
-  | Signs letters | Sum_signs letters ->
+  | Signs letters | Sum_signs letters | In_order letters ->
       let n = String.length letters in
       let of_mask mask =
-        let is_set at _ = mask land (1 lsl at) <> 0 in
-        let set = Seq.filter (fun (at, l) -> is_set at l) in
-        let negated = String.to_seqi letters |> set |> Seq.map snd in
-        choice (i mask) ~negated:(String.of_seq negated)
+        let is_set (at, _) = mask land (1 lsl at) <> 0 in
+        let set = String.to_seqi letters |> Seq.filter is_set in
+        let set = String.of_seq (Seq.map snd set) in
+        if kind = In_order letters then choice (i mask) ~in_order:set
+        else choice (i mask) ~negated:set
       in
       let masks = List.init (1 lsl n) Fun.id in
       let is_sum = kind = Sum_signs letters in
@@ -406,6 +407,12 @@ let choices (row : row) rule (registers, predicates) { Word.kind; _ } =
   | _ -> failf "%s has an operand of no rule" row.name
 
 let below x y = of_bool (Int64.compare (low x) (low y) < 0)
+
+(* Whether each of two lanes agrees. *)
+let by_half agrees ~want got =
+  let half n x = Int64.(logand (shift_right_logical x (16 * n)) 0xffffL) in
+  let agrees n = agrees ~want:(half n want) (half n got) in
+  agrees 0 && agrees 1
 
 (* The instruction's own line, then those that bring the predicate it writes
    into [d], or after the number it writes there. *)
@@ -442,21 +449,37 @@ let cases_of_row (row : row) =
   let case choices =
     let choices = List.rev choices in
     let line = Listing.Ins (row, List.map (fun c -> c.arg) choices) in
-    let negated = String.concat "" (List.map (fun c -> c.negated) choices) in
+    let letters of_ = String.concat "" (List.map of_ choices) in
+    let negated = letters (fun c -> c.negated)
+    and in_order = letters (fun c -> c.in_order) in
     let reads = List.filter_map (fun c -> c.read) choices in
-    let source words at read =
-      let is_negated =
-        String.contains negated (Char.chr (Char.code 'a' + at))
+    let source ?(half = 0) words at read =
+      let is_in letters =
+        String.contains letters (Char.chr (Char.code 'a' + at))
       in
-      let x = read words in
-      if is_negated then rule.sources.negate x else x
+      let half = if is_in in_order then half else 0 in
+      let x = Int64.shift_right_logical (read words) (16 * half) in
+      if is_in negated then rule.sources.negate x else x
     in
-    let want x y z = rule.f (List.mapi (source (x, y, z)) reads) in
+    let computes_lanes =
+      List.exists
+        (fun { Word.kind; _ } ->
+          match kind with In_order _ -> true | _ -> false)
+        row.operands
+    in
+    let want x y z =
+      let of_half half = rule.f (List.mapi (source ~half (x, y, z)) reads) in
+      if computes_lanes then
+        Int64.logor (of_half 0) (Int64.shift_left (of_half 1) 16)
+      else of_half 0
+    in
     {
       name = String.trim (print [ word line ]);
       lines = line :: flag;
       want;
-      agrees = agrees rule.result.to_float ~error:rule.error;
+      agrees =
+        (let agrees = agrees rule.result.to_float ~error:rule.error in
+         if computes_lanes then by_half agrees else agrees);
     }
   in
   List.map case (List.fold_left product [ [] ] operands)

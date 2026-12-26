@@ -182,6 +182,16 @@ def kernels():
                "fma.rn.bf16 %h5, %h1, {b}, {c};"):
         for form in forms("u16", op, ("%h8",)):
             yield computes("u16", half + form)
+    # Two lanes of 16 bits, a source of one scalar in both among them.
+    both = "ld.global.u16 %h1, [%rd0+16]; mov.b32 %r4, {%h1, %h1};"
+    for op in ("add.f16x2 %r5, %r1, {b};", "mul.f16x2 %r5, %r1, {b};",
+               "fma.rn.f16x2 %r5, %r1, {b}, %r3;",
+               "fma.rn.bf16x2 %r5, %r1, {b}, %r3;",
+               "fma.rn.bf16x2 %r5, %r1, %r2, {b};"):
+        for b in ("%r2", "%r4"):
+            yield computes("u32", both + op.replace("{b}", b))
+    yield computes("f32", "cvt.rn.bf16x2.f32 %r5, %f1, %f2;", into="u32")
+    yield computes("f32", "cvt.rn.f16x2.f32 %r5, %f1, %f2;", into="u32")
     for op in ("ex2.approx.ftz.f32", "rcp.approx.ftz.f32",
                "rsqrt.approx.ftz.f32"):
         yield computes("f32", f"{op} %f5, %f1;")

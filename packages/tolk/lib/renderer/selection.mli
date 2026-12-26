@@ -146,6 +146,12 @@ val comparison : Ops.t -> comparison
 val complement : comparison -> comparison
 (** [complement c] holds where [c] does not. *)
 
+val is_read_once : Ops.t -> Ops.t -> bool
+(** [is_read_once sink x] is whether exactly one node of the kernel [sink] reads
+    [x], in however many of its sources. What the body of a call reads does not
+    count, and nothing reads a node that [sink] does not hold. The readers are
+    counted once for [is_read_once sink], when it is first asked. *)
+
 val in_turn :
   by_flags:(Ops.t -> Ops.t -> bool) -> Ops.t -> Ops.t -> Ops.t option
 (** [in_turn ~by_flags sink u] is the selection [u] of the kernel [sink] by

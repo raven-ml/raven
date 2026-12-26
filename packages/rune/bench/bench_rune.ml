@@ -4008,6 +4008,9 @@ let gpu_groups g =
               on_gpu g "rope-in-attention-512x128-own-instructions"
                 (in_instructions
                    (List.assoc "rope-in-attention-512x128" assembly_calls));
+              (* Its weights are decoded in halves, two an instruction. *)
+              on_gpu g "experts-relu-mxfp4-512x4of32-2880-own-instructions"
+                (in_instructions (experts_relu_call 512));
             ];
           Thumper.group "CudaWords"
             [ on_gpu g "remat-chains-2x4-grad-hit" remat_chains ];

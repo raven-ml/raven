@@ -440,7 +440,7 @@ let held_arg ({ Word.kind; _ } as operand) =
   | Special -> constant (i tid)
   (* Both of the first two negated is no instruction. *)
   | Sum_signs "abc" | Sum_signs "ab" -> map i (int_range 0 2)
-  | Signs _ | Sum_signs _ | Bits _ | Compare -> map i field
+  | Signs _ | Sum_signs _ | In_order _ | Bits _ | Compare -> map i field
   | Halves -> map i (int_range 0 0xffff)
   | Bd | B | Signed _ | When | Target -> assert false
 

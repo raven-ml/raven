@@ -53,6 +53,9 @@ type kind =
   | Bits of int
       (** An integer of that many bits. One of 32 may be given as negative. *)
   | Halves  (** 16 bits, for both halves of a register. *)
+  | In_order of string
+      (** Which of the sources that the letters name give each of two lanes its
+          own half, a bit each. The others give both their low half. *)
   | Signed of int  (** A signed integer of that many bits. *)
   | Signs of string
       (** The sources to negate, a bit each, the lowest first, named as the
