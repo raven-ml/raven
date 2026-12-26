@@ -839,6 +839,41 @@ let over_a_sum_read_second () =
   equal int ~msg:"moves in the loop" 0 (count "mov" (in_loop after));
   equal (list int) [ 12; 9 ] (last_stored 2 after)
 
+(* A value read after a line that must write the first register. *)
+let read_past_a_fixed_write () =
+  let first = [ List.hd (Toy.general few) ] in
+  let x = made (-1) 17 and y = made (-2) 4 in
+  let kept = Ops.ins ~regs:[ vreg (-3) ] x "ADD" [ y ] in
+  let fixed = Ops.ins ~regs:[ vreg ~choices:first (-4) ] y "ADD" [ y ] in
+  let write x = Ops.ins ~dtype:Void output "st" [ x ] in
+  let after =
+    allocated few [ output; x; y; kept; fixed; write fixed; write kept ]
+  in
+  equal int ~msg:"spills" 0 (count "spill" after);
+  equal (list int) [ 8; 21 ] (last_stored 2 after)
+
+(* A value read past a write of the first register, where the second holds a
+   dead value that is written again before that write: it takes the second. *)
+let read_past_a_later_claim () =
+  let machine = { few with general = 5 } in
+  let at k = [ List.nth (Toy.general machine) k ] in
+  let out = Isa.vreg (-6) Uint64 (at 4) in
+  let output = Ops.ins ~regs:[ out ] (i32 0) "arg" [] in
+  let y = made ~choices:(at 2) (-1) 4 and z = made ~choices:(at 3) (-2) 1 in
+  let twice = vreg ~choices:(at 1 @ at 0) (-3) in
+  let dead = Ops.ins ~regs:[ twice ] (i32 9) "imm" [] in
+  let kept = Ops.ins ~regs:[ vreg (-4) ] y "ADD" [ z ] in
+  let again = Ops.ins ~regs:[ twice ] y "ADD" [ y ] in
+  let fixed = Ops.ins ~regs:[ vreg ~choices:(at 0) (-5) ] z "ADD" [ z ] in
+  let write x = Ops.ins ~dtype:Void output "st" [ x ] in
+  let after =
+    allocated machine
+      ([ output; y; z; dead; write dead; kept; again; write again ]
+      @ [ fixed; write fixed; write kept ])
+  in
+  equal int ~msg:"spills" 0 (count "spill" after);
+  equal (list int) [ 8; 2; 5 ] (last_stored 3 after)
+
 (* Choices that are apart, or all among the others', two by two. *)
 let nested = [ [ 0 ]; [ 1 ]; [ 0; 1 ]; [ 2 ]; [ 3; 2 ]; [ 2; 0; 3; 1 ] ]
 let are_among choices within = List.for_all (Fun.flip List.mem within) choices
@@ -1660,6 +1695,9 @@ let values =
         fixed_result_moves_one;
       test "a register written over a first operand and read as another"
         over_its_second;
+      test "a value read past a write of a fixed register takes another"
+        read_past_a_fixed_write;
+      test "it takes that of a dead value before it" read_past_a_later_claim;
       cases "of two operands that commute, the one read last is written over"
         ~id:(fun is_first -> if is_first then "the first" else "the second")
         [ true; false ] over_the_last_read;

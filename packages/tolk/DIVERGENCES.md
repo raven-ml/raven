@@ -11194,7 +11194,8 @@ folded to another value.
   branch, or running a loop's trips again; tinygrad's ranges run from the first
   write or read to the last. A register that a path reads before any write is
   refused. Registers holding no value
-  still to be read are taken first. What an instruction defines is in distinct
+  still to be read are taken first, and of those the ones that no line must write
+  while the value is read. What an instruction defines is in distinct
   registers, those of the fewest choices first, and each is stored where it has
   a slot, where tinygrad stores the first alone.
 - **Reason:** (e): a register written before a branch, evicted, written again in

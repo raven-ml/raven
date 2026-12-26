@@ -159,18 +159,27 @@ let () =
                (List.concat_map fill_twice after));
          test "an argument's register written before its line is found"
            (fun () ->
-             let reg slot = Isa.vreg slot Int32 (Toy.general (machine 4)) in
+             let reg slot = Isa.vreg slot Int32 in
              let argument = Isa.reg 0 and first = Isa.reg 1 in
-             let x = Ops.ins ~regs:[ reg (-1) ] first "ADD" [ first ] in
-             let sum = Ops.ins ~regs:[ reg (-2) ] argument "ADD" [ x ] in
+             let x choices =
+               Ops.ins ~regs:[ reg (-1) choices ] first "ADD" [ first ]
+             and sum x =
+               let regs = [ reg (-2) (Toy.general (machine 4)) ] in
+               Ops.ins ~regs argument "ADD" [ x ]
+             in
              let allocate lines =
                let isa = Toy.isa (machine 4) in
                let ctx = Isa.linear_ctx lines in
                (lines, Regalloc.allocate ~threads:1 isa ctx lines)
              in
-             let before, after = allocate [ first; argument; x; sum ] in
+             let late = x (Toy.general (machine 4)) in
+             let before, after = allocate [ first; argument; late; sum late ] in
              check before after;
-             let before, after = allocate [ first; x; argument; sum ] in
+             (* It may take the argument's register alone. *)
+             let early = x [ argument ] in
+             let before, after =
+               allocate [ first; early; argument; sum early ]
+             in
              broken ~sub:"before its own line" before after);
          test "one instruction is a sum with either operand in memory"
            (fun () ->

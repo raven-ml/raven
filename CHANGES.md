@@ -243,6 +243,8 @@ covers files.
 
 ### Tolk (new)
 
+- A value read after a call, a shift or a division takes a register that those
+  leave alone, where one is free, and goes to memory less often.
 - A sum, product or bitwise operation of integers on x86-64 is computed over the
   operand that is read last, so a kernel no longer copies an operand it still
   needs where the other's register is free.

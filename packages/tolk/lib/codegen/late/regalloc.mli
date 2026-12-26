@@ -91,6 +91,10 @@ val allocate :
     - an instruction stays after the compare whose flags it reads, with only
       copies and fills between them.
 
+    Of the registers that hold no value still to be read, a value takes one that
+    no line must write for another value while it is read, if there is one. One
+    whose instruction runs again takes any.
+
     A value still to be read leaves its register only where each register that
     could be taken holds one too, or where ways meet. It is then stored wherever
     its register is written, unless its instruction runs again. The units of a

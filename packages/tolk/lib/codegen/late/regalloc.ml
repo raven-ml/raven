@@ -764,17 +764,43 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
     pass r;
     from i mentions.(r.id)
   in
-  let rec within (i : int) = function
-    | (first, last) :: rest -> first <= i && (i <= last || within i rest)
-    | [] -> false
+  let rec last_from (i : int) = function
+    | (first, last) :: rest when first <= i ->
+        if i <= last then last else last_from i rest
+    | _ -> -1
   in
   let rec drop = function
     | (_, last) :: rest when last < !now -> drop rest
     | spans -> spans
   in
-  let is_live i r =
+  (* The line that ends the span in which [r] is live at the line [i], or -1. *)
+  let live_until i r =
     live.(r.id) <- drop live.(r.id);
-    within i live.(r.id)
+    last_from i live.(r.id)
+  in
+  let is_live i r = live_until i r >= 0 in
+
+  (* The lines ahead that write each physical unit for one that may take no
+     other. *)
+  let claims = Array.make size [] in
+  let claim i r =
+    let { firsts; _ } = r.run.choices in
+    if Array.length firsts = 1 then begin
+      let p = firsts.(0) + r.at in
+      match claims.(p) with
+      | i' :: _ when i' = i -> ()
+      | is -> claims.(p) <- i :: is
+    end
+  in
+  for i = n - 1 downto 0 do
+    List.iter (claim i) (defs lines.(i))
+  done;
+  let rec claimed i p =
+    match claims.(p) with
+    | i' :: rest when i' < !now ->
+        claims.(p) <- rest;
+        claimed i p
+    | ahead -> from i ahead
   in
 
   (* What each loop started with, by its last line, and which of those a trip
@@ -810,10 +836,12 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
   in
 
   (* Until which line the unit [r] is wanted from line [i] on, and until which
-     what [p] holds is: one that is not live is wanted less than any that is,
-     and one that no line mentions less still. *)
-  let wanted r i = if is_live i r then next r i else n + next r i in
-  let until i p = match held.(p) with None -> 2 * n | Some r -> wanted r i in
+     what [p] holds is, by ranks of [n]: one that is live, a register claimed
+     while the units that would take it are read ([take]), one that is not live
+     but mentioned again, and what is [free]. *)
+  let free = 3 * n in
+  let wanted r i = if is_live i r then next r i else (2 * n) + next r i in
+  let until i p = match held.(p) with None -> free | Some r -> wanted r i in
 
   (* What [r] held is evicted. If it is live it has a home from then on, where
      [find_stores] has it stored: what is read next may be what a line before
@@ -861,10 +889,11 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
   (* The physical unit that the run of [units] starts from, where they are in
      none of [taken]: where it is, if one of its units there is live. If not,
      the one of its choices where no unit holds a register mentioned from line
-     [i] on, the first [preferred] that is one, or else no live one, or else
-     any: each time the one mentioned furthest, and of equals the first. Where
-     that one is free, a run of one unit may take another for its bank
-     ([apart]). It is [-1] where each meets [taken]. *)
+     [i] on, or is claimed while the units are read, the first [preferred] that
+     is one, or else no live one, or else any: each time the one mentioned or
+     claimed furthest, and of equals the first. Where that one is free, a run of
+     one unit may take another for its bank ([apart]). It is [-1] where each
+     meets [taken]. *)
   let take i ?(preferred = []) ~taken units =
     let run = (List.hd units).run in
     let { firsts; member; _ } = run.choices in
@@ -877,7 +906,19 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
     let is_own p =
       match held.(p) with Some r -> r.run == run | None -> false
     in
-    let until p = if is_own p then 2 * n else until i p in
+    (* A register is claimed that must hold another value while the units are
+       read. To evict one that is made again costs nothing. What the next trip
+       of a loop reads is not seen past a claim that stands before its write. *)
+    let read_until last r =
+      if is_made r then last else Int.max last (live_until i r)
+    in
+    let last = List.fold_left read_until i units in
+    let until p =
+      let claimed = claimed i p in
+      if is_own p then free
+      else if claimed < last then Int.min (until i p) (n + claimed)
+      else until i p
+    in
     let later =
       if Array.length run.units = 1 then units
       else
@@ -887,10 +928,10 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
     let rec until_first units p =
       match units with
       | r :: rest -> Int.min (until (p + r.at)) (until_first rest p)
-      | [] -> 2 * n
+      | [] -> free
     in
     let rec furthest best most k =
-      if k = Array.length firsts || most = 2 * n then best
+      if k = Array.length firsts || most = free then best
       else
         let p = firsts.(k) in
         let u = if is_open p then until_first later p else -1 in
@@ -898,7 +939,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
     in
     let is_there r = real.(r.id) >= 0 && is_live i r in
     let start = start_of run in
-    let is_free p = List.for_all (fun r -> until (p + r.at) = 2 * n) units in
+    let is_free p = List.for_all (fun r -> until (p + r.at) = free) units in
     let is_preferred p =
       p >= 0 && p < size && member.(p) && is_open p && is_free p
     in
@@ -938,7 +979,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
       real.(r.id) < 0
       && (not (is_live i r))
       && next r i < n
-      && until i (p + r.at) = 2 * n
+      && until i (p + r.at) = free
     in
     if Array.length all > 1 then Array.iter leave all;
     List.iter enter units;
@@ -988,7 +1029,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
        the instruction can, where each register it could take holds one wanted
        before it is again. What the line writes anew is not. *)
     let from_memory r =
-      let again = if List.memq r (defs l) then 2 * n else wanted r (i + 1) in
+      let again = if List.memq r (defs l) then free else wanted r (i + 1) in
       let is_it s = List.memq r s in
       let is_sooner p = List.mem p !taken || until i p <= again in
       let places = Array.map (fun p -> p + r.at) r.run.choices.firsts in
