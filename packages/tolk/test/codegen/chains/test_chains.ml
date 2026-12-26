@@ -44,6 +44,9 @@ let fed =
     ( "a maximum of sums",
       first (over_k Op.Max (Ops.reduce x Op.Add [ j ])),
       [ -6; 9 ] );
+    ( "a maximum of what a sum over the trips adds to",
+      first (over_k Op.Max Ops.O.(x + over_k Op.Add x)),
+      [ -1548; 9 ] );
     ( "a sum of maxima",
       first (Ops.reduce (over_k Op.Max x) Op.Add [ j ]),
       [ -6; 9 ] );

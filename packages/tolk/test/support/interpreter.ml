@@ -879,7 +879,7 @@ let run ~buffers u =
         in
         for i = 0 to trips - 1 do
           let at = Shape.const_like r (`Int (Bigint.of_int i)) in
-          loops (settle (replace body [ (r, at) ])) inner
+          loops (settle (Ops.at_trip body [ (r, at) ])) inner
         done
   in
   perform (settle u);

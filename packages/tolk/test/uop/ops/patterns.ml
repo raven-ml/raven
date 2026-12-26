@@ -1789,6 +1789,45 @@ let substituting =
           equal uop (f u) (f (f u)));
     ]
 
+let trips =
+  let r = Ops.range ~axis_type:Loop (Int 8) [ 0 ] in
+  let q = Ops.range ~axis_type:Loop (Int 8) [ 1 ] in
+  let three = Ops.int 3 and four = Ops.int 4 in
+  group "at_trip"
+    [
+      test "reads the trip where the node reads the range" (fun () ->
+          equal uop
+            Ops.O.(three * four)
+            (Ops.at_trip Ops.O.(r * four) [ (r, three) ]));
+      test "reads a trip that reads the range itself" (fun () ->
+          equal uop
+            Ops.O.((r + three) * four)
+            (Ops.at_trip Ops.O.(r * four) [ (r, Ops.O.(r + three)) ]));
+      test "leaves its range to a reduce" (fun () ->
+          let sum = Ops.reduce r Op.Add [ r ] in
+          equal uop
+            Ops.O.(three + sum)
+            (Ops.at_trip Ops.O.(r + sum) [ (r, three) ]));
+      test "leaves its range to a loop that storage waits for" (fun () ->
+          let cells = Shape.param ~shape:[ Int 8 ] 0 Dtype.Int32 in
+          let store = Ops.store (Ops.index cells [ r ]) (Ops.cast r Int32) in
+          let stored = Ops.after cells [ Ops.end_ store [ r ] ] in
+          equal uop
+            (Ops.index stored [ three ])
+            (Ops.at_trip (Ops.index stored [ r ]) [ (r, three) ]));
+      test "puts the trips of other ranges under a node that closes one"
+        (fun () ->
+          let sum u = Ops.reduce u Op.Add [ r ] in
+          equal uop
+            (sum Ops.O.(r + four))
+            (Ops.at_trip (sum Ops.O.(r + q)) [ (r, three); (q, four) ]));
+      test "refuses a trip that a node under it would take for its own"
+        (fun () ->
+          let sum u = Ops.reduce u Op.Add [ r ] in
+          rejects (fun () -> Ops.at_trip (sum Ops.O.(r + q)) [ (q, r) ]);
+          equal uop (sum r) (Ops.at_trip (sum r) [ (q, r) ]));
+    ]
+
 let assumings =
   let n = weak_var "n" 1 8 in
   let r = Ops.range ~axis_type:Loop (Sym n) [ 0 ] in
@@ -1805,6 +1844,15 @@ let assumings =
           equal uop
             Ops.O.(r + int 4)
             (Ops.assuming Ops.O.(r + n) [ (n, Ops.int 4) ]));
+      test "assumes nothing of the range of a node inside that closes it"
+        (fun () ->
+          let r = Ops.range ~axis_type:Loop (Int 8) [ 1 ] in
+          let early = Ops.O.(r < int 3) in
+          let value = Ops.where early r (Ops.int 0) in
+          let sum = Ops.reduce value Op.Add [ r ] in
+          equal uop
+            Ops.O.(Ops.where (Ops.bool true) r (int 0) + sum)
+            (Ops.assuming Ops.O.(value + sum) [ (early, Ops.bool true) ]));
       test "leaves a call's body alone" (fun () ->
           let call =
             Ops.call (Ops.native ~returns:(Ops.Like n) (Ops.Symbol "f")) [ n ]
@@ -1922,6 +1970,7 @@ let groups =
     around_sources;
     rewriting;
     substituting;
+    trips;
     assumings;
     holding;
     pm_substitutes;

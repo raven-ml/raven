@@ -99,7 +99,10 @@ let bounded kernel read v =
         | c :: cs -> Some (where (List.fold_left O.( land ) c cs) n zero))
   in
   let rho' = replace rho ~src:[ trips ] in
-  Some (substitute ~calls:Skip ~pass:Fixed_point v [ (rho, rho') ])
+  let r' =
+    replace r ~src:(List.map (fun x -> at_trip x [ (rho, rho') ]) (src r))
+  in
+  Some (substitute ~calls:Skip ~pass:Fixed_point v [ (r, r') ])
 
 (* Each arm of a selection is read only where the selection takes it, so each is
    bounded alone. *)

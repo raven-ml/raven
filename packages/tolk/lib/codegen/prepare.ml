@@ -570,9 +570,7 @@ let rec contiguous_view u =
   let numel = ssimplify (sint_to_uop (numel u)) in
   let rng = range ~axis_type:Weak numel [ 0 ] in
   let run (b, flat) =
-    let first =
-      ssimplify (substitute ~calls:Skip ~pass:Once flat [ (rng, int 0) ])
-    in
+    let first = ssimplify (at_trip flat [ (rng, int 0) ]) in
     let offset = ssimplify (sub (usum (int 0) (terms_of rng flat)) rng) in
     match offset with
     | Int _ when is_bound (sint_to_uop first) -> (
@@ -1156,7 +1154,7 @@ let check_lanes e =
            body hides it"
   in
   let args = Array.of_list (src_without_body c) in
-  let at l' e = substitute ~calls:Skip ~pass:Once e [ (l, l') ] in
+  let at l' e = at_trip e [ (l, l') ] in
   (* A written argument is a view of storage that moves with the lanes, a fixed
      step between two lanes' first elements and a lane's elements within less
      than it. *)
@@ -1180,10 +1178,7 @@ let check_lanes e =
         | Int 0 -> refuse_row "the same for every lane"
         | Sym _ -> refuse_row "whose lanes lie no fixed step apart"
         | Int step ->
-            let within =
-              simplify
-                (sub e (substitute ~calls:Skip ~pass:Once e [ (i, int 0) ]))
-            in
+            let within = simplify (sub e (at_trip e [ (i, int 0) ])) in
             let span =
               Dtype.Value.to_int (vmax within)
               - Dtype.Value.to_int (vmin within)
@@ -2130,11 +2125,11 @@ let lane_kernel ~cores e =
     let cnt = after cnt [ guard ] in
     after (after cnt [ store cnt (const_like cnt (`Int Bigint.zero)) ]) [ loop ]
   in
-  let at_trip =
+  let of_trip =
     if op trips <> Op.Range then args
     else
       let trip = [ (trips, cast (first count) (dtype trips)) ] in
-      Array.map (fun a -> substitute ~calls:Skip ~pass:Once a trip) args
+      Array.map (fun a -> at_trip a trip) args
   in
   let room_of s = reshape (room (value_of s)) (shape s) in
   (* What the step reads as a trip starts: an argument that views a carry reads
@@ -2149,7 +2144,7 @@ let lane_kernel ~cores e =
         | None -> after (room_of p) [ loop ]
       in
       Tbl.replace started p start)
-    (bindings b (Array.to_list at_trip));
+    (bindings b (Array.to_list of_trip));
   let step =
     run_step ~start:(Tbl.find_opt started) ~room:room_of ~copied:(fun s ->
         op s = Op.Param || List.memq s apart)

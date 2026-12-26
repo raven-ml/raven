@@ -13010,3 +13010,18 @@ folded to another value.
   `llama_vector_scale`; rune's bench rows `lanes/selected-sums-5x5`,
   `Jit/selected-series-summed-f64-16x5x5`, `Jit/selected-series-f64-7x7` and
   `Jit/fft-4096`.
+
+## D751. A range that an inner node closes is that node's own
+
+- **tinygrad:** `uop/symbolic.py` `uop_given_valid` and `fold_where_closure`,
+  which substitute a fact's node wherever the value holds it.
+- **tolk:** `Ops.at_trip` and `Ops.assuming`.
+- **Differs:** where a range is read at one trip, or a fact read from it is
+  assumed, a reduce or an end inside that closes the range keeps it, and what
+  it reads of it.
+- **Reason:** (e): several loops may share a range until a kernel's axes are
+  chosen. Over 35 trips `k`, a maximum of `max_k (k < 2 ? 2 k : 0)` taken where
+  `k < 2` is 2, and 68 with the inner condition assumed at every trip.
+- **Pinned by:** the Ops suite's `at_trip` and `assuming › assumes nothing of the
+  range of a node inside that closes it`; the Codegen suite's `a loop inside
+  another over its range runs trips of its own, by instructions`.

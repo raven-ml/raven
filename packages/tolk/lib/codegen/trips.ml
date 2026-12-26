@@ -105,8 +105,7 @@ let count ~registers ~in_flight ~loops r closing part =
 let as_one ren slots r closing k =
   let n = extent r in
   let trips first count =
-    List.init count (fun i u ->
-        substitute ~calls:Skip ~pass:Once (nth u 0) [ (r, O.(first + int i)) ])
+    List.init count (fun i u -> at_trip (nth u 0) [ (r, O.(first + int i)) ])
   in
   let combined u into trips =
     let trip into value =

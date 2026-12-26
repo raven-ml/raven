@@ -818,8 +818,7 @@ let stager wg ~fresh t buf =
     let coord = Array.of_list coords in
     let field (d, k, p, a) = O.(coord.(d) // int k % int (extent a) * int p) in
     let value fs = List.fold_left (fun acc f -> O.(acc + field f)) (int 0) fs in
-    substitute ~calls:Skip ~pass:Once u
-      (List.map (fun (r, fs) -> (r, value fs)) fields)
+    at_trip u (List.map (fun (r, fs) -> (r, value fs)) fields)
   in
   (* A dimension of rows moves by its row's offset, the row loaded at the copy's
      element. *)
@@ -840,8 +839,7 @@ let stager wg ~fresh t buf =
   let copy_to ?ahead ?(within = []) ?at ~slot () =
     let moved u =
       match at with
-      | Some a when t.loops <> [] ->
-          substitute ~calls:Skip ~pass:Once u (digits t.loops a)
+      | Some a when t.loops <> [] -> at_trip u (digits t.loops a)
       | _ -> u
     in
     let conds =
@@ -2006,7 +2004,7 @@ let joined ren ~vector kernel sum =
       (List.combine inner tiles)
   in
   let lanes = List.map snd apart in
-  let at_lanes p = copy added (List.combine lanes (List.map int p)) in
+  let at_lanes p = at_trip added (List.combine lanes (List.map int p)) in
   let adds = List.map at_lanes (Lanes.positions (List.map extent lanes)) in
   let run = end_ (end_ (group adds) (List.map snd together)) trips in
   substitute ~calls:Skip ~pass:Once kernel

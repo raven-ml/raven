@@ -3586,6 +3586,68 @@ let counts_trips_of_two name renderer =
       in
       equal (array Dtypes.value) (values [| 2; 4; 6 |]) (List.assoc 0 left))
 
+(* Kernels over 35 trips [r] where a loop holds another over its own range, in a
+   value or in what a value waits for, and what each stores at the cell 0 of the
+   buffer 0, and in the buffer 2, where the buffer 1 holds each cell's own
+   number. Those after a loop wait for it to store twice as much in the buffer
+   2, which the others do not take. *)
+let loops_over_one_range =
+  let int32 = Ops.int ~dtype:Int32 in
+  let r = Ops.range ~axis_type:Weak (Int 35) [ 0 ] in
+  let cells slot = Shape.param ~shape:[ Int 35 ] slot Dtype.Int32 in
+  let at cells i = Ops.load (Ops.index cells [ i ]) [] in
+  let x = at (cells 1) r and early = Ops.O.(r < Ops.int 2) in
+  let twice = Ops.store (Ops.index (cells 2) [ r ]) Ops.O.(x + x) in
+  let stored = Ops.after (cells 2) [ Ops.end_ twice [ r ] ] in
+  let where_early u = Ops.where early u (int32 0) in
+  let sum u = Ops.reduce u Op.Add [ r ] in
+  let greatest u = Ops.reduce u Op.Max [ r ] in
+  let trip = Ops.cast r Dtype.Int32 in
+  let is_open = Ops.O.(int32 0 < at (cells 1) (Ops.int 0)) in
+  let one v = Ops.store (Ops.index (cells 0) [ Ops.int 0 ]) v in
+  let doubled = Int.mul 2 in
+  let alone n = [ (0, fun i -> if i = 0 then n else 0) ] in
+  let after n = alone n @ [ (2, doubled) ] in
+  [
+    ( "a maximum of terms that turn and a sum",
+      one (greatest Ops.O.(where_early (at (cells 1) (Ops.int 1)) + sum x)),
+      alone 596 );
+    ( "a maximum under the condition of another",
+      one (greatest (where_early (greatest (where_early Ops.O.(trip + trip))))),
+      alone 2 );
+    ( "a maximum of terms that turn, after a loop",
+      one (greatest (where_early (at stored (Ops.int 34)))),
+      after 68 );
+    ( "a sum longer than its lanes, after a loop",
+      one (sum (at stored r)),
+      after 1190 );
+    ( "a maximum under a closed gate, after a loop",
+      one (Ops.where is_open (greatest (at stored r)) (int32 0)),
+      after 0 );
+  ]
+
+let keeps_a_range_apart name renderer =
+  cases
+    ("a loop inside another over its range runs trips of its own, by " ^ name)
+    ~id:(fun (name, _, _) -> name)
+    loops_over_one_range
+    (fun (_, effect_, want) ->
+      let sink =
+        Ops.sink ~kernel:(Ops.kernel_info ~name:"loops" ()) [ effect_ ]
+      in
+      let cells f = Array.init 35 (fun i -> `Int (Bigint.of_int (f i))) in
+      let left =
+        Run.on_host
+          (Codegen.to_program sink (renderer ()))
+          [ (1, cells Fun.id) ]
+      in
+      equal
+        (list (pair int (array Dtypes.value)))
+        (List.map (fun (slot, f) -> (slot, cells f)) want)
+        (List.sort
+           (fun (a, _) (b, _) -> Int.compare a b)
+           (List.remove_assoc 1 left)))
+
 (* The statements of a loop's trip, which run in turn over two cells. *)
 type act =
   | Keep  (** Stores the cell's own value. *)
@@ -16398,6 +16460,8 @@ let () =
            nests_store "Clang" Run.clang;
            counts_trips_of_two "instructions" Run.instructions;
            counts_trips_of_two "Clang" Run.clang;
+           keeps_a_range_apart "instructions" Run.instructions;
+           keeps_a_range_apart "Clang" Run.clang;
            after_idle_stores "instructions" Run.instructions;
            after_idle_stores "Clang" Run.clang;
            trips_run_in_turn "instructions" Run.instructions;

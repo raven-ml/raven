@@ -5296,19 +5296,56 @@ let apply_reruns u reruns =
 
 let rerun u = function [] -> u | reruns -> apply_reruns u reruns
 
+(* What stands for a node does so in one trip of each range that the node reads.
+   A node [x] that closes one of these runs it in trips of its own: [again] puts
+   the others under [x], which is then not entered. One whose pair reads a range
+   of [x] would read [x]'s trips there. *)
+let pm_own_ranges again =
+  Pattern_matcher.(
+    fold (fun () ->
+        [
+          rule_ctx
+            (Upat.v ~op:(Op.Set.of_list [ Op.Reduce; Op.End ]) ~name:"x" ())
+            (fun subs m ->
+              let x = m "x" in
+              let meets rs nodes =
+                List.exists (fun r -> Nodes.mem r rs) nodes
+              in
+              let reads u = meets (ranges u) (ended_ranges x) in
+              let own, others =
+                List.partition
+                  (fun (u, _) -> reads u)
+                  (List.of_seq (Tbl.to_seq subs))
+              in
+              let is_captured (u, by) =
+                reads by && meets (ranges x) (Nodes.to_list (ranges u))
+              in
+              if List.exists is_captured others then
+                invalid_arg "a trip reads a range that a node under it closes";
+              if own = [] then None else Some (again x others));
+        ]))
+
+let rec at_trip u trips =
+  let extra_pm = pm_own_ranges at_trip in
+  substitute ~extra_pm ~calls:Skip ~pass:Once u trips
+
 (* A range is a loop, whatever the values it computes with: assuming a fact
    inside one's bound would make another loop of the same identity, which runs
    apart. *)
-let pm_keep_ranges =
+let pm_whole_ranges =
   Pattern_matcher.(
-    v (fun () ->
+    fold (fun () ->
         [
           rule_ctx (Upat.op Op.Range ~name:"r") (fun subs m ->
-              if Tbl.mem subs (m "r") then None else raise Bottom_up_gate);
+              let r = m "r" in
+              if Tbl.mem subs r then None else Some r);
         ]))
 
-let assuming u subs =
-  substitute ~extra_pm:pm_keep_ranges ~calls:Skip ~pass:Fixed_point u subs
+let rec assuming u subs =
+  let extra_pm =
+    Pattern_matcher.append pm_whole_ranges (pm_own_ranges assuming)
+  in
+  substitute ~extra_pm ~calls:Skip ~pass:Once u subs
 
 (* Holds nest: a value may be held in what another hold already changed, so the
    parameters count down from below the lowest that [u] or a value reads. *)

@@ -739,10 +739,7 @@ module Scheduler = struct
     let rest = axis (n - kept) in
     let whole = axis kept in
     let over u r at =
-      let here x =
-        if x == rng then r
-        else substitute ~calls:Skip ~pass:Fixed_point x [ (rng, at) ]
-      in
+      let here x = if x == rng then r else at_trip x [ (rng, at) ] in
       replace u ~src:(List.map here (src u))
     in
     let closes u = List.memq rng (List.tl (src u)) in
@@ -880,9 +877,7 @@ module Scheduler = struct
     in
     let unwritten b =
       if (not clamps) || ordered b then None
-      else
-        let i = substitute ~calls:Skip ~pass:Once (nth b 1) [ (rng, last) ] in
-        Some (replace b ~src:[ nth b 0; i ])
+      else Some (replace b ~src:[ nth b 0; at_trip (nth b 1) [ (rng, last) ] ])
     in
     (match Padding.idle ~unwritten k.ast rng ~inside:valid_ with
     | Ok idle ->
@@ -942,7 +937,7 @@ module Scheduler = struct
        found both operands factors of the core ([Tc.takes]). Its pads and splits
        since keep each operand's dtype, the only thing [Tc.factor] reads. *)
     let own bit x =
-      substitute ~calls:Skip ~pass:Fixed_point
+      at_trip
         (gated (Option.get (Tc.factor tc x)))
         (List.filter_map
            (fun (c, r) ->

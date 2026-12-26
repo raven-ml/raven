@@ -247,6 +247,11 @@ covers files.
   gives a wrong value to what else its loop computes: another reduction over the
   same axis, such as `max` or an integer sum, or a cell that each step stores
   to, which kept what a step past the last one computed.
+- A kernel whose loop holds another over the same range gives what its loops
+  say. A maximum of terms picked by the range's count and a sum over that range
+  came out wrong, and so did a value read after a loop over it; a sum after such
+  a loop, or one under a gate, raised or left stores out.
+  `Ops.at_trip` is a node in one trip of a range.
 - A kernel whose `where` picks by loaded values compiles faster where it has an
   output axis of 7 or fewer: tolk no longer writes both sides out for every
   output. A sum of 16 such terms for 5 by 5 outputs compiles on a CPU in 34 ms,

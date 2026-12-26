@@ -1795,11 +1795,23 @@ val rerun : t -> rerun list -> t
     node reads its place. All run at once: a range of [rs] in what another reads
     or runs instead stays. *)
 
+val at_trip : t -> (t * t) list -> t
+(** [at_trip u trips] is [u] in one trip of the ranges of [trips]: where [u]
+    reads one, it reads its pair, which may read the range itself. A range that
+    a node inside [u] closes, a {!Op.Reduce} or an {!Op.End}, is that node's
+    own: under the node it stays.
+
+    Raises [Invalid_argument] if a node inside [u] closes a range that the pair
+    of another range read under it reads: the pair would read the node's trips.
+*)
+
 val assuming : t -> (t * t) list -> t
 (** [assuming u subs] is [u] with each node of [subs] replaced by its pair, as
     {!substitute} does outside calls, for a fact that holds only where [u] is
-    read: it leaves each range it does not replace whole, bound included, since
-    a loop is one loop wherever it is read. *)
+    read. A range that a node inside [u] closes is that node's own, as in
+    {!at_trip}: under the node, what reads the range stays. So does each range
+    that [subs] does not replace, bound included, since a loop is one loop
+    wherever it is read. *)
 
 val hold : t -> (t * (Dtype.value * Dtype.value)) list -> (t * t) list
 (** [hold u values] pairs each value of [values], given with its least and

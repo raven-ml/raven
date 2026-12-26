@@ -121,7 +121,7 @@ let in_vectors { body; r; around; trips; lanes } =
   let axis ?(axis_type = axis_type r) k n =
     range ~axis_type ~dtype:(dtype r) (Int n) (axis_id r @ [ lanes; k ])
   in
-  let body_at i = substitute ~calls:Skip ~pass:Fixed_point body [ (r, i) ] in
+  let body_at i = at_trip body [ (r, i) ] in
   let vector = axis 0 (trips / lanes) in
   let lane = axis ~axis_type:Axis_type.Upcast 1 lanes in
   let whole = end_ (body_at O.((vector * int lanes) + lane)) [ lane; vector ] in

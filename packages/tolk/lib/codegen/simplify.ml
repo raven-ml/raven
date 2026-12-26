@@ -682,11 +682,7 @@ let pm_reduce_load_collapse =
                 else
                   let idx = cast (m "idx") (dtype r) in
                   let v = O.((idx >= int 0) land (idx < nth r 0)) in
-                  Some
-                    (where v
-                       (substitute ~calls:Skip ~pass:Fixed_point expr
-                          [ (r, valid idx v) ])
-                       (int 0)));
+                  Some (where v (at_trip expr [ (r, valid idx v) ]) (int 0)));
           ]);
     ]
 
@@ -816,7 +812,7 @@ let cut_at_turns red =
     let turns = List.sort_uniq V.compare (List.filter inside turns) in
     let piece (first, next) =
       let at i = const_like r (i : V.t :> Dtype.const) in
-      let value = substitute ~calls:Skip ~pass:Once u [ (r, at first) ] in
+      let value = at_trip u [ (r, at first) ] in
       reduce value o [ replace r ~src:[ at V.(next - first) ] ]
     in
     match List.map piece (pairwise ((V.of_int 0 :: turns) @ [ n ])) with
