@@ -306,10 +306,10 @@ let holding ~files (isa : Isa.t) ~own ~sources lines =
     let add rs r = if List.memq r rs then rs else r :: rs in
     List.fold_left add [] rs
   in
-  (* The place of a line, and the registers it names, each with how many of its
-     readers the line is. *)
-  let place_of = Tbl.create 256 and named = Tbl.create 256 in
-  let name i u =
+  (* The registers a line names, each with how many of its readers the line
+     is. *)
+  let named = Tbl.create 256 in
+  let name u =
     let read s = Option.bind (Isa.vdef s) register in
     let again = List.concat_map Isa.listed_again (own u) in
     let operands = sources u @ List.concat_map src_without_body again in
@@ -317,12 +317,10 @@ let holding ~files (isa : Isa.t) ~own ~sources lines =
     let writes = List.filter_map (fun d -> register d.Isa.name) (defined u) in
     let names = distinct (reads @ writes) in
     List.iter (fun r -> r.readers <- u :: r.readers) reads;
-    List.iter (fun r -> if Option.is_none r.first then r.first <- Some u) names;
     let with_reads r = (r, Bool.to_int (List.memq r reads)) in
-    Tbl.replace place_of u i;
     Tbl.replace named u (List.map with_reads names)
   in
-  List.iteri name lines;
+  List.iter name lines;
   let unplaced () =
     let unplaced r =
       r.unread <- r.readers;
@@ -359,6 +357,13 @@ let holding ~files (isa : Isa.t) ~own ~sources lines =
     snd (Array.fold_left add (0, 0) added)
   in
   let hold_in size =
+    let place_of = Tbl.create 256 in
+    let place i u =
+      let begins (r, _) = if Option.is_none r.first then r.first <- Some u in
+      Tbl.replace place_of u i;
+      List.iter begins (Tbl.find named u)
+    in
+    List.iteri place lines;
     unplaced ();
     let added = Array.init count added_to in
     let room = Array.copy size and lines = Array.of_list lines in
