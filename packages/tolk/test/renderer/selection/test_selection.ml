@@ -168,7 +168,7 @@ let sets =
     set "AMD" "AMD" "gfx1201";
     set "CPU" "X86" "x86_64,x86-64-v3";
     set "CPU" "ARM64" "arm64,generic";
-    set "CPU" "RISCV64" "riscv64,rv64gcv";
+    set "CPU" "RISCV64" "riscv64,rv64gc,v";
   ]
 
 let few () = Checked.holding_few (Run.instructions ())
