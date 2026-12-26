@@ -1178,11 +1178,14 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
    reaches a fill before another such line. The homes of the units of [file] are
    thus live as registers are, with the fills for reads. The last line of a
    loop, whose next trip may read what it stores, writes no register
-   ([read_lines]). *)
+   ([read_lines]). Where no unit of [file] has a home, nothing is stored. *)
 let find_stores ~file lines count =
   let is_stored r =
     r.run.choices.file = file
     && match r.home with Some (Slot _ | Unit _) -> true | _ -> false
+  in
+  let writes_stored l =
+    List.exists (fun (r, _) -> is_stored r) l.placed.written
   in
   let at_home l =
     let now = l.placed in
@@ -1199,15 +1202,17 @@ let find_stores ~file lines count =
       stores = [];
     }
   in
-  let lives = find_lives (Array.map at_home lines) count in
-  let live = Array.map Spans.of_list lives.live in
-  let is_read i (r, _) = is_stored r && is_in (i + 1) live.(r.id) in
-  let store i l =
-    let now = l.placed in
-    let is_put w = List.memq w now.stored || is_read i w in
-    now.stored <- List.filter is_put now.written
-  in
-  Array.iteri store lines
+  if Array.exists writes_stored lines then begin
+    let lives = find_lives (Array.map at_home lines) count in
+    let live = Array.map Spans.of_list lives.live in
+    let is_read i (r, _) = is_stored r && is_in (i + 1) live.(r.id) in
+    let store i l =
+      let now = l.placed in
+      let is_put w = List.memq w now.stored || is_read i w in
+      now.stored <- List.filter is_put now.written
+    in
+    Array.iteri store lines
+  end
 
 (* Fills from the frame
 
