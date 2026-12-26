@@ -32,6 +32,17 @@ val clash : Ops.t -> string option
 (** [clash sink] names two loops of [sink] that have one identity
     ({!Ops.axis_id}), if there are. *)
 
+val unordered : Ops.t -> string option
+(** [unordered sink] names two loops of [sink] over one range that runs in order
+    ({!Ops.Axis_type.Loop}), ends or reductions, neither after the other, one of
+    which loads, at any depth, a storage that the other, or what it comes after,
+    stores, if there are. The load reads what was there before the kernel's
+    stores, but where the two run as one loop its later trips would load what
+    earlier ones stored. An index with no {!Ops.Op.Load} counts as loaded in
+    each trip that its reader runs in, even one that is the same for all.
+
+    Over a weak range no two trips meet at a cell that one of them writes. *)
+
 val check : Ops.t -> string option
 (** [check sink] is what is wrong with the loops of [sink], a kernel whose loops
     are lowered, if anything is: a {!clash}, or a range that not exactly one

@@ -930,12 +930,18 @@ let check_program sink =
       raise e)
 
 (* The kernel [ast] as its builder gave it: each loop has an identity of its own
-   and something closes it. An axis of lanes is no loop: a tensor core folds one
-   that it names in its argument alone. *)
+   and something closes it, and two over one range that runs in order have an
+   order where one loads what the other stores. An axis of lanes is no loop: a
+   tensor core folds one that it names in its argument alone. *)
 let check_loops ast =
   Option.iter
     (reject ast "%s: give each loop a number of its own")
     (Own_ranges.clash ast);
+  Option.iter
+    (reject ast
+       "%s: store after the loop that loads (Ops.after), and where each loads \
+        what the other stores, load a copy")
+    (Own_ranges.unordered ast);
   let is_loop r = axis_type r <> Axis_type.Upcast in
   match List.find_opt is_loop (Nodes.to_list (ranges ast)) with
   | None -> ()

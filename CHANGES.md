@@ -254,6 +254,12 @@ covers files.
   faster: a sum keeps one register through all its steps, and a weight takes
   fewer instructions to decode. On an RTX 5000 Ada gpt-oss-20b reads a prompt of
   512 tokens in 55 ms, where it took 75, and in 42 ms with NVRTC.
+- Two loops over one range that runs in order (`Axis_type.Loop`), neither after
+  the other, are refused by name where one loads what the other stores. Such a
+  load could read what earlier trips had stored: a sum of `o[3 - j]` beside an
+  `Op.End` that stores `o[j]` did. Store after the loop that loads
+  (`Ops.after`); where each loads what the other stores, load a copy. Two ends
+  that swap elements in place compiled, and are refused too.
 - `Op.Div` of a committed integer by 0 is 0 where both operands are selections
   by one condition with constant branches. `(c ? a : 0) // (c ? b : 0)` was 1
   where `c` fails.

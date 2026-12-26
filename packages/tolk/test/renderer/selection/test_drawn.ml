@@ -245,13 +245,159 @@ let scattered =
 
 let pp ppf k = Format.pp_print_string ppf (Uir.render ~color:false k.sink)
 
+(* Which element a trip reads: its own, or another trip's. *)
+type move = Own | Mirrored | Next | Halved
+
+let moved move n r =
+  match move with
+  | Own -> r
+  | Mirrored -> Ops.O.(int Stdlib.(n - 1) - r)
+  | Next -> alu Mod Ops.O.(r + int 1) [ Ops.int n ]
+  | Halved -> alu Div r [ Ops.int 2 ]
+
+(* What stores an output: an end each of its elements, one for each trip or all
+   in a loop within each, a sum one, and a store in no loop over the range its
+   first. *)
+type closer = Ends | Fills | Sums | Stores
+
+type read = {
+  by : int;
+  from : int;
+  move : move;
+  across : move;  (** The trip of the loop around whose elements it reads. *)
+  is_summed : bool;  (** Whether a trip sums every element, in a loop. *)
+}
+
+(* Loops over one range, in turn, ends and reductions in every mix, each into an
+   output of its own and, if [around], each in a loop over another. *)
+type closing = {
+  kernel : kernel;
+  apart : Ops.t;  (** The loops in turn, with ranges for each. *)
+  axis_type : Ops.Axis_type.t;
+  around : Ops.Axis_type.t option;
+  uneven : bool;
+      (** Whether vectors of the range, which threads may share, leave lanes. *)
+  closers : closer list;
+  reads : read list;  (** What the loops read of what others store. *)
+  is_bare : bool;  (** Whether an index stands for each load. *)
+}
+
+(* A loop reads what the later ones store as it was before the kernel, which
+   nothing in the graph says, what the earlier ones stored after them, which it
+   says, and its own output as each of its trips finds it. *)
+let closing_one_range =
+  let axis = of_list Ops.Axis_type.[ Loop; Weak ] in
+  let* axis_type = axis
+  and+ around = frequency [ (2, constant None); (1, map Option.some axis) ] in
+  let* n = of_list [ 1; 3; 4; 7; 8; 9; 16; 33; 40 ]
+  and+ dt = of_list (Dtype.ints @ [ Float32; Float64 ]) in
+  let outer = if around = None then 1 else 3 in
+  let* closers =
+    list ~size:(int_range 2 4)
+      (frequency
+         ([ (6, constant Ends); (3, constant Sums); (1, constant Stores) ]
+         (* Two trips of a weak range store no cell. *)
+         @ if axis_type = Loop then [ (1, constant Fills) ] else []))
+  in
+  let count = List.length closers in
+  let numbers = List.init count Fun.id in
+  let row i = if List.nth closers i = Sums then 1 else n in
+  let output i = buffer i dt (outer * row i) in
+  let read by =
+    let stored = List.filter (fun i -> List.nth closers i <> Sums) numbers in
+    let is_filled = List.nth closers by = Fills in
+    let others = List.filter (fun i -> not (is_filled && i = by)) stored in
+    let* from = of_list (count :: others) in
+    (* No trip of a weak range loads elsewhere what another stores. *)
+    let move axis_type =
+      if from = by || (axis_type = Some Ops.Axis_type.Weak && from <> count)
+      then constant Own
+      else of_list [ Own; Mirrored; Next; Halved ]
+    in
+    let may_sum =
+      n < 10 && from <> by
+      && List.nth closers by <> Stores
+      && (axis_type = Loop || from = count)
+    in
+    let+ move = move (Some axis_type)
+    and+ across = move around
+    and+ is_summed =
+      if may_sum then map (( = ) 0) (int_range 0 3) else constant false
+    in
+    { by; from; move; across; is_summed }
+  in
+  let reads by = list ~size:(int_range 1 3) (read by) in
+  let* reads = all (List.map reads numbers) in
+  (* A value that is an index is a load of it that lowering adds. *)
+  let* order = permutation numbers and+ is_bare = bool in
+  let sink ~is_bare range around order =
+    let add_loop earlier i =
+      let k = match around i with Some k -> k | None -> Ops.int 0 in
+      let at r = Ops.O.((k * Ops.int (row i)) + r) in
+      let given = buffer count dt (outer * n) in
+      let within a = Ops.range (Int n) [ ((2 + a) * count) + i ] in
+      let value r =
+        let load { from; move; across; is_summed; by = _ } =
+          let before = Option.to_list (List.assoc_opt from earlier) in
+          let all = if from = count then given else output from in
+          let load all p =
+            let place = Ops.O.((moved across outer k * Ops.int n) + p) in
+            let at = Ops.index all [ place ] in
+            if is_bare then at else Ops.load at []
+          in
+          let all = Ops.after all before and each = within 0 in
+          if is_summed then
+            let term = Ops.add (load all each) (load given r) in
+            Ops.reduce term Op.Add [ each ]
+          else load all (moved move n r)
+        in
+        let loads = List.map load (List.nth reads i) in
+        List.fold_left Ops.add (List.hd loads) (List.tl loads)
+      in
+      let store r v = Ops.store (Ops.index (output i) [ at r ]) v in
+      let r = range i in
+      let loop =
+        match List.nth closers i with
+        | Ends -> Ops.end_ (store r (value r)) [ r ]
+        | Fills ->
+            let each = within 1 in
+            Ops.end_ (Ops.end_ (store each (value r)) [ each ]) [ r ]
+        | Sums -> store (Ops.int 0) (Ops.reduce (value r) Op.Add [ r ])
+        | Stores -> store (Ops.int 0) (value (Ops.int 0))
+      in
+      let ks = Option.to_list (around i) in
+      (i, if ks = [] then loop else Ops.end_ loop ks) :: earlier
+    in
+    let loops = List.fold_left add_loop [] numbers in
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"closing" ())
+      (List.map (fun i -> List.assoc i loops) order)
+  in
+  let range i = Ops.range ~axis_type (Int n) [ i ] in
+  let ranges_around i =
+    let range axis_type = Ops.range ~axis_type (Int outer) [ count + i ] in
+    Option.map range around
+  in
+  let one = sink ~is_bare (fun _ -> range 0) (fun _ -> ranges_around 0) order in
+  let+ buffers = filled one in
+  {
+    kernel = { sink = one; buffers };
+    apart = sink ~is_bare:false range ranges_around numbers;
+    axis_type;
+    around;
+    uneven = axis_type = Weak && n > 4 && n mod 4 <> 0;
+    closers;
+    reads =
+      List.filter
+        (fun r -> r.from <> r.by && r.from <> count)
+        (List.concat reads);
+    is_bare;
+  }
+
 let contents =
   Testable.contramap (List.map Run.stored) (Testable.list Dtypes.value)
 
-let writes_what_it_computes r { sink; buffers } =
-  let after = List.map (fun (slot, a) -> (slot, Array.copy a)) buffers in
-  let write (slot, i, v) = (List.assoc slot after).(i) <- v in
-  List.iter write (Interpreter.writes ~buffers sink);
+let leaves r { sink; buffers } after =
   let out =
     Run.on_host (Codegen.compile (Codegen.linearize sink r) r) buffers
   in
@@ -262,6 +408,12 @@ let writes_what_it_computes r { sink; buffers } =
         ~msg:(Printf.sprintf "slot %d" slot)
         contents want (Array.to_list got))
     out
+
+let writes_what_it_computes r k =
+  let after = List.map (fun (slot, a) -> (slot, Array.copy a)) k.buffers in
+  let write (slot, i, v) = (List.assoc slot after).(i) <- v in
+  List.iter write (Interpreter.writes ~buffers:k.buffers k.sink);
+  leaves r k after
 
 let as_listed k = writes_what_it_computes (Run.instructions ()) k
 
@@ -275,6 +427,84 @@ let beside_each_other k =
   in
   cover "chains beside each other" (codes r <> codes few);
   writes_what_it_computes few k
+
+let is_later r = r.from > r.by
+let is_weak c = c.axis_type = Weak || c.around = Some Weak
+
+(* Whether one of two loops over an ordered range, neither after the other,
+   loads what the other, or what that comes after, stores later. *)
+let is_unordered c =
+  let numbers = List.init (List.length c.closers) Fun.id in
+  let rec before i =
+    let reads = List.filter (fun r -> r.by = i && not (is_later r)) c.reads in
+    i :: List.concat_map (fun r -> before r.from) reads
+  in
+  let is_ordered i =
+    c.around = Some Loop
+    || (c.axis_type = Loop && List.nth c.closers i <> Stores)
+  in
+  let clash u v =
+    let loads r = r.by = u && List.mem r.from (before v) in
+    let is_apart = not (List.mem u (before v) || List.mem v (before u)) in
+    is_apart && List.exists (fun r -> is_later r && loads r) c.reads
+  in
+  let ordered = List.filter is_ordered numbers in
+  List.exists (fun u -> List.exists (clash u) ordered) ordered
+
+let with_a_range_each c =
+  let by closer r = List.nth c.closers r.by = closer in
+  let later label is_read =
+    cover label (List.exists (fun r -> is_later r && is_read r) c.reads)
+  in
+  let is_in_turn closer r = by closer r && not (is_later r) in
+  later "an end reads another trip's element, which is stored later" (fun r ->
+      by Ends r && r.move <> Own);
+  later "a reduction reads another trip's element, which is stored later"
+    (fun r -> by Sums r && r.move <> Own);
+  later "an ordered loop reads its trip's element, which is stored later"
+    (fun r -> r.move = Own && c.axis_type = Loop);
+  later "a weak loop reads its trip's element, which is stored later" (fun r ->
+      r.move = Own && c.axis_type = Weak);
+  later "a loop reads an element that two trips do, which is stored later"
+    (fun r -> r.move = Halved);
+  later "a loop reads what a store in no loop stores later" (fun r ->
+      (not (by Stores r)) && List.nth c.closers r.from = Stores);
+  later "ordered loops in a weak one read what is stored later" (fun _ ->
+      c.around = Some Weak && c.axis_type = Loop);
+  later "weak loops in an ordered one read what is stored later" (fun _ ->
+      c.around = Some Loop && c.axis_type = Weak);
+  later "a loop in another reads what another trip of that stores later"
+    (fun r -> c.around <> None && r.across <> Own);
+  cover "an end reads what another stored, whose vectors leave lanes"
+    (c.uneven && List.exists (is_in_turn Ends) c.reads);
+  cover "a reduction reads what an end stored"
+    (List.exists (is_in_turn Sums) c.reads);
+  let is_next r r' = r'.by = r.from && is_later r' in
+  later "a loop waits for one that waits for another" (fun r ->
+      List.exists (is_next r) c.reads);
+  cover "loops that read nothing of each other" (c.reads = []);
+  let want = Interpreter.run ~buffers:c.kernel.buffers c.apart in
+  let is_refused = Option.is_some (Own_ranges.unordered c.kernel.sink) in
+  if is_refused then
+    equal ~msg:"two loops in no order" Testable.bool true (is_unordered c);
+  (* A loop over a weak range that must run between two others may not
+     compile. *)
+  let fails =
+    match leaves (Run.instructions ()) c.kernel want with
+    | () -> false
+    | exception Invalid_argument _ when is_refused || is_weak c -> true
+  in
+  cover "ordered loops that are refused" is_refused;
+  cover "ordered loops of indices that are refused" (is_refused && c.is_bare);
+  cover "weak loops that do not compile" (fails && not is_refused);
+  cover "loops that compile where one reads what is stored later"
+    (List.exists is_later c.reads && not fails);
+  cover "a loop within one reads what is stored later"
+    (List.exists (fun r -> is_later r && r.is_summed) c.reads);
+  cover "a loop within one stores what is read before"
+    (List.exists
+       (fun r -> is_later r && List.nth c.closers r.from = Fills)
+       c.reads)
 
 let laws ~count holds =
   [
@@ -292,6 +522,12 @@ let () =
        [
          group "as the host's instructions are listed"
            (laws ~count:300 as_listed);
+         prop
+           "loops over one range write what the interpreter computes with a \
+            range for each, or do not compile"
+           ~count:200
+           (with_pp (fun ppf c -> pp ppf c.kernel) closing_one_range)
+           with_a_range_each;
          group "listed for a processor that holds few"
            (laws ~count:100 beside_each_other);
        ])

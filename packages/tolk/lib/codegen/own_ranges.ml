@@ -181,6 +181,52 @@ let clash sink =
   in
   List.find_map clash (List.filter (is Op.Range) (toposort ~calls:Skip sink))
 
+let unordered sink =
+  let nodes = toposort ~calls:Skip sink in
+  let read = lazy (read nodes) and writers = lazy (Uniform.writers nodes) in
+  let is_place u = is Op.Index u || is Op.Shrink u in
+  let loaded x =
+    let values =
+      if is Op.Store x then List.tl (src x) else src_without_body x
+    in
+    List.concat_map Uniform.storages (List.filter is_place values)
+  in
+  let name b =
+    match arg b with
+    | Param p -> Printf.sprintf "%s %d" (Op.name (op b)) p.slot
+    | _ -> Op.name (op b)
+  in
+  let fault r =
+    let closes_it u =
+      (is Op.End u || is Op.Reduce u) && List.memq r (ended_ranges u)
+    in
+    let loops = List.filter closes_it nodes in
+    let clash u =
+      let apart v = not (v == u || is_under [ u ] v || is_under [ v ] u) in
+      let others = List.filter apart loops in
+      let writes w = is_under others w && not (is_under [ u ] w) in
+      let stored b = List.exists writes (Tbl.listed (Lazy.force writers) b) in
+      (* What runs in a trip of [u], or of a loop within one, reads a range that
+         [u] does not. *)
+      let around = Lazy.force read u in
+      let is_run x =
+        List.exists (fun r -> not (List.memq r around)) (Lazy.force read x)
+      in
+      let run = toposort ~gate:(fun x -> x == u || is_run x) ~calls:Skip u in
+      if others = [] then None
+      else List.find_opt stored (List.concat_map loaded run)
+    in
+    let describe b =
+      Printf.sprintf
+        "two loops over %s, neither after the other, and one loads what the \
+         other stores in %s"
+        (range_str r) (name b)
+    in
+    Option.map describe (List.find_map clash loops)
+  in
+  let is_ordered u = is Op.Range u && axis_type u = Axis_type.Loop in
+  List.find_map fault (List.filter is_ordered nodes)
+
 (* One of two ends would start before the first and after it, and a loop of none
    would never repeat. *)
 let check sink =

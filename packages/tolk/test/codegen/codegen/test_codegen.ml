@@ -5486,6 +5486,28 @@ let lowering =
             (Exn.invalid_arg
                ~sub:"kernel alike: nothing closes the loop 3: end it")
             (fun () -> Codegen.full_rewrite_to_sink (alike `Open) sm_89));
+      test "two ordered loops, one loading what the other stores, are refused"
+        (fun () ->
+          let r = Ops.range (Int 4) [ 0 ] in
+          let at slot i =
+            Ops.index (Shape.param ~shape:[ Int 4 ] slot Dtype.Int32) [ i ]
+          in
+          let mirrored = Ops.load (at 1 Ops.O.(Ops.int 3 - r)) [] in
+          let sum = Ops.reduce mirrored Op.Add [ r ] in
+          let copy = Ops.store (at 1 r) (Ops.load (at 2 r) []) in
+          let sink =
+            Ops.sink
+              ~kernel:(Ops.kernel_info ~name:"mirrored" ())
+              [ Ops.store (at 0 (Ops.int 0)) sum; Ops.end_ copy [ r ] ]
+          in
+          raises_match
+            (Exn.invalid_arg
+               ~sub:
+                 "kernel mirrored: two loops over 0, neither after the other, \
+                  and one loads what the other stores in PARAM 1: store after \
+                  the loop that loads (Ops.after), and where each loads what \
+                  the other stores, load a copy") (fun () ->
+              Codegen.full_rewrite_to_sink sink sm_89));
     ]
 
 (* Reduces under a uniform gate

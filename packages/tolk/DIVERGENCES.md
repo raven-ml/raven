@@ -12651,11 +12651,16 @@ folded to another value.
 - **Differs:** the reductions, ends, stages and back edges that close a range
   are first told apart into loops. Reductions and ends run as one loop where
   they close the same ranges within the same loops and none would wait for
-  another; a stage and a back edge are loops of their own. Of the loops over
-  one range the first keeps it and each other takes a copy, in one walk from
-  the sink that knows the ranges it is in, so a loop inside two others is
-  copied for each. The threads' ranges are left alone. The ends merge by the
-  same loops. The reductions of lanes alone are lowered before, in a pass of
+  another; a stage and a back edge are loops of their own. Two loops over a
+  range that runs in order (`LOOP`), one loading what the other stores while
+  neither comes after the other, are refused before (`Own_ranges.unordered`): as
+  one loop, `o[j] = x[j]` beside the sum of `o[3 - j]` over the same `j` has its
+  last trips load what the first stored. No two trips of a weak range meet at a
+  cell that one of them writes. Of the loops over one range the first keeps it
+  and each other takes a copy, in one walk from the sink that knows the ranges
+  it is in, so a loop inside two others is copied for each. The threads' ranges
+  are left alone. The ends merge by the same loops. The reductions of lanes
+  alone are lowered before, in a pass of
   their own, so that a loop that reads some of their values reads the ranges of
   those lanes alone. A kernel compiles where a sum holds two that each close one of its
   ranges and read the other, where two sums each read one over the other's
@@ -12674,7 +12679,9 @@ folded to another value.
   than the kernel states, and a row apart in memory. Compiled with and without
   that place for CUDA, NVIDIA, AMD and the host, none of 25,038 recorded kernels
   adds float terms in another order.
-- **Pinned by:** the Own_ranges suite; the Codegen suite's `reductions that share
+- **Pinned by:** the Own_ranges suite; the drawn kernels' `loops over one range
+  write what the interpreter computes with a range for each, or do not compile`;
+  the Codegen suite's `reductions that share
   a range` (every test), `two sums that share a loop, one over a loop inside it
   too, each add their terms in order`, `effects run as often as written › a copy
   reads the copy ended before it`, over upcast and loop ranges, apart and

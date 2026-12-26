@@ -149,12 +149,13 @@ val full_rewrite_to_sink :
     exactly one end or back edge, is refused.
 
     Raises [Invalid_argument] if [optimize] holds and [ast]'s argument is not a
-    {!Ops.type-kernel_info}, if two ranges of [ast] have one identity, if
-    nothing closes one of its loops ({!Ops.ranges}), if its beam search is asked
-    for without [beam] or [samples], if an optimisation its argument lists does
-    not apply, with the reason, if a check fails, or if a pass does, as
-    {!Postrange.apply_opts} does for a store that breaks a weak range's promise.
-*)
+    {!Ops.type-kernel_info}, if two ranges of [ast] have one identity, if two
+    loops over one range that runs in order have no order where one loads what
+    the other stores, if nothing closes one of its loops ({!Ops.ranges}), if its
+    beam search is asked for without [beam] or [samples], if an optimisation its
+    argument lists does not apply, with the reason, if a check fails, or if a
+    pass does, as {!Postrange.apply_opts} does for a store that breaks a weak
+    range's promise. *)
 
 (** {1:linearizing Linearizing} *)
 
