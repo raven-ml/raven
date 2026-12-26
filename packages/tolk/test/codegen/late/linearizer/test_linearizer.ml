@@ -876,9 +876,10 @@ let read_only_by =
 
 let by_need =
   let seed = Ops.ins (Ops.int ~dtype:Int32 0) "imm" [] in
-  (* every leaf another instruction, with one line that no line of it reads *)
-  let lines_of t =
-    let count = ref 0 and lines = ref [] in
+  (* every leaf another instruction, numbered past [from], with one line that no
+     line of it reads *)
+  let lines_of ?(from = 0) t =
+    let count = ref from and lines = ref [] in
     let add u =
       lines := u :: !lines;
       u
@@ -1012,8 +1013,8 @@ let by_need =
                   after));
           equal lines (sorted before) (sorted after);
           equal lines [] (follows_sources after));
-      prop "stores keep the order they have by need" ~count:200 web
-        (fun entries ->
+      prop "stores that no line reads keep the order they have by need"
+        ~count:200 web (fun entries ->
           let before = stores_of entries in
           let isa = holding ~held:20 ~starts:4 ~latency:2 in
           let need = Linearizer.by_need ~threads:1 unstated before in
@@ -1022,6 +1023,33 @@ let by_need =
           cover "stores that other lines come between"
             (List.length (stores need) > 1 && not (List.equal ( == ) need after));
           equal lines (stores need) (stores after));
+      (* Two registers are too few for an operation on two others. *)
+      prop "a group's stores keep its order where registers allow" ~count:200
+        (Gen.pair
+           (Gen.list ~size:(Gen.int_range 2 5) tree)
+           (Gen.of_list ~pp:Format.pp_print_int [ 2; 1000 ]))
+        (fun (trees, registers) ->
+          let lines_of k t = fst (lines_of ~from:(100 * k) t) in
+          let each = List.concat (List.mapi lines_of trees) in
+          let is_store u = Ops.dtype u = Dtype.Void in
+          let stores = List.filter is_store each in
+          let isa =
+            with_registers registers (holding ~held:2000 ~starts:4 ~latency:1)
+          in
+          let listed isa =
+            Linearizer.by_need ~threads:1 isa (each @ [ Ops.group stores ])
+            |> List.filter (Fun.negate Ops.is_group)
+          in
+          let need = listed unstated and after = listed isa in
+          let is_upward us =
+            List.equal ( == ) stores (List.filter is_store us)
+          in
+          let has_room = registers = 1000 in
+          cover "room, and another order by need"
+            (has_room && not (is_upward need));
+          cover "no room" ((not has_room) && held need > registers);
+          if has_room then equal lines stores (List.filter is_store after)
+          else at_most int ~than:(Int.max registers (held need)) (held after));
       prop "lines held whole take no more registers than by need, or fit"
         ~count:100 web (fun entries ->
           let before = stores_of entries in

@@ -11627,8 +11627,10 @@ folded to another value.
   before the rest. Then they are, in one of two orders: by need, or by time, where
   lines with no cycle to spare come by the cycle by which they end, any other, or
   one that can start at once, where it is read, and stores and calls in the order
-  they had by need. By time stands where no file of registers then holds more than
-  by need and more than it has.
+  they had by need, or in that of the graph, in which each line follows its
+  sources, taken as they stand. By need, by time with the first and by time with
+  the second, each replaces the one before where no file of registers then holds
+  more than with that one and more than it has.
 - **Reason:** (d): tinygrad's order lists the loads, then the operations, which a
   compiler orders again. Allocated as it stands, a block held every value it
   loads at once. `host/sin_nested_8` in `bench/bench_tolk.ml` measures it.
@@ -11642,7 +11644,15 @@ folded to another value.
   0.86 of the time by time, and rune's `Jit/matmul-f32-1024`, eight sums, 0.91.
   Stores by time would alternate between buffers. A kernel of jera's
   `quad-cubature-3d-4-budget-2k` took 1.4 times as long so, and as long with only
-  its stores put so. They keep their order, as in D730.
+  its stores put so. A store leaves nothing held to sort it by, so they keep the
+  order of the graph where registers allow. A row of one axis then goes up in
+  memory, as a processor fetches ahead: of 11 `float64` under a gate, with its
+  data outside the first cache, it takes 0.74 of the time that it did with its
+  last 3 stored first, as by need. Lanes of two axes are not in the order of
+  memory in the graph. Of 4,178 recorded kernels 100 change: 55 have fewer stores
+  below the one before, 117 to 56 in all, and `91a13ebf` has 5 for none. It takes
+  1.34 times as long, 4 ns, and `271f7986` 1.17, 0.4 ns. All 100 take 1.00
+  (geometric mean), their data in cache.
   Chained, the branches of divisions run those that depend on the fewest others
   first, and no line moves past one. `Nx.betainc` on NVIDIA, 401 divisions and
   roots, then holds 253 registers and stores 491 more, for 146 and none.
@@ -11677,6 +11687,7 @@ folded to another value.
   Kernels listed so for other processors of x86-64 are untimed.
 
   arm64 and riscv64 state nothing, as neither is timed, and are listed by need.
+  Such a row under a gate is still stored from its end there.
   They lose tinygrad's order past 512 instructions, which put some chains beside
   each other: long blocks may be slower there. arm64's kernels take 0.9% fewer
   instructions without it, and riscv64's with vectors 3.5%.

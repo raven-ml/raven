@@ -449,10 +449,10 @@ let effects ~own lines =
 (* Places lines beside each other, as many as keep a processor busy that holds
    [held] instructions of these latencies and starts [starts] a cycle: of the
    lines it is given, which are of [lines], those that [is_left]. [sequence]
-   lists lines, each after its [operands], [place] places a list, and [fits]
-   compares the registers that two take. *)
-let beside ~latency ~held ~starts ~own ~operands ~with_ ~is_left ~sequence ~fits
-    ~place lines =
+   lists lines, each after its [operands], or what it reads [in_order], [place]
+   places a list, and [fits] compares the registers that two take. *)
+let beside ~latency ~held ~starts ~own ~in_order ~operands ~with_ ~is_left
+    ~sequence ~fits ~place lines =
   (* The cycle by which each line ends, where the lines that no other reads end
      as soon as their longest chains let them, and the others as late as that
      allows. *)
@@ -509,11 +509,11 @@ let beside ~latency ~held ~starts ~own ~operands ~with_ ~is_left ~sequence ~fits
     (row, List.stable_sort earliest (List.rev !before))
   in
   let effects = effects ~own lines in
-  (* The lines [us], listed by need, by time. One with cycles to spare, or that
-     waits for nothing, as a load, comes where it is read: listed earlier, it
-     would only hold a register. *)
-  let by_time us =
-    let effects = effects us in
+  (* The lines [us], listed by need, by time, those for their effects as in
+     [stored]. One with cycles to spare, or that waits for nothing, as a load,
+     comes where it is read: listed earlier, it would only hold a register. *)
+  let by_time us ~stored =
+    let effects = effects stored in
     let operands u =
       operands u @ Option.to_list (Option.join (Tbl.find_opt effects u))
     in
@@ -525,11 +525,17 @@ let beside ~latency ~held ~starts ~own ~operands ~with_ ~is_left ~sequence ~fits
     sequence ~operands (pressed @ us)
   in
   (* By need, a row's chains come one after another. By time they come beside
-     each other, which takes registers. *)
+     each other, which takes registers. Its stores leave nothing held to sort
+     them by, so they keep the kernel's order. Where they share values, that may
+     take registers too. A row of one axis then goes up in memory, as a
+     processor fetches ahead. *)
   let place_row row =
     let needed = sequence ~operands row in
-    let timed = by_time needed in
-    place (if fits timed ~than:needed then timed else needed)
+    let timed stored best =
+      let us = by_time needed ~stored in
+      if fits us ~than:best then us else best
+    in
+    place (needed |> timed needed |> timed (sequence ~operands:in_order row))
   in
   let rec list = function
     | [] -> ()
@@ -558,10 +564,10 @@ let rec by_need ~threads (isa : Isa.t) lines =
   let need = Tbl.create 256 and read = Tbl.create 256 in
   let needed u = Option.value (Tbl.find_opt need u) ~default:0 in
   let most_first a b = Int.compare (needed b) (needed a) in
-  let operands u =
-    if is_bound u then []
-    else List.stable_sort most_first (List.filter (with_ u) (sources u))
+  let in_order u =
+    if is_bound u then [] else List.filter (with_ u) (sources u)
   in
+  let operands u = List.stable_sort most_first (in_order u) in
   let holds u = if is_held u then 1 else 0 in
   (* An operand is computed while those before it are held. *)
   let count u =
@@ -608,8 +614,8 @@ let rec by_need ~threads (isa : Isa.t) lines =
   let list =
     match isa.pace with
     | Some (Holds { latency; held; starts }) ->
-        beside ~latency ~held ~starts ~own ~operands ~with_ ~is_left ~sequence
-          ~fits ~place lines
+        beside ~latency ~held ~starts ~own ~in_order ~operands ~with_ ~is_left
+          ~sequence ~fits ~place lines
     | Some (Waits _) | None -> fun us -> place (sequence ~operands us)
   in
   list (List.filter is_last lines);

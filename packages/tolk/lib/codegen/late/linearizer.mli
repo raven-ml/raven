@@ -62,8 +62,9 @@ val by_need : threads:int -> Isa.t -> Ops.t list -> Ops.t list
     of [lines], and of the sources of a line the one whose computation holds the
     most values is computed first (R. Sethi and J. D. Ullman,
     {e The Generation of Optimal Code for Arithmetic Expressions}, JACM 17(4),
-    1970). A buffer comes before the other lines: a register may hold its value
-    when the list starts.
+    1970). That orders stores too, so a row may be stored from its end. A buffer
+    comes before the other lines: a register may hold its value when the list
+    starts.
 
     So listed, chains come one after another. A processor that starts other
     instructions while one waits holds only the chain it waits for if chains are
@@ -81,12 +82,15 @@ val by_need : threads:int -> Isa.t -> Ops.t list -> Ops.t list
     listed by time, or by need, as above.
 
     By time, the lines with no cycle to spare come by the cycle by which they
-    end, and any other, or one that can start at once, where it is read. An
-    instruction of type [Void] but a compare comes after those that by need come
-    before it. Lines are listed so where no {{!Isa.type-file}file} then holds
-    more registers at once than by need and more than a thread has of it in a
-    workgroup of [threads]. The registers counted are those that one of these
-    lines writes and another reads.
+    end, and any other, or one that can start at once, where it is read. The
+    instructions of type [Void] but compares, as stores, come in one of two
+    orders: that by need, or that in which each line would follow its sources,
+    those taken as they stand. By the second, a group's stores keep the group's
+    order: upwards for a row that it lists so. Listed by need, by time with the
+    first and by time with the second, each list replaces the one before if no
+    {{!Isa.type-file}file} then holds more registers at once than with that one
+    and more than a thread has of it in a workgroup of [threads]. The registers
+    counted are those that one of these lines writes and another reads.
 
     Raises [Invalid_argument] if a line reads what only a branch that gives a
     value computes. *)
