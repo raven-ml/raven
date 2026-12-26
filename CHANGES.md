@@ -246,7 +246,11 @@ covers files.
 - A kernel whose selections are nested, each `where` a side of the next, compiles
   in time that grows with their number, for every target. One of 2,000 lowers to
   NVIDIA's instructions in 0.9 s, where it took 25 s, and one of 43,000 to
-  riscv64's in 43 s, where it had not ended after 30 minutes.
+  riscv64's in 27 s, where it had not ended after 30 minutes.
+- A loop that reads many values made before it compiles faster to machine code:
+  the time to give them registers grows with their number, not its square. One
+  that selects by 4,000 loaded flags takes 1.6 s for riscv64 and by 8,000
+  3.6 s, where they took 2.4 and 6.9.
 - A kernel for the host where a loop over a row waits for another over the same
   row no longer raises because vectors leave elements of the row, as
   `graph_rewrite does not terminate` or `attempting multiple stores`. Where one

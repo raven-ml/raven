@@ -43,7 +43,8 @@
    gate, a branch around them all, one block of 500 chains of 16 operations, a
    copy of 4,000 elements one by one, and a store of 500 selections, summed or
    each in the next: their costs grow with the chain, the block, the copy or the
-   selections, not its square.
+   selections, not its square. So does that of a loop that reads 3,000 values
+   loaded before it, lowered to riscv64's instructions, with the values.
 
    [host] runs, on the host, kernels whose lanes the host's register budget and
    vector width decide, each with the hand-coded optimisations, as the host's
@@ -1244,7 +1245,9 @@ let outputs =
    its own load and store, which merge. [lower-selections] lowers a loop whose
    store sums [selections] selections, each by a flag that no trip changes and
    that could split the store, and [lower-nested-selections] one whose
-   selections are each a side of the next. *)
+   selections are each a side of the next. [lower-invariants] lowers, to
+   riscv64's instructions, a loop that reads [invariants] values loaded before
+   it, more than its registers hold. *)
 let chain_length = 10_000
 let summed_loads = 8_000
 let registers = 4_000
@@ -1254,6 +1257,7 @@ let wide_divisions = 25
 let apart = 500
 let copies = 4_000
 let selections = 500
+let invariants = 3_000
 
 let element ?gate ?(dt = Dtype.Float32) slot n i =
   let i = Ops.int ~dtype:Int32 i in
@@ -1343,6 +1347,17 @@ let selected ~nested () =
     ~kernel:(Ops.kernel_info ~name:"selections" ())
     [ Ops.end_ (Ops.store (at 0) sum) [ i ] ]
 
+let read_in_loop () =
+  let open Ops.O in
+  let i = Ops.range ~axis_type:Loop (Int 64) [ 0 ] in
+  let at slot = Ops.index (Shape.param ~shape:[ Int 64 ] slot Float32) [ i ] in
+  let x = Ops.load (at 1) [] in
+  let add sum k = (sum * x) + Ops.load (element 2 invariants k) [] in
+  let sum = List.fold_left add x (List.init invariants Fun.id) in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~name:"invariants" ())
+    [ Ops.end_ (Ops.store (at 0) sum) [ i ] ]
+
 let summed () =
   let n = summed_loads in
   let x i = Ops.load (element 1 n i) [] in
@@ -1360,6 +1375,15 @@ let chains =
   let amd =
     Amd.renderer
       { target with device = "AMD"; renderer = "AMD"; arch = "gfx1201" }
+  in
+  let riscv64 =
+    Riscv64.renderer
+      {
+        target with
+        device = "CPU";
+        renderer = "RISCV64";
+        arch = "riscv64,rva23u64";
+      }
   in
   let gated = chain ~is_gated:true "gated-divisions" Fdiv divisions in
   Thumper.group "chains"
@@ -1384,7 +1408,9 @@ let chains =
     @ staged ~setup:(selected ~nested:false) "lower-selections" (fun k ->
         Codegen.linearize k nvidia)
     @ staged ~setup:(selected ~nested:true) "lower-nested-selections" (fun k ->
-        Codegen.linearize k nvidia))
+        Codegen.linearize k nvidia)
+    @ staged ~setup:read_in_loop "lower-invariants" (fun k ->
+        Codegen.linearize k riscv64))
 
 (* These groups compile kernels in their setups. Warm the disk cache in
    Thumper's workers so each GPU setup owns its device and buffers. *)

@@ -25,6 +25,7 @@
 # pending: contract/f8-2048, contract/tf32-2048 and launch/cuda/instructions/compile-256, to record on a quiet machine
 # pending: chains/lower-selections and chains/lower-selections-fresh, to record on a quiet machine
 # pending: chains/lower-nested-selections and chains/lower-nested-selections-fresh, to record on a quiet machine
+# pending: chains/lower-invariants and chains/lower-invariants-fresh, to record on a quiet machine
 # pending: wall_time of every host/ row, to record on a quiet machine
 # pending: every lorenz/ row, recorded in Clang's code, to record on a quiet machine
 # pending: launch/render-400 and launch/render-400-fresh, to record on a quiet machine

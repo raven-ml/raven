@@ -704,12 +704,23 @@ let fill_of (isa : Isa.t) home ~from p =
 let home_in file r =
   match r.home with Some (Unit u) when is_of file [ u ] -> Some u | _ -> None
 
-(* [units] by the run they are of, in the order the first of each is. *)
-let rec by_run = function
+(* [units], none of which became one with another, by the run they are of, in
+   the order the first of each is. A run is told by its first unit. *)
+let by_run = function
   | [] -> []
-  | r :: _ as units ->
-      let own, others = List.partition (fun r' -> r'.run == r.run) units in
-      own :: by_run others
+  | [ r ] -> [ [ r ] ]
+  | units ->
+      let runs = Hashtbl.create 16 in
+      let first r = r.run.units.(0).id in
+      let own r = Option.value (Hashtbl.find_opt runs (first r)) ~default:[] in
+      let add r = Hashtbl.replace runs (first r) (r :: own r) in
+      List.iter add (List.rev units);
+      let take r =
+        let units = own r in
+        Hashtbl.remove runs (first r);
+        match units with [] -> None | _ -> Some units
+      in
+      List.filter_map take units
 
 (* Gives the units of [file] that the lines name physical ones, of [size], in
    what is [placed] of each. Some units then have homes: [new_home ~restoring i
