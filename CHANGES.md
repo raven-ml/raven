@@ -295,7 +295,8 @@ covers files.
   which hid both.
 - Mixture-of-experts layers of long prompts run faster on GPUs: a kernel no
   longer divides each loaded row by the number of rows. On an RTX 5000 Ada
-  gpt-oss-20b reads a prompt of 512 tokens in 41 ms.
+  gpt-oss-20b reads a prompt of 512 tokens in 41 ms. Such a layer's sums may
+  add in another order, which changes the last bits of its results.
 - On an x86-64 host, `Rune.jit` needs no compiler: `tolk` writes the machine
   code of its kernels itself, where Clang compiled them from C. `MACHINE_CODE=0`
   has Clang compile them.
