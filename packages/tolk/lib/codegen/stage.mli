@@ -103,6 +103,10 @@ val operands : Renderer.t -> Ops.t -> Ops.t
     first trip's reads wait for the held copies at the barrier of the stages'
     first copies.
 
+    The loops of a kernel it stages run in order ({!Ops.Axis_type.Loop}),
+    whatever they were: a trip writes the cells of shared memory that an earlier
+    one read.
+
     An operand whose terms mix the box's ranges with others otherwise stays
     unstaged, as do the cores of a kernel that holds other shared memory or
     reduces across threads. *)

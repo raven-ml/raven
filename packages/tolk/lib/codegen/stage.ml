@@ -1203,6 +1203,20 @@ let deepen (ren : Renderer.t) sink =
       rerun sink [ split_loop x ~outer:[ o ] ~start:O.(o * int s) b ])
     sink splits
 
+(* [sink] with its loops run in order ({!Axis_type.Loop}), as copies into shared
+   memory need: a trip writes the cells that an earlier one read. A node nests
+   the ranges it closes by their type first ({!compare_range_arg}), so every
+   loop changes, before staging reads which run inside which. Where one closes
+   both types, the loops may change places: the trips of a weak range, and the
+   terms that they add to a sum, have no order, and the others keep theirs. *)
+let in_order sink =
+  let is_loop u = is Op.Range u && is_serial u in
+  let ordered r =
+    (r, replace r ~arg:(Range { axis_type = Loop; axis_id = axis_id r }))
+  in
+  let loops = List.filter is_loop (toposort ~calls:Skip sink) in
+  substitute ~calls:Skip ~pass:Fixed_point sink (List.map ordered loops)
+
 let operands (ren : Renderer.t) sink =
   let sink = deepen ren sink in
   let all = toposort ~calls:Skip sink in
@@ -1210,6 +1224,8 @@ let operands (ren : Renderer.t) sink =
   | None -> sink
   | Some _ when has_locals all || depth ren [ copy ] = 0 -> sink
   | Some wg -> (
+      let ordered = in_order sink in
+      let all = toposort ~calls:Skip ordered in
       let next_id = ref (last_axis all)
       and next_slot = ref (free_slot [ Op.Buffer; Op.Alloc ] all) in
       let fresh n =
@@ -1315,7 +1331,7 @@ let operands (ren : Renderer.t) sink =
       in
       match List.map stage stagings with
       | [] -> sink
-      | subs -> substitute ~calls:Skip ~pass:Once sink subs)
+      | subs -> substitute ~calls:Skip ~pass:Once ordered subs)
 
 let admits (ren : Renderer.t) sink =
   let all = toposort ~calls:Skip sink in

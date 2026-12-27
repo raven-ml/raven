@@ -981,7 +981,9 @@ let pp_nest ppf p =
    in the instructions. Over two trips of each loop, every store into shared
    memory and every load of an element it may store, in either order, are
    separated by a barrier: a load after the store reads what it stored, and a
-   store after the load does not overwrite what the load reads. *)
+   store after the load does not overwrite what the load reads. The trips of a
+   loop around a copy write cells that others read, which a weak range promises
+   they don't. *)
 
 type access = { at : int; buf : Ops.t; write : bool; elements : int list }
 
@@ -1029,6 +1031,24 @@ let walk instrs =
       | Op.Load -> access l l.u false
       | _ -> ());
   List.rev !events
+
+(* The weak ranges around a copy of global into shared memory in [instrs]. *)
+let weak_around_copies instrs =
+  let weak = ref [] in
+  let add (r, _) =
+    if Ops.axis_type r = Ops.Axis_type.Weak then weak := r :: !weak
+  in
+  let space at = Ops.addrspace (Ops.nth at 0) in
+  let is_copy u =
+    is Store u
+    && space u = Some Dtype.Local
+    && is Load (Ops.nth u 1)
+    && space (Ops.nth u 1) = Some Dtype.Global
+  in
+  let once _ = [ 0 ] in
+  Thread_runs.iter ~trips:once instrs (fun l ->
+      if is_copy l.u then List.iter add l.trips);
+  List.map (Format.asprintf "%a" Ops.pp) !weak
 
 (* The first store and load of one element with no barrier between them. *)
 let unordered events =
@@ -1154,6 +1174,8 @@ let ordered k =
   | Registers _ -> family "a product in registers"
   | Merged -> family "a product in registers over heads");
   cover "a loop" (staged && List.exists (is Range) instrs);
+  equal ~msg:"weak ranges around a copy" (list string) []
+    (weak_around_copies instrs);
   match unordered (walk instrs) with
   | None -> ()
   | Some (a, b) ->
@@ -1256,7 +1278,7 @@ let barriers =
         Merged;
       ]
     "a staged kernel separates each store into shared memory and each load of \
-     its elements by a barrier, over two trips"
+     its elements by a barrier, over two trips, in loops that run in order"
     (Gen.with_pp pp_staged staged_kernels)
     ordered
 
