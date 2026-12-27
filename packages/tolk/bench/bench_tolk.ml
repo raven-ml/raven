@@ -108,8 +108,10 @@
    their threads hold. Each of 4 million float32 elements is divided by 8, 32
    times. Each of 4 million float64 elements is the exponent of a power of two.
    Each of a million threads runs 256 steps and stores the values of 4 of them,
-   the last ones, or ones that differ from one thread to the next. Without such
-   a GPU the group is empty.
+   the last ones, or ones that differ from one thread to the next. The products
+   of 12 rows of 16384 bfloat16 values by a square Q8_0 matrix take 0.79 of
+   their time when fewer warps run, each with the registers to send its loads
+   ahead. Without such a GPU the group is empty.
 
    [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
    as one kernel whose trips compute the two slopes once for the state and the
@@ -814,6 +816,33 @@ let transposed_product b ~rows m n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store place sum) [ matrix; row; column ] ]
 
+(* The products of [m] rows of [n] bfloat16 values by an [n]-square Q8_0 matrix,
+   as rune compiles them: blocks of a float16 scale and 32 int8 values. *)
+let q8_0_product m n =
+  let open Ops.O in
+  let block = 32 and stored = 34 and scale = 2 in
+  let param slot size dt = Shape.param ~shape:[ Int size ] slot dt in
+  let row = Ops.range ~axis_type:Weak (Int m) [ 2 ] in
+  let column = Ops.range ~axis_type:Weak (Int n) [ 3 ] in
+  let b = Ops.range ~axis_type:Weak (Int Stdlib.(n / block)) [ 0 ] in
+  let k = Ops.range ~axis_type:Weak (Int block) [ 1 ] in
+  let bytes = Stdlib.(n / block * stored) in
+  let codes = param 2 Stdlib.(n * bytes) Dtype.Uint8 in
+  let start = (b * int stored) + (column * int bytes) in
+  let byte i = Ops.cast (Ops.index codes [ start + int i ]) Uint16 in
+  let bits = byte 0 + (byte 1 lsl Ops.int ~dtype:Uint16 8) in
+  let factor = Ops.cast (Ops.bitcast bits Float16) Float32 in
+  let code = Ops.bitcast (Ops.index codes [ start + int scale + k ]) Int8 in
+  let at = (b * int block) + k + (row * int n) in
+  let x =
+    Ops.cast (Ops.index (param 1 Stdlib.(m * n) Bfloat16) [ at ]) Float32
+  in
+  let sum = Ops.reduce (x * (Ops.cast code Float32 * factor)) Add [ b; k ] in
+  let out = param 0 Stdlib.(m * n) Bfloat16 in
+  let place = Ops.index out [ (row * int n) + column ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store place (Ops.cast sum Bfloat16)) [ row; column ] ]
+
 let gated_nv open_device =
   let every_other d n =
     Run.buffer d Int32 (Array.init n (fun b -> `Int (Bigint.of_int (b mod 2))))
@@ -844,6 +873,7 @@ let gated_nv open_device =
       ("powers-f64-4194304", powers (1 lsl 22));
       ("last-steps-4x256x1048576", kept_steps ~apart:false 4 256 (1 lsl 20));
       ("steps-apart-4x256x1048576", kept_steps ~apart:true 4 256 (1 lsl 20));
+      ("q8_0-product-12x16384", q8_0_product 12 16384);
     ]
 
 (* Searches *)
