@@ -794,19 +794,19 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
   in
 
   (* The physical unit that the run of [units] starts from, where they are in
-     none of [taken]: where it is, if one of its units there is live. If not,
-     the one of its choices where no unit holds a register mentioned from line
-     [i] on, or is claimed while the units are read, the first [preferred] that
-     is one, or else no live one, or else any: each time the one that [leaving]
-     ranks highest, or whose claim is furthest, and of equals the first. Where
-     that one is free, a run of one unit may take another for its bank
-     ([apart]). It is [-1] where each meets [taken]. *)
-  let take i ?(preferred = []) ~taken units =
+     none that [is_taken]: where it is, if one of its units there is live. If
+     not, the one of its choices where no unit holds a register mentioned from
+     line [i] on, or is claimed while the units are read, the first [preferred]
+     that is one, or else no live one, or else any: each time the one that
+     [leaving] ranks highest, or whose claim is furthest, and of equals the
+     first. Where that one is free, a run of one unit may take another for its
+     bank ([apart]). It is [-1] where each meets one that is. *)
+  let take i ?(preferred = []) ?(is_taken = Fun.const false) units =
     let run = (List.hd units).run in
     let { firsts; member; _ } = run.choices in
     let rec is_open_to units p =
       match units with
-      | r :: rest -> (not (List.mem (p + r.at) taken)) && is_open_to rest p
+      | r :: rest -> (not (is_taken (p + r.at))) && is_open_to rest p
       | [] -> true
     in
     let is_open = is_open_to units in
@@ -862,8 +862,8 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
             let is_free p = is_open p && is_free p in
             apart i ~is_free ~firsts run.units.(0) p
   in
-  let take_or_refuse i ?preferred ~taken units =
-    let p = take i ?preferred ~taken units in
+  let take_or_refuse i ?preferred ?is_taken units =
+    let p = take i ?preferred ?is_taken units in
     if p < 0 then refuse !now "has no register left to take";
     p
   in
@@ -918,7 +918,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
      needs the unit it copies until then. *)
   let take_turn i f =
     let load r =
-      if is_absent r then fill i (take_or_refuse i ~taken:[] [ r ]) [ r ];
+      if is_absent r then fill i (take_or_refuse i [ r ]) [ r ];
       real.(r.id)
     in
     let from = Option.fold (home_in file f.unit) ~none:f.from ~some:load in
@@ -930,6 +930,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
      the next what it needs. *)
   let read i l =
     let now = l.placed and taken = ref [] in
+    let is_taken p = List.mem p !taken in
     let before = now.fills in
     now.fills <- [];
     List.iter (take_turn i) before;
@@ -939,7 +940,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
     let from_memory r =
       let again = if List.memq r (defs l) then free else leaving r (i + 1) in
       let is_it s = List.memq r s in
-      let is_sooner p = List.mem p !taken || until i p <= again in
+      let is_sooner p = is_taken p || until i p <= again in
       let places = Array.map (fun p -> p + r.at) r.run.choices.firsts in
       match (r.home, List.find_index is_it l.operands) with
       | Some ((Slot _ | Made _) as home), Some k
@@ -960,7 +961,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
       if Option.is_some from then now.from_memory <- from
       else begin
         if List.exists is_absent units then
-          fill i (take_or_refuse i ~taken:!taken units) units;
+          fill i (take_or_refuse i ~is_taken units) units;
         now.read <- List.map with_real units @ now.read;
         taken := places units @ !taken
       end
@@ -1003,14 +1004,15 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
         if is_result && kept < 0 then List.map start over else [ kept ]
       in
       let taken = List.map snd !own @ if is_result then others else [] in
-      put (i + 1) (take_or_refuse (i + 1) ~preferred ~taken units) units;
+      let is_taken p = List.mem p taken in
+      put (i + 1) (take_or_refuse (i + 1) ~preferred ~is_taken units) units;
       own := List.map with_real units @ !own
     in
     let store ((r, _) as written) =
       match home_in file r with
       | Some home when List.memq written now.stored ->
           let units, _, kept = release 0 [ home ] in
-          let p = take_or_refuse (i + 1) ~preferred:[ kept ] ~taken:[] units in
+          let p = take_or_refuse (i + 1) ~preferred:[ kept ] units in
           put (i + 1) p units;
           [ written; with_real home ]
       | _ -> [ written ]
@@ -1030,14 +1032,13 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
   let start i (loop : Lives.loop) =
     let order r = (leaving r (i + 1), order r) in
     let in_order r0 r1 = Stdlib.compare (order r0) (order r1) in
-    let keep taken units =
-      let is_own p = List.exists (fun r -> real.(r.id) = p) units in
-      let others = List.filter (Fun.negate is_own) taken in
+    let taken = Array.make size false in
+    let keep units =
       if List.exists is_absent units then begin
-        let p = take i ~taken:others units in
+        let p = take i ~is_taken:(Array.get taken) units in
         if p >= 0 then fill i p units
       end;
-      places units @ others
+      List.iter (fun p -> if p >= 0 then taken.(p) <- true) (places units)
     in
     let is_wanted r =
       (not loop.is_branch) && next r (i + 1) < loop.last && is_live (i + 1) r
@@ -1045,7 +1046,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
     let held_now () = List.filter_map Fun.id (Array.to_list held) in
     held_now () @ !housed
     |> List.filter is_wanted |> List.sort_uniq in_order |> by_run
-    |> List.fold_left keep [] |> ignore;
+    |> List.iter keep;
     List.map (fun r -> (r, real.(r.id))) (held_now ())
     |> List.sort (fun (r0, _) (r1, _) -> Int.compare r0.id r1.id)
   in
