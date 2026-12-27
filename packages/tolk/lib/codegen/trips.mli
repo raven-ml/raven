@@ -12,29 +12,37 @@
     at every trip of a loop that reads one value a trip, where trips that run
     together wait once. A compiler of C sees to that by itself. *)
 
-val run_together : (unit -> int) -> Renderer.t -> Ops.t -> Ops.t
-(** [run_together slots ren sink] is the kernel [sink], whose loops each have
-    ranges of their own ({!Own_ranges.give}) and whose reductions of lanes alone
-    are lowered, with trips of its loops run as one. Of [n] trips of a range
-    that is the innermost of those a reduce closes ({!Ops.closed_ranges}), [k]
-    run as one: [n / k] trips of [k] copies are left, none where [k] is [n], and
-    the [n mod k] trips after them are written out. Each copy combines in its
-    turn, so that every bit is the loop's. Accumulators are numbered by [slots].
+val run_together : Renderer.t -> Ops.t -> Ops.t
+(** [run_together ren sink] is the kernel [sink], whose loops each have ranges
+    of their own ({!Own_ranges.give}) and whose reductions are lowered to
+    accumulators, with trips of its loops run as one. Of [n] trips of a range
+    that is the innermost of those an {!Op.End} closes ({!Ops.closed_ranges}),
+    [k] run as one: [n / k] trips of [k] copies are left, none where [k] is [n],
+    and the [n mod k] trips after them are written out behind the loop.
+
+    A copy reads and writes a storage after what the copy before it stored
+    there, wherever in it, so that every bit is the loop's, one of a
+    {!Ops.Axis_type.Weak} range too. Two parameters are taken to be two
+    storages, as by {!Order.loads_first}.
 
     [k] is the most for which
 
-    - the copies load at most the values that a thread keeps in flight
-      ({!Heuristic.loads_in_flight}), or {!Postrange.Scheduler.unroll_max}
-      values in a loop that loads none from global memory, whose bandwidth that
-      count is for;
-    - the values the loop holds fit a thread's registers
-      ({!Renderer.t.thread_registers}): the accumulators of the loops open in
-      it, what it reads from outside, and [k] times what a trip holds.
+    - the copies load at most {!Postrange.Scheduler.unroll_max} values: of
+      memory that the loop doesn't store to, whose loads wait for no other trip,
+      and of its registers, each at a place that the trip gives;
+    - they store at most as often to one storage, a store that starts an
+      accumulator aside. That bounds a nest as a whole: a loop inside that is
+      written out stores to its accumulator once a trip;
+    - the values the kernel holds there fit a thread's registers
+      ({!Renderer.t.thread_registers}): its accumulators, what is computed
+      before the loop and read in it or after it, and [k] times the most that a
+      trip holds at once, or loads if that is more.
 
     It is [1], which leaves the loop as it is, for a range whose size is not
-    constant, for a loop that loads nothing or acts beyond its value
-    ({!Op.Set.effectful}), itself or in an end of its range, and around a loop
-    that is left or an accumulator, or memory that a workgroup's threads share.
+    constant, for a loop whose copies would load no such value, and so wait for
+    nothing together, and for one that is around a loop that is left, stores to
+    memory that a workgroup's threads share, reads volatile storage or acts
+    otherwise ({!Op.Set.effectful}).
 
     It is [sink] where [ren]'s threads are not known to wait
     ({!Isa.pace.Waits}). *)

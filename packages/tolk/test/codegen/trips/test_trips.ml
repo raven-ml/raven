@@ -15,16 +15,17 @@ module O = Ops.O
 let uop = Testable.make ~pp:Ops.pp ~equal:Ops.equal
 let f32 = Dtype.Float32
 let loop n axis = Ops.range ~axis_type:Weak (Int n) [ axis ]
-let buffer slot n = Shape.param ~shape:[ Int n ] slot f32
+let buffer ?(dtype = f32) slot n = Shape.param ~shape:[ Int n ] slot dtype
 let read slot n i = Ops.index (buffer slot n) [ i ]
+
+let of_effects effects =
+  Ops.sink ~kernel:(Ops.kernel_info ~name:"test" ~opts_to_apply:[] ()) effects
 
 (* The kernel that stores [values], each at its place in argument 0. *)
 let kernel values =
   let out = buffer 0 (List.length values) in
   let store k v = Ops.store (Ops.index out [ Ops.int k ]) v in
-  Ops.sink
-    ~kernel:(Ops.kernel_info ~name:"test" ~opts_to_apply:[] ())
-    (List.mapi store values)
+  of_effects (List.mapi store values)
 
 let machine = { Toy.general = 24; vector = 32 }
 
@@ -84,7 +85,7 @@ let of_loads =
 
 let of_trips =
   let trip k = Ops.cast O.(i + Ops.int k) f32 in
-  lanes_of_products trip trip
+  (lanes_of_products trip trip, i)
 
 (* A sum of trips that a loop repeats until its condition holds, which alone
    reads the trip. *)
@@ -117,11 +118,30 @@ let around_unknown =
   let x = read 1 100 O.(i + launched 1) in
   (kernel [ sum (sum x (launched 1)) i ], i)
 
-(* A sum whose trips each add what they load to one element of memory. *)
-let storing =
-  let x = read 1 100 i and total = read 2 1 (Ops.int 0) in
-  let stored = Ops.store total (Ops.add total x) in
-  (kernel [ sum (Ops.after x [ stored ]) i ], i)
+(* A loop that adds what each trip loads to one element of memory, and one that
+   loads nothing else. *)
+let in_order = Ops.range ~axis_type:Loop (Int 100) [ 0 ]
+let total = Ops.index (Ops.after (buffer 0 1) [ in_order ]) [ Ops.int 0 ]
+
+let adding x =
+  (of_effects [ Ops.end_ (Ops.store total x) [ in_order ] ], in_order)
+
+let in_place = adding (Ops.add total (read 1 100 in_order))
+let in_place_alone = adding (Ops.mul total total)
+let of_counts = (kernel [ sum (Ops.cast i Float32) i ], i)
+
+(* 32 trips around 32 that each load by their own trip alone, so that the inner
+   loop's loads are none of the outer one's. *)
+let square =
+  let i = loop 32 0 and j = loop 32 1 in
+  let x = Ops.maximum (read 1 32 i) (read 2 32 j) in
+  (kernel [ sum (sum x j) i ], i)
+
+(* 100 trips that each add, to a load, [n] sums of a loop before them. *)
+let after_sums n =
+  let j = loop 200 1 in
+  let before k = sum (read 1 400 O.(j + Ops.int k)) j in
+  (kernel [ sum (add_all (read 2 100 i :: List.init n before)) i ], i)
 
 (* A sum of loads in one loop with a store of each load. *)
 let beside_a_store =
@@ -130,35 +150,23 @@ let beside_a_store =
   let sink = kernel [ sum x i ] in
   (Ops.replace sink ~src:(Ops.end_ copy [ i ] :: Ops.src sink), i)
 
+(* A loop whose trips store to memory that a workgroup's threads share. *)
+let to_shared =
+  let shared = Shape.placeholder ~slot:7 ~addrspace:Local [ 100 ] f32 in
+  let store = Ops.store (Ops.index shared [ i ]) (read 1 100 i) in
+  let read = Ops.index (Ops.after shared [ Ops.end_ store [ i ] ]) [ i ] in
+  let stored = Ops.store (Ops.index (buffer 0 100) [ i ]) read in
+  (of_effects [ Ops.end_ stored [ i ] ], i)
+
+let of_volatile =
+  let x = Shape.param ~shape:[ Int 100 ] ~volatile:true 1 f32 in
+  (kernel [ sum (Ops.index x [ i ]) i ], i)
+
 (* Two sums of one loop, of a load and, listed after, of a sum of [n] loads. *)
 let beside n =
   let sink, i, _ = nested n in
   let stored = Ops.src (Ops.nth sink 0) in
   (kernel [ sum (read 2 100 i) i; List.nth stored 1 ], i)
-
-(* A sum of 64 loads in each of [n] threads. *)
-let in_threads n =
-  let thread = Ops.range ~axis_type:Global (Int n) [ 1 ] in
-  let r = loop 64 0 in
-  let x = read 1 (64 * n) O.((thread * Ops.int 64) + r) in
-  let out = Ops.index (buffer 0 n) [ thread ] in
-  let store = Ops.end_ (Ops.store out (sum x r)) [ thread ] in
-  (Ops.sink ~kernel:(Ops.kernel_info ()) [ store ], r)
-
-(* A sum of [n] trips, each of [shared] loads from a workgroup's memory and
-   [global] from global memory, in each of [threads] threads. *)
-let from_shared ~threads ~global ~shared n =
-  let thread = Ops.range ~axis_type:Global (Int threads) [ 1 ] in
-  let r = loop n 0 in
-  let group k =
-    Ops.index (Shape.placeholder ~slot:k ~addrspace:Local [ n ] f32) [ r ]
-  in
-  let x =
-    List.init shared group @ List.init global (fun k -> read (k + 1) n r)
-  in
-  let out = Ops.index (buffer 0 threads) [ thread ] in
-  let store = Ops.end_ (Ops.store out (sum (add_all x) r)) [ thread ] in
-  (Ops.sink ~kernel:(Ops.kernel_info ()) [ store ], r)
 
 let around n =
   let sink, i, _ = nested n in
@@ -168,20 +176,21 @@ let inside n =
   let sink, _, j = nested n in
   (sink, j)
 
-(* The trips left of the loop [r] in [sink] with trips run as one, if it is
-   left. *)
+let lowered ren sink = Codegen.full_rewrite_to_sink sink ren
+
+(* The trips left of the loop [r] of [sink], if it is left. *)
 let trips_left sink r =
   let same u = Ops.is Op.Range u && Ops.axis_id u = Ops.axis_id r in
-  Trips.run_together (Fun.const 0) gpu sink
-  |> Ops.toposort ~calls:Skip |> List.find_opt same
+  lowered gpu sink |> Ops.toposort ~calls:Skip |> List.find_opt same
   |> Option.map (fun u -> Shape.to_z (Ops.nth u 0) |> Bigint.to_int)
 
 let counts =
   cases "leaves a loop"
     ~id:(fun (id, _, _) -> id)
     [
-      ("128 trips of 4096 with a load each", trips_of 4096, Some 128);
-      ("1 of 37, 5 being written out", trips_of 37, Some 1);
+      ("4 trips of 128 with a load each", trips_of 128, Some 4);
+      ("2 of 70, 6 being written out", trips_of 70, Some 2);
+      ("none of 37, where one trip would be left", trips_of 37, None);
       ("none of 32", trips_of 32, None);
       ("none of 3", trips_of 3, None);
       ("10 of 100 with 3 loads each", loads 3, Some 10);
@@ -190,53 +199,37 @@ let counts =
       ("12 of 100 around those 4", around 4, Some 12);
       ("16 of 100 around those 4, beside a load", beside 4, Some 16);
       ("100 around a loop that is left", around 64, Some 100);
-      ("50 where 250 sums leave 5 registers to trips of 2", sums 250, Some 50);
-      ("8 of 64 in 65536 threads", in_threads 65536, Some 8);
-      ("4 of 64 in 16384", in_threads 16384, Some 4);
+      ("3 of 100 that add to one element of memory", in_place, Some 3);
+      ("3 of 100 that also store what they add", beside_a_store, Some 3);
+      ("100 that load only what they store", in_place_alone, Some 100);
+      ("100 that load nothing", of_counts, Some 100);
+      ("3 of 100 that read 120 sums of a loop before", after_sums 120, Some 3);
+      ("32 around 32, whose copies are bounded together", square, Some 32);
+      ("100 that take lanes of what they compute", of_trips, Some 100);
     ]
     (fun (_, (sink, r), expected) ->
       equal (option int) expected (trips_left sink r))
 
-(* 65536 threads each keep 8 loads of global memory in flight, and 16384 keep
-   16. *)
-let by_memory =
-  prop "joins 32 loads of shared memory, or those global memory keeps in flight"
-    (let open Gen in
-     quad
-       (of_list [ 16384; 65536 ])
-       (int_range 0 2) (int_range 1 20) (int_range 2 100))
-    (fun (threads, global, shared, n) ->
-      let in_flight = if threads = 16384 then 16 else 8 in
-      let most = if global = 0 then 32 else in_flight in
-      let k = max 1 (min n (most / (global + shared))) in
-      let left = if k = n then None else Some (n / k) in
-      cover "shared memory alone, past what global memory keeps"
-        (global = 0 && k > 1 && k * shared > in_flight);
-      cover "global memory beside it" (global > 0 && k > 1);
-      cover "no two trips" (k = 1);
-      let sink, r = from_shared ~threads ~global ~shared n in
-      equal (option int) left (trips_left sink r))
-
 let left_alone =
   cases "leaves a kernel as it is"
-    ~id:(fun (id, _, _) -> id)
+    ~id:(fun (id, _) -> id)
     [
-      ("whose loop has 17 loads a trip", gpu, fst (loads 17));
-      ("whose loop loads nothing", gpu, kernel [ sum (Ops.cast i Float32) i ]);
-      ("whose loop takes lanes of what it computes", gpu, of_trips);
-      ("whose loop repeats another", gpu, repeating);
-      ("whose loop stores", gpu, fst storing);
-      ("whose loop stores what it adds", gpu, fst beside_a_store);
-      ("whose loop's size the launch gives", gpu, fst unknown);
-      ("whose loop is around such a loop", gpu, fst around_unknown);
-      ("whose 253 sums leave 2 registers", gpu, fst (sums 253));
-      ("in C", in_c, fst (trips_of 4096));
-      ( "where the instructions do not say that threads wait",
-        one_by_one,
-        fst (trips_of 4096) );
+      ("whose loop has 17 loads a trip", fst (loads 17));
+      ("whose loop repeats another", repeating);
+      ("whose loop stores to shared memory", fst to_shared);
+      ("whose loop reads volatile memory", fst of_volatile);
+      ("whose loop's size the launch gives", fst unknown);
+      ("whose loop is around such a loop", fst around_unknown);
+      ("whose 253 sums leave 2 registers", fst (sums 253));
     ]
-    (fun (_, ren, sink) ->
-      equal uop sink (Trips.run_together (Fun.const 0) ren sink))
+    (fun (_, sink) -> equal uop (lowered one_by_one sink) (lowered gpu sink))
+
+let as_given =
+  cases "is the kernel where threads are not known to wait" ~id:fst
+    [ ("in C", in_c); ("in the instructions", one_by_one) ]
+    (fun (_, ren) ->
+      let sink = fst in_place in
+      equal uop sink (Trips.run_together ren sink))
 
 (* A loop holds the loads of the trips it runs as one, and those left follow
    it. *)
@@ -266,15 +259,14 @@ let same_bits =
         match v with `Float x -> Float.is_nan x | _ -> false
       in
       let loops ren =
-        let sink = Own_ranges.give (Reductions.kernel d) in
-        Trips.run_together (Fun.const 0) ren sink
+        lowered ren (Reductions.kernel d)
         |> Ops.toposort ~calls:Skip
-        |> List.filter (fun u ->
-            Ops.is Op.Reduce u && List.tl (Ops.src u) <> [])
-        |> List.length
+        |> List.filter (Ops.is Op.Range)
+        |> List.map (fun r -> Ops.nth r 0)
       in
       Reductions.cover_shapes d;
-      cover "trips run as one" (loops gpu < loops one_by_one);
+      cover "trips run as one"
+        (not (List.equal ( == ) (loops gpu) (loops one_by_one)));
       cover "a sum of products" (Reductions.adds_a_product d);
       cover "a sum in blocks" (Reductions.in_blocks d);
       cover "a NaN" (List.exists nan one);
@@ -290,6 +282,243 @@ let negative_zeros =
       in
       equal (list Dtypes.value) [ `Float 0. ] (stored one_by_one);
       equal (list Dtypes.value) [ `Float 0. ] (stored gpu))
+
+(* A loop that stores. Each trip stores the sum of its loads at a place that
+   memory gives, less what was there if it [reads_before], and plus what the
+   first cell held before the loop if it [reads_first]. If it [reads_after], it
+   stores twice what it finds there to an element of its own, and if it
+   [stores_twice], it then stores one more than the sum at another place. *)
+type storing = {
+  trips : int;
+  inner : int; (* the trips of a loop inside, whose points are trips *)
+  cells : int;
+  loads : int;
+  apart : bool; (* each trip stores to a cell of its own *)
+  reads_before : bool;
+  reads_first : bool;
+  reads_after : bool;
+  stores_twice : bool;
+  seed : int;
+}
+
+let storing =
+  let open Gen in
+  let pp ppf w =
+    Format.fprintf ppf "%d by %d trips, %d cells, %d loads%s%s%s%s%s, seed %d"
+      w.trips w.inner w.cells w.loads
+      (if w.apart then ", apart" else "")
+      (if w.reads_before then ", read before" else "")
+      (if w.reads_first then ", the first read" else "")
+      (if w.reads_after then ", read after" else "")
+      (if w.stores_twice then ", stored twice" else "")
+      w.seed
+  in
+  with_pp pp
+    (let+ trips = int_range 1 70
+     and+ inner = frequency [ (2, constant 1); (1, int_range 2 5) ]
+     and+ cells = int_range 1 5
+     and+ loads = int_range 1 6
+     and+ apart = bool
+     and+ reads_before = bool
+     and+ reads_first = bool
+     and+ reads_after = bool
+     and+ stores_twice = bool
+     and+ seed = int_range 0 1_000_000 in
+     let cells = if apart then trips * inner else cells in
+     {
+       trips;
+       inner;
+       cells;
+       loads;
+       apart;
+       reads_before;
+       reads_first;
+       reads_after;
+       stores_twice;
+       seed;
+     })
+
+(* The arguments: the cells, what trips find there, the places of their two
+   stores, and from [first_load] on what they load. *)
+let found_slot = 1
+let place_slot = 2
+let again_slot = 3
+let first_load = 4
+let points w = w.trips * w.inner
+
+let arguments w =
+  let state = Random.State.make [| w.seed |] in
+  let n = points w in
+  let places () = Array.init n (fun _ -> Random.State.int state w.cells) in
+  let own = Array.init n Fun.id in
+  Array.sort (fun _ _ -> Random.State.int state 3 - 1) own;
+  let place = if w.apart then own else places () in
+  let again = if w.apart then own else places () in
+  let drawn n =
+    Array.init n (fun _ -> Float.of_int (Random.State.int state 19 - 9))
+  in
+  (place, again, drawn w.cells, List.init w.loads (fun _ -> drawn n))
+
+(* What the loop leaves in the cells and what its trips find. *)
+let in_turn w =
+  let place, again, cells, loads = arguments w in
+  let held = Array.copy cells and found = Array.make (points w) 0. in
+  for t = 0 to points w - 1 do
+    let sum = List.fold_left (fun sum x -> sum +. x.(t)) 0. loads in
+    let sum = if w.reads_first then sum +. cells.(0) else sum in
+    let p = place.(t) in
+    held.(p) <- (if w.reads_before then sum -. held.(p) else sum);
+    if w.reads_after then found.(t) <- 2. *. held.(p);
+    if w.stores_twice then held.(again.(t)) <- sum +. 1.
+  done;
+  (held, found)
+
+let storing_kernel w =
+  let n = points w in
+  let range n axis = Ops.range ~axis_type:Loop (Int n) [ axis ] in
+  let outer = range w.trips 0 and inside = range w.inner 1 in
+  let loops = if w.inner = 1 then [ outer ] else [ outer; inside ] in
+  let t =
+    if w.inner = 1 then outer else O.((outer * Ops.int w.inner) + inside)
+  in
+  let memory = buffer 0 w.cells in
+  let cells effects = Ops.after memory (loops @ effects) in
+  let at slot = Ops.index (buffer ~dtype:Int32 slot n) [ t ] in
+  let sum = add_all (List.init w.loads (fun k -> read (first_load + k) n t)) in
+  let sum =
+    if w.reads_first then Ops.add sum (Ops.index memory [ Ops.int 0 ]) else sum
+  in
+  let cell effects = Ops.index (cells effects) [ at place_slot ] in
+  let one =
+    Ops.store (cell []) (if w.reads_before then Ops.sub sum (cell []) else sum)
+  in
+  let found =
+    let x = cell [ one ] in
+    Ops.store (Ops.index (buffer found_slot n) [ t ]) (Ops.add x x)
+  in
+  let found = if w.reads_after then [ found ] else [] in
+  let two =
+    let at = Ops.index (cells (one :: found)) [ at again_slot ] in
+    Ops.store at (Ops.add sum (Ops.float ~dtype:f32 1.))
+  in
+  let two = if w.stores_twice then [ two ] else [] in
+  of_effects [ Ops.end_ (Ops.group ((one :: found) @ two)) loops ]
+
+let inputs w =
+  let place, again, cells, loads = arguments w in
+  let ints = Array.map (fun p -> `Int (Bigint.of_int p)) in
+  let floats = Array.map (fun x -> `Float x) in
+  [
+    (0, floats cells);
+    (found_slot, floats (Array.make (points w) 0.));
+    (place_slot, ints place);
+    (again_slot, ints again);
+  ]
+  @ List.mapi (fun k x -> (first_load + k, floats x)) loads
+
+(* The contents after [run], of the cells and of what the trips find. *)
+let run_toy ren w =
+  let inputs = inputs w in
+  let after slot = Array.copy (List.assoc slot inputs) in
+  let cells = after 0 and found = after found_slot in
+  let store (s : Toy.store) =
+    (if s.slot = 0 then cells else found).(s.element) <- s.value
+  in
+  let lines = Ops.src (Ops.nth (Codegen.linearize (storing_kernel w) ren) 1) in
+  List.iter store (Toy.run ~inputs lines);
+  (cells, found)
+
+(* As [run_toy], in NVIDIA's instructions on the first of its GPUs. *)
+let run_on_card w =
+  let card = Vendor.machine "CUDA" ~widths:[] ~threads:[] in
+  let ren = card.renderer () and inputs = inputs w in
+  let prg = Codegen.compile (Codegen.linearize (storing_kernel w) ren) ren in
+  let after = card.run prg inputs in
+  let of_slot slot =
+    match List.assoc_opt slot after with
+    | Some values -> values
+    | None -> List.assoc slot inputs
+  in
+  (of_slot 0, of_slot found_slot)
+
+let agrees w (cells, found) =
+  let held, finds = in_turn w in
+  let floats = Array.map (fun x -> `Float x) in
+  equal ~msg:"cells" (array Dtypes.value) (floats held) cells;
+  equal ~msg:"found" (array Dtypes.value) (floats finds) found
+
+let cover_storing w =
+  let joined =
+    lowered gpu (storing_kernel w) != lowered one_by_one (storing_kernel w)
+  in
+  let place, _, _, _ = arguments w in
+  let repeats =
+    Array.exists2 ( = )
+      (Array.sub place 0 (Array.length place - 1))
+      (Array.sub place 1 (Array.length place - 1))
+  in
+  cover "a place stored by a trip and by the next"
+    (joined && repeats && not w.stores_twice);
+  cover "a store read back in the trip" (joined && w.reads_after);
+  cover "two stores in a trip" (joined && w.stores_twice);
+  cover "a cell a trip" (joined && w.apart);
+  cover "a loop inside a loop" (joined && w.inner > 1)
+
+(* {!Order.check} can't hold this: a load of a parameter that lost its order
+   after a store looks like one meant to come before it. *)
+let stores_in_turn =
+  prop "stores what its trips store in turn, at places from memory" ~count:200
+    storing (fun w ->
+      cover_storing w;
+      agrees w (run_toy one_by_one w);
+      agrees w (run_toy gpu w))
+
+let in_turn_on_card =
+  prop "stores what its trips store in turn on an NVIDIA GPU" ~count:40 storing
+    (fun w ->
+      cover_storing w;
+      agrees w (run_on_card w))
+
+(* Each thread of a workgroup gives the next a value at every trip, through an
+   element of shared memory. *)
+let through_shared =
+  prop "a loop that threads pass values in gives each those of its neighbour"
+    (let open Gen in
+     pair (of_list [ 2; 4 ]) (int_range 2 12))
+    (fun (threads, trips) ->
+      let thread = Ops.range ~axis_type:Local (Int threads) [ 1 ] in
+      let r = Ops.range ~axis_type:Loop (Int trips) [ 0 ] in
+      let shared = Shape.placeholder ~slot:7 ~addrspace:Local [ threads ] f32 in
+      let given = read 1 (trips * threads) O.((r * Ops.int threads) + thread) in
+      let give =
+        Ops.store (Ops.index (Ops.after shared [ r ]) [ thread ]) given
+      in
+      let next = O.((thread + Ops.int 1) % Ops.int threads) in
+      let taken = Ops.index (Ops.after shared [ give ]) [ next ] in
+      let own = Ops.index (Ops.after (buffer 0 threads) [ r ]) [ thread ] in
+      let step = Ops.store own (Ops.sub taken own) in
+      let sink = of_effects [ Ops.end_ (Ops.end_ step [ r ]) [ thread ] ] in
+      let value t = Float.of_int ((t * 7 mod 19) - 9) in
+      let expected =
+        Array.init threads (fun t ->
+            let from trip = value ((trip * threads) + ((t + 1) mod threads)) in
+            List.fold_left
+              (fun own trip -> from trip -. own)
+              0. (List.init trips Fun.id))
+      in
+      let stored ren =
+        let lines = Ops.src (Ops.nth (Codegen.linearize sink ren) 1) in
+        let given = Array.init (trips * threads) (fun t -> `Float (value t)) in
+        let zeros = Array.make threads (`Float 0.) in
+        let own = Array.copy zeros in
+        List.iter
+          (fun (s : Toy.store) -> own.(s.element) <- s.value)
+          (Toy.run ~threads ~inputs:[ (0, zeros); (1, given) ] lines);
+        own
+      in
+      let expected = Array.map (fun x -> `Float x) expected in
+      equal (array Dtypes.value) expected (stored one_by_one);
+      equal (array Dtypes.value) expected (stored gpu))
 
 (* The values of shared memory that a workgroup of [ren]'s declares. *)
 let shared_values ren d =
@@ -312,8 +541,16 @@ let () =
   @@ run "Trips"
        [
          counts;
-         by_memory;
          left_alone;
+         as_given;
          written_out;
-         group "a kernel" [ same_bits; negative_zeros; shares_no_more ];
+         group "a kernel"
+           [
+             same_bits;
+             stores_in_turn;
+             in_turn_on_card;
+             through_shared;
+             negative_zeros;
+             shares_no_more;
+           ];
        ]

@@ -452,13 +452,17 @@ let merge_reduce_ends sink =
   | [] -> None
   | subs -> Some (substitute ~calls:Skip ~pass:Fixed_point sink subs)
 
+(* A reduction is read from an accumulator, which each trip of the loops around
+   it sets to the operation's identity. *)
 let lower_reduce (slots, ren) r =
-  let rngs = srcs r in
-  let combined acc init =
-    let acc = after acc (init :: rngs) in
-    end_ (store acc (Unrolled.reduce ~into:acc ren r)) rngs
-  in
-  Some (Unrolled.accumulated ~slot:(slots ()) r combined)
+  let op, _ = reduce_arg r and rngs = srcs r in
+  let is_around u = not (List.memq u rngs) in
+  let around = List.filter is_around (Nodes.to_list (ranges (nth r 0))) in
+  let acc = alloc_like ~slot:(slots ()) ~addrspace:Dtype.Reg r in
+  let init = store (after acc around) (const (identity_element op (dtype r))) in
+  let running = after acc (init :: rngs) in
+  let combined = store running (Unrolled.reduce ~into:running ren r) in
+  Some (load (after acc [ end_ combined rngs ]) [])
 
 (* What leaves a loop for each reduction that is left. The reductions of lanes
    alone are lowered: only what they become tells which ranges a reader of some
@@ -971,8 +975,8 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
     sink
     |> rewrite ren (lift Shape.mop_cleanup ++ pm_reduce_lanes)
     |> Own_ranges.give
-    |> Trips.run_together slots ren
     |> rewrite (slots, ren) (lift Shape.mop_cleanup ++ pm_reduce_local)
+    |> Trips.run_together ren
     |> rewrite slots pm_add_local_buffers
     (* group GPU dimensions early so their index arithmetic goes through normal
        lowering *)

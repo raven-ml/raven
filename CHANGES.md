@@ -243,6 +243,10 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, a thread runs as many trips of a loop at once as
+  its registers hold, up to 32 values loaded, where it stopped at 8 loads and
+  left a loop that stores alone. It waits once for them all. On an RTX 5000 Ada a
+  Q4_K product by one token takes 0.56 of the time.
 - On an NVIDIA GPU, a bfloat16 or float16 matrix product that also sums a
   further axis under `Rune.jit` no longer returns wrong values where `Nx.where`
   masks both factors along that axis. Its tensor cores read rows that were

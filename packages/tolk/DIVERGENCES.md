@@ -12814,40 +12814,33 @@ folded to another value.
 - **tinygrad:** `codegen/__init__.py` (`lower_reduce`, one loop for each range
   of a reduce).
 - **tolk:** `Trips.run_together`, which `Codegen.full_rewrite_to_sink` applies
-  between the loops told apart (D738) and their lowering;
-  `Unrolled.accumulated`.
+  to the loops told apart (D738) once reductions are lowered to accumulators.
 - **Differs:** where the instructions tolk writes state that a thread waits for
-  what it reads (`Isa.Waits`, today NVIDIA's), the innermost loop of a reduce
-  runs `k` of its `n` trips as one: `n / k` trips of `k` copies of its body,
-  then the `n mod k` trips left, written out. No loop is left where `k` is `n`.
-  `k` is the most whose copies load at most the values that the plan has a
-  thread keep in flight (`Heuristic.loads_in_flight`, 8 to 32), or 32 in a loop
-  that loads nothing from global memory, and whose values fit a thread's
-  registers with those the loop holds. A loop inside that is
-  written out counts as its copies. These run as tinygrad's do: a loop that
-  loads nothing, one whose trips act beyond the values they reduce, as by a
-  store beside a sum, one whose size is no constant, and one around an
-  accumulator or a group's shared memory. A product always has an accumulator:
-  written out, a sum around it would fuse with its last factor, a rounding
-  fewer. Each copy combines into the running value in its turn, so every bit is
-  that of the loop.
+  what it reads (`Isa.Waits`, today NVIDIA's), an innermost loop runs `k` of its
+  `n` trips as one: `n / k` trips of `k` copies of its body, then the `n mod k`
+  trips left, written out. No loop is left where `k` is `n`. A loop around one
+  that is written out is then innermost. `k` is the most whose copies load at
+  most 32 values (`Postrange.Scheduler.unroll_max`), counting those that wait
+  for no other trip, store at most as often to one storage, those of a loop
+  written out inside included, and hold values that fit a thread's registers
+  with those that live across the loop. These run as tinygrad's do: a loop that
+  loads no such value, one whose size is no constant, one around a loop that is
+  left, and one whose trips store to a group's shared memory, read volatile
+  storage or act beyond loads and stores.
+  A copy reads and writes a storage after what the copy before it stored there,
+  so every bit is that of the loop.
 - **Reason:** (d): a thread that loads one value a trip waits for each load in
-  turn. tinygrad leaves the loop to LLVM or NVRTC, and tolk's own instructions
-  have no compiler after them. Of 200 recorded kernels on an RTX 5000 Ada 73
-  change, and take 0.85 times what they did in the geometric mean, none more by
-  a step of the card's timer, 1 us. All 200 go from 1.08 times NVRTC's time to
-  1.03, and those over 1.25 times it from 45 to 22. The slowest of the 73 goes
-  from 817 us to 611, where NVRTC's code takes 690. Of 25,038 recorded kernels
-  2,618 change and take 1.47 times their lines; 7 use more of a thread's memory
-  than they did, and none of those is slower. The count of loads in flight is
-  for the bandwidth of global memory, and bounds nothing in a loop that loads
-  only what a workgroup shares: with 32 there, 23 of 336 kernels change. The
-  plan's own unroll (D735) stays: it unrolls axes that hold loops, whose lanes
-  then run together, and NVRTC's text has the same lanes. AMD's instructions
-  state no pace, and take the rule once they do.
-- **Pinned by:** the Trips suite; tolk's bench row
-  `gated-nv/sums-of-columns-u32-384x32768` and
-  `gated-nv/centred-8-73536x64` (baseline to record).
+  turn. tinygrad leaves the loop to LLVM or NVRTC, and
+  tolk's own instructions have no compiler after them. A bound of 8 loads in
+  flight, the first here, was for the bandwidth of memory, and held back trips
+  of narrow loads. Without it 252 of the 773 kernels that the benches run change
+  on an RTX 5000 Ada, their words grow by 4%, and a Q4_K product by one token
+  takes 0.56 times what it did. The plan's own unroll (D735) stays: it unrolls
+  axes that hold loops, whose lanes then run together, and NVRTC's text has the
+  same lanes. AMD's instructions state no pace, and take the rule once they do.
+- **Pinned by:** the Trips suite; tolk's bench rows
+  `gated-nv/q4_0-product-1x4096`, `gated-nv/sums-of-columns-u32-384x32768` and
+  `gated-nv/centred-8-73536x64`.
 
 ## D740. A loop that reduces booleans joins bytes
 

@@ -858,11 +858,16 @@ let transposed_product b ~rows m n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store place sum) [ matrix; row; column ] ]
 
-(* The products of [m] rows of [n] bfloat16 values by an [n]-square Q8_0 matrix,
-   as rune compiles them: blocks of a float16 scale and 32 int8 values. *)
-let q8_0_product m n =
+(* The products of [m] rows of [n] bfloat16 values by an [n]-square matrix, as
+   rune compiles them: blocks of a float16 scale and 32 values, int8 in Q8_0 and
+   4-bit codes less 8 in Q4_0, the second 16 of them in the high halves of the
+   bytes that hold the first. *)
+type format = Q8_0 | Q4_0
+
+let stored_product format m n =
   let open Ops.O in
-  let block = 32 and stored = 34 and scale = 2 in
+  let block = 32 and scale = 2 in
+  let stored = match format with Q8_0 -> 34 | Q4_0 -> 18 in
   let param slot size dt = Shape.param ~shape:[ Int size ] slot dt in
   let row = Ops.range ~axis_type:Weak (Int m) [ 2 ] in
   let column = Ops.range ~axis_type:Weak (Int n) [ 3 ] in
@@ -874,7 +879,15 @@ let q8_0_product m n =
   let byte i = Ops.cast (Ops.index codes [ start + int i ]) Uint16 in
   let bits = byte 0 + (byte 1 lsl Ops.int ~dtype:Uint16 8) in
   let factor = Ops.cast (Ops.bitcast bits Float16) Float32 in
-  let code = Ops.bitcast (Ops.index codes [ start + int scale + k ]) Int8 in
+  let code =
+    match format with
+    | Q8_0 -> Ops.bitcast (Ops.index codes [ start + int scale + k ]) Int8
+    | Q4_0 ->
+        let half = Ops.cast (k // int 16) Uint8 * Ops.int ~dtype:Uint8 4 in
+        let pair = Ops.index codes [ start + int scale + (k % int 16) ] in
+        let code = (pair lsr half) land Ops.int ~dtype:Uint8 15 in
+        Ops.cast code Int8 - Ops.int ~dtype:Int8 8
+  in
   let at = (b * int block) + k + (row * int n) in
   let x =
     Ops.cast (Ops.index (param 1 Stdlib.(m * n) Bfloat16) [ at ]) Float32
@@ -915,7 +928,8 @@ let gated_nv open_device =
       ("powers-f64-4194304", powers (1 lsl 22));
       ("last-steps-4x256x1048576", kept_steps ~apart:false 4 256 (1 lsl 20));
       ("steps-apart-4x256x1048576", kept_steps ~apart:true 4 256 (1 lsl 20));
-      ("q8_0-product-12x16384", q8_0_product 12 16384);
+      ("q8_0-product-12x16384", stored_product Q8_0 12 16384);
+      ("q4_0-product-1x4096", stored_product Q4_0 1 4096);
     ]
 
 (* Searches *)
