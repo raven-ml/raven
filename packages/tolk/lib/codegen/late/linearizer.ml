@@ -670,19 +670,11 @@ let spread ~own ~sources ~latency lines =
   in
   let instructions u = List.length (List.filter (is Op.Call) (own u)) in
   let cycles = Array.map instructions lines in
-  let place_of = Tbl.create count and writer = Tbl.create 16 in
+  let place_of = Tbl.create count in
   let link i u =
     let follow_source s = Option.iter (follow i) (Tbl.find_opt place_of s) in
     List.iter follow_source (sources u);
     Option.join (Tbl.find_opt effects u) |> Option.iter follow_source;
-    let write r =
-      let r = whole r in
-      let earlier = Tbl.find_opt writer r in
-      if earlier <> Some i then Option.iter (follow i) earlier;
-      Tbl.replace writer r i
-    in
-    List.iter write
-      (List.filter_map Isa.vdef (List.concat_map Isa.regs (own u)));
     Tbl.replace place_of u i
   in
   Array.iteri link lines;

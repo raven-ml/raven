@@ -66,6 +66,11 @@ val by_need : threads:int -> Isa.t -> Ops.t list -> Ops.t list
     comes before the other lines: a register may hold its value when the list
     starts.
 
+    Any other order that matters must be in [lines] as sources: that one store
+    of a place comes after another, a load or a register's read before the store
+    that replaces what it reads, or a load before a barrier
+    ({!Order.loads_first}). Lines that no source orders may change places.
+
     So listed, chains come one after another. A processor that starts other
     instructions while one waits holds only the chain it waits for if chains are
     long, and starts late those of the chains it does hold that come last. Where
@@ -127,10 +132,8 @@ val by_wait : workgroups:int -> threads:int -> Isa.t -> Ops.t list -> Ops.t list
     each line stays between the same two of them, where the wait for what an
     earlier line computed is taken to be over. Between two of them, the
     instructions of type [Void] but compares, which are there for their effects,
-    keep their order, as do those that write one register. Any other order is
-    the graph's to state: that a load or a register's read comes before the
-    store that replaces what it reads, or a load before a barrier
-    ({!Order.loads_first}).
+    keep their order. Any other order must be in [lines] as sources, as for
+    {!by_need}.
 
     Raises [Invalid_argument] as {!by_need} does. *)
 

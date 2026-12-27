@@ -1394,12 +1394,8 @@ let one_order ~body ~sizes (isa : Isa.t) lines =
   let is_effect u =
     Ops.is Op.Call u && Ops.dtype u = Dtype.Void && not (is_compare u)
   in
-  let writes u = List.filter_map Isa.vdef (Isa.regs u) in
   let line_after u v =
-    List.memq v (Ops.src_without_body u)
-    || (is_effect u && is_effect v)
-    || Ops.is Op.Call u && Ops.is Op.Call v
-       && List.exists (fun r -> List.memq r (writes v)) (writes u)
+    List.memq v (Ops.src_without_body u) || (is_effect u && is_effect v)
   in
   let comes_after u v = List.exists (fun u -> List.exists (line_after u) v) u in
   let instructions u = List.length (List.filter (Ops.is Op.Call) u) in
