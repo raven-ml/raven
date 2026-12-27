@@ -419,22 +419,17 @@ let q6_k_parts b =
   let qh =
     Nx.reshape (Array.append g [| 2; 1; 1; 32 |]) (bytes b ql_end qh_end)
   in
-  (* Quarter [j] = 2 [i] + [h] of a half, [[| …; 2; 2; 2; 32 |]]: nibble [i]
-     of the [h]th 32 low bytes, read through their moved axes, and [qh]
-     divided by [4^j], a power of two along each row. Less 32 as uint8, its
-     bits the int8 quants'. *)
+  (* Quarter [j] = 2 [i] + [h] of a half, [[| …; 2; 2; 2; 32 |]]: nibble [i] of
+     the [h]th 32 low bytes, read through their moved axes, and the bit pair [j]
+     of [qh]. Times [4^(3 - j)], a power of two along each row, the pair is its
+     byte's highest, and shifted right by 2 it lies above the nibble. Less 32 as
+     uint8, its bits the int8 quants'. *)
   let low = Nx.moveaxis (-1) (-3) (Nx.cast Nx.uint8 (Nx.bitcast Nx.uint4 ql)) in
-  let at = Nx.beside qh in
-  let powers =
-    Nx.pow (Nx.full_at at Nx.uint8 [| 4 |] 4) (Nx.arange_at at Nx.uint8 0 4 1)
-  in
   let k = Nx.scalar_like qh in
-  let high =
-    Nx.bitwise_and (Nx.div qh (Nx.reshape [| 2; 2; 1 |] powers)) (k 3)
-  in
-  let q =
-    Nx.bitcast Nx.int8 (Nx.sub_s (Nx.bitwise_or low (Nx.lshift high 4)) 32)
-  in
+  let j = Nx.arange_at (Nx.beside qh) Nx.uint8 0 4 1 in
+  let powers = Nx.reshape [| 2; 2; 1 |] (Nx.pow (k 4) (Nx.sub (k 3) j)) in
+  let high = Nx.bitwise_and (Nx.rshift (Nx.mul qh powers) 2) (k 0x30) in
+  let q = Nx.bitcast Nx.int8 (Nx.sub_s (Nx.bitwise_or low high) 32) in
   let d = Nx.mul (half b sc_end) (int8 (bytes b qh_end sc_end)) in
   (Nx.reshape (Array.append g [| qk_k / q6_k_sub; q6_k_sub |]) q, d)
 
