@@ -264,9 +264,9 @@ let written_units stated units =
     List.concat (List.mapi of_register (stated u))
 
 (* The lines whose fills change once each fill that stands early is back at its
-   reader, with those they have then. The reader is the first line from the fill
-   on that names its register, or the last of its block, where a loop puts back
-   what it started with. *)
+   reader, with those they have then, and whether one came back there. The
+   reader is the first line from the fill on that names its register, or the
+   last of its block, where a loop puts back what it started with. *)
 let at_readers lines =
   let is_bound u =
     Isa.is_label u || opens_loop u || List.exists opens_loop (Ops.src u)
@@ -288,18 +288,22 @@ let at_readers lines =
     if i = last || names p lines.(i) || is_bound lines.(i).before then i
     else reader p (i + 1)
   in
-  let fills = Array.make (Array.length lines) [] and moved = ref [] in
+  let fills = Array.make (Array.length lines) [] in
+  let changed = ref [] and joined = ref [] in
   let lower i l =
     let place ((_, p) as fill) =
       let j = reader p i in
-      if j > i then moved := i :: j :: !moved;
+      if j > i then begin
+        changed := i :: j :: !changed;
+        joined := j :: !joined
+      end;
       fills.(j) <- fill :: fills.(j)
     in
     List.iter place l.fills
   in
   Array.iteri lower lines;
-  List.sort_uniq Int.compare !moved
-  |> List.map (fun i -> (i, List.rev fills.(i)))
+  List.sort_uniq Int.compare !changed
+  |> List.map (fun i -> (i, List.rev fills.(i), List.mem i !joined))
 
 let is_merged l = Isa.is_copy l.before && Ops.is Op.Noop l.after
 let is_gone l = is_call l.before && Ops.is Op.Noop l.after
@@ -718,26 +722,45 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
 
   (* Fills. Those that end a loop restore what it started with. One into another
      file's register puts it on its way back. *)
+  let moved = at_readers lines in
+  let is_joined i =
+    List.exists (fun (i', _, joined) -> i' = i && joined) moved
+  in
   let fill_line ~judge ~ends_loop ~read held i =
     let fills = lines.(i).fills in
-    let filled = List.map snd fills in
-    let fill held (s, p) =
-      (* One made of constants is of no register in particular. *)
-      let n, choices, run =
-        match s with
-        | Made x ->
-            let each = List.map (Tbl.find choices) (Tbl.listed made x) in
-            let in_each c = List.for_all (List.memq c) each in
-            let choices = List.filter in_each (List.hd each) in
-            (None, choices, (List.map (fun c -> [ c ]) choices, [ (-1, 0) ]))
-        | Place place -> (
-            match Hashtbl.find_opt owners place with
-            | Some (n, r) ->
-                Hashtbl.replace owners (in_register p) (n, r);
-                (Some n, Tbl.find choices r, Hashtbl.find runs n)
-            | None -> broken "line %d: a fill reads a place no line spills to" i
-            )
-      in
+    (* The register a fill puts back, its choices and its run. *)
+    let value (s, p) =
+      match s with
+      | Made x ->
+          (* One made of constants is of no register in particular. *)
+          let each = List.map (Tbl.find choices) (Tbl.listed made x) in
+          let in_each c = List.for_all (List.memq c) each in
+          let choices = List.filter in_each (List.hd each) in
+          (None, choices, (List.map (fun c -> [ c ]) choices, [ (-1, 0) ]))
+      | Place place -> (
+          match Hashtbl.find_opt owners place with
+          | Some (n, r) ->
+              Hashtbl.replace owners (in_register p) (n, r);
+              (Some n, Tbl.find choices r, Hashtbl.find runs n)
+          | None -> broken "line %d: a fill reads a place no line spills to" i)
+    in
+    let values = List.map value fills in
+    (* Fills that are back at their reader are in the order of the lines they
+       stood at, and which was chosen first is not known. A register that one
+       moves a value out of is then neither evicted by another nor free for
+       it. *)
+    let left (_, p) (n, choices, _) =
+      match n with
+      | Some n when List.memq p choices -> left_behind (n, p)
+      | _ -> []
+    in
+    let left =
+      if judge && is_joined i then List.concat (List.map2 left fills values)
+      else []
+    in
+    clear left;
+    let shut = left @ List.map snd fills @ read in
+    let fill held ((_, p) as fill) (n, choices, run) =
       if judge then
         if not (List.memq p choices) then
           (* the value stays where it is in its own file *)
@@ -746,12 +769,12 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
           if not ends_loop then
             judge_eviction i "fill" run
               [ (Option.value n ~default:(-1), p) ]
-              ~live:live_before.(i) ~held ~shut:(filled @ read);
+              ~live:live_before.(i) ~held ~shut;
           settle_in ?n p
         end;
-      place held (s, p)
+      place held fill
     in
-    List.fold_left fill held fills
+    List.fold_left2 fill held fills values
   in
 
   let allocated ~judge held i ~ends_loop =
@@ -955,11 +978,11 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
         trip ~in_loop ~judge held rest
   in
   (* An eviction is judged where it was chosen, at the fill's reader. *)
-  let moved = at_readers lines in
   if moved <> [] then begin
     ignore (trip ~judge:false Places.empty blocks);
     Hashtbl.reset owners;
-    List.iter (fun (i, fills) -> lines.(i) <- { (lines.(i)) with fills }) moved
+    let put_back (i, fills, _) = lines.(i) <- { (lines.(i)) with fills } in
+    List.iter put_back moved
   end;
   ignore (trip ~judge:true Places.empty blocks);
 

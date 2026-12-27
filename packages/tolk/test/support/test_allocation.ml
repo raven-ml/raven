@@ -261,6 +261,39 @@ let () =
              in
              on_eight before [ a'; b'; store b'; store a' ];
              broken_on_eight ~sub:"is free" before (after 0));
+         test "a fill that stands early is judged with those of its reader"
+           (fun () ->
+             (* Four values on three registers: the first is filled where the
+                last was, which moves to where the second was. [d] is still to
+                be read where [e] is filled. *)
+             let nop = Ops.ins ~dtype:Void (i32 0) "nop" [] in
+             let read_all a b e = Ops.ins ~dtype:Void a "use" [ b; e ] in
+             let values reg = List.init 7 (fun k -> set (reg k) (k + 1)) in
+             let before =
+               let three = List.take 3 units in
+               let two = List.take 2 (List.drop 3 units) in
+               let among k = if k < 4 then three else two in
+               match values (fun k -> name ~among:(among k) k) with
+               | [ a; c; h; b; e; g; d ] ->
+                   [ a; c; h; b; e; g; d; store c; store h; store g; nop ]
+                   @ [ read_all a b e; store d ]
+               | _ -> assert false
+             in
+             let after r =
+               let reg k = Isa.reg (List.nth [ 0; 1; 2; 0; 3; 4; 3 ] k) in
+               match values reg with
+               | [ a; c; h; b; e; g; d ] ->
+                   [ a; spill 0 0; c; h; b; spill 1 0 ]
+                   @ [ e; spill 2 3; g; d; spill 3 3 ]
+                   @ [ store c; store h; store g; fill 0 0; nop ]
+                   @ [ fill 1 1; fill 2 r ]
+                   @ [ read_all (Isa.reg 0) (Isa.reg 1) (Isa.reg r) ]
+                   @ [ fill 3 3; store (Isa.reg 3) ]
+               | _ -> assert false
+             in
+             on_eight before (after 4);
+             broken_on_eight ~sub:"evicts what register 3 holds, and 4 is free"
+               before (after 3));
          test "a register that a skipped branch leaves elsewhere is found"
            (fun () ->
              let lines ~meets before after =

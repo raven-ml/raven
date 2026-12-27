@@ -18,7 +18,11 @@
       one too, in one of its units if it has several. Fills that end a loop put
       back what it started with, and are left out. A fill that stands early, as
       where a thread {{!Tolk.Isa.Waits}waits}, is judged where it was chosen, at
-      the line that reads its register.
+      the line that reads its register. In which order the fills there were
+      chosen is lost: a register that one of them moves a value out of counts
+      neither as evicted nor as free for the others. A needless eviction of a
+      value that is filled elsewhere there is thus not found, nor one for which
+      only a register that another fill there takes was free.
     - {b Finished lists.} A program's list holds {{!Tolk.Isa.is_line}lines}
       alone, and every register that an instruction one reaches defines is
       physical. *)

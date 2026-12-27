@@ -1743,6 +1743,34 @@ let filled_every_trip =
   let outer = [ Into (0, 0, 0); While (6, 0, inner) ] in
   (1, [ Store_run 0; Single (0, false); Predicate 0; While (0, 0, outer) ])
 
+(* Before the last loop, a value moves out of a register and another is filled
+   into it, by a fill that stands earlier. *)
+let filled_where_one_left =
+  let trip =
+    let compute = [ Join [ 6; 6; 0; 0 ]; Join [ 0 ] ] in
+    (Store_run 0 :: compute)
+    @ [ Store_run 0; While (11, 1, [ Join [ 0 ] ]) ]
+    @ [ Single (1, false); Into (0, 2, 0) ]
+  in
+  let single = Single (0, false) in
+  let stored = [ Run_loop (0, []); Store_run 0; Store_own 0 ] in
+  let before =
+    (Predicate 0 :: single :: single :: stored) @ [ Copy_across (0, 0); single ]
+  in
+  (0, before @ [ Run_loop (1, trip) ])
+
+(* Before a loop, a constant is made in a register while every other is held,
+   and a run then leaves some of those, by fills that stand earlier. *)
+let left_after_a_fill =
+  let inner =
+    [ Join [ 0 ]; Store_run 0; Sub_runs (8, 0); Store_run 0; Store 4 ]
+  in
+  let trip = [ Join [ 0; 0; 0; 0 ]; While (0, 0, inner) ] in
+  let before =
+    [ Single (0, false); Join [ 0; 0; 0 ]; Fixed (1, [ 0; 0; 0; 0 ]) ]
+  in
+  (0, before @ [ Single (2, true); Run_loop (0, trip) ])
+
 let fills_early_law =
   let o = { Toy.predicates = 1; scalars = 0; tokens = 0 } in
   let twelve = { few with general = 12 } in
@@ -1757,7 +1785,8 @@ let fills_early_law =
         (list_of ~other:(Toy.predicates o) few)
         nests_across;
       fills_early "a fill of a unit of a run stands so" (Toy.isa twelve)
-        ~examples:[ filled_every_trip ]
+        ~examples:
+          [ filled_every_trip; filled_where_one_left; left_after_a_fill ]
         ~covers:[ ("a fill that starts a trip", starts_trip) ]
         (runs_list twelve { units = 12; others = [] })
         run_nests;
