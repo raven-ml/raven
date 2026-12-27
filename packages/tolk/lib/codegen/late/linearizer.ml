@@ -1041,7 +1041,7 @@ end)
    where lines that free the same are asked as one whether they fit. The [first]
    line not yet placed is always in one of the two and always fits, so that
    waiting for what is coming ends. *)
-let spread ~own ~sources ~latency ~kept (freed, fits, hold) lines =
+let spread ~own ~sources ~latency ~busy ~kept (freed, fits, hold) lines =
   let effects = effects ~own lines lines in
   let lines = to_array lines in
   let count = Array.length lines in
@@ -1063,6 +1063,8 @@ let spread ~own ~sources ~latency ~kept (freed, fits, hold) lines =
   Array.iteri link lines;
   let left = Array.copy follows and cycle = Array.make count 0 in
   let clock = ref 0 and order = ref [] in
+  (* The cycle from which the way to memory is free. *)
+  let served = ref 0 in
   let first = ref 0 and placed = Array.make count false in
   let coming = ref Times.empty in
   (* The ready lines, by what placing one frees: all of them, and those that
@@ -1127,10 +1129,18 @@ let spread ~own ~sources ~latency ~kept (freed, fits, hold) lines =
     done;
     (* What a compare reads, or a line that is no instruction, is read by its
        readers. *)
+    let start =
+      match if is Op.Call u then busy u else 0 with
+      | 0 -> !clock
+      | n ->
+          let start = Int.max !clock !served in
+          served := start + n;
+          start
+    in
     let read_at =
       if not (is Op.Call u) then !clock + cycles.(i) |> Int.max cycle.(i)
       else if Tbl.mem effects u then !clock
-      else if dtype u <> Dtype.Void then !clock + latency u
+      else if dtype u <> Dtype.Void then start + latency u
       else cycle.(i)
     in
     clock := !clock + cycles.(i);
@@ -1187,7 +1197,7 @@ let reads_outside ~threads (isa : Isa.t) ~lines order =
 
 let wait ~workgroups ~threads ~files (isa : Isa.t) names lines =
   match isa.pace with
-  | Some (Waits { latency; kept; room }) ->
+  | Some (Waits { latency; busy; kept; room }) ->
       (* What files may hold: as many as they have and the launch lets them, or
          as many as they do. It is of all lines, those of a branch among
          them. *)
@@ -1207,7 +1217,7 @@ let wait ~workgroups ~threads ~files (isa : Isa.t) names lines =
         let close (order, block) =
           let block = List.rev block in
           List.rev_append
-            (spread ~own ~sources ~latency ~kept moving block)
+            (spread ~own ~sources ~latency ~busy ~kept moving block)
             order
         in
         let add (order, block) u =

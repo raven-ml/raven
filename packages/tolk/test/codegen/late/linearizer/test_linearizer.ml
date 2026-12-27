@@ -1134,15 +1134,16 @@ and pp_entries ppf = Format.(pp_print_list ~pp_sep:pp_print_space pp_entry) ppf
 type waits = {
   entries : entry list;
   cycles : int list; (* of each kind of instruction *)
+  busy : int list; (* of each kind, on the way to memory *)
   launch : int; (* its workgroups *)
 }
 
 let kinds = 4
 
-let pp_waits ppf { entries; cycles; launch } =
-  Format.fprintf ppf "@[<v>%a@,cycles %a@,launch %d@]" pp_entries entries
-    Format.(pp_print_list ~pp_sep:pp_print_space pp_print_int)
-    cycles launch
+let pp_waits ppf { entries; cycles; busy; launch } =
+  let ints = Format.(pp_print_list ~pp_sep:pp_print_space pp_print_int) in
+  Format.fprintf ppf "@[<v>%a@,cycles %a@,busy %a@,launch %d@]" pp_entries
+    entries ints cycles ints busy launch
 
 (* One block, of values in the few registers that later lines read. *)
 let crowded =
@@ -1160,7 +1161,8 @@ let crowded =
       ]
   in
   let+ entries = list ~size:(int_range 8 16) entry in
-  { entries; cycles = List.init kinds (Fun.const 1); launch = 1 }
+  let each n = List.init kinds (Fun.const n) in
+  { entries; cycles = each 1; busy = each 0; launch = 1 }
 
 let waits =
   let open Gen in
@@ -1200,8 +1202,9 @@ let waits =
   let any =
     let+ entries = entries 2
     and+ launch = launch
-    and+ cycles = list ~size:(constant kinds) (of_list [ 1; 2; 7; 40 ]) in
-    { entries; cycles; launch }
+    and+ cycles = list ~size:(constant kinds) (of_list [ 1; 2; 7; 40 ])
+    and+ busy = list ~size:(constant kinds) (of_list [ 0; 0; 1; 3; 20 ]) in
+    { entries; cycles; busy; launch }
   in
   (* Where no line waits, only kept sources bring lines up, which costs the
      readers of one value registers and those within a branch none. *)
@@ -1213,7 +1216,8 @@ let waits =
     and+ launch = launch
     and+ more = list ~size:(int_range 0 2) (one_of [ each; arm ]) in
     let entries = each :: arm :: more in
-    { entries; cycles = List.init kinds (Fun.const 1); launch }
+    let each n = List.init kinds (Fun.const n) in
+    { entries; cycles = each 1; busy = each 0; launch }
   in
   with_pp pp_waits (frequency [ (2, any); (1, without_wait) ])
 
@@ -1635,9 +1639,9 @@ let writes_again isa lines =
 (* The order that [by_wait]'s documentation states, a row at a time, where
    [body] orders a branch's lines and files hold [sizes]. *)
 let one_order ~body ~sizes (isa : Isa.t) lines =
-  let latency, kept =
+  let latency, busy, kept =
     match isa.pace with
-    | Some (Waits { latency; kept; _ }) -> (latency, kept)
+    | Some (Waits { latency; busy; kept; _ }) -> (latency, busy, kept)
     | _ -> invalid_arg "no thread waits"
   in
   let held = held isa lines in
@@ -1658,9 +1662,10 @@ let one_order ~body ~sizes (isa : Isa.t) lines =
   let instructions u = List.length (List.filter (Ops.is Op.Call) u) in
   let starts_block = function [ u ] -> is_bound u | _ -> false in
   let all = rows ~body lines in
-  let rec go placed ends clock = function
+  (* [served] is the cycle from which the way to memory is free. *)
+  let rec go placed ends ~served clock = function
     | [] -> List.concat (List.rev placed)
-    | u :: rest when starts_block u -> go (u :: placed) [] 0 rest
+    | u :: rest when starts_block u -> go (u :: placed) [] ~served:0 0 rest
     | left -> (
         let block = List.take_while (Fun.negate starts_block) left in
         let after =
@@ -1703,24 +1708,31 @@ let one_order ~body ~sizes (isa : Isa.t) lines =
           | found -> found
         in
         match found with
-        | None -> go placed ends (clock + 1) left
+        | None -> go placed ends ~served (clock + 1) left
         | Some i ->
             let u = List.nth block i in
+            let start, served =
+              match u with
+              | [ u ] when Ops.is Op.Call u && busy u > 0 ->
+                  let start = Int.max clock served in
+                  (start, start + busy u)
+              | _ -> (clock, served)
+            in
             let read_at =
               match u with
               | [ u ] when is_effect u -> clock
               | [ u ] when Ops.is Op.Call u && not (is_compare u) ->
-                  clock + latency u
+                  start + latency u
               | [ _ ] ->
                   List.filter (fun (v, _) -> comes_after u v) ends
                   |> List.fold_left (fun n (_, cycle) -> Int.max n cycle) 0
               | _ -> clock + instructions u
             in
-            go (u :: placed) ((u, read_at) :: ends)
+            go (u :: placed) ((u, read_at) :: ends) ~served
               (clock + instructions u)
               (List.filteri (fun j _ -> j <> i) left))
   in
-  go [] [] 0 all
+  go [] [] ~served:0 0 all
 
 let by_rule ~workgroups isa lines =
   let sizes = room ~workgroups isa lines in
@@ -1730,13 +1742,15 @@ let by_rule ~workgroups isa lines =
 let by_wait =
   let lines = Testable.(list (make ~equal:( == ) ~pp:Ops.pp)) in
   let machine = { Toy.general = 3; vector = 32 } in
-  let isa_of { cycles; _ } =
-    let latency u =
+  let isa_of { cycles; busy; _ } =
+    let of_kind of_kinds ~default u =
       match Isa.code u with
       | Some name when name.[0] = 'm' ->
-          List.nth cycles (Char.code name.[1] - Char.code '0')
-      | _ -> 1
+          List.nth of_kinds (Char.code name.[1] - Char.code '0')
+      | _ -> default
     in
+    let latency = of_kind cycles ~default:1
+    and busy = of_kind busy ~default:0 in
     (* An instruction of the kinds keeps each source by its place. *)
     let kept u =
       match Isa.code u with
@@ -1748,7 +1762,7 @@ let by_wait =
       let groups = Int.max 1 (12 / List.fold_left Int.max 1 held) in
       List.map (Fun.const (12 / Int.min groups workgroups)) held
     in
-    let pace = Some (Isa.Waits { latency; kept; room }) in
+    let pace = Some (Isa.Waits { latency; busy; kept; room }) in
     { (Toy.with_others few machine) with pace }
   in
   let count = ref 0 in
@@ -1759,7 +1773,15 @@ let by_wait =
   let made name xs =
     Ops.ins ~regs:[ Isa.one_of (Toy.general machine) ] (fresh ()) name xs
   in
-  let isa = isa_of { entries = []; cycles = [ 1; 9; 1; 1 ]; launch = 12 } in
+  let isa =
+    isa_of
+      {
+        entries = [];
+        cycles = [ 1; 9; 1; 1 ];
+        busy = [ 0; 0; 0; 0 ];
+        launch = 12;
+      }
+  in
   let ordered ?(workgroups = 1) =
     Linearizer.by_wait ~workgroups ~threads:1 isa
   in
@@ -2243,7 +2265,8 @@ let workgroup =
             let room _ ~workgroups:_ ~threads:_ =
               List.map (Fun.const max_int)
             in
-            listed (Some (Waits { latency; kept; room }))
+            let busy = Fun.const 0 in
+            listed (Some (Waits { latency; busy; kept; room }))
           in
           let count = List.length entries + 1 in
           let of_store (s : Toy.store) =

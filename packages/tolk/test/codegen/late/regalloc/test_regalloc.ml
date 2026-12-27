@@ -546,8 +546,8 @@ let runs_the_same_across predicates =
 
 let waiting isa =
   let room _ ~workgroups:_ ~threads:_ held = held in
-  let latency = Fun.const 1 and kept = Fun.const [] in
-  { isa with Isa.pace = Some (Waits { latency; kept; room }) }
+  let latency = Fun.const 1 and busy = Fun.const 0 and kept = Fun.const [] in
+  { isa with Isa.pace = Some (Waits { latency; busy; kept; room }) }
 
 let units_of r = List.init (Isa.units r) (Isa.part r)
 

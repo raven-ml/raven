@@ -39,7 +39,7 @@ let one_by_one = Renderer.variant ~name:"toy" ~isa:(Toy.isa machine) in_c
 let waits =
   let kept = Fun.const [] in
   let room _ ~workgroups:_ ~threads:_ = List.map (Fun.const max_int) in
-  Some (Isa.Waits { latency = Fun.const 1; kept; room })
+  Some (Isa.Waits { latency = Fun.const 1; busy = Fun.const 0; kept; room })
 
 let gpu =
   Renderer.variant ~name:"waiting toy"

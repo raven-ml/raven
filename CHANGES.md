@@ -249,6 +249,10 @@ covers files.
   position from 0 whether it reads its bits or casts it, so the needless clamp
   goes and the place is computed in 32 bits. A Q4_K product routed to 8 of 256
   experts takes 0.85 to 0.95 of the time on an RTX 5000 Ada.
+- With `GPU_RENDERERS=NVIDIA`, instructions are listed by when a thread's loads
+  come one after another, so fewer waits stay empty. With the next entry,
+  gpt-oss-20b reads a prompt of 512 tokens in 0.96 of the time on an RTX 5000
+  Ada.
 - A kernel with more values than registers reads fewer of them back from memory,
   on x86-64 and with `GPU_RENDERERS=NVIDIA`: its instructions are listed by how
   many reads find their value outside of the registers.

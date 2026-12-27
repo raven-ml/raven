@@ -488,6 +488,7 @@ type meeting = { enter : Ops.t -> Ops.t; leave : Ops.t -> Ops.t; waits : bool }
 type pace =
   | Waits of {
       latency : Ops.t -> int;
+      busy : Ops.t -> int;
       kept : Ops.t -> (int * Ops.t) list;
       room : Ops.t list -> workgroups:int -> threads:int -> int list -> int list;
     }

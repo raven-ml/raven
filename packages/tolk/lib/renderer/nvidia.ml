@@ -2720,6 +2720,25 @@ module Make () : S = struct
       | Finished _ when Option.fold row ~none:false ~some:is_global -> global
       | Finished _ -> nearer
 
+  (* A warp's accesses take turns on its way to memory: 2 cycles for each
+     register a thread that one loads or stores. So timed by the processor's
+     clock on an RTX 5000 Ada for loads of shared memory. Global loads that the
+     cache has, and stores, take up to 6 cycles more, global stores of 16 bytes
+     up to 9. A miss was not timed. The warps of a processor also share a port
+     at most twice as wide: once they ask for all of its time it bounds them, in
+     whatever order. *)
+  let busy =
+    let registers ((w, _), row) =
+      let _, _, registers = width w in
+      (row, registers)
+    in
+    let accesses = List.map registers (lds @ ldg @ sts @ stg) in
+    fun u ->
+      let registers =
+        Option.bind (row_of u) (fun r -> List.assq_opt r accesses)
+      in
+      2 * Option.value registers ~default:0
+
   (* The sources of the words of 32 bits, which keep them for each other
      ([takes_kept]). A compare is left out: compares in a row fill the few
      predicates. *)
@@ -2793,7 +2812,7 @@ module Make () : S = struct
     Lines.isa ~reads_lanes:false ~any_length:false ~selection ~guards:true
       ~meeting:(Some { enter; leave; waits = true })
       ~files ~spill ~fill ~framed
-      ~pace:(Waits { latency; kept; room })
+      ~pace:(Waits { latency; busy; kept; room })
       ~joins ~asm set
 
   let extra_matcher =

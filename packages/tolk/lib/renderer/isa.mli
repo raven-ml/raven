@@ -324,11 +324,17 @@ type meeting = {
 type pace =
   | Waits of {
       latency : Ops.t -> int;
+      busy : Ops.t -> int;
       kept : Ops.t -> (int * Ops.t) list;
       room : Ops.t list -> workgroups:int -> threads:int -> int list -> int list;
     }
       (** A thread's that waits for what a line reads and meanwhile starts
           nothing else. {!Linearizer.by_wait} moves lines up into the waits.
+
+          [busy line] is the cycles for which [line] keeps the thread's way to
+          memory, [0] if it takes none. The next line that takes it starts there
+          after them, so that of loads in a row each ends after the one before
+          it.
 
           [kept line] is sources of [line], each with the place it is read by. A
           source that is also in what the line right before it kept, with the

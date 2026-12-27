@@ -125,7 +125,8 @@ val by_wait : workgroups:int -> threads:int -> Isa.t -> Ops.t list -> Ops.t list
     [workgroups] of [threads] threads, or [lines] unless [isa] states that a
     thread {{!Isa.type-pace}waits}. Where the next line would wait for what it
     reads, the first that would not, and whose registers fit as below, comes up
-    in its place.
+    in its place. What an access of memory loads is there a latency after the
+    accesses listed before it have left the way free ({!Isa.type-pace}).
 
     Of the lines that could come next, the first that reads a source the line
     before it {{!Isa.type-pace}kept}, which costs nothing, comes before any
