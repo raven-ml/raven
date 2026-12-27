@@ -473,12 +473,88 @@ let many = { Toy.general = 16; vector = 16 }
 let subtracted_from =
   [ Loop (Constant 3, [ Get 0; Alu (Sub, 1, 0); Set (0, 0) ]); Get 0; Write 0 ]
 
+(* Each trip leaves two values that the next one reads in each other's
+   register. *)
+let changing_places =
+  let shift b = Shift (Shl, 0, b) in
+  let trip = [ shift 5; shift 0; shift 0; Write 4; Write 1; Write 0 ] in
+  [ Loop (Value 0, [ Loop (Value 0, [ Loop (Constant 0, trip) ]) ]) ]
+
+(* Whether two registers of [lines] change places right before a jump: one is
+   copied into the other, and what this one held, last read from the frame, is
+   read from there into the first. *)
+let rec change_places ?(filled = []) = function
+  | copy :: load :: jump :: _
+    when List.map Isa.code [ copy; load; jump ]
+         = [ Some "mov"; Some "fill"; Some "jne" ]
+         && Option.equal ( == )
+              (Isa.vdef (List.hd (Ops.src_without_body copy)))
+              (Some (Isa.rdef load))
+         && Option.equal ( == )
+              (List.assq_opt (Isa.rdef copy) filled)
+              (Some (List.hd (Ops.src_without_body load))) ->
+      true
+  | u :: rest ->
+      let is_written (r, _) = List.memq r (Isa.regs u) in
+      let filled = List.filter (Fun.negate is_written) filled in
+      let filled =
+        if Isa.is_label u then []
+        else if Isa.code u = Some "fill" then
+          (Isa.rdef u, List.hd (Ops.src_without_body u)) :: filled
+        else filled
+      in
+      change_places ~filled rest
+  | [] -> false
+
+(* The registers that each jump of [lines] back to a loop's start comes after
+   copies of: the slots that each copy is from and into, in order. Only the
+   copies are seen that nothing else stands between and the jump. *)
+let put_back lines =
+  let slot r = (Ops.param_arg_of r).slot in
+  let copy u =
+    match (Isa.code u, Isa.regs u) with
+    | Some "mov", [ d ] ->
+        let source = Isa.vdef (List.hd (Ops.src_without_body u)) in
+        Option.map (fun s -> (slot s, slot d)) source
+    | _ -> None
+  in
+  let rec go copies = function
+    | u :: rest when Isa.code u = Some "jne" -> List.rev copies :: go [] rest
+    | u :: rest -> (
+        match copy u with
+        | Some moved -> go (moved :: copies) rest
+        | None -> go [] rest)
+    | [] -> []
+  in
+  go [] lines
+
+(* A trip's first shift takes the register of a value read after it, which
+   leaves for the one that the second gives up. *)
+let moved_on =
+  let shift a b = Shift (Shl, a, b) in
+  let trip = [ shift 0 1; Divide (0, 0); Imm 0; Imm 0; shift 0 0; shift 6 0 ] in
+  let none = Loop (Constant 0, []) and once = Repeat (0, []) in
+  let inner =
+    [ Divide_free (0, 0); none; Loop (Constant 0, trip); once; Write 0 ]
+  in
+  [ Loop (Constant 0, [ once; Loop (Constant 0, inner) ]) ]
+
+(* Whether a copy is into the register that one before it is from. *)
+let rec is_chain = function
+  | (from, _) :: rest ->
+      List.exists (fun (_, d) -> d = from) rest || is_chain rest
+  | [] -> false
+
 let runs_the_same ?banks name machine =
-  prop name ~count:400 ~examples:[ subtracted_from ] nests (fun nest ->
+  prop name ~count:400 ~examples:[ subtracted_from; changing_places; moved_on ]
+    nests (fun nest ->
       let after = allocated ?banks machine (list_of machine nest) in
       let has p = List.exists (exists p) nest in
       let is_filled = count "fill" after > 0 in
       cover ~share:0.1 "fills" (is_filled || machine == many);
+      cover "a value put back where another was"
+        (List.exists is_chain (put_back after)
+        || machine == many || Option.is_some banks);
       cover "an operand in a slot"
         (List.exists reads_slot after || machine == many);
       cover "a loop of no trip"
@@ -1402,6 +1478,58 @@ let put_back_in_turn () =
        [ 0; 1; 2 ])
     (all_stored ~isa:(with_predicates ~registers:3 o) lines)
 
+(* Of two places, a value [a] from before the loop has one. A trip reads it,
+   writes two more while it is to be read again, and has it back in the place
+   that the first of them gives up, beside the second. *)
+let moved_by_trip (isa, choices) =
+  let x = made ~choices:[ Isa.reg 0 ] (-1) 10 in
+  let units = Isa.units (List.hd choices) in
+  let value of_ slot k =
+    let r = Isa.vreg slot Int32 choices in
+    let line =
+      if units = 1 then Ops.ins ~regs:[ r ] of_ "ADD" [ i32 k ]
+      else Isa.join Int32 ~reg:r (List.init units (Fun.const of_))
+    in
+    (line, store_of line)
+  in
+  let a, store_a = value x (-2) 1 in
+  let trip count =
+    let b, store_b = value count (-3) 20 and c, store_c = value count (-4) 30 in
+    [ store_a; b; c; store_b; store_a; store_c ]
+  in
+  let lines =
+    (output :: x :: a :: Toy.counted { few with general = 4 } ~id:(-5) 2 trip)
+    @ [ store_a ]
+  in
+  let before, after =
+    Allocation.allocate ~sets_flags:Toy.sets_flags isa lines
+  in
+  equal (list store) (Toy.run before) (Toy.run after);
+  let is_between (s, d) =
+    let is_unit p r =
+      let first = (Ops.param_arg_of r).slot in
+      first <= p && p < first + Isa.units r
+    in
+    List.for_all (fun p -> List.exists (is_unit p) choices) [ s; d ]
+  in
+  equal (list int) [ units ]
+    (List.map
+       (fun l -> List.length (List.filter is_between l))
+       (put_back after))
+
+let two_places =
+  let o = { Toy.predicates = 2; scalars = 0; tokens = 0 } in
+  let with_general n = Toy.isa { few with general = n } in
+  [
+    ("a register", (with_general 4, [ Isa.reg 2; Isa.reg 3 ]));
+    ("a run", (with_general 8, [ Isa.reg ~units:2 4; Isa.reg ~units:2 6 ]));
+    ("a predicate", (with_predicates o, Toy.predicates o));
+  ]
+
+let places_changed () =
+  let after = allocated few (list_of few changing_places) in
+  equal bool ~msg:"two registers change places" true (change_places after)
+
 let units_of_runs =
   group "runs"
     [
@@ -1436,6 +1564,9 @@ let units_of_runs =
         filled_for_jump;
       test "a loop puts back more registers than the file they go through has"
         put_back_in_turn;
+      test "of two values that changed places one is read back" places_changed;
+      cases "a value that a trip moved is copied back" ~id:fst two_places
+        (fun (_, places) -> moved_by_trip places);
     ]
 
 (* Lists of runs

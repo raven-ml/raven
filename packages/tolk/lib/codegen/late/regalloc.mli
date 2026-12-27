@@ -64,7 +64,7 @@
     past it. Both ways find the registers as they were at the loop's {!Op.Range}
     or the branch's {!Op.If}:
     - before a loop's last line, what the next trip reads is put back in the
-      registers it had;
+      registers it had, by a copy where another register holds it;
     - what a branch ends with in another register than at its start has left it
       for the lines after. If one of them reads it, each write that may reach
       that read, before the branch or in it, is also stored where its file

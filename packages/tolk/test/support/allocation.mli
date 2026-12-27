@@ -16,13 +16,16 @@
     - {b Evictions.} A value still to be read leaves its register, for a
       definition or a fill, only where each register that could be taken holds
       one too, in one of its units if it has several. Fills that end a loop put
-      back what it started with, and are left out. A fill that stands early, as
-      where a thread {{!Tolk.Isa.Waits}waits}, is judged where it was chosen, at
-      the line that reads its register. In which order the fills there were
-      chosen is lost: a register that one of them moves a value out of counts
-      neither as evicted nor as free for the others. A needless eviction of a
-      value that is filled elsewhere there is thus not found, nor one for which
-      only a register that another fill there takes was free.
+      back what it started with, and are left out. They copy what a register
+      holds where they begin, and read no other place for it, but for one value
+      of each ring, where each stands in the next one's register, and for what
+      stood in a register that another file's fill takes on its way. A fill that
+      stands early, as where a thread {{!Tolk.Isa.Waits}waits}, is judged where
+      it was chosen, at the line that reads its register. In which order the
+      fills there were chosen is lost: a register that one of them moves a value
+      out of counts neither as evicted nor as free for the others. A needless
+      eviction of a value that is filled elsewhere there is thus not found, nor
+      one for which only a register that another fill there takes was free.
     - {b Choices.} A value does not leave its register for a definition or a
       fill where another that could leave instead is wanted later, by a line
       that reads it or the end of a loop whose next trip does, and is no dearer

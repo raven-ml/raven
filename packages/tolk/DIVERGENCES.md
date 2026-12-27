@@ -13151,3 +13151,16 @@ folded to another value.
   `they do where the value left its register before the loop` and `a value that a
   loop only reads leaves before one it writes`; the choices that
   `test/support/allocation.mli` states, which every list of that suite keeps.
+
+## D755. A loop puts a register back by a copy where another holds its value
+
+- **tinygrad:** `codegen/late/regalloc.py` `LinearScanRegallocContext`, which
+  fills each register that a loop started with from its slot.
+- **tolk:** `Regalloc.allocate`.
+- **Differs:** at a loop's end a value in another register is copied from there,
+  after what stands in its place is put back. Where the places form a ring, one
+  of the values goes through its home.
+- **Reason:** (d): a value that a trip moved was stored where it is written and
+  loaded at the end of each trip, and so was the one that stood in its place.
+- **Pinned by:** the choices that `test/support/allocation.mli` states, which
+  every list of the Regalloc suite keeps.

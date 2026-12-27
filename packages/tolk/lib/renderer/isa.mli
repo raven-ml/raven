@@ -277,7 +277,8 @@ type file = {
 
 (** The type for where a unit goes that its file has no room for. It is stored
     there wherever it is written, and put back in a register where it is wanted.
-*)
+    In a file that overflows somewhere, a {!copy} of {!Dtype.Uint64} moves a
+    value whole between any two of its choices, whatever its type. *)
 and overflow =
   | Frame  (** In the kernel's frame ({!t.spill}, {!t.fill}). *)
   | Into of file

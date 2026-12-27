@@ -76,8 +76,9 @@ and choices = {
   member : bool array;
 }
 
-(* A unit put in the physical unit [into] from its home. Where that is a unit of
-   a later file, [from] is the physical one it is in, once that file has it. *)
+(* A unit put in the physical unit [into]: copied from the physical unit [from],
+   or from its home where that is [-1]. A copy within the file is final. A fill
+   from a home in a later file becomes a copy once that file has placed it. *)
 type fill = { unit : register; into : int; from : int }
 
 (* What the files allocated so far leave of a line for those after them and for
@@ -545,7 +546,7 @@ let count_mentions lines (lives : Lives.t) =
   Lives.lines_of (Array.length lives.spans) lines mentioned
 
 (* The instruction that puts what [home] holds in the physical register [p]. *)
-let fill_of (isa : Isa.t) home ~from p =
+let fill_of (isa : Isa.t) home p =
   match home with
   | Slot slot -> isa.fill slot p
   | Made u ->
@@ -553,7 +554,9 @@ let fill_of (isa : Isa.t) home ~from p =
       let code = Option.get (Isa.code u) in
       ins ~dtype:(dtype u) ~regs:[ p ] (List.hd operands) code
         (List.tl operands)
-  | Unit _ -> Isa.copy ~reg:p (Isa.reg from)
+  | Unit _ -> invalid_arg "a home in a later file that no register holds"
+
+let is_from_home f = f.from < 0
 
 (* The unit of [file] that is [r]'s home. *)
 let home_in file r =
@@ -580,8 +583,10 @@ let by_run = function
 (* Gives the units of [file] that the lines name physical ones, of [size], in
    what is [placed] of each. Some units then have homes: [new_home ~restoring i
    p] is one for what the physical unit [p] holds at the line [i], which ends a
-   loop and puts registers back if [restoring]. *)
-let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
+   loop and puts registers back if [restoring]. A register of the file can be
+   copied to another if [copies]. *)
+let scan (isa : Isa.t) ~file ~size ~banks ~copies ~new_home lines
+    (lives : Lives.t) =
   let n = Array.length lines and count = Array.length lives.spans in
   (* The physical unit that holds each unit, the unit in each physical one, and
      whether each physical one has held any. *)
@@ -848,14 +853,19 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
     p
   in
 
-  (* Puts [units] where their run starts from [p]. Its others leave the
-     registers they are in elsewhere, and where one is still to be written its
-     place is kept, if nothing else wants it. *)
-  let put i p units =
-    let all = (List.hd units).run.units in
+  (* A run is in one place: its units leave the registers they are in elsewhere
+     than where it starts from [p]. *)
+  let leave_others i p run =
     let leave r =
       if real.(r.id) >= 0 && real.(r.id) <> p + r.at then evict i r
     in
+    if Array.length run.units > 1 then Array.iter leave run.units
+  in
+  (* Puts [units] where their run starts from [p]. Where another is still to be
+     written its place is kept, if nothing else wants it. *)
+  let put i p units =
+    let run = (List.hd units).run in
+    let all = run.units in
     let enter r =
       if real.(r.id) <> p + r.at then begin
         Option.iter (evict i) held.(p + r.at);
@@ -868,7 +878,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
       && next r i < n
       && until i (p + r.at) = free
     in
-    if Array.length all > 1 then Array.iter leave all;
+    leave_others i p run;
     List.iter enter units;
     if Array.length all > 1 then
       Array.iter (fun r -> if is_kept r then enter r) all
@@ -901,7 +911,8 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
       if is_absent r then fill i (take_or_refuse i [ r ]) [ r ];
       real.(r.id)
     in
-    let from = Option.fold (home_in file f.unit) ~none:f.from ~some:load in
+    let home = if is_from_home f then home_in file f.unit else None in
+    let from = Option.fold home ~none:f.from ~some:load in
     let now = lines.(i).placed in
     now.fills <- now.fills @ [ { f with from } ]
   in
@@ -930,7 +941,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
              && List.compare_length_with (List.nth l.operands k) 1 = 0
              && Option.is_some
                   (isa.from_memory l.node k
-                     (fill_of isa home ~from:(-1) (Isa.reg places.(0)))) ->
+                     (fill_of isa home (Isa.reg places.(0)))) ->
           Some (r, k)
       | _ -> None
     in
@@ -1031,17 +1042,40 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
     |> List.sort (fun (r0, _) (r1, _) -> Int.compare r0.id r1.id)
   in
   (* The next trip of a loop finds what its start [entered] with: what it reads
-     is put back, but the unneeded. What a branch holds elsewhere than it
-     started with is not there on the way past it: it leaves its register, and
-     is stored if it is live. *)
+     is put back, but the unneeded. What another register holds is copied from
+     there, if registers of the file [copies]: first what stands in its place,
+     which then need not leave it for a home. What a branch holds elsewhere than
+     it started with is not there on the way past it: it leaves its register,
+     and is stored if it is live. *)
   let finish i =
     let loop = Option.get lines.(i).loop in
     let entered = entered.(i) in
     let is_unneeded r = List.memq r unneeded.(i) in
-    let restore (r, p) =
+    let is_away (r, p) =
       pass r;
-      if is_live i r && real.(r.id) <> p && not (is_unneeded r) then
-        fill i (p - r.at) [ r ]
+      is_live i r && real.(r.id) <> p && not (is_unneeded r)
+    in
+    let begun = Hashtbl.create 8 in
+    let rec bring ((r, p) as back) =
+      let is_held = is_away back && not (is_absent r || is_made r) in
+      if is_held && not (Hashtbl.mem begun r.id) then begin
+        Hashtbl.replace begun r.id ();
+        let bring_first r' =
+          Option.iter bring (List.find_opt (fun (r, _) -> r == r') entered)
+        in
+        Option.iter bring_first held.(p);
+        (* In a ring of places, what is brought last made [r] leave. *)
+        if not (is_absent r) then begin
+          let now = lines.(i).placed and from = real.(r.id) in
+          Option.iter (evict i) held.(p);
+          now.fills <- now.fills @ [ { unit = r; into = p; from } ];
+          hold r p
+        end
+      end
+    in
+    let restore ((r, p) as back) =
+      if is_away back then fill i (p - r.at) [ r ]
+      else if real.(r.id) = p then leave_others i (p - r.at) r.run
     in
     let leave p r =
       if not (List.exists (fun (r', p') -> r' == r && p' = p) entered) then
@@ -1049,7 +1083,10 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
       else if is_unneeded r then need r loop.outer
     in
     if loop.is_branch then Array.iteri (fun p r -> Option.iter (leave p) r) held
-    else List.iter restore entered
+    else begin
+      if copies then List.iter bring entered;
+      List.iter restore entered
+    end
   in
 
   let step i l =
@@ -1084,7 +1121,7 @@ let find_stores ~file lines count =
   let at_home l =
     let now = l.placed in
     let filled =
-      List.map (fun f -> f.unit) now.fills
+      List.map (fun f -> f.unit) (List.filter is_from_home now.fills)
       @ List.map fst (Option.to_list now.from_memory)
     in
     let written = List.map fst now.written in
@@ -1129,7 +1166,7 @@ let raise_fills lines =
     let place f =
       let first =
         match f.unit.home with
-        | Some (Slot slot) ->
+        | Some (Slot slot) when is_from_home f ->
             Int.max !start (Int.max (after named f.into) (after stored slot))
         | _ -> i
       in
@@ -1165,7 +1202,9 @@ let seen_by file l =
     l with
     operands = List.map own l.operands;
     results = List.map own l.results;
-    loads = List.filter_map (fun f -> home_in file f.unit) now.fills;
+    loads =
+      List.filter is_from_home now.fills
+      |> List.filter_map (fun f -> home_in file f.unit);
     stores = List.filter_map (fun (r, _) -> home_in file r) now.stored;
   }
 
@@ -1223,7 +1262,9 @@ let rewrite (isa : Isa.t) lines =
     let u = l.node and now = l.placed in
     let real = given now.read and put = given now.written in
     let fill { unit; into; from } =
-      fill_of isa (Option.get unit.home) ~from (Isa.reg into)
+      let into = Isa.reg into in
+      if from >= 0 then Isa.copy ~reg:into (Isa.reg from)
+      else fill_of isa (Option.get unit.home) into
     in
     let store (r, p) =
       match r.home with
@@ -1292,8 +1333,9 @@ let allocate ~threads (isa : Isa.t) ctx nodes =
     (* A copy that is gone reads nothing. *)
     let lives = if is_merged then lives_of lines count else lives in
     let new_home = new_home file in
-    scan isa ~file:index ~size:(size file) ~banks:file.banks ~new_home lines
-      lives;
+    let copies = match file.overflow with Refused -> false | _ -> true in
+    scan isa ~file:index ~size:(size file) ~banks:file.banks ~copies ~new_home
+      lines lives;
     find_stores ~file:index lines count
   in
   List.iteri allocate_file files;
