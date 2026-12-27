@@ -13115,3 +13115,21 @@ folded to another value.
   elements than it` and `a run past the last element raises, whatever its index's
   type`; the Decomp_dtype suite's `an emulated long lies where an index of a
   narrow type says`.
+
+## D754. What leaves its register is chosen by what it costs
+
+- **tinygrad:** `codegen/late/regalloc.py` `LinearScanRegallocContext`, whose
+  `alloc` takes the register of the value whose next use is furthest.
+- **tolk:** `Regalloc.allocate`.
+- **Differs:** the lines up to its next mention are divided by the instructions
+  that its leaving adds: a fill, and a store too where the loop around the line
+  writes the value, until that loop puts it out of a register or fills it. What
+  was written before the loop is stored once, there, and what is computed from
+  constants alone is not stored.
+- **Reason:** (d): in a loop, a running value left its register for a constant
+  and was loaded and stored on each trip.
+- **Pinned by:** the Regalloc suite, `a constant leaves before a value read at
+  most twice as far ahead`, `a loop's constants leave before its running value`,
+  `they do where the value left its register before the loop` and `a value that a
+  loop only reads leaves before one it writes`; the choices that
+  `test/support/allocation.mli` states, which every list of that suite keeps.

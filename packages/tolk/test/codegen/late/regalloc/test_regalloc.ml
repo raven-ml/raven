@@ -885,6 +885,65 @@ let stored lines xs =
   let after = allocated few (output :: (lines @ List.map write xs)) in
   last_stored (List.length xs) after
 
+(* A constant and a value beside more than the registers hold, the value read
+   [later] lines after the constant. *)
+let one_leaves later =
+  let away slot a b = Ops.ins ~regs:[ vreg slot ] a "away" [ b ] in
+  let c = made (-1) 7 in
+  let v = away (-2) c c in
+  let x = away (-3) v c in
+  let y = away (-4) v v in
+  let write x = Ops.ins ~dtype:Void output "st" [ x ] in
+  let read = [ x; y; c ] @ List.init (later - 1) (fun _ -> y) @ [ v ] in
+  let after = allocated few ([ output; c; v; x; y ] @ List.map write read) in
+  count "spill" after
+
+(* The constant costs a load, and the value a store too. So the value leaves
+   where it is read more than twice as far ahead. *)
+let price =
+  cases "a constant leaves before a value read at most twice as far ahead"
+    ~id:(fun (later, _) -> Printf.sprintf "%d lines later" later)
+    [ (1, 0); (2, 0); (4, 1); (20, 1) ]
+    (fun (later, spills) -> equal int ~msg:"spills" spills (one_leaves later))
+
+(* The stores and fills of slots in the loop of [nest]. *)
+let moved_in_trip nest =
+  let loop = in_loop (allocated few (list_of few nest)) in
+  (count "spill" loop, count "fill" loop)
+
+(* A sum that each trip adds to after it read two constants. With the output and
+   the trip's number they are more than the registers hold. *)
+let running_sum () =
+  let read = [ Alu (Add, 0, 1); Write 0; Alu (Add, 1, 3); Write 0 ] in
+  let step = [ Get 0; Alu (Add, 0, 1); Set (0, 0) ] in
+  let nest = [ Imm 3; Imm 4; Start 0; Loop (Constant 3, read @ step) ] in
+  equal (pair int int) (0, 0) (moved_in_trip (nest @ [ Get 0; Write 0 ]))
+
+(* The same sum, which four values send to a slot before the loop. *)
+let running_sum_evicted () =
+  let values = List.init 4 (fun k -> Alu (Add, 0, k)) in
+  let write = List.init 4 (fun k -> Write k) in
+  let read = [ Alu (Add, 0, 5); Write 0; Alu (Add, 1, 7); Write 0 ] in
+  let step = [ Get 0; Alu (Add, 0, 1); Set (0, 0) ] in
+  let nest =
+    [ Imm 3; Imm 4; Start 0 ] @ values @ write
+    @ [ Loop (Constant 3, read @ step); Get 0; Write 0 ]
+  in
+  let after = allocated few (list_of few nest) in
+  greater int ~msg:"spills" ~than:0 (count "spill" after);
+  equal (pair int int) (0, 0) (moved_in_trip nest)
+
+(* A value that a loop reads and does not write is stored once, so that each
+   trip only fills it. *)
+let read_in_trip () =
+  let trip =
+    [ Alu (Add, 0, 0); Write 0; Alu (Add, 0, 3); Write 0; Alu (Add, 1, 3) ]
+  in
+  let nest =
+    [ Imm 3; Alu (Add, 0, 0); Loop (Constant 3, trip @ [ Write 0 ]) ]
+  in
+  equal (pair int int) (0, 1) (moved_in_trip nest)
+
 (* A quotient that may take any register, and a remainder that must take the
    first, where the dividend is. *)
 let one_result_fixed () =
@@ -1859,6 +1918,12 @@ let values =
         [ (0, 5); (1, 7); (2, 7) ]
         (fun (trips, expected) -> read_after_loop trips expected);
       test "a constant is made again where it left its register" remade;
+      price;
+      test "a loop's constants leave before its running value" running_sum;
+      test "they do where the value left its register before the loop"
+        running_sum_evicted;
+      test "a value that a loop only reads leaves before one it writes"
+        read_in_trip;
       test "a result of one choice leaves another elsewhere" one_result_fixed;
       test "a result of one choice moves another out of its register"
         fixed_result_moves_one;

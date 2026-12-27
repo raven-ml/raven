@@ -108,6 +108,15 @@ val allocate :
     take. The end of a loop leaves out of what it puts back the registers that a
     trip takes before it reads them.
 
+    The value that leaves is the one whose register is then free for the most
+    lines, up to its next mention, for each instruction that this adds. A fill
+    is one. A store runs as often as the write that it follows, so it is another
+    where the innermost loop around the line writes the value, until it leaves a
+    register or is filled there. Without a loop, the list stands for it. A value
+    whose instruction runs again needs no store. What a loop starts with is
+    chosen by what that loop writes. A register of several units takes the place
+    where the least of these prices, over the values there, is greatest.
+
     Raises [Invalid_argument] naming the line if no line ends a range's loop, a
     line that ends a loop reads or writes a register, a line before it reads the
     range, a line ends a loop that is not the innermost open one, as where loops

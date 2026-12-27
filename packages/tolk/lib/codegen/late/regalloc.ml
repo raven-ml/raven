@@ -704,13 +704,50 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
     end
   in
 
-  (* Until which line the unit [r] is wanted from line [i] on, and until which
-     what [p] holds is, by ranks of [n]: one that is live, a register claimed
-     while the units that would take it are read ([take]), one that is not live
-     but mentioned again, and what is [free]. *)
-  let free = 3 * n in
-  let wanted r i = if is_live i r then next r i else (2 * n) + next r i in
-  let until i p = match held.(p) with None -> free | Some r -> wanted r i in
+  (* The lines that registers are wanted in, after the first and up to the last:
+     the innermost loop around the scan's line, then the loop that this enters,
+     or the list. *)
+  let wanted_in = ref (-1, n) in
+  let rec want_in = function
+    | Some (l : Lives.loop) when l.is_branch -> want_in l.outer
+    | Some l -> wanted_in := (l.first, l.last)
+    | None -> wanted_in := (-1, n)
+  in
+  (* The last line where each unit left its register, or was filled. The steps
+     of a sum are one unit ([merge_copies]), so the first of them to leave in a
+     loop pays there for those after it, whose stores are not counted. *)
+  let put_out = Array.make count (-1) in
+  let rec any_in first last = function
+    | w :: rest -> w <= last && (first < w || any_in first last rest)
+    | [] -> false
+  in
+  (* Whether the unit [r] needs a store to leave its register. A store runs as
+     often as the write that it follows, so it counts where those lines write
+     the unit and have not put it out yet. *)
+  let owes_store r =
+    let first, last = !wanted_in in
+    (not (is_made r))
+    && put_out.(r.id) <= first
+    && any_in first last lives.writes.(r.id)
+  in
+
+  (* How readily the unit [r] leaves its register at line [i], and what [p]
+     holds does. A live one, by the lines that this frees the register for, up
+     to its next mention, for each instruction that it adds: a fill, and a store
+     where it [owes_store]. Then, by ranks of [n], a register claimed while the
+     units that would take it are read ([take]), one that is not live but
+     mentioned again, and what is [free], as one never mentioned again is. The
+     lines are counted from the scan's, so that ranks from [i] and from the next
+     line compare. This is a price alone: which writes are stored in the end,
+     [find_stores] decides from the paths. *)
+  let free = 4 * n in
+  let leaving r i =
+    if not (is_live i r) then (3 * n) + next r i
+    else
+      let lines = next r i - !now in
+      if owes_store r then lines else 2 * lines
+  in
+  let until i p = match held.(p) with None -> free | Some r -> leaving r i in
 
   (* What [r] held is evicted. If it is live it has a home from then on, where
      [find_stores] has it stored: what is read next may be what a line before
@@ -719,6 +756,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
   let evict i r =
     if is_live i r then begin
       give_home r real.(r.id);
+      put_out.(r.id) <- !now;
       if next r !now > !now then leave_unneeded r lines.(!now).loop
     end;
     hold r (-1)
@@ -759,10 +797,10 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
      none of [taken]: where it is, if one of its units there is live. If not,
      the one of its choices where no unit holds a register mentioned from line
      [i] on, or is claimed while the units are read, the first [preferred] that
-     is one, or else no live one, or else any: each time the one mentioned or
-     claimed furthest, and of equals the first. Where that one is free, a run of
-     one unit may take another for its bank ([apart]). It is [-1] where each
-     meets [taken]. *)
+     is one, or else no live one, or else any: each time the one that [leaving]
+     ranks highest, or whose claim is furthest, and of equals the first. Where
+     that one is free, a run of one unit may take another for its bank
+     ([apart]). It is [-1] where each meets [taken]. *)
   let take i ?(preferred = []) ~taken units =
     let run = (List.hd units).run in
     let { firsts; member; _ } = run.choices in
@@ -785,7 +823,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
     let until p =
       let claimed = claimed i p in
       if is_own p then free
-      else if claimed < last then Int.min (until i p) (n + claimed)
+      else if claimed < last then Int.min (until i p) ((2 * n) + claimed)
       else until i p
     in
     let later =
@@ -861,6 +899,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
     put i p units;
     let filled r =
       give_home r (p + r.at);
+      put_out.(r.id) <- !now;
       { unit = r; into = p + r.at; from = -1 }
     in
     let now = lines.(i).placed in
@@ -895,10 +934,10 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
     now.fills <- [];
     List.iter (take_turn i) before;
     (* An operand of one unit that no register holds is read from its home, if
-       the instruction can, where each register it could take holds one wanted
-       before it is again. What the line writes anew is not. *)
+       the instruction can, where each register it could take holds one that
+       leaves less readily. What the line writes anew leaves first. *)
     let from_memory r =
-      let again = if List.memq r (defs l) then free else wanted r (i + 1) in
+      let again = if List.memq r (defs l) then free else leaving r (i + 1) in
       let is_it s = List.memq r s in
       let is_sooner p = List.mem p !taken || until i p <= again in
       let places = Array.map (fun p -> p + r.at) r.run.choices.firsts in
@@ -985,11 +1024,11 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
   in
 
   (* Before a loop, what it mentions is given a register where one is left by
-     what its first lines read, which stays: the soonest mentioned first, then
-     that of the fewest units. No trip fills what one fill before the loop can
-     hold. *)
+     what its first lines read, which stays: what leaves least readily first,
+     then that of the fewest units. No trip fills what one fill before the loop
+     can hold. *)
   let start i (loop : Lives.loop) =
-    let order r = (next r (i + 1), order r) in
+    let order r = (leaving r (i + 1), order r) in
     let in_order r0 r1 = Stdlib.compare (order r0) (order r1) in
     let keep taken units =
       let is_own p = List.exists (fun r -> real.(r.id) = p) units in
@@ -1034,9 +1073,13 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
 
   let step i l =
     now := i;
+    want_in l.loop;
     read i l;
     write i l;
-    let enter (loop : Lives.loop) = entered.(loop.last) <- start i loop in
+    let enter (loop : Lives.loop) =
+      want_in (Some loop);
+      entered.(loop.last) <- start i loop
+    in
     Option.iter enter l.opens;
     if ends_loop i l then finish i
   in

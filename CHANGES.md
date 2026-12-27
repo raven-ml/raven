@@ -243,6 +243,8 @@ covers files.
 
 ### Tolk (new)
 
+- A loop with more values than registers keeps a running value in its register and
+  reads a constant again instead, which needs no store.
 - A gate that compares a signed position as an unsigned integer bounds the
   position from 0 whether it reads its bits or casts it, so the needless clamp
   goes and the place is computed in 32 bits. A Q4_K product routed to 8 of 256
