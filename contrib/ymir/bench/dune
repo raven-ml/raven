@@ -12,8 +12,7 @@
 
 ; Not attached to runtest on purpose: run with `dune build --profile release
 ; @bench`, or run the built exe directly. Baselines are of the release profile:
-; dev inlines nothing across modules. [--warm] fills tolk's disk cache with
-; what the cases compile, so the compiled rows compile nothing while measured.
+; dev inlines nothing across modules.
 
 (rule
  (alias bench)
@@ -25,6 +24,4 @@
   ../test/support/survey/hst-acs-drz.fits
   ../test/spk/golden/de440s-2024.bsp)
  (action
-  (progn
-   (run %{exe:bench_ymir.exe} --warm)
-   (run %{exe:bench_ymir.exe}))))
+  (run %{exe:bench_ymir.exe})))

@@ -742,19 +742,12 @@ let checked f x =
 
 let compiled f x = checked (Rune.jit' f) x
 
-(* A case pairs the benchmark with the work that fills its disk cache. A
-   compiled setup already runs the first call in [checked]. *)
 let eager setup f =
-  (Thumper.bench_with_setup ~setup "eager" (fun x -> ignore (f x)), fun () -> ())
+  Thumper.bench_with_setup ~setup "eager" (fun x -> ignore (f x))
 
 let staged name setup =
   let timed (f, x) = ignore (f x) in
-  (Thumper.bench_with_setup ~setup name timed, fun () -> ignore (setup ()))
-
-let warm cases = List.iter (fun (_, prepare) -> prepare ()) cases
-
-let group name cases =
-  (Thumper.group name (List.map fst cases), fun () -> warm cases)
+  Thumper.bench_with_setup ~setup name timed
 
 let row w = function
   | Eager -> eager w.x w.f
@@ -763,12 +756,12 @@ let row w = function
       staged "grad" (fun () ->
           compiled (Rune.grad' (fun x -> Nx.sum (w.f x))) (w.x ()))
 
-let rows w = group w.id (List.map (row w) w.rows)
+let rows w = Thumper.group w.id (List.map (row w) w.rows)
 
 (* A random source is an argument of a compiled call: a Brownian path for a
    stochastic march, a key for quasi-Monte Carlo. *)
 let random_source name input f signature =
-  group name
+  Thumper.group name
     [
       eager input f;
       staged "compiled" (fun () -> checked (Rune.jit signature f) (input ()));
@@ -804,14 +797,11 @@ let suite () = List.map rows workloads @ [ sde (); qmc () ]
 let config = Thumper.Config.(default |> deadline 60.)
 
 let () =
-  match Array.to_list Sys.argv with
-  | [ _; "--warm" ] -> warm (suite ())
-  | _ ->
-      Thumper.run "jera" ~config
-        ~budgets:
-          [
-            Thumper.Budget.no_slower_than 0.05;
-            Thumper.Budget.no_more_alloc_than 0.01;
-          ]
-        (List.map fst (suite ()))
-      |> exit
+  Thumper.run "jera" ~config
+    ~budgets:
+      [
+        Thumper.Budget.no_slower_than 0.05;
+        Thumper.Budget.no_more_alloc_than 0.01;
+      ]
+    (suite ())
+  |> exit

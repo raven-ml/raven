@@ -667,20 +667,11 @@ let suite () =
 let config = Thumper.Config.(default |> deadline 60.)
 
 let () =
-  match Array.to_list Sys.argv with
-  | [ _; "--warm" ] ->
-      (* Each case once, in as few calls as a trial takes: what the setups
-         compile lands in tolk's disk cache, which a measurement then reads. *)
-      ignore
-        (Thumper.measure
-           ~config:Thumper.Config.(config |> samples 3 |> warmup 0.)
-           (suite ()))
-  | _ ->
-      Thumper.run "ymir" ~config
-        ~budgets:
-          [
-            Thumper.Budget.no_slower_than 0.05;
-            Thumper.Budget.no_more_alloc_than 0.01;
-          ]
-        (suite ())
-      |> exit
+  Thumper.run "ymir" ~config
+    ~budgets:
+      [
+        Thumper.Budget.no_slower_than 0.05;
+        Thumper.Budget.no_more_alloc_than 0.01;
+      ]
+    (suite ())
+  |> exit

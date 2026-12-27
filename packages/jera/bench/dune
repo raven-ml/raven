@@ -12,8 +12,7 @@
 
 ; Not attached to runtest on purpose: run with `dune build --profile release
 ; @bench`, or run the built exe directly. Baselines are of the release profile:
-; dev inlines nothing across modules. [--warm] runs each compiled setup once to
-; fill tolk's disk cache before the measurement workers start.
+; dev inlines nothing across modules.
 
 (rule
  (alias bench)
@@ -23,6 +22,4 @@
  (deps
   (glob_files *.thumper))
  (action
-  (progn
-   (run %{exe:bench_jera.exe} --warm)
-   (run %{exe:bench_jera.exe}))))
+  (run %{exe:bench_jera.exe})))

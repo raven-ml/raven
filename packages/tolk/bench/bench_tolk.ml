@@ -1491,32 +1491,26 @@ let chains =
     @ staged ~setup:(selected ~nested:true) "lower-nested-selections"
         (on nvidia))
 
-(* These groups compile kernels in their setups. Warm the disk cache in
-   Thumper's workers so each GPU setup owns its device and buffers. *)
-let kernel_groups () =
-  let cuda = gpu "CUDA" in
-  [
-    lorenz;
-    host;
-    gpu_group cuda "gpt_oss" gpt_oss;
-    gpu_group cuda "stream" (gpu_rows Stream_kernels.all);
-    gpu_group (gpu "NV") "stream-nv" (gpu_rows stream_nv);
-    gpu_group cuda "contract" (fun open_device ->
-        gpu_rows Contract_kernels.all open_device @ core_products open_device);
-    gpu_group cuda "gated" gated;
-    gpu_group cuda "divided" divided;
-    gpu_group (gpu "NV") "gated-nv" gated_nv;
-    gpu_group cuda "folded" folded;
-    gpu_group (gpu "METAL") "folded-metal" folded;
-    launch cuda;
-    lanes;
-  ]
-
 let suite () =
+  let cuda = gpu "CUDA" in
   List.map (fun (name, _) -> program name) Programs.all
-  @ [ outputs; chains ]
-  @ kernel_groups ()
   @ [
+      outputs;
+      chains;
+      lorenz;
+      host;
+      gpu_group cuda "gpt_oss" gpt_oss;
+      gpu_group cuda "stream" (gpu_rows Stream_kernels.all);
+      gpu_group (gpu "NV") "stream-nv" (gpu_rows stream_nv);
+      gpu_group cuda "contract" (fun open_device ->
+          gpu_rows Contract_kernels.all open_device @ core_products open_device);
+      gpu_group cuda "gated" gated;
+      gpu_group cuda "divided" divided;
+      gpu_group (gpu "NV") "gated-nv" gated_nv;
+      gpu_group cuda "folded" folded;
+      gpu_group (gpu "METAL") "folded-metal" folded;
+      launch cuda;
+      lanes;
       Thumper.group "search"
         [
           searches;
@@ -1526,19 +1520,12 @@ let suite () =
     ]
 
 let () =
-  match Array.to_list Sys.argv with
-  | [ _; "--warm" ] ->
-      ignore
-        (Thumper.measure
-           ~config:Thumper.Config.(default |> samples 3 |> warmup 0.)
-           (kernel_groups ()))
-  | _ ->
-      Thumper.run "tolk"
-        ~config:Thumper.Config.(default |> deadline 30.)
-        ~budgets:
-          [
-            Thumper.Budget.no_slower_than 0.05;
-            Thumper.Budget.no_more_alloc_than 0.01;
-          ]
-        (suite ())
-      |> exit
+  Thumper.run "tolk"
+    ~config:Thumper.Config.(default |> deadline 30.)
+    ~budgets:
+      [
+        Thumper.Budget.no_slower_than 0.05;
+        Thumper.Budget.no_more_alloc_than 0.01;
+      ]
+    (suite ())
+  |> exit

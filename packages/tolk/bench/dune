@@ -259,8 +259,7 @@
    (run %{exe:embed.exe} %{graphs}))))
 
 ; Benchmarks serialize across the workspace, since concurrent suites contend for
-; cores and distort what they measure. [--warm] fills tolk's disk cache with the
-; kernels the case setups compile.
+; cores and distort what they measure.
 
 (rule
  (alias bench)
@@ -268,6 +267,4 @@
  (deps
   (glob_files *.thumper))
  (action
-  (progn
-   (run %{exe:bench_tolk.exe} --warm)
-   (run %{exe:bench_tolk.exe}))))
+  (run %{exe:bench_tolk.exe})))
