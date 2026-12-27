@@ -37,7 +37,6 @@ let synced y =
   y
 
 let synced2 (y, z) = (synced y, synced z)
-let synced3 (x, y, z) = (synced x, synced y, synced z)
 
 (* [y] once the work that computes each of its arrays is done. *)
 let synced_all s y =
@@ -400,7 +399,6 @@ let warm name make run =
 
 let pair_fn () = Nx.Ptree.(tensor @-> tensor @-> returns tensor)
 let split_fn () = Nx.Ptree.(tensor @-> returns (pair tensor tensor))
-let svd_fn () = Nx.Ptree.(tensor @-> returns (triple tensor tensor tensor))
 
 (* Uniform host values of [dt] in [[lo, hi)]. *)
 let between dt k lo hi shape =
@@ -884,11 +882,6 @@ let jit_rows () =
     let a = between f32 40 (-1.) 1. [| 64; 8; 8 |] in
     host (Nx.add a (Nx.matrix_transpose a))
   in
-  let symmetric k seed =
-    let a = between f64 seed (-1.) 1. [| k; k |] in
-    host (Nx.add a (Nx.matrix_transpose a))
-  in
-  let sym64 = symmetric 64 60 and sym128 = symmetric 128 61 in
   let angles = between f32 41 (-30.) 30. [| 65536 |] in
   let angles64 = between f64 41 (-30.) 30. [| 65536 |] in
   let bases = between f32 43 0.01 30. [| 65536 |] in
@@ -1123,10 +1116,7 @@ let jit_rows () =
         let f = Rune.jit' (Nx.max ~axes:[ 2; 3 ]) in
         fun () -> f images)
       (fun f -> synced (f ()));
-    (* A compiled variance and root, which scale every lane. *)
-    warm "var-float64-1M"
-      (fun () -> Rune.jit' Nx.var)
-      (fun f -> synced (f x1m));
+    (* A compiled standard deviation, which scales every lane. *)
     warm "std-float64-1M"
       (fun () -> Rune.jit' Nx.std)
       (fun f -> synced (f x1m));
@@ -1352,20 +1342,6 @@ let jit_rows () =
     warm "eigh-float32-64x8x8"
       (fun () -> Rune.jit (split_fn ()) (fun a -> Nx.eigh f32 a))
       (fun f -> synced2 (f sym));
-    (* One call over one uniform symmetric matrix. *)
-    warm "eigh-float64-64"
-      (fun () -> Rune.jit (split_fn ()) (fun a -> Nx.eigh f64 a))
-      (fun f -> synced2 (f sym64));
-    warm "eigh-float64-128"
-      (fun () -> Rune.jit (split_fn ()) (fun a -> Nx.eigh f64 a))
-      (fun f -> synced2 (f sym128));
-    (* One call over the same matrices. *)
-    warm "svd-float64-64"
-      (fun () -> Rune.jit (svd_fn ()) (fun a -> Nx.svd f64 a))
-      (fun f -> synced3 (f sym64));
-    warm "svd-float64-128"
-      (fun () -> Rune.jit (svd_fn ()) (fun a -> Nx.svd f64 a))
-      (fun f -> synced3 (f sym128));
     gaussian ();
     downdate ();
     (* Sines of a buffer's angles in [[-30, 30]]; sines of angles a tanh
