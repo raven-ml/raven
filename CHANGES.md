@@ -256,6 +256,9 @@ covers files.
 - A kernel with more values than registers reads fewer of them back from memory,
   on x86-64 and with `GPU_RENDERERS=NVIDIA`: its instructions are listed by how
   many reads find their value outside of the registers.
+- With `GPU_RENDERERS=NVIDIA`, fewer warps run at once where a kernel's loads
+  then all find registers to go ahead of what reads them. A product of twelve
+  rows of Q8_0 takes 0.77 of the time on an RTX 5000 Ada.
 - Lowering a kernel to machine code allocates 6% less.
 - A kernel on short axes, as one over a batch of 2 by 2 matrices, fills a CPU's
   vector registers with whole matrices, and shuffles less. Scaling them by row

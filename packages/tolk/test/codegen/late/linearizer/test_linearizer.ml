@@ -1221,6 +1221,24 @@ let waits =
   in
   with_pp pp_waits (frequency [ (2, any); (1, without_wait) ])
 
+(* As [waits], a sum that could come up beside a slow line, of as many values as
+   a thread has registers or one fewer, and a branch whose own lines could. *)
+let waits_and_sums =
+  let open Gen in
+  let slow_ones entries launch =
+    { entries; cycles = [ 1; 40; 1; 1 ]; busy = [ 0; 0; 0; 0 ]; launch }
+  in
+  let launch = of_list [ 6; 12 ] in
+  let sum =
+    let+ width = int_range 2 3 and+ launch = launch in
+    let values = List.init width (Fun.const (Made (0, []))) in
+    let sum = [ Made (0, List.init width Fun.id); Store 0 ] in
+    let slow = [ Made (1, []); Made (0, [ 0 ]); Store 0 ] in
+    slow_ones (slow @ values @ sum) launch
+  in
+  let branch = map (slow_ones [ Arm (0, 0); Store 0 ]) launch in
+  frequency [ (6, waits); (2, sum); (1, branch) ]
+
 (* The list of [entries], each line after its sources, and all that a register
    buffer holds read before it is written again. *)
 let few = { Toy.predicates = 1; scalars = 4; tokens = 1 }
@@ -1322,11 +1340,16 @@ let list_of machine entries =
         let r = Ops.replace r ~src:[ past ] in
         line r;
         let within x = Ops.after x [ r ] in
-        let id = ahead () and id' = ahead () in
+        let id = ahead () in
+        let ids = List.init 3 (fun _ -> ahead ()) in
         let one = made "m1" [ any ] [ within (pick us b) ] in
         let two = made ~id "m0" [ any ] [ one ] in
-        let three = made ~id:id' "m3" [ any ] [ within (pick us a) ] in
-        let other = made "m2" [ any ] [ two; three ] in
+        (* All three could come up beside [one], and take a register each. *)
+        let add sum id =
+          let three = made ~id "m3" [ any ] [ within (pick us a) ] in
+          made "m2" [ any ] [ sum; three ]
+        in
+        let other = List.fold_left add two ids in
         let last = Toy.set machine buf (Ops.after other [ start; r ]) in
         line last;
         let e = Ops.end_ last [ r ] in
@@ -1598,17 +1621,19 @@ let ended_first isa need =
   let first = computation need (List.filter (Ops.is Op.Buffer) need) in
   go first (without first need)
 
-(* The registers of each file that a thread may hold in the list that [by_wait]
-   makes of [lines]: those that a launch of [workgroups] lets it, or as many as
-   it holds in [lines]. *)
+(* The registers of each file that a thread may hold in the lists that [by_wait]
+   makes of [lines], or as many as it holds in [lines]: those that a launch of
+   [workgroups] lets it, then all that the files have. *)
 let room ~workgroups (isa : Isa.t) lines =
   let size (f : Isa.file) = List.length f.registers in
   match isa.pace with
   | Some (Waits { room; _ }) ->
       let held = most_held isa (one_by_one lines) in
-      room lines ~workgroups ~threads:1 held
-      |> List.map2 Int.min (List.map size (isa.files 1))
-      |> List.map2 Int.max held
+      let had = List.map size (isa.files 1) in
+      let let_by_launch =
+        List.map2 Int.min had (room lines ~workgroups ~threads:1 held)
+      in
+      List.map (List.map2 Int.max held) [ let_by_launch; had ]
   | _ -> invalid_arg "no thread waits"
 
 (* The line whose write each line of [lines] reads, by unit. *)
@@ -1637,8 +1662,9 @@ let writes_again isa lines =
   go [] lines
 
 (* The order that [by_wait]'s documentation states, a row at a time, where
-   [body] orders a branch's lines and files hold [sizes]. *)
-let one_order ~body ~sizes (isa : Isa.t) lines =
+   [body] orders a branch's lines and files hold [sizes]. [refused] is told
+   where a thread waits while a line that would not wait lacks registers. *)
+let one_order ~body ~sizes ~refused (isa : Isa.t) lines =
   let latency, busy, kept =
     match isa.pace with
     | Some (Waits { latency; busy; kept; _ }) -> (latency, busy, kept)
@@ -1686,12 +1712,12 @@ let one_order ~body ~sizes (isa : Isa.t) lines =
           List.for_all (( >= ) 0) adds
           || List.for_all is_open (List.init (i + 1) Fun.id)
         in
-        let may i u =
+        let could i u =
           let is_read (v, cycle) = (not (comes_after u v)) || cycle <= clock in
           (not (List.exists (comes_after u) (List.take i block)))
           && (instructions u = 0 || List.for_all is_read ends)
-          && (i = 0 || fits i u)
         in
+        let may i u = could i u && (i = 0 || fits i u) in
         let keeps_same u =
           match (ends, u) with
           | ([ last ], _) :: _, [ u ] ->
@@ -1708,7 +1734,9 @@ let one_order ~body ~sizes (isa : Isa.t) lines =
           | found -> found
         in
         match found with
-        | None -> go placed ends ~served (clock + 1) left
+        | None ->
+            if List.exists Fun.id (List.mapi could block) then refused ();
+            go placed ends ~served (clock + 1) left
         | Some i ->
             let u = List.nth block i in
             let start, served =
@@ -1734,10 +1762,32 @@ let one_order ~body ~sizes (isa : Isa.t) lines =
   in
   go [] [] ~served:0 0 all
 
+(* The list within each of [room], and whether a line lacked registers there. *)
+let within ?(in_branch = ignore) ~workgroups isa lines =
+  let list sizes =
+    let lacked = ref false in
+    let refused () = lacked := true in
+    let rec body lines =
+      let refused () =
+        in_branch ();
+        refused ()
+      in
+      one_order ~body ~sizes ~refused isa lines
+    in
+    let ordered = one_order ~body ~sizes ~refused isa lines in
+    (sizes, ordered, !lacked)
+  in
+  List.map list (room ~workgroups isa lines)
+
+(* The first list that lacks none, or the first of all. *)
+let chosen lists =
+  match List.find_opt (fun (_, _, lacked) -> not lacked) lists with
+  | Some list -> list
+  | None -> List.hd lists
+
 let by_rule ~workgroups isa lines =
-  let sizes = room ~workgroups isa lines in
-  let rec order lines = one_order ~body:order ~sizes isa lines in
-  order lines
+  let _, ordered, _ = chosen (within ~workgroups isa lines) in
+  ordered
 
 let by_wait =
   let lines = Testable.(list (make ~equal:( == ) ~pp:Ops.pp)) in
@@ -1837,6 +1887,24 @@ let by_wait =
           equal lines of_six (ordered ~workgroups:12 before);
           let of_four = [ x; a; b; c; to_a; to_b; to_c ] in
           equal lines of_four (ordered ~workgroups:4 before));
+      (* The list holds two registers. [c] would come up beside [slow] and [b],
+         and finds a third register where fewer groups run. A thread has no
+         fourth for [e]. *)
+      test "fewer groups run where all lines then have room" (fun () ->
+          let slow = made "m1" [] in
+          let a = made "m0" [ slow ] in
+          let b = made "m0" [] and c = made "m0" [] and e = made "m0" [] in
+          let of_two = made "m0" [ b; c ]
+          and of_three = made "m0" [ b; c; e ] in
+          let store u = Ops.ins ~dtype:Void (fresh ()) "store" [ u ] in
+          let to_a = store a in
+          let two = store of_two and three = store of_three in
+          equal lines
+            [ slow; b; c; of_two; a; to_a; two ]
+            (ordered ~workgroups:12 [ slow; a; to_a; b; c; of_two; two ]);
+          equal lines
+            [ slow; b; c; a; to_a; e; of_three; three ]
+            (ordered ~workgroups:12 [ slow; a; to_a; b; c; e; of_three; three ]));
       prop "a register is held where a path reads it before it writes it" waits
         (fun w ->
           let isa = isa_of w in
@@ -1939,7 +2007,8 @@ let by_wait =
           if is_block then
             let early = ended_first isa need in
             equal lines (if found early < found need then early else need) after);
-      prop "lines come up by the rule it states" ~count:100 waits (fun w ->
+      prop "lines come up by the rule it states" ~count:100 waits_and_sums
+        (fun w ->
           let isa = isa_of w in
           let before = list_of machine w.entries in
           let workgroups = w.launch in
@@ -1982,12 +2051,20 @@ let by_wait =
                   (by_rule ~workgroups without_kept before)));
           cover "a launch too small for the groups that the list lets run"
             (room ~workgroups isa before <> room ~workgroups:12 isa before);
-          let room = room ~workgroups isa before in
+          let lacks_in_branch = ref false in
+          let in_branch () = lacks_in_branch := true in
+          let lists = within ~in_branch ~workgroups isa before in
+          let lacking = List.map (fun (_, _, lacked) -> lacked) lists in
+          cover "a list that has room where fewer groups run"
+            (lacking = [ true; false ]);
+          cover "a list that lacks room there too" (lacking = [ true; true ]);
+          cover "a line of a branch that lacks room" !lacks_in_branch;
+          let sizes, expected, _ = chosen lists in
           List.iter2
             (fun than held -> at_most ~msg:"held at most" int ~than held)
-            room
+            sizes
             (most_held isa (rows ~body:Fun.id after));
-          equal lines (by_rule ~workgroups isa before) after);
+          equal lines expected after);
     ]
 
 (* Kernels of a workgroup of two, for what their lists store: what each entry

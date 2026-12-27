@@ -1041,7 +1041,8 @@ end)
    where lines that free the same are asked as one whether they fit. The [first]
    line not yet placed is always in one of the two and always fits, so that
    waiting for what is coming ends. *)
-let spread ~own ~sources ~latency ~busy ~kept (freed, fits, hold) lines =
+let spread ~own ~sources ~latency ~busy ~kept ~refused (freed, fits, hold) lines
+    =
   let effects = effects ~own lines lines in
   let lines = to_array lines in
   let count = Array.length lines in
@@ -1173,6 +1174,8 @@ let spread ~own ~sources ~latency ~busy ~kept (freed, fits, hold) lines =
             place i;
             go ()
         | _, Some (at, _) ->
+            if List.exists (fun (_, p) -> not (Places.is_empty !p)) !ready then
+              refused ();
             clock := at;
             go ()
         | _, None -> ())
@@ -1198,27 +1201,28 @@ let reads_outside ~threads (isa : Isa.t) ~lines order =
 let wait ~workgroups ~threads ~files (isa : Isa.t) names lines =
   match isa.pace with
   | Some (Waits { latency; busy; kept; room }) ->
-      (* What files may hold: as many as they have and the launch lets them, or
-         as many as they do. It is of all lines, those of a branch among
-         them. *)
+      (* What files hold is of all lines, those of a branch among them. *)
       let whole = values_of names ~own:(fun u -> [ u ]) lines in
-      let size =
-        let count (file : Isa.file) = List.length file.registers in
-        let held = Array.to_list (most ~files whole lines) in
-        room lines ~workgroups ~threads held
-        |> List.map2 Int.min (List.map count files)
-        |> List.map2 Int.max held |> Array.of_list
+      let held = Array.to_list (most ~files whole lines) in
+      let had =
+        List.map (fun (f : Isa.file) -> List.length f.registers) files
       in
+      (* What they may hold: as many as they have and the launch lets them in
+         [few], or all that they have in [all], and as many as they do in
+         both. *)
+      let size most = Array.of_list (List.map2 Int.max held most) in
+      let few =
+        size (List.map2 Int.min had (room lines ~workgroups ~threads held))
+      and all = size had in
       let is_folded = List.exists Isa.gives_value lines in
-      let rec list lines =
+      let rec list ~size ~refused lines =
+        let list = list ~size ~refused in
         let lines, own, sources = folded ~list lines in
         let values = if is_folded then values_of names ~own lines else whole in
         let ((_, _, hold) as moving) = moving ~files ~size values lines in
+        let spread = spread ~own ~sources ~latency ~busy ~kept ~refused in
         let close (order, block) =
-          let block = List.rev block in
-          List.rev_append
-            (spread ~own ~sources ~latency ~busy ~kept moving block)
-            order
+          List.rev_append (spread moving (List.rev block)) order
         in
         let add (order, block) u =
           if is_bound u then begin
@@ -1230,7 +1234,17 @@ let wait ~workgroups ~threads ~files (isa : Isa.t) names lines =
         in
         List.rev (close (List.fold_left add ([], []) lines))
       in
-      list lines
+      let listed size =
+        let has_room = ref true in
+        let refused () = has_room := false in
+        let lines = list ~size ~refused lines in
+        (lines, !has_room)
+      in
+      let ordered, has_room = listed few in
+      if has_room || few = all then ordered
+      else
+        let fewer_groups, has_room = listed all in
+        if has_room then fewer_groups else ordered
   | Some (Holds _) | None -> lines
 
 let by_need ~threads (isa : Isa.t) lines =
