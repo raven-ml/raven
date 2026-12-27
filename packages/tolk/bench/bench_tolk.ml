@@ -5,10 +5,13 @@
    makes the tensor graph a prepared graph, [kernel_graph] a kernel graph,
    [schedule] a linear of calls, [codegen] each kernel a lowered sink,
    [linearize] each lowered sink instructions, and [render] each kernel's
-   program C source. [warm] is what a later process runs instead of them all: it
-   reads the schedule and each kernel's program back from the disk cache.
+   program C source. [warm] is what a later process runs instead of them all
+   where the disk keeps no compiled function whole, as after an edit that leaves
+   the kernels as they were: it reads the schedule and each kernel's program
+   back and encodes the program's instructions.
 
-   Kernels are lowered and rendered for the CPU's C renderer, on a fixed
+   Kernels are lowered and rendered for the CPU's C renderer, and [warm]'s in
+   x86-64's instructions, which such a host runs by default, each on a fixed
    architecture, so every machine times the same work. Nothing is compiled.
 
    [search/linearize] times a beam search's lowering of a candidate up to its
@@ -181,26 +184,32 @@ let instructions name =
     (fun k -> Ops.src (Ops.nth (Codegen.linearize k renderer) 1))
     (kernels name)
 
-(* The keys under which [name]'s schedule and programs are put in the disk
-   cache's table "bench", for [warm] to read back. *)
+(* The keys under which [name]'s schedule and programs, up to their source, are
+   put in the disk cache's table "bench", for [warm] to read back. *)
 let kept name =
-  let linear = schedule name in
-  let graphs =
-    linear :: List.map (fun k -> Codegen.to_program k renderer) (kernels name)
+  let keep i g =
+    let key = Printf.sprintf "%s %d" name i in
+    Helpers.Diskcache.put ~table:"bench" key (Graph.to_string g);
+    key
   in
-  List.mapi
-    (fun i g ->
-      let key = Printf.sprintf "%s %d" name i in
-      Helpers.Diskcache.put ~table:"bench" key (Graph.to_string g);
-      key)
-    graphs
+  let up_to_source k =
+    let prg = Codegen.to_program k x86_64 in
+    Ops.replace prg ~src:(List.take 3 (Ops.src prg))
+  in
+  let programs = List.map up_to_source (kernels name) in
+  (keep 0 (schedule name), List.mapi (fun i p -> keep (i + 1) p) programs)
 
-let warm keys =
-  List.map
-    (fun key ->
-      Graph.cached ~table:"bench" ~key (fun () ->
-          failwith ("bench: no entry " ^ key)))
-    keys
+let warm (schedule, programs) =
+  let read key =
+    let missing () = failwith ("bench: no entry " ^ key) in
+    fst (Graph.cached ~table:"bench" ~key missing)
+  in
+  let encoded prg =
+    match x86_64.output with
+    | Instructions isa -> isa.asm prg (Ops.nth prg 1)
+    | Source _ -> invalid_arg "bench: x86-64's programs are instructions"
+  in
+  (read schedule, List.map (fun key -> encoded (read key)) programs)
 
 (* A stage whose allocation the collector decides is two cases: its time, and
    [<stage>-fresh], its words with a full collection before each call, apart

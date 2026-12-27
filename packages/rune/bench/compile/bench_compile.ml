@@ -18,9 +18,9 @@
    GPU, whose pipelines Metal builds: each is left out without its GPU.
 
    A [warm/] case's sample is a later process's first call: the case's setup
-   compiles it into a disk cache, which each sample's process reads its
-   schedules and programs back from, on as many domains as tolk's default
-   [PARALLEL] gives.
+   compiles it into a disk cache, which each sample's process reads the compiled
+   function back from, whole. tolk's own [warm] rows read schedules and programs
+   back one by one.
 
    [--hold GPU] opens a vendor's first GPU, says so on its output and keeps it
    open until its input ends.
