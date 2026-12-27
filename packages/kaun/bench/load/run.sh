@@ -7,7 +7,8 @@
 set -eu
 root=$(cd "$(dirname "$0")/../../../.." && pwd)
 exe="$root/_build/default/packages/kaun/bench/load/bench_load.exe"
-(cd "$root" && dune build packages/kaun/bench/load/bench_load.exe)
+(cd "$root" && dune build --profile release \
+  packages/kaun/bench/load/bench_load.exe)
 
 # [peak out command...] runs the command with its output in [out] and prints
 # the process's peak memory: macOS reports the peak memory footprint in bytes,

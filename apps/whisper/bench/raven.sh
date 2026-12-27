@@ -4,8 +4,8 @@
 #
 #   apps/whisper/bench/raven.sh cuda|cpu [MODEL...]
 #
-# from the repository's root, after `dune build apps/whisper`. It reads
-# fetch.py's files.
+# from the repository's root, after `dune build --profile release
+# apps/whisper`. It reads fetch.py's files.
 #   encoder/MODEL               the encoder alone on the clip's first window,
 #                               by bench_whisper.exe --recording, the median
 #                               of 5 calls after 1
