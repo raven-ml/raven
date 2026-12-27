@@ -2781,6 +2781,9 @@ module Make () : S = struct
       let has r = (Ops.param_arg_of r).slot < most in
       let registers = List.filter has general_file in
       let general = { Isa.registers; overflow = Frame; banks } in
+      (* The registers that threads meet by are made only as a list is readied
+         for allocation. None else is in their file, so a list made before then
+         counts the others right. *)
       [
         { Isa.registers = convergence_file; overflow = Refused; banks = 1 };
         { registers = predicate_file; overflow = Into general; banks = 1 };

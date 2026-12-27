@@ -361,6 +361,9 @@ let holding ~held ~starts ~latency =
 let with_registers general (isa : Isa.t) =
   { isa with files = (Toy.isa { Toy.general; vector = 0 }).files }
 
+(* A set whose lists need no more registers than it has. *)
+let roomy = with_registers 1000 unstated
+
 (* Between a branch's range and its end stand only lines that run in it. *)
 let branches_whole sink lines =
   let runs_in = runs_in (Ops.toposort ~calls:Skip sink) in
@@ -1048,21 +1051,25 @@ let by_need =
           cover "room, and another order by need"
             (has_room && not (is_upward need));
           cover "no room" ((not has_room) && held need > registers);
+          let found =
+            let lines = each @ [ Ops.group stores ] in
+            Linearizer.reads_outside ~threads:1 isa ~lines
+          in
           if has_room then equal lines stores (List.filter is_store after)
-          else at_most int ~than:(Int.max registers (held need)) (held after));
-      prop "lines held whole take no more registers than by need, or fit"
-        ~count:100 web (fun entries ->
+          else at_most int ~than:(found need) (found after));
+      prop "lines held whole read no more from outside than by need" ~count:100
+        web (fun entries ->
           let before = stores_of entries in
-          let registers = 8 in
+          let registers = 20 in
           let isa =
             with_registers registers (holding ~held:2000 ~starts:1 ~latency:1)
           in
           let need = Linearizer.by_need ~threads:1 unstated before in
           let after = Linearizer.by_need ~threads:1 isa before in
           cover "another order" (not (List.equal ( == ) need after));
-          let most = held need in
-          cover "more than fit" (most > registers);
-          at_most int ~than:(Int.max registers most) (held after));
+          let found = Linearizer.reads_outside ~threads:1 isa ~lines:before in
+          cover "more than fit" (found need > 0);
+          at_most int ~than:(found need) (found after));
       prop "a tree holds the fewest values at once" ~count:200 tree (fun t ->
           let before, _ = lines_of t in
           cover "an operand that needs more than the one before it"
@@ -1132,6 +1139,29 @@ type waits = {
 
 let kinds = 4
 
+let pp_waits ppf { entries; cycles; launch } =
+  Format.fprintf ppf "@[<v>%a@,cycles %a@,launch %d@]" pp_entries entries
+    Format.(pp_print_list ~pp_sep:pp_print_space pp_print_int)
+    cycles launch
+
+(* One block, of values in the few registers that later lines read. *)
+let crowded =
+  let open Gen in
+  let index = int_range 0 9 in
+  let sum = map (fun (k, (x, y)) -> Made (k, [ x; y ])) in
+  let entry =
+    frequency
+      [
+        (4, map (fun x -> Few x) index);
+        (3, sum (pair (int_range 0 (kinds - 1)) (pair index index)));
+        (3, map (fun x -> Store x) index);
+        (2, map (fun (k, x) -> Set (k, x)) (pair (int_range 0 1) index));
+        (1, map (fun k -> Get k) (int_range 0 1));
+      ]
+  in
+  let+ entries = list ~size:(int_range 8 16) entry in
+  { entries; cycles = List.init kinds (Fun.const 1); launch = 1 }
+
 let waits =
   let open Gen in
   let index = int_range 0 9 in
@@ -1154,16 +1184,17 @@ let waits =
     ]
   in
   let rec entries depth =
-    let loop () =
-      (1, map (fun entries -> Loop entries) (entries (depth - 1)))
+    let loop () = map (fun entries -> Loop entries) (entries (depth - 1)) in
+    (* A sum: each trip reads a buffer, and writes it for the next. *)
+    let sum () =
+      let+ k = int_range 0 1
+      and+ x = index
+      and+ entries = entries (depth - 1) in
+      Loop ((Get k :: entries) @ [ Set (k, x) ])
     in
-    list ~size:(int_range 0 14)
-      (frequency (if depth = 0 then straight else loop () :: straight))
-  in
-  let pp ppf { entries; cycles; launch } =
-    Format.fprintf ppf "@[<v>%a@,cycles %a@,launch %d@]" pp_entries entries
-      Format.(pp_print_list ~pp_sep:pp_print_space pp_print_int)
-      cycles launch
+    let loops = if depth = 0 then [] else [ (1, loop ()); (1, sum ()) ] in
+    let most = if depth = 2 then 14 else 4 in
+    list ~size:(int_range 0 most) (frequency (loops @ straight))
   in
   let launch = of_list [ 1; 2; 3; 4; 6; 12 ] in
   let any =
@@ -1184,7 +1215,7 @@ let waits =
     let entries = each :: arm :: more in
     { entries; cycles = List.init kinds (Fun.const 1); launch }
   in
-  with_pp pp (frequency [ (2, any); (1, without_wait) ])
+  with_pp pp_waits (frequency [ (2, any); (1, without_wait) ])
 
 (* The list of [entries], each line after its sources, and all that a register
    buffer holds read before it is written again. *)
@@ -1324,57 +1355,282 @@ let rec rows ~body = function
   | u :: rest -> [ u ] :: rows ~body rest
   | [] -> []
 
-(* The units of each file that hold a value between the rows [before] and the
-   rows [after]. A compare, or a jump, reads where its reader does too. *)
-let held (isa : Isa.t) before after =
+(* The units that a line of [lines] reads and writes, and those of each file
+   that hold a value between the rows [before] of [lines], the last first, and
+   the rows [after]: a path from there reads each before it writes it. An
+   instruction reads its sources, and a line what a compare or a jump listed
+   again before it reads. Last, the units that are one value with a unit: its
+   register's if no line names a part of that. *)
+let units (isa : Isa.t) lines =
   let is_again u =
     match Isa.code u with Some ("cmp" | "jge") -> true | _ -> false
   in
   let rec operands u =
-    let of_source s = if is_again s then operands s else [ s ] in
+    let of_source s =
+      if is_again s then operands s else if Ops.is Op.Call u then [ s ] else []
+    in
     List.concat_map of_source (Ops.src_without_body u)
   in
-  let register r = match Isa.part_of r with Some (r, _, _) -> r | None -> r in
-  let reads u = List.filter_map Isa.vdef (operands u) in
-  let reads = List.concat_map reads (List.concat after) |> List.map register in
-  let is_read (d : Isa.defined) = List.memq d.name reads in
-  let written = List.concat_map (Isa.defined isa) (List.concat before) in
-  let add names (d : Isa.defined) =
-    if List.exists (fun (d' : Isa.defined) -> d'.name == d.name) names then
-      names
-    else d :: names
+  let whole r = match Isa.part_of r with Some (r, _, _) -> r | None -> r in
+  (* The first of the numbers that each register's units go by, and one that it
+     may be. *)
+  let registers = Ops.Tbl.create 64 and count = ref 0 in
+  let state (d : Isa.defined) =
+    let r = whole d.name and choice = List.hd d.choices in
+    if not (Ops.Tbl.mem registers r) then begin
+      Ops.Tbl.replace registers r (!count, choice);
+      count := !count + Isa.units choice
+    end
   in
-  let live = List.fold_left add [] (List.filter is_read written) in
+  List.iter (fun u -> List.iter state (Isa.defined isa u)) lines;
+  let units name =
+    match (Ops.Tbl.find_opt registers (whole name), Isa.part_of name) with
+    | None, _ -> []
+    | Some (first, _), Some (_, k, n) -> List.init n (fun i -> first + k + i)
+    | Some (first, r), None -> List.init (Isa.units r) (fun i -> first + i)
+  in
+  let read s = Option.fold (Isa.vdef s) ~none:[] ~some:units in
+  let write (d : Isa.defined) = units d.name in
+  let named = Ops.Tbl.create 64 in
+  let name u =
+    let reads = List.concat_map read (operands u) in
+    Ops.Tbl.replace named u (reads, List.concat_map write (Isa.defined isa u))
+  in
+  List.iter name lines;
   let slot r = (Ops.param_arg_of r).slot in
-  let units_in (file : Isa.file) (d : Isa.defined) =
-    let is_first r = slot r = slot (List.hd d.choices) in
-    if List.exists is_first file.registers then Isa.units (List.hd d.choices)
-    else 0
+  let units_in (file : Isa.file) =
+    let is_in r = List.exists (fun r' -> slot r' = slot r) file.registers in
+    let add name (_, r) found = if is_in r then units name @ found else found in
+    Ops.Tbl.fold add registers []
   in
-  let sum file = List.fold_left (fun n d -> n + units_in file d) 0 live in
-  List.map sum (isa.files 1)
+  let files = List.map units_in (isa.files 1) in
+  let held before after =
+    let lines = Array.of_list (List.concat (List.rev before @ after)) in
+    let place = Ops.Tbl.create 64 and ends = Ops.Tbl.create 8 in
+    let find i u =
+      Ops.Tbl.replace place u i;
+      if Ops.is Op.End u then Ops.Tbl.replace ends (Ops.nth u 1) i
+    in
+    Array.iteri find lines;
+    let next i =
+      let u = lines.(i) in
+      if Isa.is_branch u then [ i + 1; Ops.Tbl.find ends u + 1 ]
+      else if Ops.is Op.End u && not (Isa.is_branch (Ops.nth u 1)) then
+        [ i + 1; Ops.Tbl.find place (Ops.nth u 1) + 1 ]
+      else [ i + 1 ]
+    in
+    let is_held unit =
+      let met = Array.make (Array.length lines) false in
+      let rec is_read i =
+        if i = Array.length lines || met.(i) then false
+        else begin
+          met.(i) <- true;
+          let reads, writes = Ops.Tbl.find named lines.(i) in
+          List.mem unit reads
+          || ((not (List.mem unit writes)) && List.exists is_read (next i))
+        end
+      in
+      is_read (List.length (List.concat before))
+    in
+    List.map (List.filter is_held) files
+  in
+  let is_split r =
+    let is_part name =
+      match Isa.part_of name with Some (w, _, _) -> w == r | None -> false
+    in
+    let names_part u =
+      List.exists is_part (List.filter_map Isa.vdef (operands u))
+      || List.exists
+           (fun (d : Isa.defined) -> is_part d.name)
+           (Isa.defined isa u)
+    in
+    List.exists names_part lines
+  in
+  let split = Ops.Tbl.create 64 in
+  Ops.Tbl.iter (fun r _ -> Ops.Tbl.replace split r (is_split r)) registers;
+  let value unit =
+    let add r (first, choice) found =
+      let all = List.init (Isa.units choice) (fun i -> first + i) in
+      if List.mem unit all && not (Ops.Tbl.find split r) then all else found
+    in
+    Ops.Tbl.fold add registers [ unit ]
+  in
+  (Ops.Tbl.find named, held, value)
+
+(* How many units of each file hold a value there. *)
+let held isa lines =
+  let _, held, _ = units isa lines in
+  fun before after -> List.map List.length (held before after)
 
 (* The most units of each file held after one of [rows]. *)
 let most_held (isa : Isa.t) rows =
+  let held = held isa (List.concat rows) in
   let rec at_most most before = function
     | [] -> most
     | u :: after ->
         let before = u :: before in
-        at_most (List.map2 Int.max most (held isa before after)) before after
+        at_most (List.map2 Int.max most (held before after)) before after
   in
   let none = List.map (Fun.const 0) (isa.files 1) in
   at_most none [] rows
 
-(* The registers of each file that a launch of [workgroups] lets a thread hold
-   in the lists that [by_wait] makes of [lines]. *)
+let one_by_one = List.map (fun u -> [ u ])
+
+(* How many reads of [rows], an order of [lines], find their value outside of
+   the registers, and whether one stays outside while its file has a register
+   free. A row reads and writes as one line. A file is the units in its
+   registers, the last named first, and those outside of them. A line that is
+   the last to hold a register, as the end of a loop whose next trip reads it,
+   reads it too. *)
+let reads_outside (isa : Isa.t) ~lines rows =
+  let named, held, value = units isa lines in
+  let without us = List.filter (fun u -> not (List.mem u us)) in
+  let rec make_room size (inside, outside) =
+    match List.rev inside with
+    | last :: _ when List.length inside > size ->
+        let us = value last in
+        make_room size (without us inside, us @ outside)
+    | _ -> (inside, outside)
+  in
+  let sizes =
+    List.map (fun (f : Isa.file) -> List.length f.registers) (isa.files 1)
+  in
+  (* [us] are named, of which a file has some inside and some outside. *)
+  let name size us (inside, outside) =
+    make_room size (List.sort compare us @ without us inside, without us outside)
+  in
+  let place row size (before, after) file =
+    let reads, writes = List.split (List.map named row) in
+    let reads = List.concat reads and writes = List.concat writes in
+    let is_read r = List.mem r reads || not (List.mem r after) in
+    let is_held r = List.mem r after in
+    let read = List.filter is_read before in
+    let found = List.filter (fun r -> List.mem r (snd file)) read in
+    let inside, outside = name size read file in
+    let kept = (List.filter is_held inside, List.filter is_held outside) in
+    (List.length found, name size (List.filter is_held writes) kept)
+  in
+  let rec go found waits before files = function
+    | [] -> (found + List.length (List.concat_map snd files), waits)
+    | row :: after ->
+        let held_before = held before (row :: after) in
+        let held_after = held (row :: before) after in
+        let placed =
+          List.map2 (place row) sizes (List.combine held_before held_after)
+          |> List.map2 (fun file place -> place file) files
+        in
+        let found = List.fold_left (fun n (k, _) -> n + k) found placed in
+        let files = List.map snd placed in
+        let is_free size (inside, outside) =
+          outside <> [] && List.length inside < size
+        in
+        let waits = waits || List.exists2 is_free sizes files in
+        go found waits (row :: before) files after
+  in
+  let at_start us = (List.rev (List.sort compare us), []) in
+  go 0 false [] (List.map at_start (held [] rows)) rows
+
+(* The order of the lines of [need], one block by need and its end, that
+   [by_need]'s documentation states for a list past its file, every line that
+   may come next weighed at each step. *)
+let ended_first isa need =
+  let named, held, _ = units isa need in
+  let last, need = List.partition is_bound need in
+  let holds u = Ops.dtype u <> Dtype.Void && not (Ops.is_literal u) in
+  let sources u = List.filter (fun s -> List.memq s need) (Ops.src u) in
+  let needs = Ops.Tbl.create 64 in
+  let need_of u = Ops.Tbl.find needs u in
+  let operands u =
+    List.stable_sort
+      (fun a b -> Int.compare (need_of b) (need_of a))
+      (sources u)
+  in
+  let count u =
+    let own = Bool.to_int (holds u) in
+    let add (before, most) s =
+      (before + Bool.to_int (holds s), Int.max most (before + need_of s))
+    in
+    let _, most = List.fold_left add (0, 0) (operands u) in
+    Ops.Tbl.replace needs u (Int.max own most)
+  in
+  List.iter count need;
+  let is_read u = List.exists (fun v -> List.memq u (sources v)) need in
+  let without us = List.filter (fun u -> not (List.memq u us)) in
+  let held placed left =
+    List.concat (held (List.map (fun u -> [ u ]) placed) [ left; last ])
+  in
+  (* The lines of [left] that [us] take, and they, the last first. *)
+  let computation left us =
+    let rec add listed u =
+      if List.memq u listed || not (List.memq u left) then listed
+      else u :: List.fold_left add listed (operands u)
+    in
+    List.fold_left add [] us
+  in
+  let rec go placed left =
+    let before = held placed left in
+    let ends_a_read u =
+      let reads, _ = named u in
+      let after = held (u :: placed) (without [ u ] left) in
+      let is_ended r = List.mem r before && not (List.mem r after) in
+      List.exists is_ended reads && List.length after <= List.length before
+    in
+    let may_come =
+      List.filter (fun u -> (not (is_read u)) || ends_a_read u) left
+    in
+    let weigh u =
+      let us = computation left [ u ] in
+      let is_other v = v != u && List.memq v may_come in
+      if List.exists is_other us then None
+      else Some (List.length (held (us @ placed) (without us left)), us)
+    in
+    match List.filter_map weigh may_come with
+    | [] -> List.rev_append placed last
+    | first :: rest ->
+        let least a b = if fst b < fst a then b else a in
+        let _, us = List.fold_left least first rest in
+        go (us @ placed) (without us left)
+  in
+  let first = computation need (List.filter (Ops.is Op.Buffer) need) in
+  go first (without first need)
+
+(* The registers of each file that a thread may hold in the list that [by_wait]
+   makes of [lines]: those that a launch of [workgroups] lets it, or as many as
+   it holds in [lines]. *)
 let room ~workgroups (isa : Isa.t) lines =
   let size (f : Isa.file) = List.length f.registers in
   match isa.pace with
   | Some (Waits { room; _ }) ->
-      room lines ~workgroups ~threads:1
-        (most_held isa (List.map (fun u -> [ u ]) lines))
+      let held = most_held isa (one_by_one lines) in
+      room lines ~workgroups ~threads:1 held
       |> List.map2 Int.min (List.map size (isa.files 1))
+      |> List.map2 Int.max held
   | _ -> invalid_arg "no thread waits"
+
+(* The line whose write each line of [lines] reads, by unit. *)
+let writers isa lines =
+  let named, _, _ = units isa lines in
+  let last = Hashtbl.create 16 in
+  let read u =
+    let reads, writes = named u in
+    let read = List.map (fun r -> Hashtbl.find_opt last r) reads in
+    List.iter (fun r -> Hashtbl.replace last r u) writes;
+    (u, read)
+  in
+  List.map read lines
+
+(* Whether two lines of [lines] between the same two bounds write one unit. *)
+let writes_again isa lines =
+  let named, _, _ = units isa lines in
+  let rec go written = function
+    | [] -> false
+    | u :: rest when is_bound u -> go [] rest
+    | u :: rest ->
+        let _, writes = named u in
+        List.exists (fun r -> List.mem r written) writes
+        || go (writes @ written) rest
+  in
+  go [] lines
 
 (* The order that [by_wait]'s documentation states, a row at a time, where
    [body] orders a branch's lines and files hold [sizes]. *)
@@ -1384,6 +1640,7 @@ let one_order ~body ~sizes (isa : Isa.t) lines =
     | Some (Waits { latency; kept; _ }) -> (latency, kept)
     | _ -> invalid_arg "no thread waits"
   in
+  let held = held isa lines in
   let is_compare c =
     let reads u =
       Ops.is Op.Call u
@@ -1406,15 +1663,20 @@ let one_order ~body ~sizes (isa : Isa.t) lines =
     | u :: rest when starts_block u -> go (u :: placed) [] 0 rest
     | left -> (
         let block = List.take_while (Fun.negate starts_block) left in
-        let fits i u =
+        let after =
           let after j =
-            held isa (List.take j left @ placed) (List.drop j left)
+            let passed = List.rev (List.take j left) in
+            lazy (held (passed @ placed) (List.drop j left))
           in
-          let then_ = held isa (u :: placed) (List.filter (( != ) u) left) in
-          let adds = List.map2 ( - ) then_ (after 0) in
+          Array.init (List.length block) after
+        in
+        let fits i u =
+          let then_ = held (u :: placed) (List.filter (( != ) u) left) in
+          let adds = List.map2 ( - ) then_ (Lazy.force after.(0)) in
           let has_room size (held, n) = n <= 0 || held + n <= size in
           let is_open j =
-            List.for_all2 has_room sizes (List.combine (after j) adds)
+            let after = Lazy.force after.(j) in
+            List.for_all2 has_room sizes (List.combine after adds)
           in
           List.for_all (( >= ) 0) adds
           || List.for_all is_open (List.init (i + 1) Fun.id)
@@ -1497,10 +1759,11 @@ let by_wait =
   let made name xs =
     Ops.ins ~regs:[ Isa.one_of (Toy.general machine) ] (fresh ()) name xs
   in
-  let ordered =
-    let isa = isa_of { entries = []; cycles = [ 1; 9; 1; 1 ]; launch = 12 } in
-    fun ?(workgroups = 1) -> Linearizer.by_wait ~workgroups ~threads:1 isa
+  let isa = isa_of { entries = []; cycles = [ 1; 9; 1; 1 ]; launch = 12 } in
+  let ordered ?(workgroups = 1) =
+    Linearizer.by_wait ~workgroups ~threads:1 isa
   in
+  let line = Testable.make ~equal:( == ) ~pp:Ops.pp in
   group "by_wait"
     [
       test "a set that states no wait keeps the order" (fun () ->
@@ -1552,6 +1815,108 @@ let by_wait =
           equal lines of_six (ordered ~workgroups:12 before);
           let of_four = [ x; a; b; c; to_a; to_b; to_c ] in
           equal lines of_four (ordered ~workgroups:4 before));
+      prop "a register is held where a path reads it before it writes it" waits
+        (fun w ->
+          let isa = isa_of w in
+          let lines = list_of machine w.entries in
+          let rec carries = function
+            | Loop (Get _ :: _) -> true
+            | Loop entries -> List.exists carries entries
+            | _ -> false
+          in
+          cover "a register that the next trip reads"
+            (List.exists carries w.entries);
+          cover "a register that a branch may write again"
+            (List.exists (function Arm _ -> true | _ -> false) w.entries);
+          equal (list int)
+            (most_held isa (one_by_one lines))
+            (Linearizer.most_held ~threads:1 isa lines));
+      prop "the value named longest ago stays outside until it is read" waits
+        (fun w ->
+          let isa = isa_of w in
+          let lines = list_of machine w.entries in
+          let found, waits = reads_outside isa ~lines (one_by_one lines) in
+          cover "a read finds its value outside" (found > 0);
+          cover "a value stays outside though a register is free" waits;
+          equal int found (Linearizer.reads_outside ~threads:1 isa ~lines lines));
+      (* Two stores read [a] and [b], and two [c] and [d]. By need the four are
+         held at once, and three registers hold them only where the second store
+         of [a] and [b] comes before [c]. *)
+      test "by need, past a file, what ends values comes early" (fun () ->
+          let value () = made "m0" [] in
+          let store xs = Ops.ins ~dtype:Void (fresh ()) "store" xs in
+          let a = value () and b = value () in
+          let c = value () and d = value () in
+          let ab = store [ a; b ] and cd = store [ c; d ] in
+          let ab' = store [ a; b ] and cd' = store [ c; d ] in
+          let before = [ a; b; ab; c; d; cd; ab'; cd' ] in
+          equal ~msg:"four registers" lines before
+            (Linearizer.by_need ~threads:1 (with_registers 4 isa) before);
+          equal ~msg:"three registers" lines
+            [ a; b; ab; ab'; c; d; cd; cd' ]
+            (Linearizer.by_need ~threads:1 isa before));
+      test "by need, a value that only a branch writes is held too" (fun () ->
+          let listed = ref [] in
+          let rec line u =
+            if not (List.memq u !listed) then begin
+              List.iter line (Ops.src_without_body u);
+              listed := u :: !listed
+            end
+          in
+          let store xs = Ops.ins ~dtype:Void (fresh ()) "store" xs in
+          (* The register that a branch by itself writes, after it. *)
+          let branched k =
+            let buf =
+              Shape.placeholder ~slot:(-1 - k) ~addrspace:Reg [ 1 ] Dtype.Int32
+            in
+            let past = Ops.ins ~dtype:Void (fresh ()) "jge" [] in
+            let r = Ops.range ~axis_type:Loop (Int 1) [ k ] in
+            let r = Ops.replace r ~src:[ past ] in
+            let x = made "m0" [ Ops.after (fresh ()) [ r ] ] in
+            Ops.after buf [ Ops.end_ (Toy.set machine buf x) [ r ] ]
+          in
+          let b = branched 0 and d = branched 1 in
+          let a = made "m0" [] and c = made "m0" [] in
+          let ab = store [ a; b ] and cd = store [ c; d ] in
+          let ab' = store [ a; b ] and cd' = store [ c; d ] in
+          (* The branches may be skipped, so [b] and [d] are held from the
+             start: with [a] and [c] that is four, in three registers. *)
+          let last = [ a; ab; c; cd; ab'; cd' ] in
+          List.iter line ([ b; d ] @ last);
+          let after =
+            Linearizer.by_need ~threads:1 isa (List.rev !listed)
+            |> List.filter (fun u -> List.memq u last)
+          in
+          equal lines [ a; ab; ab'; c; cd; cd' ] after);
+      prop "past a file, by need, another order may read fewer from outside"
+        (Gen.with_pp pp_waits (Gen.one_of [ waits; crowded ]))
+        (fun w ->
+          let isa = isa_of w in
+          let before = list_of machine w.entries in
+          let need = Linearizer.by_need ~threads:1 roomy before in
+          let after = Linearizer.by_need ~threads:1 isa before in
+          let writers us =
+            let compare (u, _) (v, _) = Ops.compare u v in
+            List.sort compare (writers isa us)
+          in
+          cover "a buffer written twice in one block, in another order"
+            (writes_again isa before && not (List.equal ( == ) need after));
+          equal
+            (list (pair line (list (option line))))
+            (writers need) (writers after);
+          (* What one block leaves outside, the next may have to read. *)
+          let found us =
+            fst (reads_outside isa ~lines:before (rows ~body:Fun.id us))
+          in
+          let is_block =
+            List.for_all
+              (fun u -> Ops.op u = Op.Sink || not (is_bound u))
+              before
+          in
+          cover "fewer in one block" (is_block && found after < found need);
+          if is_block then
+            let early = ended_first isa need in
+            equal lines (if found early < found need then early else need) after);
       prop "lines come up by the rule it states" ~count:100 waits (fun w ->
           let isa = isa_of w in
           let before = list_of machine w.entries in
@@ -1596,11 +1961,10 @@ let by_wait =
           cover "a launch too small for the groups that the list lets run"
             (room ~workgroups isa before <> room ~workgroups:12 isa before);
           let room = room ~workgroups isa before in
-          let most lines = most_held isa (rows ~body:Fun.id lines) in
-          let than = List.map2 Int.max room (most before) in
           List.iter2
             (fun than held -> at_most ~msg:"held at most" int ~than held)
-            than (most after);
+            room
+            (most_held isa (rows ~body:Fun.id after));
           equal lines (by_rule ~workgroups isa before) after);
     ]
 

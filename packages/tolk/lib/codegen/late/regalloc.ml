@@ -27,9 +27,6 @@ let rec add_span first last spans =
 let refuse i fmt = Printf.ksprintf (invalid_argf "line %d of a list %s" i) fmt
 let slot r = (param_arg_of r).slot
 
-let is_physical r =
-  is Op.Buffer r && addrspace r = Some Dtype.Reg && slot r >= 0
-
 (* The units of the physical register [r], each as a register. *)
 let units_of r = List.init (Isa.units r) (Isa.part r)
 
@@ -221,45 +218,28 @@ let units_in files count =
     run.units <- Array.init (Isa.units (List.hd choices)) unit;
     Array.to_list run.units
 
-(* The lines of a list, [new_units] making the units of each register. A
-   register goes by its name: a virtual one by its own, an instruction's by the
-   instruction, and a physical one by those of its units. *)
+(* The lines of a list, [new_units] making the units of each register. *)
 let read_lines (isa : Isa.t) new_units nodes =
-  let named = Tbl.create (Array.length nodes) in
-  let state i name choices =
-    if not (Tbl.mem named name) then
-      Tbl.replace named name (new_units i choices)
-  in
-  let define i { Isa.name; choices } =
-    match Isa.part_of name with
-    | Some (whole, _, _) -> state i whole choices
-    | None when is_physical name ->
-        List.iter (fun p -> state i p [ p ]) (units_of name)
-    | None -> state i name choices
-  in
-  (* The units that [name] stands for, none if no line writes it. *)
-  let units i name =
-    match Isa.part_of name with
-    | Some (whole, first, k) ->
-        let units = Option.value (Tbl.find_opt named whole) ~default:[] in
-        if units <> [] && first + k > List.length units then
-          refuse i "names a part past its register";
-        List.take k (List.drop first units)
-    | None when is_physical name ->
-        List.concat (List.filter_map (Tbl.find_opt named) (units_of name))
-    | None -> Option.value (Tbl.find_opt named name) ~default:[]
-  in
   let count = Array.length nodes in
   let defined =
     Helpers.init_array count ~fill:[] (fun i -> Isa.defined isa nodes.(i))
   in
-  Array.iteri (fun i -> List.iter (define i)) defined;
+  let units = Lives.named_units new_units defined in
+  let units i name =
+    let is_past (whole, first, k) =
+      let n = List.length (units whole) in
+      n > 0 && first + k > n
+    in
+    if Option.fold (Isa.part_of name) ~none:false ~some:is_past then
+      refuse i "names a part past its register";
+    units name
+  in
   let read i s =
     match Isa.vdef s with
     | None -> []
     | Some name ->
         let units = units i name in
-        if units = [] && not (is_physical name) then
+        if units = [] && not (Isa.is_physical name) then
           refuse i "reads a register no line writes";
         units
   in
@@ -1226,7 +1206,7 @@ let rewrite (isa : Isa.t) lines =
     in
     let define r units =
       match put units with
-      | _ when is_physical r -> r
+      | _ when Isa.is_physical r -> r
       | Some r -> r
       | None -> refuse i "writes a register no file holds"
     in
@@ -1272,6 +1252,22 @@ let rewrite (isa : Isa.t) lines =
   List.concat (List.mapi line (Array.to_list lines))
 
 (* Files *)
+
+let live ~threads (isa : Isa.t) nodes =
+  let files = isa.files threads and count = ref 0 in
+  let lines = read_lines isa (units_in files count) (to_array nodes) in
+  let of_file index _ =
+    let lives = lives_of (Array.map (seen_by index) lines) !count in
+    let live = Array.make (Array.length lines) 0 in
+    let add (first, last) =
+      for i = first to last do
+        live.(i) <- live.(i) + 1
+      done
+    in
+    Array.iter (List.iter add) lives.spans;
+    Array.to_list live
+  in
+  List.mapi of_file files
 
 let allocate ~threads (isa : Isa.t) ctx nodes =
   let files = isa.files threads and count = ref 0 in

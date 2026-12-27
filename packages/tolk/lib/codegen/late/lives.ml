@@ -42,6 +42,32 @@ let loops nodes =
 
 let ends i = function Some loop -> loop.last = i | None -> false
 
+(* Units *)
+
+let named_units make defined =
+  let named = Tbl.create (Array.length defined) in
+  let parts r = List.init (Isa.units r) (Isa.part r) in
+  let found name = Option.value (Tbl.find_opt named name) ~default:[] in
+  let state i name choices =
+    if not (Tbl.mem named name) then Tbl.replace named name (make i choices)
+  in
+  let define i { Isa.name; choices } =
+    match Isa.part_of name with
+    | Some (whole, _, _) -> state i whole choices
+    | None when Isa.is_physical name ->
+        List.iter (fun p -> state i p [ p ]) (parts name)
+    | None -> state i name choices
+  in
+  Array.iteri (fun i -> List.iter (define i)) defined;
+  fun name ->
+    match Tbl.find_opt named name with
+    | Some units -> units
+    | None -> (
+        match Isa.part_of name with
+        | Some (whole, first, k) -> List.take k (List.drop first (found whole))
+        | None when Isa.is_physical name -> List.concat_map found (parts name)
+        | None -> [])
+
 (* Lives *)
 
 type line = {

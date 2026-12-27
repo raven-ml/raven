@@ -1772,12 +1772,65 @@ let runs_compute_the_same name machine ?(isa = Toy.isa machine) files =
         cover "a predicate through scalars into integers"
           (moves ~from:72 ~into:files.units after))
 
+(* The most units of each file live at one of [ready]. A copy from several
+   registers is ready as a line for each, and between those what it has written
+   and what it will read are live beside each other. *)
+let most_live isa ready =
+  let into u =
+    let whole r = match Isa.part_of r with Some (r, _, _) -> r | None -> r in
+    match Isa.defined isa u with
+    | [ { name; _ } ] when Isa.is_copy u -> Some (whole name)
+    | _ -> None
+  in
+  let starts = function
+    | u :: before :: _ -> (
+        match (into u, into before) with
+        | Some r, Some r' -> r != r'
+        | _ -> true)
+    | _ -> true
+  in
+  let rec first before = function
+    | [] -> []
+    | u :: us -> starts (u :: before) :: first (u :: before) us
+  in
+  let add most n starts = if starts then Int.max most n else most in
+  let most live = List.fold_left2 add 0 live (first [] ready) in
+  List.map most (Regalloc.live ~threads:1 isa ready)
+
+(* Both ask [Lives], but each reads the list itself, the allocator once it is
+   ready. *)
+let counts_the_same =
+  let machine = { few with general = 12 } in
+  let o = { Toy.predicates = 2; scalars = 2; tokens = 0 } in
+  let isa = Toy.with_others o machine in
+  let files = { units = 12; others = [ Toy.predicates o; Toy.scalars o ] } in
+  prop "the linearizer counts the registers that are live" ~count:300
+    ~examples:[ written_beside ] run_nests (fun (own, nest) ->
+      let lines = runs_list machine files (own, nest) in
+      let ready, _ = Allocation.allocate ~sets_flags:Toy.sets_flags isa lines in
+      let writes = List.exists (function Into _ -> true | _ -> false) in
+      cover "a write that a branch may skip"
+        (List.exists
+           (mentions (function
+             | Branch (_, _, body) -> writes body
+             | _ -> false))
+           nest);
+      cover "a write in a loop"
+        (List.exists
+           (mentions (function
+             | Run_loop (_, body) | While (_, _, body) -> writes body
+             | _ -> false))
+           nest);
+      equal (list int) (most_live isa ready)
+        (Linearizer.most_held ~threads:1 isa lines))
+
 let runs_law =
   let o = { Toy.predicates = 2; scalars = 2; tokens = 0 } in
   let narrow = { Toy.predicates = 3; scalars = 1; tokens = 0 } in
   let few = { few with general = 12 } and more = { few with general = 20 } in
   group "lists of runs"
     [
+      counts_the_same;
       runs_compute_the_same "a list of runs computes the same in few registers"
         few
         { units = 12; others = [] };

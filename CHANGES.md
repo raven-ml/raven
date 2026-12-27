@@ -249,8 +249,10 @@ covers files.
   position from 0 whether it reads its bits or casts it, so the needless clamp
   goes and the place is computed in 32 bits. A Q4_K product routed to 8 of 256
   experts takes 0.85 to 0.95 of the time on an RTX 5000 Ada.
-- Lowering a kernel to machine code takes 2 to 3% less time, and allocates 6%
-  less.
+- A kernel with more values than registers reads fewer of them back from memory,
+  on x86-64 and with `GPU_RENDERERS=NVIDIA`: its instructions are listed by how
+  many reads find their value outside of the registers.
+- Lowering a kernel to machine code allocates 6% less.
 - A kernel on short axes, as one over a batch of 2 by 2 matrices, fills a CPU's
   vector registers with whole matrices, and shuffles less. Scaling them by row
   and column takes 0.78 of the time on one core, where they fit its first cache.

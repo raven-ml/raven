@@ -126,3 +126,13 @@ val allocate :
     left no register to take, or a file that overflows {{!Isa.Refused}nowhere}
     has too few, or must store a register that is in two places where ways meet.
 *)
+
+(**/**)
+
+(* For tests. [live ~threads isa lines] is, for each file of [isa], how many
+   units are live at each of [lines], as {!allocate} finds them before it takes
+   any. *)
+
+val live : threads:int -> Isa.t -> Ops.t list -> int list list
+
+(**/**)

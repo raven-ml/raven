@@ -415,15 +415,14 @@ let () =
                  @@ __POS_OF__
                       {|
                            mov     rax, rsp
-                           sub     rsp, 56
+                           sub     rsp, 48
                            and     rsp, -32
-                           mov     qword ptr [rsp + 48], rax
+                           mov     qword ptr [rsp + 40], rax
                            mov     qword ptr [rsp], rbx
                            mov     qword ptr [rsp + 8], rbp
                            mov     qword ptr [rsp + 16], r12
                            mov     qword ptr [rsp + 24], r13
                            mov     qword ptr [rsp + 32], r14
-                           mov     qword ptr [rsp + 40], r15
                            sub     edx, esi
                            cmp     edx, 0
                            jle     .L0
@@ -456,31 +455,31 @@ let () =
                            vmovups ymm11, ymm0
                            vmovups ymm12, ymm0
                    .L3:
+                           mov     r14, r12
+                           shl     r14d, 5
+                           add     r14d, r13d
+                           vmovups ymm13, ymmword ptr [r11 + 4*r14]
+                           vmovups ymm14, ymmword ptr [r11 + 4*r14 + 32]
                            mov     r14, rbx
                            add     r14d, r12d
-                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14]
-                           mov     r15, r12
-                           shl     r15d, 5
-                           add     r15d, r13d
-                           vmovups ymm14, ymmword ptr [r11 + 4*r15]
-                           vfmadd231ps ymm1, ymm13, ymm14
-                           vmovups ymm15, ymmword ptr [r11 + 4*r15 + 32]
-                           vfmadd231ps ymm5, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14 + 36]
-                           vfmadd231ps ymm6, ymm13, ymm14
-                           vfmadd231ps ymm7, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14 + 72]
-                           vfmadd231ps ymm8, ymm13, ymm14
-                           vfmadd231ps ymm9, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14 + 108]
-                           vfmadd231ps ymm10, ymm13, ymm14
-                           vfmadd231ps ymm11, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14 + 144]
-                           vfmadd231ps ymm12, ymm13, ymm14
-                           vfmadd231ps ymm2, ymm13, ymm15
-                           vpbroadcastd ymm13, dword ptr [rdi + 4*r14 + 180]
-                           vfmadd231ps ymm3, ymm13, ymm14
-                           vfmadd231ps ymm4, ymm13, ymm15
+                           vpbroadcastd ymm15, dword ptr [rdi + 4*r14]
+                           vfmadd231ps ymm1, ymm15, ymm13
+                           vfmadd231ps ymm5, ymm15, ymm14
+                           vpbroadcastd ymm15, dword ptr [rdi + 4*r14 + 36]
+                           vfmadd231ps ymm6, ymm15, ymm13
+                           vfmadd231ps ymm7, ymm15, ymm14
+                           vpbroadcastd ymm15, dword ptr [rdi + 4*r14 + 72]
+                           vfmadd231ps ymm8, ymm15, ymm13
+                           vfmadd231ps ymm9, ymm15, ymm14
+                           vpbroadcastd ymm15, dword ptr [rdi + 4*r14 + 108]
+                           vfmadd231ps ymm10, ymm15, ymm13
+                           vfmadd231ps ymm11, ymm15, ymm14
+                           vpbroadcastd ymm15, dword ptr [rdi + 4*r14 + 144]
+                           vfmadd231ps ymm12, ymm15, ymm13
+                           vfmadd231ps ymm2, ymm15, ymm14
+                           vpbroadcastd ymm15, dword ptr [rdi + 4*r14 + 180]
+                           vfmadd231ps ymm3, ymm15, ymm13
+                           vfmadd231ps ymm4, ymm15, ymm14
                            add     r12d, 1
                            cmp     r12d, 9
                            jl      .L3
@@ -509,8 +508,7 @@ let () =
                            mov     r12, qword ptr [rsp + 16]
                            mov     r13, qword ptr [rsp + 24]
                            mov     r14, qword ptr [rsp + 32]
-                           mov     r15, qword ptr [rsp + 40]
-                           mov     rsp, qword ptr [rsp + 48]
+                           mov     rsp, qword ptr [rsp + 40]
                            vzeroupper
                            ret
                    |});

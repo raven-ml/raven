@@ -91,14 +91,33 @@ val by_need : threads:int -> Isa.t -> Ops.t list -> Ops.t list
     instructions of type [Void] but compares, as stores, come in one of two
     orders: that by need, or that in which each line would follow its sources,
     those taken as they stand. By the second, a group's stores keep the group's
-    order: upwards for a row that it lists so. Listed by need, by time with the
-    first and by time with the second, each list replaces the one before if no
-    {{!Isa.type-file}file} then holds more registers at once than with that one
-    and more than a thread has of it in a workgroup of [threads]. The registers
-    counted are those that one of these lines writes and another reads.
+    order: upwards for a row that it lists so. Of the lists by time with the
+    second, by time with the first and by need, the first is taken of which the
+    fewest reads find their value outside of the registers.
+
+    Where [isa] states that a thread {{!Isa.type-pace}waits}, the list by need
+    between two bounds is taken too unless some of its reads find their value
+    outside, and fewer do of another. In that one, a line may come before what
+    it is computed for: one that is the last to read a register, and after which
+    no more are held than before it. Of those lines and the ones that no other
+    reads, the one after which the fewest registers are held comes next, with
+    what computes it.
+
+    These reads are counted as if each {{!Isa.type-file}file} kept what lines
+    name last. What a line reads or writes is in a register after it. If more
+    registers are held than a thread has of the file in a workgroup of
+    [threads], the value named longest ago goes outside, and stays there until a
+    line reads it, though registers become free. A register of several units is
+    one value, read as many times as it has units, unless a line names a part of
+    it: then each unit is one. A value that is outside after the lines counts as
+    one read more. The count goes on from one group of lines to the next, so
+    that a group finds what the lines before it left; it starts anew for the
+    lines of a branch that gives a value, whose order leaves out what is held
+    around them. Which registers are held is as {!by_wait} says.
 
     Raises [Invalid_argument] if a line reads what only a branch that gives a
-    value computes. *)
+    value computes. May raise it if a line reads a register written by a line
+    that it doesn't depend on. *)
 
 val by_wait : workgroups:int -> threads:int -> Isa.t -> Ops.t list -> Ops.t list
 (** [by_wait ~workgroups ~threads isa lines] is [lines], instructions of [isa]
@@ -116,11 +135,13 @@ val by_wait : workgroups:int -> threads:int -> Isa.t -> Ops.t list -> Ops.t list
     {{!Isa.type-file}file} then has more registers held than before and more
     than a thread may hold: what it has of the file, or less where fewer of the
     launch's groups of threads would then run at once than with [lines]
-    ({!Isa.type-pace}). A register is held where a line before writes it and one
-    after reads it, in the list or where it is listed again
-    ({!Isa.listed_again}): that a loop's next trip reads it is not counted. What
-    the line takes is counted on top of what each line that it passes held
-    before, so a register that it would have freed counts until its old place.
+    ({!Isa.type-pace}), but no less than [lines] hold where they hold the most.
+    A register is held after a line if a path from there reads it before it
+    writes it: past a branch or through it, and from the end of a loop to its
+    next trip or out of it. An instruction reads its sources, and those of the
+    lines listed again right before it ({!Isa.listed_again}). What the line
+    takes is counted on top of what each line that it passes held before, so a
+    register that it would have freed counts until its old place.
 
     A branch that gives a value counts as one line, as for {!by_need}, whose
     value can be read once its instructions have started. Its own lines are put
@@ -136,6 +157,26 @@ val by_wait : workgroups:int -> threads:int -> Isa.t -> Ops.t list -> Ops.t list
     {!by_need}.
 
     Raises [Invalid_argument] as {!by_need} does. *)
+
+val order : workgroups:int -> threads:int -> Isa.t -> Ops.t list -> Ops.t list
+(** [order ~workgroups ~threads isa lines] is {!by_wait} of {!by_need} of
+    [lines], what its instructions name being found once for both. *)
+
+(**/**)
+
+(* For tests. [most_held ~threads isa lines] is the most units of each file of
+   [isa] that are held after one of [lines], as {!by_wait} counts them.
+   [reads_outside ~threads isa ~lines order] is how many reads of [order], one
+   of [lines], find their value outside of the registers, as {!by_need} counts
+   them. Of the values that one line reads, or writes, it names last the one
+   that [lines] defines first. *)
+
+val most_held : threads:int -> Isa.t -> Ops.t list -> int list
+
+val reads_outside :
+  threads:int -> Isa.t -> lines:Ops.t list -> Ops.t list -> int
+
+(**/**)
 
 (** {1:alone Work of one reader} *)
 

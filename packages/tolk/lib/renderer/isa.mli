@@ -53,6 +53,9 @@ val reg : ?units:int -> int -> Ops.t
 
     Raises [Invalid_argument] if [slot] is no multiple of [block units]. *)
 
+val is_physical : Ops.t -> bool
+(** [is_physical u] is [true] iff [u] is a register that {!reg} gives. *)
+
 val units : Ops.t -> int
 (** [units r] is the units of the physical register [r]. *)
 

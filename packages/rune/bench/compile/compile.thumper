@@ -83,7 +83,7 @@ rng/normal-f64	wall_time	batch=1	n=3	6.282e-02	6.249e-02 6.282e-02 6.374e-02
 scan/tridiagonal-100	wall_time	batch=1	n=3	5.114e-01	5.077e-01 5.114e-01 5.141e-01
 shaped-4k	wall_time	batch=1	n=3	1.802e-01	1.787e-01 1.802e-01 1.805e-01
 shaped-4k-3-lanes	wall_time	batch=1	n=3	1.772e-01	1.757e-01 1.772e-01 1.772e-01
-special/betainc-chain-f32	wall_time	batch=1	n=3	1.185e+00	1.183e+00 1.185e+00 1.191e+00
+special/betainc-chain-f32	wall_time	batch=1	n=3	1.214e+00	1.209e+00 1.214e+00 1.215e+00
 special/betaincinv-constant	wall_time	batch=1	n=3	5.204e-02	4.854e-02 5.204e-02 5.240e-02
 special/betaincinv-grad-f32	wall_time	batch=1	n=3	3.340e+00	3.330e+00 3.340e+00 3.349e+00
 special/betaincinv-grad-f64	wall_time	batch=1	n=3	2.341e+00	2.328e+00 2.341e+00 2.363e+00

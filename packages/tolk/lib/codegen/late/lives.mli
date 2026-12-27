@@ -40,6 +40,18 @@ val loops : Ops.t array -> (loop option * loop option) array
 val ends : int -> loop option -> bool
 (** [ends i loop] is [true] iff [loop] is a loop whose last line is [i]. *)
 
+(** {1:units Units} *)
+
+val named_units :
+  (int -> Ops.t list -> 'a list) -> Isa.defined list array -> Ops.t -> 'a list
+(** [named_units make defined name] is the units that the register [name] stands
+    for, [defined] being what each line defines, or none if no line defines it.
+    [make i choices] is the units of a register that is in one of [choices] and
+    that the line [i] is the first to define. A virtual register goes by its own
+    name, an instruction's by the instruction, and a physical one by those of
+    its units, whichever run they are named in. A part stands for those of its
+    register's that it has. Apply it to [make] and [defined] once. *)
+
 (** {1:lives Lives} *)
 
 type line = {

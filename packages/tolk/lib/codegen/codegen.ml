@@ -1320,11 +1320,8 @@ let do_linearize (ren : Renderer.t) info sink =
     | Source _ -> (last lines, lines)
     | Instructions isa ->
         let threads = threads info and workgroups = workgroups info in
-        let listed = Linearizer.by_need ~threads isa lines in
-        let lines =
-          Linearizer.by_wait ~workgroups ~threads isa listed
-          |> allocate_registers ~threads isa
-        in
+        let listed = Linearizer.order ~workgroups ~threads isa lines in
+        let lines = allocate_registers ~threads isa listed in
         (* Allocated lines reach nothing of the kernel as it was selected, which
            the sink alone would keep with the program. *)
         (replace (last listed) ~src:[], lines)
