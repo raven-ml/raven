@@ -200,13 +200,12 @@ let tolerances dt acc c lse =
   ( (2. *. eta) +. kernel +. compiled,
     w ~exp:5. kernel +. w ~exp:19. compiled +. (2. *. gamma) +. (2. *. uq) )
 
-(* A case that reaches every cover of each law on every run: paged, with
-   lengths and a captured mask, which [law_cut] makes causal. And dense
-   keys of two query rows and three keys under a captured mask and ALiBi,
-   whose host kernel converts the differences [q - k], int64s of two
-   32-bit halves, to float32 side by side: LLVM 20's straight-line
-   vectorizer narrowed the unsigned low halves to 8 bits, giving scores
-   off by about [2^32] slopes. *)
+(* A case that reaches every cover of each law on every run: paged, with lengths
+   and a captured mask. And dense keys of two query rows and three keys under a
+   captured mask and ALiBi, whose host kernel converts the differences [q - k],
+   int64s of two 32-bit halves, to float32 side by side: LLVM 20's straight-line
+   vectorizer narrowed the unsigned low halves to 8 bits, giving scores off by
+   about [2^32] slopes. *)
 let examples =
   [
     {
@@ -516,12 +515,6 @@ let bits a = Array.map Int64.bits_of_float (Nx.to_array a)
 module Two =
   (val Nx_support.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
 
-(* [c] cut: dense keys of twice its length, without ALiBi, a captured mask made
-   causal. *)
-let cut c =
-  let c = { c with page = None; tk = 2 * c.tk; alibi = false } in
-  if c.mask = Captured then { c with mask = Causal } else c
-
 (* [c]'s call of [q], dense keys and values [k] and [v] of one lead axis of two
    indices, on any devices, and the loss [Σ o] of the query, keys and values. *)
 let cut_call (type a) (acc : (float, a) Nx.dtype) c =
@@ -546,7 +539,6 @@ let cut_call (type a) (acc : (float, a) Nx.dtype) c =
 (* [c] cut: its query, keys and values placed over [Two], its keys and values
    split along the keys, and its call and loss. *)
 let cut_parts dt acc c =
-  let c = cut c in
   let k, v = keys dt c [| 2 |] in
   let q = draw dt c 1. [| 2; hq c; c.tq; c.dk |] in
   let split x = Nx.place (Nx.Placement.split ~axis:2 Two.v) x in
@@ -575,28 +567,16 @@ let law_cut_grad_call (D (dt, acc), c) =
     (fun (q, k, v) -> Rune.grad T.(list tensor) loss [ q; k; v ])
     (List.map host)
 
-let law_cut (D (dt, acc), c) compiled =
-  cover "lengths" (c.lengths <> None);
-  let c = cut c in
-  cover "causal" (c.mask = Causal);
-  cover "a key on each device" (c.tk = 2);
-  cover "causal rows past the keys" (c.mask = Causal && c.tq > c.tk);
+(* [c] cut, eagerly on one device: its operands, call and loss. *)
+let cut_eager dt acc c =
   let k, v = keys dt c [| 2 |] in
   let q = draw dt c 1. [| 2; hq c; c.tq; c.dk |] in
   let f, loss = cut_call acc c in
-  let o, lse = f q k v in
-  let g = Rune.grad T.(list tensor) loss [ q; k; v ] in
-  let (o', lse'), g' = compiled () in
-  (* The gradient of [Σ o], compiled over the parts, against eager's. *)
-  List.iter2
-    (fun g g' ->
-      Array.iteri
-        (fun i x ->
-          at_most ~msg:"gradient" float_exact
-            ~than:(1e-3 *. (1. +. Float.abs x))
-            (Float.abs (x -. g'.(i))))
-        (Nx.to_array g))
-    g g';
+  ([ q; k; v ], f q k v, loss)
+
+let law_cut (D (dt, acc), c) compiled =
+  let _, (o, lse), _ = cut_eager dt acc c in
+  let o', lse' = compiled () in
   let o = Nx.to_array o and lse = Nx.to_array lse in
   Array.iteri
     (fun i l ->
@@ -614,33 +594,92 @@ let law_cut (D (dt, acc), c) compiled =
       end)
     lse
 
-(* The forms the cut law draws its cases on: [examples], their captured masks
-   made causal, then dense keys of two key heads under lengths and no mask,
-   [forms]' unmasked prefill under lengths, unmasked decode row and causal
-   decode row of two pages, and a causal prefill of four rows over one key, a
-   key on each device once cut: keys of 2 to 24 cut in two, decode rows and
-   prefills of up to four, causal rows past the keys, each mask with lengths and
-   without, each pair of one and two key and query heads. *)
-let cut_forms =
-  examples
-  @ [ { (List.nth forms 2) with mask = Unmasked } ]
-  @ List.map (List.nth forms) [ 4; 5; 8 ]
-  @ [
-      {
-        hk = 1;
-        groups = 2;
-        tq = 4;
-        tk = 1;
-        dk = 2;
-        dv = 1;
-        page = None;
-        table = [| 0; 0 |];
-        lengths = Some [| 2; 1 |];
-        mask = Causal;
-        alibi = false;
-        seed = 10.5;
-      };
-    ]
+(* The gradient of [Σ o], compiled over the parts, against eager's. *)
+let law_cut_grad (D (dt, acc), c) compiled =
+  let xs, _, loss = cut_eager dt acc c in
+  let g = Rune.grad T.(list tensor) loss xs in
+  List.iter2
+    (fun g g' ->
+      Array.iteri
+        (fun i x ->
+          at_most ~msg:"gradient" float_exact
+            ~than:(1e-3 *. (1. +. Float.abs x))
+            (Float.abs (x -. g'.(i))))
+        (Nx.to_array g))
+    g (compiled ())
+
+(* The cut law's cases: two to each pair of dtypes, which differ in each of
+   [cut_choices], then a prefill over two key heads and a decode row over one,
+   which those six do not hold. *)
+let cut_examples =
+  let form ?lengths mask (hk, groups) (tq, tk) (dk, dv) seed =
+    let page = None and table = [| 0; 0 |] and alibi = false in
+    { hk; groups; tq; tk; dk; dv; page; table; lengths; mask; alibi; seed }
+  in
+  List.concat
+    (List.map2
+       (fun d -> List.map (fun c -> (d, c)))
+       pairs
+       [
+         [
+           form Causal (1, 1) (2, 6) (1, 2) 0.;
+           form Unmasked (2, 2) (1, 8) (4, 1) 3. ~lengths:[| 0; 6 |];
+           form Causal (2, 2) (3, 6) (1, 5) 8. ~lengths:[| 5; 2 |];
+         ];
+         [
+           form Causal (2, 1) (1, 10) (2, 3) 7. ~lengths:[| 11; 4 |];
+           form Unmasked (1, 2) (3, 32) (3, 2) 5.;
+         ];
+         [
+           form Causal (1, 2) (4, 2) (2, 1) 10.5 ~lengths:[| 2; 1 |];
+           form Unmasked (2, 1) (1, 4) (1, 1) 4.5;
+           form Causal (1, 2) (1, 4) (2, 1) 9.;
+         ];
+       ])
+
+let cut_choices =
+  [
+    ("causal", fun c -> c.mask = Causal);
+    ("lengths", fun c -> c.lengths <> None);
+    ("two key heads", fun c -> c.hk = 2);
+    ("two query heads a key head", fun c -> c.groups = 2);
+    ("a decode row", fun c -> c.tq = 1);
+  ]
+
+(* Each pair of dtypes meets each choice taken and not, and any two choices meet
+   in their four ways. *)
+let cut_covers cases =
+  let some label holds = cover label (List.exists holds cases) in
+  some "a key on each device" (fun (_, c) -> c.tk = 2);
+  some "causal rows past the keys" (fun (_, c) ->
+      c.mask = Causal && c.tq > c.tk);
+  some "a length past the cut and one before it" (fun (_, c) ->
+      match c.lengths with
+      | Some l -> max l.(0) l.(1) > c.tk / 2 && min l.(0) l.(1) < c.tk / 2
+      | None -> false);
+  let ways =
+    List.concat_map
+      (fun (name, has) ->
+        [ (name, has); ("not " ^ name, fun c -> not (has c)) ])
+      cut_choices
+  in
+  List.iter
+    (fun d ->
+      let d = dtypes_name d in
+      List.iter
+        (fun (name, has) ->
+          some (d ^ ", " ^ name) (fun (d', c) -> dtypes_name d' = d && has c))
+        ways)
+    pairs;
+  (* A choice's two ways are neighbours in [ways]. *)
+  List.iteri
+    (fun i (name, has) ->
+      List.iteri
+        (fun j (name', has') ->
+          if i / 2 < j / 2 then
+            some (name ^ ", " ^ name') (fun (_, c) -> has c && has' c))
+        ways)
+    ways
 
 (* Lanes of query rows over keys and values the lanes share. *)
 let law_vmap (D (dt, acc), c) =
@@ -1914,8 +1953,8 @@ let pair_forms = typed pairs forms
 
 (* [compiled law] is [law], skipped where the host compiles nothing before its
    batch's program is traced and lowered, which costs most of a compile.
-   {!Batch} skips only once the compile fails: the float64 law's program of 40
-   calls took past 60 s to get there on a slow host without Clang. *)
+   {!Batch} skips only once the compile fails: a program of 40 attention calls
+   took past 60 s to get there on a slow host without Clang. *)
 let compiled law c =
   Rune_support.Compiled.here ();
   law c
@@ -1937,30 +1976,90 @@ let jit_laws =
       (d, examples, law))
     pairs
 
-let cut_examples = typed pairs cut_forms
+(* [each pp call check cases] is {!Batch.each} that prints a case before its
+   check, so that a failure's output ends with the case at fault. *)
+let each pp call check cases =
+  let check c r =
+    Format.printf "%a@." pp c;
+    check c r
+  in
+  Batch.each call check cases
 
+(* The cut law: its forms' calls compiled in one program and their gradients in
+   another, which would else share the calls' intermediates. Drawn cases have
+   the examples' forms, all of them at once, and run the examples' programs. *)
 let law_cut =
-  compiled
-    (Batch.apart ~per:9 law_cut_call law_cut_grad_call cut_examples law_cut)
+  compiled (fun cases ->
+      cut_covers cases;
+      each pp_typed law_cut_call law_cut cases;
+      each pp_typed law_cut_grad_call law_cut_grad cases)
 
 let grad_examples = typed wide forms
 let law_grad = compiled (Batch.law ~per:8 law_grad_call grad_examples law_grad)
 
-(* Every target's examples: those of a GPU kernel's shapes are
-   test_jit_gpu's. *)
-let float64_examples =
+(* What the float64 law's cases reach, all together. *)
+let float64_covers (cases : Attentions.t list) =
   let dts =
     Nx.Dtype.[ Any Nx.float16; Any Nx.bfloat16; Any Nx.float32; Any Nx.float64 ]
   in
-  Attentions.examples dts @ Attentions.edge_examples dts
+  let some label holds = cover label (List.exists holds cases) in
+  (* Rows go in blocks from 128 on, over dense keys under a causal mask or a
+     window (Attention.blocks). *)
+  let in_blocks (c : Attentions.t) =
+    c.page = None && c.tq >= 128 && (c.mask = Causal || c.mask = Window)
+  in
+  let pairs (c : Attentions.t) = c.tq > 0 && c.tk > 0 in
+  List.iter
+    (fun (Nx.Dtype.Any dt as dtype) ->
+      let meets label holds =
+        some
+          (Nx.Dtype.name dt ^ ", " ^ label)
+          (fun (c : Attentions.t) -> c.dtype = dtype && holds c)
+      in
+      meets "dense in one block" (fun c ->
+          c.page = None && pairs c && not (in_blocks c));
+      meets "rows in blocks" in_blocks;
+      meets "paged" (fun c -> c.page <> None);
+      meets "odd rows or keys" (fun c ->
+          pairs c && c.dv > 0 && ((c.tq > 1 && c.tq mod 2 = 1) || c.tk mod 2 = 1));
+      meets "sums of zeros" (fun c -> c.zeros))
+    dts;
+  List.iter
+    (fun (label, mask) ->
+      some label (fun (c : Attentions.t) -> c.mask = mask && pairs c))
+    [
+      ("no mask", Attentions.Unmasked);
+      ("causal", Causal);
+      ("a window", Window);
+      ("documents", Documents);
+      ("positions", Positions);
+      ("a table of blocks", Blocks);
+      ("a mask through floats", Opaque);
+      ("spans", Spans);
+      ("a reach", Reach);
+    ];
+  some "blocks of rows with lengths and starts" (fun c ->
+      in_blocks c && c.lengths <> None && c.starts <> None);
+  some "a decode row" (fun c -> c.tq = 1);
+  some "odd rows and keys" (fun c -> c.tq > 1 && c.tq * c.tk mod 2 = 1);
+  some "ALiBi" (fun c -> c.alibi);
+  some "rising scores" (fun c -> c.rising);
+  some "faint weights" (fun c -> c.faint);
+  some "positive values" (fun c -> c.positive);
+  some "NaN no row reads" (fun c -> c.nans);
+  some "no row" (fun c -> c.tq = 0);
+  some "no key" (fun c -> c.tk = 0);
+  some "no column" (fun c -> c.dv = 0)
 
+(* The law over the cases that tell a host's programs apart: those of a GPU's
+   tiles, runs of keys and cores are test_jit_gpu's. *)
 let float64_law =
-  compiled
-    (Batch.law
-       ~per:(List.length float64_examples)
-       (Attentions.law_call (module Nx.Host))
-       float64_examples
-       (Attentions.law_check ?composed:None ?wide:None))
+  compiled (fun cases ->
+      float64_covers cases;
+      each Attentions.pp
+        (Attentions.law_call (module Nx.Host))
+        (Attentions.law_check ?composed:None ?wide:None)
+        cases)
 
 let composed_law =
   compiled
@@ -2094,6 +2193,11 @@ let test_broadcast_capture () =
         eager)
     [ ("a tested row", tested); ("a row and a column summed", summed) ]
 
+(* Each case of [cases] redrawn, for a law over all of them. *)
+let all_redrawn pp redrawn cases =
+  Gen.with_pp (Format.pp_print_list pp)
+    (Batch.one_of_each (List.map (fun c -> redrawn [ c ]) cases))
+
 let () =
   let case = Gen.with_pp pp_case case in
   exit
@@ -2167,17 +2271,20 @@ let () =
              ]);
          group "jit within nx's bound of a float64 reference"
            [
-             prop ~examples:float64_examples ~count:6 "every dtype"
-               (Gen.with_pp Attentions.pp (Attentions.redrawn float64_examples))
+             prop
+               ~examples:[ Attentions.host_examples ]
+               ~count:1 "every dtype"
+               (all_redrawn Attentions.pp Attentions.redrawn
+                  Attentions.host_examples)
                float64_law;
              cases "heads of 36 to 1024 dimensions, against the composition"
                ~id:head_id heads composed_law;
            ];
          group "jit over keys cut across two devices"
            [
-             prop ~examples:cut_examples ~count:36
+             prop ~examples:[ cut_examples ] ~count:6
                "is within four times one device's bounds"
-               (Gen.with_pp pp_typed (redrawn cut_examples))
+               (all_redrawn pp_typed redrawn cut_examples)
                law_cut;
            ];
          group "the eager gradient"

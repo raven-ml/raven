@@ -114,6 +114,17 @@ val edge_examples : Nx.Dtype.any list -> t list
     and at [tk - 1], ALiBi, the adversarial rows and keeps, and each of its [dk]
     and [dv]. *)
 
+val host_examples : t list
+(** [host_examples] is cases of what tells a host's programs apart, which have
+    no tiles of keys. Each of float16, bfloat16, float32 and float64 meets dense
+    keys, dense keys whose mask lets a host compute the rows in blocks, pages
+    with entries out of range, and an odd count of rows or keys. Each mask comes
+    at least once, as do lengths and starts, both of them in blocks of rows
+    whose second sees none of the first keys, a keep, rising scores, NaN that no
+    row reads, no row, no key, no column, and a decode step of 64 query heads
+    over 8 key heads and 1000 keys. The ALiBi and the faint weights of
+    {!examples}, and its sums of zeros of each dtype, are among them. *)
+
 val kernel_examples : Nx.Dtype.any list -> t list
 (** [kernel_examples dts] is cases of a GPU kernel's shapes, of [dts]'s bfloat16
     and float16 where it has them: keys of 24 dimensions and values of 72, a

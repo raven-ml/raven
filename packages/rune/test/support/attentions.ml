@@ -174,6 +174,27 @@ let base dtype =
     seed = 3;
   }
 
+(* ALiBi: a score moves by its slope times the pair's distance, so at slopes
+   near 1 over 300 keys some keys' weights lie below float32's least subnormal,
+   [e{^-103}], at every row, and their gradients underflow to [0]. *)
+let least_weights dtype = { (base dtype) with mask = Blocks; alibi = true }
+
+(* Faint weights on positive values: the weights' mass below float16's smallest
+   normal outweighs the bound but for the term of each such weight read. *)
+let faint_weights dtype =
+  {
+    (base dtype) with
+    mask = Unmasked;
+    faint = true;
+    positive = true;
+    tq = 16;
+    tk = 1000;
+  }
+
+(* Causal rows of which the first 64 see scores and values as drawn, and the
+   others sums of zeros. *)
+let sums_of_zeros dtype = { (base dtype) with zeros = true; tq = 128; tk = 128 }
+
 let named dtypes s =
   List.find_opt (fun (Nx.Dtype.Any dt) -> Nx.Dtype.name dt = s) dtypes
   |> Option.value ~default:(List.hd dtypes)
@@ -232,11 +253,7 @@ let examples dtypes =
   let named = named dtypes in
   List.mapi (fun i c -> { c with dtype = List.nth dtypes (i mod n) }) cases
   @ [
-      (* ALiBi at float32: a score moves by its slope times the pair's
-         distance, so at slopes near 1 over 300 keys some keys' weights
-         lie below float32's least subnormal, [e{^-103}], at every row,
-         and their gradients underflow to [0]. *)
-      { b with dtype = named "float32"; mask = Blocks; alibi = true };
+      least_weights (named "float32");
       (* A decode step of gpt-oss: 64 query heads over 8, the query at the
          middle of a key cache's captured positions. *)
       {
@@ -248,18 +265,7 @@ let examples dtypes =
         tk = 200;
         mask = Positions;
       };
-      (* Faint weights on positive values: the weights' mass below
-         float16's smallest normal outweighs the bound but for the term of
-         each such weight read. *)
-      {
-        b with
-        dtype = named "float16";
-        mask = Unmasked;
-        faint = true;
-        positive = true;
-        tq = 16;
-        tk = 1000;
-      };
+      faint_weights (named "float16");
       (* A causal window of 100 keys, whose tiles a tensor core's mask shows
          whole. *)
       { b with dtype = named "bfloat16"; mask = Reach };
@@ -267,9 +273,7 @@ let examples dtypes =
          drops weights past the softmax. *)
       { b with dtype = named "bfloat16"; mask = Documents; keep = true };
     ]
-  @ List.map
-      (fun dt -> { (base dt) with zeros = true; tq = 128; tk = 128 })
-      dtypes
+  @ List.map sums_of_zeros dtypes
 
 (* Pairs [tq] and [tk] of [edges] reversed, so each edge is a row count and a
    key count once, and cycles every other choice of [gen] across them. The
@@ -342,6 +346,99 @@ let edge_examples dtypes =
         seed = 67 * i;
       })
     edges
+
+(* A host computes the composition, whose programs differ by the dtype, by
+   whether the rows go in blocks, over the whole of the keys or over pages, by
+   the mask, by the score, and by the lengths and starts read. *)
+let host_examples =
+  let f16 = Nx.Dtype.Any Nx.float16 and bf16 = Nx.Dtype.Any Nx.bfloat16 in
+  let f32 = Nx.Dtype.Any Nx.float32 and f64 = Nx.Dtype.Any Nx.float64 in
+  let paged dtype =
+    {
+      (base dtype) with
+      lead = 2;
+      dk = 4;
+      dv = 2;
+      page = Some 16;
+      holes = true;
+      tq = 7;
+      tk = 64;
+    }
+  in
+  [
+    (* A decode step over a key cache's captured positions. *)
+    {
+      (base bf16) with
+      hq = 64;
+      hk = 8;
+      tq = 1;
+      tk = 1000;
+      mask = Positions;
+      lengths = Some [| 777 |];
+      starts = Some [| 300 |];
+    };
+    (* Two blocks of rows, the second of which sees no key of the first half:
+       its lengths and starts count from its own first key. Rows past the keys'
+       window see none. *)
+    {
+      (base f32) with
+      lead = 2;
+      tq = 128;
+      tk = 100;
+      dk = 8;
+      dv = 4;
+      mask = Window;
+      lengths = Some [| 90; 100 |];
+      starts = Some [| 70; -5 |];
+      positive = true;
+      nans = true;
+    };
+    (* Rows and keys of a count that no vector's lanes divide. *)
+    {
+      (base f64) with
+      lead = 2;
+      hq = 4;
+      hk = 4;
+      tq = 17;
+      tk = 33;
+      dk = 8;
+      dv = 4;
+      mask = Opaque;
+      lengths = Some [| 28; 33 |];
+      starts = Some [| 17; -5 |];
+      rising = true;
+      nans = true;
+    };
+    { (paged f16) with page = Some 5; tk = 65; mask = Spans; seed = 2 };
+    {
+      (paged bf16) with
+      mask = Documents;
+      lengths = Some [| 50; 64 |];
+      keep = true;
+    };
+    {
+      (paged f32) with
+      page = Some 5;
+      tk = 170;
+      mask = Reach;
+      starts = Some [| 17; 170 |];
+    };
+    {
+      (paged f64) with
+      hq = 1;
+      hk = 1;
+      tk = 192;
+      mask = Spans;
+      lengths = Some [| 150; 192 |];
+      starts = Some [| 17; 64 |];
+    };
+    { (base f32) with tq = 0; tk = 5 };
+    { (base f64) with tq = 5; tk = 0 };
+    { (base f16) with dv = 0; tq = 3; tk = 3 };
+    least_weights f32;
+    faint_weights f16;
+  ]
+  @ List.map sums_of_zeros [ f16; bf16; f32; f64 ]
 
 let kernel_examples dtypes =
   let b = base (List.hd dtypes) and named = named dtypes in

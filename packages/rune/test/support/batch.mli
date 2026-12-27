@@ -108,6 +108,10 @@ val drawn : int -> 'a Windtrap.Gen.t -> 'a list Windtrap.Gen.t
     program: a property of [count] cases checks [n * count] values. Shrinking
     keeps the length. *)
 
+val one_of_each : 'a Windtrap.Gen.t list -> 'a list Windtrap.Gen.t
+(** [one_of_each gens] draws a list of a value of each of [gens], in order, for
+    a law whose cases keep one form each and so one program in all. *)
+
 val chunks : int -> 'a list -> 'a list list
 (** [chunks n xs] is [xs] in order, cut into lists of [n], the last of the rest.
     It gives a property's examples to a law over lists.

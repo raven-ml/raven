@@ -141,3 +141,7 @@ let checks cs =
 let each call k cs = checks (List.map (fun c -> check (call c) (k c)) cs)
 
 let drawn n gen = Windtrap.Gen.list ~size:(Windtrap.Gen.constant n) gen
+
+let one_of_each gens =
+  let cons g gs = Windtrap.Gen.(map (fun (x, xs) -> x :: xs) (pair g gs)) in
+  List.fold_right cons gens (Windtrap.Gen.constant [])
