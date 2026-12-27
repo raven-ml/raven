@@ -247,10 +247,9 @@ covers files.
   further axis under `Rune.jit` no longer returns wrong values where `Nx.where`
   masks both factors along that axis. Its tensor cores read rows that were
   masked for another step of that axis. Nor do they read a mask along the
-  contracted axis past its end.
-- Such a product applies a mask that varies along the further axis where it reads
-  the copied operands. One of 1024 cubed over 4 steps takes 0.65 to 0.83 of its
-  time on an RTX 5000 Ada, and 1.25 where the mask drops whole steps.
+  contracted axis past its end. The fix also changes the speed of such products:
+  on an RTX 5000 Ada, one of 1024 cubed over 4 steps takes 0.62 to 0.78 of the
+  time it took before, and 1.13 where the mask drops whole steps.
 - On CUDA, a tensor core that gathers its rows by numbers read before its loop, as
   a mixture of experts' does, copies a trip's operands while it computes the trip
   before. gpt-oss-20b reads a prompt of 512 tokens in 0.98 of the time on an RTX
