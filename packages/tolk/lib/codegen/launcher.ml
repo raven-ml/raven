@@ -263,6 +263,12 @@ let call_of m c passed trip =
   let kept = if is Op.Program m.body then [] else [ cast trip Dtype.Int32 ] in
   call ~precompile:true m.body (Array.to_list args @ kept)
 
+let threads m = Helpers.prod (sizes 'l' m)
+
+(* The threads of the launch's workgroups. *)
+let most_threads runs =
+  List.fold_left (fun n r -> max n (threads r.member)) 1 runs
+
 (* A program's call passes the byte where its arguments start, then its indices.
    A body's is a run of its own.
 
@@ -270,11 +276,10 @@ let call_of m c passed trip =
    barrier: such a member shares its launch only with members of as many threads
    ({!Compile}), as many as the launch's. *)
 let in_workgroups k runs =
-  let own_groups m = Helpers.prod (sizes 'g' m)
-  and threads m = Helpers.prod (sizes 'l' m) in
+  let own_groups m = Helpers.prod (sizes 'g' m) in
   let count r = List.length r.calls in
   let workgroups r = count r * own_groups r.member in
-  let most = List.fold_left (fun n r -> max n (threads r.member)) 1 runs in
+  let most = most_threads runs in
   let g = range ~axis_type:Global (Int (total workgroups runs)) [ 0 ]
   and l = range ~axis_type:Local (Int most) [ 1 ] in
   let bytes r = block_bytes r.member.arguments in
@@ -389,6 +394,18 @@ let in_blocks (k : kernel_info) slot members =
   let split = { iterations = Int blocks; lo = slot; hi = slot + 1 } in
   Ops.sink ~kernel:{ k with split = Some split } [ group calls ]
 
+let check_joined (isa : Isa.t) runs =
+  let threads = most_threads runs in
+  let check { member = { body; _ }; _ } =
+    match arg (nth body 0) with
+    | Kernel k when not (isa.joins body ~threads) ->
+        Printf.ksprintf invalid_arg
+          "the launch's member %s cannot run in workgroups of %d threads"
+          (function_name k) threads
+    | _ -> ()
+  in
+  List.iter check runs
+
 let program (ren : Renderer.t) launch members =
   let k = match arg launch with Kernel k -> k | _ -> assert false in
   let k =
@@ -399,7 +416,10 @@ let program (ren : Renderer.t) launch members =
   if not ren.has_local then
     let args = List.concat_map src_without_body (src launch) in
     (in_blocks k (free_slot [ Op.Param ] args) calls, None)
-  else if Renderer.selects ren then
-    let runs = runs calls in
-    (in_workgroups k runs, Some (taken launch runs))
-  else (in_workgroups k (List.map alone calls), None)
+  else
+    match ren.output with
+    | Source _ -> (in_workgroups k (List.map alone calls), None)
+    | Instructions isa ->
+        let runs = runs calls in
+        check_joined isa runs;
+        (in_workgroups k runs, Some (taken launch runs))

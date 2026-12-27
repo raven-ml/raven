@@ -73,4 +73,6 @@ val program :
     one that several calls pass is there for each. The launch sizes are the
     kernel's to say.
 
-    Raises [Invalid_argument] if a member's split is symbolic. *)
+    Raises [Invalid_argument] if a member's split is symbolic, or if a program
+    cannot run in a GPU's workgroups of the most threads of any
+    ({!Isa.t.joins}). *)

@@ -8161,6 +8161,9 @@ folded to another value.
     split (`Compile.join_programs`), so their threads, their registers and their
     arguments' bytes are read from them. A launch has the most threads of any
     member; a member whose threads meet at a barrier needs as many as its own.
+    Here and in AMD's instructions, a launch lowered with a member that cannot
+    run at its threads, for a barrier or for its registers, is refused
+    (`Launcher.program`).
     One code for the members of one program takes no longer than one for each,
     whose arguments' places are constants: 12.7 us against 12.6 for sixteen
     products of a matrix and a vector, 19.1 against 18.9 for 64 rows of sines,
@@ -8288,10 +8291,12 @@ folded to another value.
   members that fix their threads and ask for a search run as a launch for
   each kernel`, `› members whose workgroup memory passes the target's run as
   two launches, for *`, `› kernels read for their threads are lowered once
-  each, for *` and
+  each, for *`,
   `› a launch of members of other counts of threads, one of which holds a
-  barrier, is refused when lowered, for *`; `GPUs › CUDA › a member that
-  reduces shares a launch only with members of as many threads`, `› members
+  barrier, is refused when lowered, for *` and `› a launch of too many threads
+  for the registers of a member is refused when lowered`; `GPUs › CUDA › a
+  member that reduces shares a launch only with members of as many threads`,
+  `› members
   that fix as many threads in other shapes run as one launch, writing what
   each writes`, `› members that fix other counts of threads run as launches
   of each count, writing what each writes`, `› members whose workgroup

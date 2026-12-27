@@ -324,7 +324,8 @@ val to_program :
     Raises [Invalid_argument] if [ast] is not an {!Op.Sink} with kernel
     information, if a call of a sink inside it has no name, if it calls a body
     and [ren] has an instruction set, if a launch's member has a symbolic launch
-    dimension or split, or as {!full_rewrite_to_sink} does. Raises
+    dimension or split or, in a GPU's instructions, cannot run in the launch's
+    workgroups ({!Isa.t.joins}), or as {!full_rewrite_to_sink} does. Raises
     {!Renderer.Compiler.Compile_error} if the compiler rejects the source. *)
 
 val to_programs :

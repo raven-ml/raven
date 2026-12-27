@@ -1686,8 +1686,43 @@ let programs_lowered_once kind () =
    workgroup's threads may not all reach. *)
 let refused ren () =
   let e, _ = staged_launch "CPU" [ ([ 32 ], 32, 2); ([ 64 ], 64, 3) ] in
-  raises_match (Exn.invalid_arg ~sub:"barrier") (fun () ->
+  raises_match (Exn.invalid_arg ~sub:"workgroup") (fun () ->
       Codegen.linearize (Ops.nth e 0) ren)
+
+(* A kernel of 128 threads that never wait, each with 140 loaded values held
+   until their sum is known, and one of 512 threads: a block of 512 has 128
+   registers a thread. *)
+let refused_registers () =
+  let threads = 128 and held = 140 in
+  let kernel =
+    let buffer slot =
+      Shape.param ~shape:[ Int (threads * held) ] slot Float32
+    in
+    let l = Ops.range ~axis_type:Local (Int threads) [ 0 ] in
+    let at slot n =
+      Ops.index (buffer slot) [ Ops.O.((l * int held) + int n) ]
+    in
+    let xs = List.init held (fun n -> Ops.load (at 1 n) []) in
+    let sum = List.fold_left Ops.O.( + ) (List.hd xs) (List.tl xs) in
+    let stored n x = Ops.store (at 0 n) Ops.O.(x * sum) in
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"held" ())
+      [ Ops.end_ (Ops.group (List.mapi stored xs)) [ l ] ]
+  in
+  let call kernel n =
+    let buffer () = Ops.new_buffer "CPU" n Float32 in
+    Ops.call kernel [ buffer (); buffer () ]
+  in
+  let calls =
+    [
+      call kernel (threads * held);
+      call (staged ([ 512 ], 0, 3)) (staged_groups * 512);
+    ]
+  in
+  let e = Shape.launch calls in
+  equal int ~msg:"launches" 2 (List.length (Compile.split_launch nvidia e));
+  raises_match (Exn.invalid_arg ~sub:"held cannot run in workgroups of 512")
+    (fun () -> Codegen.linearize (Ops.nth e 0) nvidia)
 
 (* The launches the launch [e] on [name]'s GPU splits into, by its renderer [by]
    if given, write [values], those of each output of [bufs], each input holding
@@ -2202,8 +2237,17 @@ let () =
              cases ~id:fst
                "a launch of members of other counts of threads, one of which \
                 holds a barrier, is refused when lowered, for"
-               [ ("CUDA", cuda); ("AMD", amd) ]
+               [
+                 ("CUDA", cuda);
+                 ("AMD", amd);
+                 ("NVIDIA's instructions", nvidia);
+                 ("AMD's instructions", radeon);
+               ]
                (fun (_, ren) -> refused ren ());
+             test
+               "a launch of too many threads for the registers of a member is \
+                refused when lowered"
+               refused_registers;
              test
                "on the host, sixteen products of one kernel run as one launch, \
                 writing what they write apart"

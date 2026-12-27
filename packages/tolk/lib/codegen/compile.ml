@@ -94,7 +94,7 @@ let note prg key ast renderer =
    Any subset of a launch is a launch, so one that its target can't run splits
    into its members' classes, and each class by what one program of the target
    holds. A member placed wrongly is refused when its launch is lowered
-   ({!Uniform.check}). *)
+   ({!Uniform.check}, {!Launcher.program}). *)
 
 (* Whether the kernel [b] fixes its threads, or reduces, for which it may make
    them share values. *)
