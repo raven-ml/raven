@@ -44,20 +44,31 @@ let rec below_casts ((e, side) as bound) =
   | Some x when exact (dtype x) [ `Int c ] -> bound :: below_casts (x, side)
   | _ -> [ bound ]
 
+(* The signed integer [x] that [e] is as an unsigned one of its size or a wider
+   one, by its bits or by a cast, which wraps: a negative [x] is past [x]'s
+   greatest value there. *)
+let as_unsigned e =
+  let signed dt = Dtype.is_int dt && not (Dtype.is_unsigned dt) in
+  match src e with
+  | [ x ] when signed (dtype x) && Dtype.is_unsigned (dtype e) -> (
+      match op e with
+      | Op.Bitcast -> Some x
+      | Op.Cast when Dtype.itemsize (dtype x) <= Dtype.itemsize (dtype e) ->
+          Some x
+      | _ -> None)
+  | _ -> None
+
 (* What the clause [v] states of integers: its {!parse_valid}, and where it
-   bounds the bits of a signed integer as an unsigned one's by [c], a signed
-   one's value too, that the integer lies from 0 to [c]. *)
+   bounds a signed integer as an unsigned one by [c], a signed one's value too,
+   that the integer lies from 0 to [c]. *)
 let stated v =
   match parse_valid v with
   | None -> []
-  | Some ((e, `Le c) as bound) when op e = Op.Bitcast ->
-      let x = nth e 0 in
-      let signed =
-        Dtype.is_int (dtype x) && not (Dtype.is_unsigned (dtype x))
-      in
-      if signed && Dtype.is_unsigned (dtype e) && exact (dtype x) [ `Int c ]
-      then (bound :: below_casts (x, `Ge Bigint.zero)) @ below_casts (x, `Le c)
-      else [ bound ]
+  | Some ((e, `Le c) as bound) -> (
+      match as_unsigned e with
+      | Some x when exact (dtype x) [ `Int c ] ->
+          (bound :: below_casts (x, `Ge Bigint.zero)) @ below_casts (x, `Le c)
+      | _ -> below_casts bound)
   | Some bound -> below_casts bound
 
 (* Each expression the clauses of [valid] bound, in order of first appearance,

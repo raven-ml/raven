@@ -11840,17 +11840,21 @@ folded to another value.
   the bitcast alone.
 - **tolk:** `Ops.vmin` and `Ops.vmax`; `Symbolic.uop_given_valid`.
 - **Differs:** the bounds of a bitcast between integers of one size are its
-  source's where its type holds them, and an unsigned bitcast of a signed integer
-  below a constant that the signed type holds bounds the integer from 0 too. A
-  bound on an integer cast to a type that holds it is one on the integer.
+  source's where its type holds them. A signed integer as an unsigned one of its
+  size or a wider one, by a bitcast or a cast, is bounded from 0 too where the
+  unsigned one is below a constant that the signed type holds. A bound on an
+  integer cast to a type that holds it is one on the integer.
 - **Reason:** (d): a masked read of `nx` compares a position's bits as an
   unsigned integer to the size, and clamps the position. The clamp was kept under
   the mask, two comparisons and two selections a lane, which Clang dropped.
   `host/masked_take` in `bench/bench_tolk.ml` measures it: 1.5 times as long with
-  the clamp.
+  the clamp. A position known from 0 when the mask is made has the mask compare a
+  cast of it (D647), and is unbounded once a kernel loads it.
 - **Pinned by:** the Ops suite, `are those of the integer a bitcast reads, where
   both types hold them`; the Symbolic suite, `assumes a signed integer from 0
-  where its unsigned bits are below`; the goldens whose `.tolk` names D574.
+  where its unsigned bits are below`, `assumes what a bound on an integer cast
+  to an unsigned type says` and `keeps a clamp's value under a bound on an integer
+  in any type`; the goldens whose `.tolk` names D574.
 
 ## D575. Where instructions are selected, light kernels take four vectors
 

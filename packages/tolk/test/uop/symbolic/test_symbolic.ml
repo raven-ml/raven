@@ -143,6 +143,56 @@ let wrapping_sum =
     [ (0, 0); (0, 0); (0, 0) ],
     (true, true) )
 
+(* An integer [x] of any type, read as one of any type, at most [c] there, which
+   nothing is at [-1] in an unsigned type: [x] is within 2 of a bound of either
+   type, of 0 or of [c]. The gate may ask that [x] is negative too, before or
+   after that: with a cast to an unsigned type it never holds. *)
+let clamped_under_cast =
+  Gen.(
+    let types =
+      of_list ~pp:Dtype.pp Dtype.[ Int8; Uint8; Int32; Uint32; Int64; Uint64 ]
+    in
+    pair
+      (quad (pair types types) (int_range 0 4) (int_range 0 5)
+         (int_range (-2) 2))
+      (int_range 0 3))
+
+let keeps_clamp (((src, dst), nth_c, near, off), negative) =
+  let c = List.nth [ 0; 8; 126; 1000; -1 ] nth_c in
+  let z v = Dtype.Value.to_z v in
+  let base =
+    match near with
+    | 0 -> Bigint.zero
+    | 1 -> Bigint.of_int c
+    | 2 -> z (Dtype.min src)
+    | 3 -> z (Dtype.max src)
+    | 4 -> z (Dtype.min dst)
+    | _ -> Bigint.succ (z (Dtype.max dst))
+  in
+  let v = Bigint.(base + of_int off) in
+  assume Dtype.Value.(Dtype.min src <= `Int v && `Int v <= Dtype.max src);
+  assume Dtype.Value.(i c <= Dtype.max src && i c <= Dtype.max dst);
+  let x = Ops.variable ~dtype:src "x" (Dtype.min src) (Dtype.max src) in
+  let at_most_c = Ops.lt (Ops.cast x dst) (Ops.int (c + 1)) in
+  let below_0 = Ops.lt x (Ops.int 0) in
+  let valid =
+    match negative with
+    | 0 -> Ops.O.(at_most_c land below_0)
+    | 1 -> Ops.O.(below_0 land at_most_c)
+    | _ -> at_most_c
+  in
+  let k n = Shape.const_like x (i n) in
+  let u = Ops.minimum (Ops.alu x Max [ k 0 ]) (k (Int.max c 0)) in
+  let value u = Interpreter.eval ~vars:[ ("x", `Int v) ] u in
+  let given = Symbolic.uop_given_valid valid u in
+  let unsigned = Dtype.is_unsigned dst && not (Dtype.is_unsigned src) in
+  let wider = Dtype.itemsize src <= Dtype.itemsize dst in
+  let holds = value valid = `Bool true in
+  cover "holds" holds;
+  cover "a negative integer" (Bigint.lt v Bigint.zero);
+  cover "never holds" (unsigned && wider && (negative < 2 || c < 0));
+  if holds then equal Dtypes.const (value u) (value given)
+
 let given_valid =
   let c = var "c" 0 3 in
   group "uop_given_valid"
@@ -189,6 +239,36 @@ let given_valid =
           let wide = Ops.bitcast (Ops.cast x Int64) Uint64 in
           equal uop x
             (Symbolic.uop_given_valid (Ops.lt wide (Ops.int 9)) clamped));
+      cases "assumes what a bound on an integer cast to an unsigned type says"
+        ~id:(fun (src, dst, _) ->
+          Format.asprintf "%a to %a" Dtype.pp src Dtype.pp dst)
+        [
+          (Dtype.Int64, Dtype.Uint64, `From_0_to_c);
+          (Dtype.Int32, Dtype.Uint64, `From_0_to_c);
+          (Dtype.Uint32, Dtype.Uint64, `To_c);
+          (* The low half of 2^32 is 0. *)
+          (Dtype.Int64, Dtype.Uint32, `Nothing);
+        ]
+        (fun (src, dst, says) ->
+          let x = Ops.variable ~dtype:src "x" (Dtype.min src) (Dtype.max src) in
+          let valid = Ops.lt (Ops.cast x dst) (Ops.int 9) in
+          let least n = Ops.alu x Max [ Ops.int n ] in
+          let to_c = Shape.simplify (Ops.minimum x (Ops.int 8)) in
+          let becomes u v = equal uop v (Symbolic.uop_given_valid valid u) in
+          let stays u = becomes u u in
+          match says with
+          | `From_0_to_c ->
+              becomes (least (-1)) x;
+              becomes (least 0) x;
+              becomes to_c x
+          | `To_c ->
+              stays (least 1);
+              becomes to_c x
+          | `Nothing ->
+              stays (least (-1));
+              stays to_c);
+      prop "keeps a clamp's value under a bound on an integer in any type"
+        clamped_under_cast keeps_clamp;
       test "assumes a bound on an integer's value in another type" (fun () ->
           let x =
             Ops.variable ~dtype:Int32 "x"

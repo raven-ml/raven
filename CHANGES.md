@@ -243,6 +243,10 @@ covers files.
 
 ### Tolk (new)
 
+- A gate that compares a signed position as an unsigned integer bounds the
+  position from 0 whether it reads its bits or casts it, so the needless clamp
+  goes and the place is computed in 32 bits. A Q4_K product routed to 8 of 256
+  experts takes 0.85 to 0.95 of the time on an RTX 5000 Ada.
 - Lowering a kernel to machine code takes 2 to 3% less time, and allocates 6%
   less.
 - A kernel on short axes, as one over a batch of 2 by 2 matrices, fills a CPU's
