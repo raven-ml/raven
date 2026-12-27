@@ -18,9 +18,9 @@
    instructions, which every candidate pays, for the kernels of [lorenz] on a
    CUDA renderer, and [search/actions] its making of the candidates one action
    makes of a kernel, which a round pays for each kernel of its beam; without
-   NVRTC, which the renderer's compiler needs, they are left out.
-   [search/beam] times a whole search on the host, its candidates compiled,
-   over rounds a timing of their optimisations alone fixes.
+   NVRTC, which the renderer's compiler needs, they are left out. [search/beam]
+   times a whole search on the host, its candidates encoded as x86-64's
+   instructions, over rounds a timing of their optimisations alone fixes.
 
    [lorenz] runs the kernels of lorenz_simple's step (sofo-raven's tangent step)
    on the host where the hand-coded optimisations lost most to a beam search,
@@ -911,12 +911,12 @@ let kernel_actions cuda_renderer =
        Lorenz.all)
 
 (* A whole search of width 1 of lorenz's r_32_3_2_4_3_400 on the host, its
-   candidates compiled by Clang with no compile cache, and timed by a function
-   of their optimisations alone, so that every run compiles the same candidates
-   over the same rounds. A cap of [searched_cap] instructions drops its two
-   largest candidates, of 954 and 1,048 instructions, before they compile: at
-   the default 3000, no lorenz kernel's search drops one. *)
-let host_renderer = Cstyle.clang target
+   candidates written in x86-64's instructions, as such a host does by default,
+   and timed by a function of their optimisations alone. One domain makes them:
+   of two candidates of one binary the first to end is kept, so on several a run
+   may go on from the other and time other candidates. A cap of [searched_cap]
+   instructions drops the two largest, of 413 and 453, before they are encoded:
+   the default 3000 drops none. *)
 
 let applied prg =
   match Ops.arg (Ops.nth prg 0) with
@@ -932,7 +932,7 @@ let opts_time ~vars:_ prg =
   1e-3 /. (Float.of_int (1 + List.length opts) +. tie)
 
 let searched = "r_32_3_2_4_3_400"
-let searched_cap = 800
+let searched_cap = 400
 
 let searches =
   Thumper.group "beam"
@@ -940,11 +940,15 @@ let searches =
     [
       Thumper.bench_with_setup
         ~setup:(fun () ->
-          handed host_renderer searched (List.assoc searched Lorenz.all))
+          handed x86_64 searched (List.assoc searched Lorenz.all))
         searched
         (fun s ->
           Setting.context
-            [ B (Setting.ccache, false); B (Setting.ignore_beam_cache, true) ]
+            [
+              B (Setting.ccache, false);
+              B (Setting.ignore_beam_cache, true);
+              B (Setting.parallel, 1);
+            ]
             (fun () ->
               Search.beam_search ~part:"made-up" ~link:Ops.body ~time:opts_time
                 ~samples:{ args = []; vars = [] } ~max_uops:searched_cap 1
