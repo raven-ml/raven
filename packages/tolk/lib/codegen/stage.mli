@@ -69,21 +69,22 @@ val operands : Renderer.t -> Ops.t -> Ops.t
     it: where a local range of the workgroup does not move the operand's index.
     A gate on such an operand, its index's validity or a selection of [0],
     copies [0] where it fails. An operand's tile steps through every serial loop
-    of more than one trip that its address, its gate or its row map's index
-    reads, but the steps of a trip, which it takes whole, and a core whose
-    copied tiles step through different loops stays unstaged. An operand
-    computed elementwise from loads of global memory, and not {!decoded}, is
-    staged where some of its loads that read the threads and lanes read such a
-    box, and each that reads none reads fewer of the threads' and lanes'
-    elements than the box of most elements. The loads whose tiles step through
-    the loops of its tile of most elements are copied, where those are the loops
-    of each operand that is a load, and the others stay loads, as a per-head
-    scale stays while the core's loop runs within a head, and as a norm's scale
-    and shift stay beside its normalised rows where their gate over a padded
-    axis reads lanes their own box does not hold; the operand computes on the
-    copies as it did on the loads. Rows gathered through a map of row indices,
-    which hold no box and read at least as many of the threads' and lanes'
-    elements as the map's, keep their operand unstaged.
+    of more than one trip that its index reads, its row map's included, but the
+    steps of a trip, which it takes whole, and a core whose copied tiles step
+    through different loops stays unstaged. A gate that a further loop moves
+    stays at the read, and the copy is made without it. An operand computed
+    elementwise from loads of global memory, and not {!decoded}, is staged where
+    some of its loads that read the threads and lanes read such a box, and each
+    that reads none reads fewer of the threads' and lanes' elements than the box
+    of most elements. The loads whose tiles step through the loops of its tile
+    of most elements are copied, where those are the loops of each operand that
+    is a load, and the others stay loads, as a per-head scale stays while the
+    core's loop runs within a head, and as a norm's scale and shift stay beside
+    its normalised rows where their gate over a padded axis reads lanes their
+    own box does not hold; the operand computes on the copies as it did on the
+    loads. Rows gathered through a map of row indices, which hold no box and
+    read at least as many of the threads' and lanes' elements as the map's, keep
+    their operand unstaged.
 
     A {!decoded} operand is staged where [ren] copies asynchronously
     ({!Renderer.staging}) and each of its loads is copied or held. A load is
@@ -124,8 +125,7 @@ val stages_product : Renderer.t -> Ops.t -> bool
     {!operands} copies a core's, the product reading them back. Its loop takes
     trips of several steps: the most, at most 32 values of the sum a trip, that
     leave two trips, keep the blocks of the sum's running sums whole
-    ({!Chains.block}) and whose two stages fit {!Renderer.t.shared_max}, where
-    its innermost loop moves both operands' addresses, and one step else. The
+    ({!Chains.block}) and whose two stages fit {!Renderer.t.shared_max}. The
     steps are a loop inside the trips that the tiles take whole, so each output
     adds the same terms in the same order as the loop unstaged. A load that two
     products read, as a SwiGLU's two projections read one input, is copied once,

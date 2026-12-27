@@ -248,6 +248,9 @@ covers files.
   masks both factors along that axis. Its tensor cores read rows that were
   masked for another step of that axis. Nor do they read a mask along the
   contracted axis past its end.
+- Such a product applies a mask that varies along the further axis where it reads
+  the copied operands. One of 1024 cubed over 4 steps takes 0.65 to 0.83 of its
+  time on an RTX 5000 Ada, and 1.25 where the mask drops whole steps.
 - A loop with more values than registers keeps a running value in its register and
   reads a constant again instead, which needs no store.
 - A gate that compares a signed position as an unsigned integer bounds the

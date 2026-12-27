@@ -1800,6 +1800,10 @@ let races =
            ( "products in registers staged in trips of several steps",
              "in_registers" );
            ("a product summed over heads in copies of 8 bytes", "in_copies_of_8");
+           ( "a kernel whose gate follows a loop its tile does not",
+             "gated_by_loops" );
+           ( "a product in registers whose gates follow a loop its tiles do not",
+             "gated_in_registers" );
          ])
 
 (* Depth *)
@@ -2137,8 +2141,8 @@ let fn = 128
 let times = 3
 let parts = 4
 
-(* Whether the tiles of both operands step through the same loops. *)
-let same_loops p = p.both = (p.by <> Mask)
+(* Whether both operands read the loop over [s], or neither does. *)
+let shared_loop p = p.both = (p.by <> Mask)
 
 (* The rows or the parts a table's numbers name. *)
 let named p = match p.by with Row -> fm | _ -> parts
@@ -2212,7 +2216,7 @@ let followed_kernel p =
      [r]. *)
   let choice =
     let k = if p.place = Inside then 1 else 0 in
-    if same_loops p then k else if p.place = Apart then 1 else Stdlib.(2 + k)
+    if shared_loop p then k else if p.place = Apart then 1 else Stdlib.(2 + k)
   in
   let opts_to_apply =
     Opt.
@@ -2283,28 +2287,33 @@ let followed_exact p =
     [ (1, a); (2, b) ] @ if p.by = Gate_bound then [] else [ (3, numbers) ]
   in
   equal (array Dtypes.value) expected (List.assoc 0 (Run.on d prg inputs));
-  equal ~msg:"cores" int 1 (cores prg);
-  if not (same_loops p) then
-    equal ~msg:"tiles of different loops stay unstaged" (list int) []
-      (buffers prg);
+  equal ~msg:"cores" int 1 (cores prg)
+
+(* The stages of [p]'s core: one where the copies' rows, address or gate load,
+   none where one operand's address alone follows [s], and two else: a gate that
+   follows [s] is no part of a copy. *)
+let followed_stages p =
+  let r = sm89 () in
   let one = one_stage_buffers (followed_kernel p) r in
-  let two = one <> [] && buffers prg = List.map (( * ) 2) one in
-  cover "a gate by a loop inside the core's, in two stages"
-    (two && p.by = Gate_bound && p.place = Inside);
-  cover "a gate by a loop around the core's, in two stages"
-    (two && p.by = Gate_bound && p.place = Around);
-  cover "a mask over the core's loop, in one stage"
-    (p.by = Mask && one <> [] && buffers prg = one);
-  cover "one tile alone follows the loop" (not (same_loops p))
+  let stages =
+    match p.by with
+    | (Row | Part) when not p.both -> 0
+    | Row | Part | Mask -> 1
+    | Gate_number | Gate_bound -> 2
+  in
+  equal ~msg:"staged" bool (stages > 0) (one <> []);
+  equal ~msg:"shared buffers" (list int)
+    (List.map (( * ) stages) one)
+    (buffers (Codegen.to_program (followed_kernel p) r))
 
 let all_by = [ Row; Part; Gate_number; Gate_bound; Mask ]
 
-let followed =
+let followed trips =
   let open Gen in
   let+ by = of_list all_by
   and+ place = of_list [ Inside; Around; Apart ]
   and+ both = bool
-  and+ trips = of_list [ 1; 2; 3; 5 ]
+  and+ trips = of_list trips
   and+ fseed = int_range 0 1_000_000 in
   { by; place; both; trips; fseed }
 
@@ -2323,7 +2332,7 @@ let followed_law =
   prop ~count:8 ~examples:followed_examples
     "a staged product whose rows, address or gate follow a loop of its sum is \
      exact"
-    (Gen.with_pp pp_followed followed)
+    (Gen.with_pp pp_followed (followed [ 1; 2; 3; 5 ]))
     followed_exact
 
 (* At each trip of its loops a staged kernel's index of global memory is invalid
@@ -2382,11 +2391,25 @@ let reads_inside kernel =
     (Ops.toposort ~calls:Skip sink);
   satisfies ~claim:"some reads" int (fun n -> n > 0) !read
 
+let[@inline never] [@local never] gated_by_loops () =
+  let gated by place =
+    followed_exact { by; place; both = false; trips = 3; fseed = 5 }
+  in
+  gated Gate_bound Inside;
+  gated Gate_number Apart
+
+let followed_stages_law =
+  prop ~count:20 ~examples:followed_examples
+    "a staged product keeps its stages under a gate that a loop beside the \
+     core's moves"
+    (Gen.with_pp pp_followed (followed [ 2; 3; 5 ]))
+    followed_stages
+
 let followed_bounds_law =
   prop ~count:20 ~examples:followed_examples
     "a staged product reads nothing past a buffer's end at any loop of its sum"
-    (Gen.with_pp pp_followed followed) (fun p ->
-      reads_inside (followed_kernel p))
+    (Gen.with_pp pp_followed (followed [ 1; 2; 3; 5 ]))
+    (fun p -> reads_inside (followed_kernel p))
 
 (* A core reading gathered rows copies its tiles in one stage: each holds what
    it holds on a target whose copies wait. *)
@@ -2827,11 +2850,14 @@ let[@inline never] [@local never] gated_in_registers () =
   equal (array Dtypes.value) expected
     (List.assoc 0 (Run.on d prg [ (1, va); (2, vb) ]));
   equal ~msg:"both operands copied" (list int) [ 1; 2 ] (copied prg);
-  let over_s u = is Range u && List.hd (Ops.axis_id u) = 3 in
-  equal ~msg:"the loop over s, whole" (list int) [ times ]
-    (List.map
-       (fun u -> Dtype.Value.to_int (Ops.vmax u) + 1)
-       (List.filter over_s (instrs prg)))
+  let loops axis =
+    instrs prg
+    |> List.filter (fun u -> is Range u && List.hd (Ops.axis_id u) = axis)
+    |> List.map (fun u -> Dtype.Value.to_int (Ops.vmax u) + 1)
+    |> List.sort Int.compare
+  in
+  equal ~msg:"trips of r, of 8 steps" (list int) [ 5; 8 ] (loops 2);
+  equal ~msg:"the loop over s, whole" (list int) [ times ] (loops 3)
 
 (* SwiGLU's two projections of one input, [c.(i, j) = (Σ_r x.(i, r) · w.(j, r))
    · (Σ_r x.(i, r) · v.(j, r))] in float32: the first product copies [x]'s tile
@@ -4511,6 +4537,12 @@ let () =
                [
                  routed_law;
                  followed_law;
+                 tag race
+                 @@ test
+                      "a product whose gate follows a loop that its tile does \
+                       not is exact"
+                      gated_by_loops;
+                 followed_stages_law;
                  followed_bounds_law;
                  tag race
                  @@ test "a routed product of gathered rows is exact"

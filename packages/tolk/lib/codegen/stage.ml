@@ -269,10 +269,10 @@ let dense dims =
    its elements' type, the part of its index the tile does not move, its
    dimensions, its gate if any ([0] read where it fails), each inner range the
    gate reads as the fields of the tile's coordinates that hold its bits, the
-   loops that move what a copy of it holds, those its address, its rows' numbers
-   or its gate read, outermost first, whether any of the three loads (a gather),
-   and its size in elements. A field [(d, k, place, atom)] is the atom at [k] in
-   dimension [d], holding the range's bits from [place]. *)
+   loops that move what a copy of it holds, those its index reads, outermost
+   first, whether its index or its gate loads (a gather), and its size in
+   elements. A field [(d, k, place, atom)] is the atom at [k] in dimension [d],
+   holding the range's bits from [place]. *)
 type tile = {
   buf : Ops.t;
   dt : Dtype.t;
@@ -289,15 +289,16 @@ let bytes t = t.size * Dtype.itemsize t.dt
 let tiles_bytes ts = List.fold_left (fun n t -> n + bytes t) 0 ts
 let is_serial r = Axis_type.is_serial (axis_type r)
 
-(* The loops that move any of [parts]: the weak and loop ranges of more than one
-   trip they read, outermost first, the order in which a node closing several
-   nests them ({!Ops.compare_range_arg}). A range of one trip, as a core's [K]
-   unrolled whole leaves, is no loop, nor is a step of a trip ({!deepen}), which
-   a tile takes whole. *)
-let loops_of parts =
-  List.concat_map (fun u -> Nodes.to_list (ranges u)) parts
-  |> List.filter (fun r -> is_serial r && extent r > 1 && not (is_inner r))
-  |> List.sort_uniq compare_range_arg
+(* The loops that move [u]: the weak and loop ranges of more than one trip it
+   reads, outermost first, the order in which a node closing several nests them
+   ({!Ops.compare_range_arg}). A range of one trip, as a core's [K] unrolled
+   whole leaves, is no loop, nor is a step of a trip ({!deepen}), which a tile
+   takes whole. *)
+let loops_of u =
+  List.filter
+    (fun r -> is_serial r && extent r > 1 && not (is_inner r))
+    (Nodes.to_list (ranges u))
+  |> List.sort compare_range_arg
 
 let same_loops a b = List.equal ( == ) a.loops b.loops
 
@@ -398,7 +399,10 @@ let fields dims g =
 
 (* The tile of a core's operand [x]: an index of global memory, gated by its own
    validity or by a [where] the core reads [0] outside, whose tile is dense and
-   whose gate's threads and lanes the tile's coordinates hold. *)
+   whose gate's threads and lanes the tile's coordinates hold. A [where] whose
+   gate a loop moves that does not move the index has none: a copy holds the
+   gate of one trip. Its load alone has a tile, and the gate stays at the read
+   ({!loads_of}). *)
 let tile_of x =
   let x, gate =
     match (op x, src x) with
@@ -413,6 +417,8 @@ let tile_of x =
         | None, v -> Some v
         | Some g, v -> Some O.(g land v)
       in
+      let loops = loops_of idx in
+      let follows g = List.for_all (fun l -> List.memq l loops) (loops_of g) in
       let held dims =
         List.for_all
           (fun d ->
@@ -426,10 +432,8 @@ let tile_of x =
           let fs =
             match valid with Some g -> fields dims g | None -> Some []
           in
-          let rows = List.filter_map (fun d -> Option.map snd d.rows) dims in
-          let read = (outer :: Option.to_list valid) @ rows in
           match fs with
-          | Some fields ->
+          | Some fields when Option.for_all follows gate ->
               Some
                 {
                   buf;
@@ -438,15 +442,16 @@ let tile_of x =
                   dims;
                   valid;
                   fields;
-                  loops = loops_of read;
+                  loops;
                   gathers =
                     List.exists
                       (fun u ->
-                        List.exists (is Op.Index) (toposort ~calls:Skip u))
-                      read;
+                        op_in_backward_slice_with_self ~calls:Skip u
+                          [ Op.Index ])
+                      (idx :: Option.to_list gate);
                   size = volume dims;
                 }
-          | None -> None)
+          | _ -> None)
       | _ -> None)
   | _ -> None
 
@@ -647,7 +652,7 @@ let decoded_loads ?whole all x =
         match staged_tile ?whole all simple with
         | Some t when copyable t -> Some (`Copied (l, t))
         | _ -> (
-            match loops_of [ get_idx (simplified idx) ] with
+            match loops_of (get_idx (simplified idx)) with
             | [ k ] -> Option.map (fun t -> `Held (l, t)) (held_tile k l)
             | _ -> None))
     | _ -> None
@@ -1163,9 +1168,7 @@ let trip_steps (ren : Renderer.t) ~bytes ~lanes n =
 
 (* [sink] with the loop of each staged product in registers ({!staged_products})
    read in trips of several steps ({!trip_steps}), the steps a loop inside the
-   trips that the tiles take whole: the tiles' innermost loop, where it moves
-   each one's address. The steps of a loop that only a gate reads are no part of
-   a tile. *)
+   trips that the tiles take whole. *)
 let deepen (ren : Renderer.t) sink =
   let all = toposort ~calls:Skip sink in
   let plan m =
@@ -1175,9 +1178,7 @@ let deepen (ren : Renderer.t) sink =
         let x = List.nth ls (List.length ls - 1) in
         let lanes = List.map (fun t -> (List.hd t.dims).extent) tiles in
         match (constant (nth x 0), lanes) with
-        | Some n, l :: ls
-          when List.for_all (( = ) l) ls && List.for_all (reads_axis x) tiles
-          -> (
+        | Some n, l :: ls when List.for_all (( = ) l) ls -> (
             match trip_steps ren ~bytes:(tiles_bytes tiles) ~lanes:l n with
             | Some s when s > 1 -> Some (x, n, s)
             | _ -> None)
