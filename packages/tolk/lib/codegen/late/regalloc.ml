@@ -40,23 +40,16 @@ let units_of r = List.init (Isa.units r) (Isa.part r)
    Endif, a loop that may run no trip and runs no second.
 
    [read_lines] finds the units of the registers that each line names, each unit
-   of one file. Each file is then allocated in turn: [find_lives] finds the
-   lines of its units and where each is live, [merge_copies] makes some of them
-   one, [scan] gives each a physical unit line by line, and [find_stores] finds
-   the lines after which a unit is stored in its home. The moves beside a line,
+   of one file. Each file is then allocated in turn: [lives_of] finds the lines
+   of its units and where each is live, [merge_copies] makes some of them one,
+   [scan] gives each a physical unit line by line, and [find_stores] finds the
+   lines after which a unit is stored in its home. The moves beside a line,
    which fill units before it and store them after it, are of the line, so that
    the lines and their numbers stay. Where a file moves a unit from or to a
    later one, that file's allocation takes the move for what the line reads or
    writes, in its turn. [rewrite] then writes the list. The units of a register
    are read, written, live and stored apart. Only where each goes is one
    choice. *)
-
-type loop = {
-  first : int;
-  last : int;
-  outer : loop option;
-  is_branch : bool; (* a loop that is none runs once at least *)
-}
 
 (* A unit of a register of the list. A step that finds something of each unit
    keeps it in an array by [id]. Physical units are numbered by their slots, and
@@ -115,9 +108,9 @@ type line = {
       (* the units that the moves of the files before read and write beside
          it *)
   is_constant : bool; (* whether it reads nothing that a line writes *)
-  loop : loop option;
+  loop : Lives.loop option;
       (* the innermost around it, a range being outside its own *)
-  opens : loop option; (* the loop a range or an If starts *)
+  opens : Lives.loop option; (* the loop a range or an If starts *)
   placed : placed; (* one for the line, whichever file sees it *)
 }
 
@@ -143,9 +136,9 @@ let no_line =
 (* The units that a line reads, and those that it writes. *)
 let uses l = l.loads @ List.concat l.operands
 let defs l = List.concat l.results @ l.stores
+let ids = List.map (fun r -> r.id)
 let rec root r = match r.merged with Some r -> root r | None -> r
 let is_made r = match (root r).home with Some (Made _) -> true | _ -> false
-let opens_loop u = is Op.Range u || is Op.If u
 
 (* A copy from a unit to itself, as one between two that became one is. *)
 let is_merged l =
@@ -172,42 +165,7 @@ let written_over (isa : Isa.t) l =
   | Apart, _ -> ([], read)
   | _ -> ([], [])
 
-let ends_loop i l = match l.loop with Some l -> l.last = i | None -> false
-
-(* The innermost loop around each line, and the loop it opens. *)
-let loops nodes =
-  let n = Array.length nodes in
-  let opened = Tbl.create 8 in
-  let last = Array.make n (-1) in
-  let read i s =
-    if opens_loop s then
-      match Tbl.find_opt opened s with
-      | Some first when last.(first) < i ->
-          if last.(first) >= 0 then
-            refuse last.(first) "reads a loop that a later line ends";
-          last.(first) <- i
-      | _ -> ()
-  in
-  Array.iteri
-    (fun i u ->
-      if opens_loop u then Tbl.replace opened u i
-      else if not (Isa.is_label u) then List.iter (read i) (src u))
-    nodes;
-  let current = ref None in
-  Helpers.init_array n ~fill:(None, None) (fun first ->
-      let u = nodes.(first) in
-      let outer = !current in
-      (match outer with
-      | Some l when l.last = first -> current := l.outer
-      | _ -> ());
-      if not (opens_loop u) then (outer, None)
-      else begin
-        let last = last.(first) in
-        if last < first then refuse first "opens no loop";
-        current := Some { first; last; outer; is_branch = is Op.If u };
-        (outer, !current)
-      end)
-
+let ends_loop i l = Lives.ends i l.loop
 let is_of file = function r :: _ -> r.run.choices.file = file | [] -> false
 
 (* How many physical units the numbers of [file]'s reach over. *)
@@ -305,7 +263,17 @@ let read_lines (isa : Isa.t) new_units nodes =
           refuse i "reads a register no line writes";
         units
   in
-  let loops = loops nodes in
+  let loops = Lives.loops nodes in
+  (* The line [i], in [loop], reads [s], which opens one: it must end it. *)
+  let end_of i loop s =
+    let is_ended (l : Lives.loop) = l.last = i && nodes.(l.first) == s in
+    if not (Option.fold loop ~none:false ~some:is_ended) then
+      let ends (_, opens) = Option.fold opens ~none:false ~some:is_ended in
+      refuse i
+        (if Array.exists ends loops then
+           "ends a loop that is not the innermost open"
+         else "reads a loop that a later line ends")
+  in
   let line i =
     let node = nodes.(i) in
     let operands =
@@ -322,131 +290,32 @@ let read_lines (isa : Isa.t) new_units nodes =
     let is_in_file r = r.run.choices.file >= 0 in
     if ends_loop i l && List.exists is_in_file (uses l @ defs l) then
       refuse i "ends a loop and has registers";
+    let is_opening = Lives.opens_loop node in
+    if is_opening && Option.is_none opens then refuse i "opens no loop";
+    if not (is_opening || Isa.is_label node) then
+      List.iter (end_of i loop) (List.filter Lives.opens_loop (src node));
     l
   in
   Helpers.init_array count ~fill:no_line line
 
-(* Lives
+(* Lives *)
 
-   A unit is live at a line if a path from it reads the unit before it writes
-   it. A path may skip a branch. From the end of a loop it runs the loop again
-   or leaves it. *)
-
-(* What is found of the units, in order: by unit, the lines that read it and
-   that write it and the spans it is live in, and by the last line of each loop,
-   the units it reads before it writes them. *)
-type lives = {
-  reads : int list array;
-  writes : int list array;
-  live : (int * int) list array;
-  read_first : register list array;
-}
-
-(* The lines of each of [count] units that [of_line] gives it. *)
-let lines_of count lines of_line =
-  let found = Array.make count [] in
-  for i = Array.length lines - 1 downto 0 do
-    let add r =
-      match found.(r.id) with
-      | i' :: _ when i' = i -> ()
-      | is -> found.(r.id) <- i :: is
-    in
-    List.iter add (of_line i lines.(i))
-  done;
-  found
-
-(* The units each loop reads before it writes them, by its last line. *)
-let read_first lines =
-  let module Registers = Map.Make (Int) in
-  let found = Array.make (Array.length lines) [] in
-  (* What is live, by the loop whose lines read it: the innermost first, each
-     with whether it is a branch. What no loop reads is left out. A write in a
-     loop, which runs, is one for the loops around it. *)
-  let rec write r = function
-    | [] -> []
-    | (is_branch, live) :: around ->
-        let around = if is_branch then around else write r around in
-        (is_branch, Registers.remove r.id live) :: around
+(* The lives of [count] units in [lines], which read none before a line writes
+   it. *)
+let lives_of lines count =
+  let named l =
+    let reads = ids (uses l) and writes = ids (defs l) in
+    { Lives.reads; writes; loop = l.loop; opens = l.opens }
   in
-  let read r = function
-    | [] -> []
-    | (is_branch, live) :: around ->
-        (is_branch, Registers.add r.id r live) :: around
+  let lives = Lives.find (Array.map named lines) count in
+  let check id =
+    match (lives.writes.(id), lives.reads.(id)) with
+    | i :: _, _ ->
+        refuse i "is the first to write a register that a path reads without it"
+    | [], reads -> refuse (List.hd reads) "reads a register no line writes"
   in
-  let leave loop live around =
-    if not loop.is_branch then
-      found.(loop.last) <- List.map snd (Registers.bindings live);
-    match around with
-    | [] -> []
-    | (is_branch, outer) :: around ->
-        let either _ r _ = Some r in
-        (is_branch, Registers.union either live outer) :: around
-  in
-  let step i l live =
-    let live =
-      match l.loop with
-      | Some loop when loop.last = i ->
-          (loop.is_branch, Registers.empty) :: live
-      | _ -> live
-    in
-    let live =
-      match (l.opens, live) with
-      | Some loop, (_, own) :: around -> leave loop own around
-      | _ -> live
-    in
-    List.fold_right read (uses l) (List.fold_right write (defs l) live)
-  in
-  let live = ref [] in
-  for i = Array.length lines - 1 downto 0 do
-    live := step i lines.(i) !live
-  done;
-  found
-
-let find_lives lines count =
-  let n = Array.length lines and read_first = read_first lines in
-  let reads = lines_of count lines (fun _ l -> uses l) in
-  let writes = lines_of count lines (fun _ l -> defs l) in
-  (* The end of the span being found of each unit, or -1. *)
-  let live = Array.make count [] and until = Array.make count (-1) in
-  (* What is live after each branch and written in it, which its If is reached
-     with. *)
-  let over = Array.make n [] in
-  let reach i r = if until.(r.id) < 0 then until.(r.id) <- i in
-  let rec leave last r = function
-    | Some loop when loop.last <= last ->
-        if loop.is_branch then over.(loop.last) <- r :: over.(loop.last);
-        leave last r loop.outer
-    | _ -> ()
-  in
-  let define i l r =
-    let last = until.(r.id) in
-    if last >= 0 then begin
-      until.(r.id) <- -1;
-      (if last > i then
-         match live.(r.id) with
-         | (first, last') :: rest when first <= last + 1 ->
-             live.(r.id) <- (i + 1, last') :: rest
-         | spans -> live.(r.id) <- (i + 1, last) :: spans);
-      leave last r l.loop
-    end
-  in
-  for i = n - 1 downto 0 do
-    let l = lines.(i) in
-    if ends_loop i l then List.iter (reach i) read_first.(i);
-    List.iter (define i l) (defs l);
-    List.iter (reach i) (uses l);
-    Option.iter (fun loop -> List.iter (reach i) over.(loop.last)) l.opens
-  done;
-  let check id last =
-    if last >= 0 then
-      match (writes.(id), reads.(id)) with
-      | i :: _, _ ->
-          refuse i
-            "is the first to write a register that a path reads without it"
-      | [], reads -> refuse (List.hd reads) "reads a register no line writes"
-  in
-  Array.iteri check until;
-  { reads; writes; live; read_first }
+  List.iter check lives.entering;
+  lives
 
 (* Merging copies
 
@@ -474,12 +343,12 @@ type web = {
   size : int; (* how many lines read it and write it *)
 }
 
-let web_of lives id =
+let web_of (lives : Lives.t) id =
   let reads = lives.reads.(id) and writes = lives.writes.(id) in
   {
     read_on = Lines.of_list reads;
     written_on = Lines.of_list writes;
-    spans = Spans.of_list lives.live.(id);
+    spans = Spans.of_list lives.spans.(id);
     size = List.length reads + List.length writes;
   }
 
@@ -502,7 +371,7 @@ let most_taken lines =
   (most - 1) * widest
 
 (* Merges the copies of [lines], and is whether any is gone. *)
-let merge_copies (isa : Isa.t) lines lives =
+let merge_copies (isa : Isa.t) lines (lives : Lives.t) =
   let webs = Hashtbl.create 16
   and is_any = ref (Array.exists is_merged lines) in
   let taken = lazy (most_taken lines) in
@@ -669,7 +538,7 @@ let merge_copies (isa : Isa.t) lines lives =
 (* Gives a home to each unit whose instruction can be run again for what it
    holds: it reads none that a line writes, it is a register of one unit, and no
    other line writes it. *)
-let find_made lines lives =
+let find_made lines (lives : Lives.t) =
   let is_constant s =
     let s = without_after s in
     is_literal s || is Op.Binary s || is Op.Buffer s
@@ -691,9 +560,9 @@ let find_made lines lives =
    scan orders evictions. The end of each loop that reads it before writing it
    is one too: what the next trip reads is wanted sooner than what no trip
    does. *)
-let count_mentions lines lives =
-  let mentioned i l = defs l @ uses l @ lives.read_first.(i) in
-  lines_of (Array.length lives.live) lines mentioned
+let count_mentions lines (lives : Lives.t) =
+  let mentioned i l = ids (defs l @ uses l) @ lives.read_first.(i) in
+  Lives.lines_of (Array.length lives.spans) lines mentioned
 
 (* The instruction that puts what [home] holds in the physical register [p]. *)
 let fill_of (isa : Isa.t) home ~from p =
@@ -732,8 +601,8 @@ let by_run = function
    what is [placed] of each. Some units then have homes: [new_home ~restoring i
    p] is one for what the physical unit [p] holds at the line [i], which ends a
    loop and puts registers back if [restoring]. *)
-let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
-  let n = Array.length lines and count = Array.length lives.live in
+let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines (lives : Lives.t) =
+  let n = Array.length lines and count = Array.length lives.spans in
   (* The physical unit that holds each unit, the unit in each physical one, and
      whether each physical one has held any. *)
   let real = Array.make count (-1) in
@@ -746,7 +615,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
      each is passed once: the mentions and the spans ahead, and the last mention
      passed. *)
   let now = ref 0 in
-  let mentions = count_mentions lines lives and live = Array.copy lives.live in
+  let mentions = count_mentions lines lives and live = Array.copy lives.spans in
   let mentioned = Array.make count (-1) in
   let rec pass r =
     match mentions.(r.id) with
@@ -807,15 +676,15 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
      has evicted before anything in the loop needed them where they were. *)
   let entered = Array.make n [] and unneeded = Array.make n [] in
   let rec leave_unneeded r = function
-    | Some loop when mentioned.(r.id) < loop.first ->
-        unneeded.(loop.last) <- r :: unneeded.(loop.last);
-        leave_unneeded r loop.outer
+    | Some { Lives.first; last; outer; _ } when mentioned.(r.id) < first ->
+        unneeded.(last) <- r :: unneeded.(last);
+        leave_unneeded r outer
     | _ -> ()
   in
   let rec need r = function
-    | Some loop ->
-        unneeded.(loop.last) <- List.filter (( != ) r) unneeded.(loop.last);
-        need r loop.outer
+    | Some { Lives.last; outer; _ } ->
+        unneeded.(last) <- List.filter (( != ) r) unneeded.(last);
+        need r outer
     | None -> ()
   in
 
@@ -1119,7 +988,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
      what its first lines read, which stays: the soonest mentioned first, then
      that of the fewest units. No trip fills what one fill before the loop can
      hold. *)
-  let start i loop =
+  let start i (loop : Lives.loop) =
     let order r = (next r (i + 1), order r) in
     let in_order r0 r1 = Stdlib.compare (order r0) (order r1) in
     let keep taken units =
@@ -1167,7 +1036,8 @@ let scan (isa : Isa.t) ~file ~size ~banks ~new_home lines lives =
     now := i;
     read i l;
     write i l;
-    Option.iter (fun loop -> entered.(loop.last) <- start i loop) l.opens;
+    let enter (loop : Lives.loop) = entered.(loop.last) <- start i loop in
+    Option.iter enter l.opens;
     if ends_loop i l then finish i
   in
   Array.iteri step lines
@@ -1203,8 +1073,8 @@ let find_stores ~file lines count =
     }
   in
   if Array.exists writes_stored lines then begin
-    let lives = find_lives (Array.map at_home lines) count in
-    let live = Array.map Spans.of_list lives.live in
+    let lives = lives_of (Array.map at_home lines) count in
+    let live = Array.map Spans.of_list lives.spans in
     let is_read i (r, _) = is_stored r && is_in (i + 1) live.(r.id) in
     let store i l =
       let now = l.placed in
@@ -1377,10 +1247,10 @@ let allocate ~threads (isa : Isa.t) ctx nodes =
   let allocate_file index file =
     let seen i = seen_by index lines.(i) and count = !count in
     let lines = Helpers.init_array (Array.length lines) ~fill:no_line seen in
-    let lives = find_lives lines count in
+    let lives = lives_of lines count in
     let is_merged = merge_copies isa lines lives in
     (* A copy that is gone reads nothing. *)
-    let lives = if is_merged then find_lives lines count else lives in
+    let lives = if is_merged then lives_of lines count else lives in
     let new_home = new_home file in
     scan isa ~file:index ~size:(size file) ~banks:file.banks ~new_home lines
       lives;

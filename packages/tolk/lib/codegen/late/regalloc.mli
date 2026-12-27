@@ -110,8 +110,10 @@ val allocate :
 
     Raises [Invalid_argument] naming the line if no line ends a range's loop, a
     line that ends a loop reads or writes a register, a line before it reads the
-    range, a path reads a unit of a virtual register before it writes it, a line
-    names a part past its register, writes a register that no file holds or that
-    its file holds no choice of whole, an instruction is left no register to
-    take, or a file that overflows {{!Isa.Refused}nowhere} has too few, or must
-    store a register that is in two places where ways meet. *)
+    range, a line ends a loop that is not the innermost open one, as where loops
+    cross or a line ends two, a path reads a unit of a virtual register before
+    it writes it, a line names a part past its register, writes a register that
+    no file holds or that its file holds no choice of whole, an instruction is
+    left no register to take, or a file that overflows {{!Isa.Refused}nowhere}
+    has too few, or must store a register that is in two places where ways meet.
+*)

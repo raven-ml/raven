@@ -1821,6 +1821,19 @@ let refusals =
       (let r = Ops.range (Int 2) [ 0 ] in
        refused "a line that reads a loop's range before its end" ~sub:"line 1"
          [ r; Ops.ins ~dtype:Void r "jz" []; again r ]);
+      (let a = Ops.range (Int 2) [ 0 ] and b = Ops.range (Int 2) [ 1 ] in
+       let ends_b = Ops.ins ~dtype:Void b "jne" [ a ] in
+       refused "a line that ends a loop and reads the one around it"
+         ~sub:"line 2 of a list reads a loop that a later line ends"
+         [ a; b; ends_b; again a ]);
+      (let a = Ops.range (Int 2) [ 0 ] and b = Ops.range (Int 2) [ 1 ] in
+       refused "loops that cross"
+         ~sub:"line 2 of a list ends a loop that is not"
+         [ a; b; again a; again b ]);
+      (let a = Ops.range (Int 2) [ 0 ] and b = Ops.range (Int 2) [ 1 ] in
+       refused "a line that ends two loops"
+         ~sub:"line 2 of a list ends a loop that is not"
+         [ a; b; Ops.ins ~dtype:Void a "jne" [ b ] ]);
       (let pair = Isa.vreg (-2) Int32 (runs_of 4 2) in
        let low = Ops.ins ~regs:[ Isa.part pair 0 ] (made (-1) 1) "NEG" [] in
        refused "a run read whole and written in part" ~sub:"line 2"
