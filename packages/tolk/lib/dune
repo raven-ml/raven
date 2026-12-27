@@ -4,8 +4,6 @@
  (name tolk)
  (public_name tolk)
  (private_modules
-  blocks
-  chains
   compiled_text
   heuristic_common
   heuristic_host
@@ -13,14 +11,12 @@
   lanes
   launcher
   lowered
-  mulacc
   padding
   program_key
   shared_compiles
   source_digest
   uniform_gates
   unrolled
-  vectors
   compiler_worker
   comgr_worker
   nvrtc_worker
