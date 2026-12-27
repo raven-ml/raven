@@ -580,8 +580,8 @@ system-broyden-16/grad	alloc_words	exact	1399
 system-broyden-16/grad	wall_time	batch=256	n=20	2.684e-05	2.668e-05 2.669e-05 2.671e-05 2.674e-05 2.675e-05 2.676e-05 2.676e-05 2.681e-05 2.682e-05 2.684e-05 2.685e-05 2.693e-05 2.697e-05 2.697e-05 2.704e-05 2.722e-05 2.729e-05 2.729e-05 2.729e-05 2.736e-05
 system-lanes-inverse-10k/compiled	alloc_words	exact	1234
 system-lanes-inverse-10k/compiled	wall_time	batch=2	n=20	2.316e-03	2.307e-03 2.308e-03 2.311e-03 2.311e-03 2.312e-03 2.312e-03 2.312e-03 2.313e-03 2.315e-03 2.316e-03 2.316e-03 2.321e-03 2.323e-03 2.324e-03 2.326e-03 2.333e-03 2.347e-03 2.406e-03 2.491e-03 2.538e-03
-system-lanes-inverse-10k/eager	alloc_words	exact	268351
-system-lanes-inverse-10k/eager	wall_time	batch=1	n=20	9.011e-03	8.589e-03 8.905e-03 8.961e-03 8.961e-03 8.963e-03 8.972e-03 8.989e-03 8.997e-03 8.999e-03 9.008e-03 9.014e-03 9.014e-03 9.024e-03 9.026e-03 9.064e-03 9.066e-03 9.071e-03 9.106e-03 9.109e-03 9.143e-03
+system-lanes-inverse-10k/eager	alloc_words	exact	311612
+system-lanes-inverse-10k/eager	wall_time	batch=1	n=20	1.052e-02	9.953e-03 1.033e-02 1.035e-02 1.035e-02 1.036e-02 1.037e-02 1.040e-02 1.041e-02 1.047e-02 1.050e-02 1.053e-02 1.054e-02 1.055e-02 1.061e-02 1.061e-02 1.077e-02 1.082e-02 1.090e-02 1.097e-02 1.285e-02
 system-lanes-inverse-10k/grad	alloc_words	exact	1400
 system-lanes-inverse-10k/grad	wall_time	batch=2	n=20	2.883e-03	2.856e-03 2.857e-03 2.861e-03 2.863e-03 2.864e-03 2.868e-03 2.871e-03 2.876e-03 2.883e-03 2.883e-03 2.884e-03 2.885e-03 2.891e-03 2.911e-03 2.913e-03 2.928e-03 2.988e-03 3.082e-03 3.153e-03 3.402e-03
 system-newton-bratu-64/compiled	alloc_words	exact	1104
