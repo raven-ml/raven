@@ -251,6 +251,10 @@ covers files.
 - Such a product applies a mask that varies along the further axis where it reads
   the copied operands. One of 1024 cubed over 4 steps takes 0.65 to 0.83 of its
   time on an RTX 5000 Ada, and 1.25 where the mask drops whole steps.
+- On CUDA, a tensor core that gathers its rows by numbers read before its loop, as
+  a mixture of experts' does, copies a trip's operands while it computes the trip
+  before. gpt-oss-20b reads a prompt of 512 tokens in 0.98 of the time on an RTX
+  5000 Ada, 0.96 with `GPU_RENDERERS=NVIDIA`.
 - A loop with more values than registers keeps a running value in its register and
   reads a constant again instead, which needs no store.
 - A gate that compares a signed position as an unsigned integer bounds the

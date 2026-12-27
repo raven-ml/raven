@@ -42,9 +42,11 @@
     inner loop's last being the next outer trip's first, where one node closes
     them all, their extents are constant and that node closes no other loop
     inside the outermost; it copies in one stage otherwise. So does a tile whose
-    address or gate loads, as a mask over the summed axis: the next trip's part
-    is read only once that trip runs. Without asynchronous copies a single stage
-    copies each trip's tile at the start of the trip. *)
+    index or gate loads at a place its loops move, as a mask over the summed
+    axis: the next trip's part is read only once that trip runs. Numbers at a
+    place no loop moves, as the rows and the expert of a routed product's block,
+    leave it two stages. Without asynchronous copies a single stage copies each
+    trip's tile at the start of the trip. *)
 
 val depth : ?used:int -> Renderer.t -> int list -> int
 (** [depth ~used ren tiles] is the number of stages a core whose staged
@@ -65,26 +67,26 @@ val operands : Renderer.t -> Ops.t -> Ops.t
     lanes only through one load of global memory, a row map, whose own index's
     terms form one dimension of the box. Each copy loads its row's entry of the
     map and reads that row, so the operand's rows are gathered once a workgroup;
-    such a tile copies in one stage, and is staged only where several warps read
-    it: where a local range of the workgroup does not move the operand's index.
-    A gate on such an operand, its index's validity or a selection of [0],
-    copies [0] where it fails. An operand's tile steps through every serial loop
-    of more than one trip that its index reads, its row map's included, but the
-    steps of a trip, which it takes whole, and a core whose copied tiles step
-    through different loops stays unstaged. A gate that a further loop moves
-    stays at the read, and the copy is made without it. An operand computed
-    elementwise from loads of global memory, and not {!decoded}, is staged where
-    some of its loads that read the threads and lanes read such a box, and each
-    that reads none reads fewer of the threads' and lanes' elements than the box
-    of most elements. The loads whose tiles step through the loops of its tile
-    of most elements are copied, where those are the loops of each operand that
-    is a load, and the others stay loads, as a per-head scale stays while the
-    core's loop runs within a head, and as a norm's scale and shift stay beside
-    its normalised rows where their gate over a padded axis reads lanes their
-    own box does not hold; the operand computes on the copies as it did on the
-    loads. Rows gathered through a map of row indices, which hold no box and
-    read at least as many of the threads' and lanes' elements as the map's, keep
-    their operand unstaged.
+    such a tile is staged only where several warps read it: where a local range
+    of the workgroup does not move the operand's index. A gate on such an
+    operand, its index's validity or a selection of [0], copies [0] where it
+    fails. An operand's tile steps through every serial loop of more than one
+    trip that its index reads, its row map's included, but the steps of a trip,
+    which it takes whole, and a core whose copied tiles step through different
+    loops stays unstaged. A gate that a further loop moves stays at the read,
+    and the copy is made without it. An operand computed elementwise from loads
+    of global memory, and not {!decoded}, is staged where some of its loads that
+    read the threads and lanes read such a box, and each that reads none reads
+    fewer of the threads' and lanes' elements than the box of most elements. The
+    loads whose tiles step through the loops of its tile of most elements are
+    copied, where those are the loops of each operand that is a load, and the
+    others stay loads, as a per-head scale stays while the core's loop runs
+    within a head, and as a norm's scale and shift stay beside its normalised
+    rows where their gate over a padded axis reads lanes their own box does not
+    hold; the operand computes on the copies as it did on the loads. Rows
+    gathered through a map of row indices, which hold no box and read at least
+    as many of the threads' and lanes' elements as the map's, keep their operand
+    unstaged.
 
     A {!decoded} operand is staged where [ren] copies asynchronously
     ({!Renderer.staging}) and each of its loads is copied or held. A load is
@@ -207,16 +209,16 @@ val tile :
     stages [s] are those {!operands} copies: {!depth} of the tiles its loads
     copy, at their types, beside the stages of the kernel's earlier cores, and
     one where the tiles step through no loop or loops that are no nest, or an
-    address or a gate gathers. While the kernel keeps fewer than
-    [core_threads / s] threads, the warp tile halves, [M] then [N], down to half
-    of {!warp_tile} a side: a pipeline overlaps a warp's copies with its cores,
-    so it needs fewer warps in flight. Where neither the whole warp tile's
-    upcast of [N] nor its half divides [n], [N] is first padded to a multiple of
-    the whole tile's ({!Opt.t.Padto}): its padded columns multiply zeros into
-    outputs never stored, and every plan divides it. [M] pads the same way where
-    no operand reads its rows in runs, so that [in_run] holds of its padded
-    count of tiles; rows in runs already have a plan, a warp's tiles falling to
-    what a run holds.
+    index or a gate loads at a place that they move. While the kernel keeps
+    fewer than [core_threads / s] threads, the warp tile halves, [M] then [N],
+    down to half of {!warp_tile} a side: a pipeline overlaps a warp's copies
+    with its cores, so it needs fewer warps in flight. Where neither the whole
+    warp tile's upcast of [N] nor its half divides [n], [N] is first padded to a
+    multiple of the whole tile's ({!Opt.t.Padto}): its padded columns multiply
+    zeros into outputs never stored, and every plan divides it. [M] pads the
+    same way where no operand reads its rows in runs, so that [in_run] holds of
+    its padded count of tiles; rows in runs already have a plan, a warp's tiles
+    falling to what a run holds.
 
     Where [ren] states its compute units and the bytes a unit keeps in flight
     ({!Renderer.t.units}, {!Renderer.t.in_flight}), the core has two stages and

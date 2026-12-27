@@ -270,9 +270,9 @@ let dense dims =
    dimensions, its gate if any ([0] read where it fails), each inner range the
    gate reads as the fields of the tile's coordinates that hold its bits, the
    loops that move what a copy of it holds, those its index reads, outermost
-   first, whether its index or its gate loads (a gather), and its size in
-   elements. A field [(d, k, place, atom)] is the atom at [k] in dimension [d],
-   holding the range's bits from [place]. *)
+   first, whether its index or its gate loads at a place they move, and its size
+   in elements. A field [(d, k, place, atom)] is the atom at [k] in dimension
+   [d], holding the range's bits from [place]. *)
 type tile = {
   buf : Ops.t;
   dt : Dtype.t;
@@ -281,7 +281,7 @@ type tile = {
   valid : Ops.t option;
   fields : (Ops.t * (int * int * int * Ops.t) list) list;
   loops : Ops.t list;
-  gathers : bool;
+  steps_loads : bool;
   size : int;
 }
 
@@ -419,6 +419,7 @@ let tile_of x =
       in
       let loops = loops_of idx in
       let follows g = List.for_all (fun l -> List.memq l loops) (loops_of g) in
+      let steps u = is Op.Index u && loops_of u <> [] in
       let held dims =
         List.for_all
           (fun d ->
@@ -443,11 +444,9 @@ let tile_of x =
                   valid;
                   fields;
                   loops;
-                  gathers =
+                  steps_loads =
                     List.exists
-                      (fun u ->
-                        op_in_backward_slice_with_self ~calls:Skip u
-                          [ Op.Index ])
+                      (fun u -> List.exists steps (toposort ~calls:Skip u))
                       (idx :: Option.to_list gate);
                   size = volume dims;
                 }
@@ -456,21 +455,21 @@ let tile_of x =
   | _ -> None
 
 (* The tile of [x] that staging copies, in a kernel of the nodes [all]. A tile
-   of gathered rows copies in one stage, each trip waiting for its copies, and
-   is copied only where several warps read it: where a warp's index, a local
-   range, does not move [x]'s index. On an RTX 5000 Ada, bfloat16 routed rows
-   each of two warps read alone, blocks of 8 over 64 tokens, ran 4.8% slower
-   staged; at 512 tokens, staged and read by 4 warps, MXFP4 routed rows ran 27%
-   faster. Other tiles copied in one stage keep staging unmeasured either way.
-   The heuristic asks before it splits any warp, so a core reading gathered rows
-   keeps the unstaged splits. The staged tile's registers, 222 a thread against
-   125, halve the warps an SM holds, which pays where the grid fills its last
-   wave and costs where it does not: bfloat16 experts' gate and up projection,
-   in blocks of 64 rows, ran 2.5% faster staged over 48 blocks and 3.1-3.5%
-   slower over 63. The last wave follows the card's count of SMs, which a target
-   does not fix, so the splits that lose less, the unstaged, stay. The sign was
-   measured on blocks of 64 rows; over blocks of 48 the two ran within 3%. A
-   range [whole], a loop the tile planned takes whole, is none of its loops. *)
+   of gathered rows is copied only where several warps read it: where a warp's
+   index, a local range, does not move [x]'s index. On an RTX 5000 Ada, bfloat16
+   routed rows each of two warps read alone, blocks of 8 over 64 tokens, ran
+   4.8% slower staged; at 512 tokens, staged and read by 4 warps, MXFP4 routed
+   rows ran 27% faster. Tiles copied in one stage keep staging unmeasured either
+   way. The heuristic asks before it splits any warp, so a core reading gathered
+   rows keeps the unstaged splits. The staged tile's registers, 222 a thread
+   against 125, halve the warps an SM holds, which pays where the grid fills its
+   last wave and costs where it does not: bfloat16 experts' gate and up
+   projection, in blocks of 64 rows, ran 2.5% faster staged over 48 blocks and
+   3.1-3.5% slower over 63. The last wave follows the card's count of SMs, which
+   a target does not fix, so the splits that lose less, the unstaged, stay. The
+   sign was measured on blocks of 64 rows; over blocks of 48 the two ran within
+   3%. A range [whole], a loop the tile planned takes whole, is none of its
+   loops. *)
 let staged_tile ?whole all x =
   let warps =
     List.filter (fun u -> is Op.Range u && axis_type u = Axis_type.Local) all
@@ -627,7 +626,7 @@ let held_tile k l =
                   valid = Some O.(k < nth k 0);
                   fields = [ (k, [ (0, c, 1, k) ]) ];
                   loops = [];
-                  gathers = false;
+                  steps_loads = false;
                   size = d.extent;
                 }
               in
@@ -932,14 +931,15 @@ let common_loops ts =
 (* The stages of the core [w] of [all] whose staged tiles [staged] step through
    [loops] and copy [sizes] bytes a trip, beside [used] bytes of other cores'
    stages ({!depth}): one where the tiles step through no loop or through loops
-   that are no {!nest}, or where a tile's address or gate gathers, since a
-   gather is read at the next trip only inside the loop's bound. *)
+   that are no {!nest}, or where a tile's index or gate loads at a place they
+   move: a copy for the next trip would load there for the trip after the last
+   too, past the end of what it reads. *)
 let stages ~used ren all w staged ~loops sizes =
   match depth ~used ren sizes with
   | 0 -> 0
   | d ->
-      let gathered = List.exists (fun t -> t.gathers) staged in
-      if loops = [] || gathered || not (nest all w loops) then 1 else d
+      let stepped = List.exists (fun t -> t.steps_loads) staged in
+      if loops = [] || stepped || not (nest all w loops) then 1 else d
 
 (* A core's staging: the loads of its operands, each with the tile staging
    copies or [None] ({!operand_tiles}); the tiles it copies itself; the loops

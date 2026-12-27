@@ -6581,9 +6581,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     c`), or a weight read at each block's expert (`owner[block] * k * n +
     c`). Each copy loads its row's entry and copies from that row, 0 where
     the gate on the entry fails (a pad row), and the core reads the row back
-    at its place in the map. Such a tile copies in one stage, so it is
-    staged only where several warps read it, where a local range does not
-    move its index. A core reading gathered rows keeps the unstaged splits.
+    at its place in the map. Such a tile is staged only where several warps
+    read it, where a local range does not move its index. A core reading
+    gathered rows keeps the unstaged splits.
   - **Decoded operands.** A decoded operand's loads (codes cast to floats
     through integer arithmetic) are copied where the renderer copies
     asynchronously and every copy of each is one 16-byte `cp.async`: its
@@ -6611,9 +6611,12 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     than an operand that is a load, a core whose operands step through
     different loops, a kernel with other shared memory, and every operand on
     a renderer whose `staging` is `Direct`, as the goldens compare with
-    tinygrad, stay unstaged; a tile whose
-    address or gate gathers copies in one stage, so that no gather, as of a
-    mask over the summed axis, reads past the loop's bound.
+    tinygrad, stay unstaged. A tile whose index or gate loads at a place its
+    loops move, as a mask over the summed axis, copies in one stage, so that
+    no load runs past the loop's bound; a number at a place no loop moves, as
+    a routed product's rows and expert, allows two. Two stages may leave no room
+    for a held tile, which the core then reads from global memory; those of
+    gpt-oss-20b on sm_89 keep theirs.
 - **Reason:** (d), GPU time on fudge's RTX 5000 Ada unless marked:
   - staging: kaun's former `GptOss/prefill-512` (random weights) 199.7-201.3 ms
     to 174.3-175.6 ms;
@@ -6624,8 +6627,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     across 128 column tiles, 27.9 to 16.3 ms at 20480 rows and 44.6 to
     26.0 ms at 32768; a 4096 cubed bfloat16 product, its weight held by the
     L2 in either order, would lose 2.5% grouped, so it is not;
-  - gathered rows: MXFP4 experts' gate and up at 512 tokens 1271 to 931 us;
-    in two stages they ran slower, 1025-1034 against 935-958 us;
+  - gathered rows: MXFP4 experts' gate and up at 512 tokens 1271 to 931 us.
+    In two stages they ran slower, 1025-1034 against 935-958 us, while a trip
+    read the codes from global memory itself; with the codes staged too, two
+    stages take gpt-oss-20b's gate and up at 512 tokens to 0.95 and down to
+    0.91 of the time in instructions, 0.97 and 0.95 in CUDA's C;
   - a core reading gathered rows keeps the unstaged splits: on the staged
     tile, its registers halving the warps an SM holds, bfloat16 experts'
     gate and up at 512 tokens ran 2276-2283 us against 2205-2212 unstaged,
@@ -6672,6 +6678,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   rows, address or gate follow a loop …`, `› a product whose gate follows a
   loop that its tile does not is exact`, `› a staged product keeps its stages
   under a gate …`, `› a staged product reads nothing past a buffer's end …`,
+  `› gathered rows copy in one stage where two do not fit`,
   `staging › a core staged under a serial range …`,
   `staging › a staged kernel separates each store …` (on CUDA and on HIP's
   RDNA3 and RDNA4), `staging › races`

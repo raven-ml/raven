@@ -40,6 +40,7 @@ val rebuilt :
   ?registers:Renderer.registers option ->
   ?private_max:int option ->
   ?has_shared:bool ->
+  ?shared_max:int ->
   ?staging:Renderer.staging ->
   ?tensor_cores:Tc.t list ->
   ?units:int ->

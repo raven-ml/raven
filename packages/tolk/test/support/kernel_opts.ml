@@ -91,8 +91,8 @@ let settings_of_cell s =
 
 (* Renderers *)
 
-let rebuilt ?name ?registers ?private_max ?has_shared ?staging ?tensor_cores
-    ?units ?in_flight ?native ?render (r : Renderer.t) =
+let rebuilt ?name ?registers ?private_max ?has_shared ?shared_max ?staging
+    ?tensor_cores ?units ?in_flight ?native ?render (r : Renderer.t) =
   let or_own given own = Option.value given ~default:own in
   Renderer.v ~name:(or_own name r.name) ~suffix:r.suffix
     ~supports_float4:r.supports_float4 ~half8:r.half8 ~byte_words:r.byte_words
@@ -104,7 +104,8 @@ let rebuilt ?name ?registers ?private_max ?has_shared ?staging ?tensor_cores
     ~has_shared:(or_own has_shared r.has_shared)
     ~global_max:r.global_max ~local_max:r.local_max
     ~local_threads_max:r.local_threads_max ~simd_threads:r.simd_threads
-    ?global_prod_max:r.global_prod_max ~shared_max:r.shared_max
+    ?global_prod_max:r.global_prod_max
+    ~shared_max:(or_own shared_max r.shared_max)
     ~staging:(or_own staging r.staging)
     ~tensor_cores:(or_own tensor_cores r.tensor_cores)
     ~per_byte_first:r.per_byte_first ~core_threads:r.core_threads

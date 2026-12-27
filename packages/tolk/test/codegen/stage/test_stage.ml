@@ -2105,6 +2105,8 @@ let[@inline never] [@local never] of_gathered_mxfp4 () =
    is 0 where a gate fails. The core sums [r], [taken] values a trip. [a'] reads
    [s] as [by] says:
 
+   [Held]: the row [table.(i)], where it is one, at every [s].
+
    [Row]: the row [table.(i, s)], where it is one.
 
    [Part]: the part [table.(s)] of row [i], where it is one.
@@ -2117,11 +2119,12 @@ let[@inline never] [@local never] of_gathered_mxfp4 () =
    the core's own loop.
 
    [b'] is [b], or where [both], [b] where [j < 40 (s + 1)] and 0 elsewhere. Its
-   tiles then step through [r] and [s], as those of [a'] do but under [Mask].
+   tiles then step through [r] and [s], as those of [a'] do but under [Held] and
+   [Mask].
 
    Two warps of a workgroup take a row's columns, so both read the rows. *)
 
-type by = Row | Part | Gate_number | Gate_bound | Mask
+type by = Held | Row | Part | Gate_number | Gate_bound | Mask
 
 (* Where the loop over [s] runs: inside the loop over [r], or around it, closed
    with it by one node or by a node of its own. *)
@@ -2142,16 +2145,17 @@ let times = 3
 let parts = 4
 
 (* Whether both operands read the loop over [s], or neither does. *)
-let shared_loop p = p.both = (p.by <> Mask)
+let shared_loop p = p.both = (p.by <> Held && p.by <> Mask)
 
 (* The rows or the parts a table's numbers name. *)
-let named p = match p.by with Row -> fm | _ -> parts
+let named p = match p.by with Held | Row -> fm | _ -> parts
 
 (* A table of numbers, a third of them of no row or part. *)
 let followed_table p =
   let st = Random.State.make [| p.fseed |] in
   Array.init
     (match p.by with
+    | Held -> fm
     | Row -> fm * times
     | Mask -> p.trips * taken
     | Part | Gate_number | Gate_bound -> times)
@@ -2190,6 +2194,7 @@ let followed_kernel p =
   in
   let row, gate =
     match p.by with
+    | Held -> number i
     | Row -> number ((i * int times) + s)
     | Part ->
         let part, inside = number s in
@@ -2232,6 +2237,7 @@ let followed_kernel p =
 let pp_followed ppf p =
   Format.fprintf ppf "%s by a loop %s%s, %d trips of %d values, seed %d"
     (match p.by with
+    | Held -> "a row's number, held, beside"
     | Row -> "a row's number"
     | Part -> "a part's number"
     | Gate_number -> "a gate's number"
@@ -2255,6 +2261,7 @@ let followed_exact p =
   let row i s =
     let if_real n row = if real n then Some row else None in
     match p.by with
+    | Held -> if_real table.(i) table.(i)
     | Row ->
         let n = table.((i * times) + s) in
         if_real n n
@@ -2289,9 +2296,9 @@ let followed_exact p =
   equal (array Dtypes.value) expected (List.assoc 0 (Run.on d prg inputs));
   equal ~msg:"cores" int 1 (cores prg)
 
-(* The stages of [p]'s core: one where the copies' rows, address or gate load,
-   none where one operand's address alone follows [s], and two else: a gate that
-   follows [s] is no part of a copy. *)
+(* The stages of [p]'s core: one where the copies' rows, address or gate load at
+   a place that a loop moves, none where one operand's address alone follows
+   [s], and two else: a gate that follows [s] is no part of a copy. *)
 let followed_stages p =
   let r = sm89 () in
   let one = one_stage_buffers (followed_kernel p) r in
@@ -2299,14 +2306,14 @@ let followed_stages p =
     match p.by with
     | (Row | Part) when not p.both -> 0
     | Row | Part | Mask -> 1
-    | Gate_number | Gate_bound -> 2
+    | Held | Gate_number | Gate_bound -> 2
   in
   equal ~msg:"staged" bool (stages > 0) (one <> []);
   equal ~msg:"shared buffers" (list int)
     (List.map (( * ) stages) one)
     (buffers (Codegen.to_program (followed_kernel p) r))
 
-let all_by = [ Row; Part; Gate_number; Gate_bound; Mask ]
+let all_by = [ Held; Row; Part; Gate_number; Gate_bound; Mask ]
 
 let followed trips =
   let open Gen in
@@ -2411,14 +2418,32 @@ let followed_bounds_law =
     (Gen.with_pp pp_followed (followed [ 1; 2; 3; 5 ]))
     (fun p -> reads_inside (followed_kernel p))
 
-(* A core reading gathered rows copies its tiles in one stage: each holds what
-   it holds on a target whose copies wait. *)
-let gathered_one_stage () =
-  let prg r = Codegen.to_program (routed_program exact_routed) r in
-  let two = prg (sm89 ()) and one = prg (sm89 ~sync:true ()) in
-  equal ~msg:"rows and weights staged" (list int) [ 1; 4 ] (copied two);
-  equal ~msg:"the rows' tile" (list int) (tile_of one 1) (tile_of two 1);
-  equal ~msg:"the weights' tile" (list int) (tile_of one 4) (tile_of two 4)
+(* Where shared memory holds one stage of a core's tiles and not two, gathered
+   rows copy in one, the tiles they hold on a target whose copies wait, and an
+   MXFP4 product's rows, codes and scales are staged still. *)
+let gathered_in_small_room () =
+  let r = sm89 () in
+  let in_room n k =
+    let name = Printf.sprintf "%s in %d bytes" r.name n in
+    Codegen.to_program k (rebuilt ~name ~shared_max:n r)
+  in
+  let elements prg = List.concat_map (tile_of prg) [ 1; 4 ] in
+  let k = routed_program exact_routed in
+  let one = elements (Codegen.to_program k (sm89 ~sync:true ())) in
+  let bytes = List.fold_left (fun n e -> n + (e * 2)) 0 one in
+  equal ~msg:"room for one stage" (list int) one (elements (in_room bytes k));
+  equal ~msg:"a byte less than two" (list int) one
+    (elements (in_room ((2 * bytes) - 1) k));
+  equal ~msg:"room for two" (list int)
+    (List.map (( * ) 2) one)
+    (elements (in_room (2 * bytes) k));
+  let staged n = copied (in_room n (routed_program exact_mxfp4)) in
+  List.iter
+    (fun n ->
+      equal
+        ~msg:(Printf.sprintf "MXFP4's rows, codes and scales in %d bytes" n)
+        (list int) [ 1; 4; 5 ] (staged n))
+    [ shared_max; shared_max / 2; shared_max / 4 ]
 
 (* Gathered rows that each warp reads alone: blocks of 8 rows, the core's two
    warps on two blocks, as gpt-oss's gate and up projection with bfloat16
@@ -4552,9 +4577,8 @@ let () =
                       "a routed MXFP4 product of gathered rows, its scales \
                        held whole, is exact"
                       of_gathered_mxfp4;
-                 test
-                   "a core reading gathered rows copies its tiles in one stage"
-                   gathered_one_stage;
+                 test "gathered rows copy in one stage where two do not fit"
+                   gathered_in_small_room;
                  test "gathered rows each warp reads alone stay unstaged" alone;
                  test "a staged core's padded trips read no global memory"
                    padded_trips;
