@@ -1782,8 +1782,14 @@ let release_law =
    function is released and no use of it starts (function.mli, [released] and
    [use]). A use runs on each function until the program ends, so that a release
    gives nothing back and is as short as can be: two domains that release the
-   same functions in turn then meet inside a release at many of them. *)
-let used_t = abstract "fs" ~release:(Array.iter Function.unuse)
+   same functions in turn then meet inside a release at many of them. The end
+   releases the functions no command of the program did: the process lists each
+   until it is given back, and each give-back copies the list. *)
+let end_used f =
+  Function.release f;
+  Function.unuse f
+
+let used_t = abstract "fs" ~release:(Array.iter end_used)
 
 let released_after release fs =
   Array.for_all
