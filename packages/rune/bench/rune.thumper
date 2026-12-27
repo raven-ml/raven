@@ -596,7 +596,7 @@ Jit/cumsum-neg-log-uniform-8x1024	wall_time	batch=512	n=20	1.006e-05	9.891e-06 9
 Jit/cumsum-reciprocals-float64-1024	alloc_words	exact	609
 Jit/cumsum-reciprocals-float64-1024	wall_time	batch=512	n=20	3.073e-06	3.057e-06 3.059e-06 3.059e-06 3.060e-06 3.060e-06 3.061e-06 3.064e-06 3.065e-06 3.065e-06 3.068e-06 3.078e-06 3.081e-06 3.092e-06 3.094e-06 3.096e-06 3.100e-06 4.002e-06 4.716e-06 4.742e-06 8.334e-06
 Jit/cumsum-scaled-float32-100x400	alloc_words	exact	612
-Jit/cumsum-scaled-float32-100x400	wall_time	batch=256	n=20	2.216e-05	2.094e-05 2.100e-05 2.104e-05 2.104e-05 2.125e-05 2.134e-05 2.141e-05 2.184e-05 2.212e-05 2.213e-05 2.218e-05 2.223e-05 2.226e-05 2.236e-05 2.254e-05 2.284e-05 2.322e-05 2.326e-05 2.328e-05 3.146e-05
+Jit/cumsum-scaled-float32-100x400	wall_time	batch=128	n=20	1.521e-05	1.443e-05 1.444e-05 1.454e-05 1.459e-05 1.469e-05 1.476e-05 1.484e-05 1.486e-05 1.497e-05 1.504e-05 1.539e-05 1.564e-05 1.584e-05 1.654e-05 1.681e-05 1.688e-05 1.737e-05 1.744e-05 1.773e-05 3.316e-05
 Jit/devices/check-4	alloc_words	exact	2298
 Jit/devices/check-4	wall_time	batch=64	n=20	2.074e-05	1.578e-05 1.584e-05 1.593e-05 1.605e-05 1.609e-05 1.614e-05 1.622e-05 1.624e-05 1.891e-05 2.069e-05 2.079e-05 2.082e-05 2.098e-05 2.099e-05 2.103e-05 2.106e-05 2.107e-05 2.112e-05 2.117e-05 2.119e-05
 Jit/devices/dp-step-16	alloc_words	exact	21678
@@ -746,7 +746,7 @@ Jit/stack-256-rows-of-64	wall_time	batch=64	n=20	6.622e-05	5.868e-05 5.913e-05 6
 Jit/stack-4-minor-axis	alloc_words	exact	986
 Jit/stack-4-minor-axis	wall_time	batch=16	n=20	3.892e-04	3.742e-04 3.753e-04 3.778e-04 3.788e-04 3.814e-04 3.818e-04 3.825e-04 3.832e-04 3.864e-04 3.879e-04 3.905e-04 3.917e-04 3.959e-04 3.971e-04 4.108e-04 4.182e-04 4.213e-04 4.251e-04 4.401e-04 6.811e-04
 Jit/stack-64-sines-of-64	alloc_words	exact	5936
-Jit/stack-64-sines-of-64	wall_time	batch=256	n=20	1.633e-05	1.475e-05 1.489e-05 1.630e-05 1.631e-05 1.632e-05 1.632e-05 1.632e-05 1.633e-05 1.633e-05 1.633e-05 1.633e-05 1.638e-05 1.638e-05 1.639e-05 1.640e-05 1.641e-05 1.641e-05 1.646e-05 1.681e-05 1.725e-05
+Jit/stack-64-sines-of-64	wall_time	batch=256	n=20	1.396e-05	1.373e-05 1.376e-05 1.378e-05 1.378e-05 1.380e-05 1.380e-05 1.387e-05 1.387e-05 1.392e-05 1.396e-05 1.397e-05 1.405e-05 1.406e-05 1.412e-05 1.413e-05 1.416e-05 1.419e-05 1.422e-05 1.434e-05 1.440e-05
 Jit/stack-8-sines-of-1024	alloc_words	exact	1232
 Jit/stack-8-sines-of-1024	wall_time	batch=512	n=20	5.869e-06	5.786e-06 5.803e-06 5.810e-06 5.815e-06 5.832e-06 5.844e-06 5.848e-06 5.848e-06 5.852e-06 5.865e-06 5.873e-06 5.884e-06 5.902e-06 5.928e-06 6.007e-06 6.162e-06 6.942e-06 7.215e-06 9.463e-06 1.302e-05
 Jit/std-float64-1M	alloc_words	exact	611
