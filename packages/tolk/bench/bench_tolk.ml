@@ -10,6 +10,11 @@
    the kernels as they were: it reads the schedule and each kernel's program
    back and encodes the program's instructions.
 
+   Six more programs, whose operations the timed ones hold in other company,
+   have the words of one stage counted: [split_sum], whose long sum is split
+   before there are kernels, those of [prepare], and the others those of
+   [codegen].
+
    Kernels are lowered and rendered for the CPU's C renderer, and [warm]'s in
    x86-64's instructions, which such a host runs by default, each on a fixed
    architecture, so every machine times the same work. Nothing is compiled.
@@ -20,7 +25,8 @@
    makes of a kernel, which a round pays for each kernel of its beam; without
    NVRTC, which the renderer's compiler needs, they are left out. [search/beam]
    times a whole search on the host, its candidates encoded as x86-64's
-   instructions, over rounds a timing of their optimisations alone fixes.
+   instructions, over the two rounds a timing of their optimisations alone
+   fixes.
 
    [lorenz] runs the kernels of lorenz_simple's step (sofo-raven's tangent step)
    on the host where the hand-coded optimisations lost most to a beam search,
@@ -29,9 +35,9 @@
    it ([searched]). No public call applies chosen optimisations to a kernel, so
    these run through tolk's engine.
 
-   [outputs] builds and schedules a program of 2000 outputs of one element,
-   each reading an earlier one: its cost is linear in the outputs.
-   [outputs/shared-300] makes the kernel graph of 300 outputs that read one sum,
+   [outputs] builds and schedules a program of 1000 outputs of one element, each
+   reading an earlier one: its cost is linear in the outputs.
+   [outputs/shared-200] makes the kernel graph of 200 outputs that read one sum,
    whose stores join one loop, each weighed with each it joins.
    [outputs/order-gradient-500] orders the kernels of a chain of 500 steps, of
    the steps back that read each step's value, and of the updates that wait for
@@ -40,14 +46,16 @@
 
    [chains] orders a kernel of one chain of 10,000 operations, whose steps tie
    in the linear order all down the chain, orders the accesses of a chain of
-   4,000 registers and of 2,000 registers read after one loop, renders a flat
+   4,000 registers and of 1,000 registers read after one loop, renders a flat
    sum of 8,000 loads, written as several functions, and lowers to NVIDIA's
-   instructions a chain of 100 divisions, each a branch, one whose store has a
-   gate, a branch around them all, one block of 500 chains of 16 operations, a
-   copy of 4,000 elements one by one, and a store of 500 selections, summed or
-   each in the next: their costs grow with the chain, the block, the copy or the
-   selections, not its square. So does that of a loop that reads 3,000 values
-   loaded before it, lowered to riscv64's instructions, with the values.
+   instructions 25 divisions, each a branch, whose store has a gate, a branch
+   around them all, one block of 100 chains of 16 operations, a copy of 2,000
+   elements one by one, and a store of 100 selections, summed or each in the
+   next: their costs grow with the chain, the block, the copy or the selections.
+   So does that of a loop that reads 1,000 values loaded before it, lowered to
+   riscv64's instructions, with the values. Each row is of a size at which a
+   cost that grows with the square still shows, in its time or its words. Every
+   lowering has its words counted, which tell a loss on a loaded machine too.
 
    [host] runs, on the host, kernels whose lanes the host's register budget and
    vector width decide, each with the hand-coded optimisations, as the host's
@@ -125,16 +133,14 @@
    counts iterations alike. [launch/cuda] runs the first two on the GPU as NVRTC
    compiles them and [launch/cuda/instructions] as tolk's NVIDIA instructions,
    and [compile-256] in each compiles, past every cache, the kernel of a launch
-   of the most members that 256 alike such pieces run as. [launch/lower-256]
-   lowers, for the host, the launch of 256 alike pieces up to its C, and
-   [launch/lower-800] that of 800 up to x86-64's instructions, which takes 3
-   times as long where each call is looked for in the whole launch: the compile
-   work that grows with the pieces. [launch/render-400] writes the text of the
-   instructions of the product and 400 such pieces, each a program of its own,
-   which takes 9 times as long where each program's lines are appended to all
-   before them. [launch/split-1600] fits a launch of 1600 to what the host's
-   programs hold, which takes 25 times as long where each piece counts all the
-   arguments again. *)
+   of the most members that 256 alike such pieces run as. [launch/lower-64]
+   lowers, for the host, the launch of 64 alike pieces up to its C, and
+   [launch/lower-100] that of 100 up to x86-64's instructions, where a call
+   looked for in the whole launch shows: the compile work that grows with the
+   pieces. [launch/render-50] writes the text of the instructions of the product
+   and 50 such pieces, each a program of its own, where lines appended to all
+   those before them show. [launch/split-200] fits a launch of 200 to what the
+   host's programs hold, where arguments counted again for each piece show. *)
 
 open Tolk
 
@@ -214,77 +220,112 @@ let warm (schedule, programs) =
   (read schedule, List.map (fun key -> encoded (read key)) programs)
 
 (* A stage whose allocation the collector decides is two cases: its time, and
-   [<stage>-fresh], its words with a full collection before each call, apart
-   so that the time does not count the collection. Finding a node that still
-   exists allocates little and building one much, so a stage that builds nodes
-   allocates according to which nodes of earlier calls the collector has not
-   yet reclaimed; the arrays a walk over a graph takes are held weakly too, and
-   made anew once collected. After a full collection every call builds its
-   nodes and arrays anew, but a shard of the table of nodes is still rebuilt
-   as it fills, at a point that the nodes' ids, through their hashes, and the
-   slots of earlier calls' collected nodes decide. Calls of one trial differ by
-   up to 4.4% (cumsum/prepare) and calls of one process by up to 5.0%
-   (attention/codegen), which [fresh_spread] holds, and thumper may record a
-   count as exact in one run and sampled in the next. A table whose rebuilds depend on neither would cost
-   the compiler more than the exact count is worth. *)
+   [<stage>-fresh], its words with a full collection before each call, apart so
+   that the time does not count the collection. Finding a node that still exists
+   allocates little and building one much, so a stage that builds nodes
+   allocates according to which nodes of earlier calls the collector has not yet
+   reclaimed; the arrays a walk over a graph takes are held weakly too, and made
+   anew once collected. After a full collection every call builds its nodes and
+   arrays anew, but a shard of the table of nodes is still rebuilt as it fills,
+   at a point that the nodes' ids, through their hashes, and the slots of
+   earlier calls' collected nodes decide. Calls of one trial differ by up to
+   4.4% and calls of one process by up to 5.0% (attention/codegen), which
+   [fresh_spread] holds, and thumper may record a count as exact in one run and
+   sampled in the next. A table whose rebuilds depend on neither would cost the
+   compiler more than the exact count is worth. *)
 let timed = [ Thumper.Metric.wall_time ]
 let fresh_spread = 0.05
+let time ~setup name f = Thumper.bench_with_setup ~metrics:timed ~setup name f
 
-let staged ~setup name f =
-  [
-    Thumper.bench_with_setup ~metrics:timed ~setup name f;
-    Thumper.bench_with_setup
-      ~metrics:[ Thumper.Metric.alloc_words ]
-      ~budgets:[ Thumper.Budget.no_more_alloc_than fresh_spread ]
-      ~setup (name ^ "-fresh")
-      (fun x ->
-        Gc.full_major ();
-        f x);
-  ]
+let words ~setup name f =
+  Thumper.bench_with_setup
+    ~metrics:[ Thumper.Metric.alloc_words ]
+    ~budgets:[ Thumper.Budget.no_more_alloc_than fresh_spread ]
+    ~setup (name ^ "-fresh")
+    (fun x ->
+      Gc.full_major ();
+      f x)
+
+let staged ~setup name f = [ time ~setup name f; words ~setup name f ]
+
+(* The programs whose every stage is timed: a training step, a decoder's step,
+   and what they lack, a pooled convolution, a sort and a softmax of
+   products. *)
+let staged_programs =
+  [ "adam_mlp"; "attention"; "conv"; "gpt_oss_decode"; "sort" ]
 
 let program name =
   let bench = Thumper.bench_with_setup in
+  let graph () = graph name and prepare = Prepare.prepare_rangeify ~cores:[] in
+  let codegen = List.map lower and kernels () = kernels name in
   Thumper.group name
-    (List.concat
-       [
-         staged
-           ~setup:(fun () -> graph name)
-           "prepare" (Prepare.prepare_rangeify ~cores:[]);
-         staged
-           ~setup:(fun () -> prepared name)
-           "kernel_graph"
-           (Rangeify.get_kernel_graph ~cores:Cores.host);
-         [
-           bench
-             ~setup:(fun () -> kernel_graph name)
-             "schedule" Schedule.create_schedule;
-         ];
-         staged ~setup:(fun () -> kernels name) "codegen" (List.map lower);
-         [
-           bench
-             ~setup:(fun () -> List.map lower (kernels name))
-             "linearize" (List.map linearize);
-           bench
-             ~setup:(fun () -> instructions name)
-             "render" (List.map renderer.render);
-           bench ~setup:(fun () -> kept name) "warm" warm;
-         ];
-       ])
+  @@
+  if name = "split_sum" then [ words ~setup:graph "prepare" prepare ]
+  else if not (List.mem name staged_programs) then
+    [ words ~setup:kernels "codegen" codegen ]
+  else
+    List.concat
+      [
+        staged ~setup:graph "prepare" prepare;
+        staged
+          ~setup:(fun () -> prepared name)
+          "kernel_graph"
+          (Rangeify.get_kernel_graph ~cores:Cores.host);
+        [
+          bench
+            ~setup:(fun () -> kernel_graph name)
+            "schedule" Schedule.create_schedule;
+        ];
+        staged ~setup:kernels "codegen" codegen;
+        [
+          bench
+            ~setup:(fun () -> codegen (kernels ()))
+            "linearize" (List.map linearize);
+          bench
+            ~setup:(fun () -> instructions name)
+            "render" (List.map renderer.render);
+          bench ~setup:(fun () -> kept name) "warm" warm;
+        ];
+      ]
 
 (* Lorenz kernels *)
 
 (* An element of a buffer a timed kernel reads, at an index of a buffer of a
    length: a small float, a small integer, a boolean that follows no pattern a
    processor learns. Uninitialised memory would time NaN and subnormal
-   arithmetic. *)
+   arithmetic. The numbers repeat every [period]. *)
+let period = 7
+
 let element dt (_ : int) i : Dtype.value =
-  if Dtype.is_float dt then `Float (Float.of_int ((i mod 7) - 3) *. 0.25)
+  if Dtype.is_float dt then `Float (Float.of_int ((i mod period) - 3) *. 0.25)
   else if Dtype.is_bool dt then `Bool (Hashtbl.hash i land 1 = 0)
-  else `Int (Bigint.of_int (i mod 7))
+  else `Int (Bigint.of_int (i mod period))
 
 (* The buffer of [d] of [n] values of [dt] that [element] gives, from the
    type, the length and the index. *)
 let values element d dt n = Run.buffer d dt (Array.init n (element dt n))
+
+(* The buffer of [d] of [n] values of [dt] that [element] gives. A long one is
+   filled by copies of its first run of values: making millions one by one takes
+   longer than the rows that read them. *)
+let elements d dt n =
+  let run = period * 4096 in
+  if n <= run || Dtype.is_bool dt then values element d dt n
+  else
+    let size = Dtype.itemsize dt in
+    let b = Rig.Buffer.create d (n * size)
+    and first = values element d dt run in
+    let rec fill at =
+      if at < n then begin
+        let length = Int.min run (n - at) * size in
+        Rig.Buffer.copy
+          ~src:(Rig.Buffer.view first ~first:0 ~length)
+          ~dst:(Rig.Buffer.view b ~first:(at * size) ~length);
+        fill (at + run)
+      end
+    in
+    fill 0;
+    b
 
 (* [sink] compiled for [d], and a run of it on buffers [scratch d dt n] makes
    for each parameter of [n] values of [dt], which returns once the run's
@@ -332,7 +373,7 @@ let lorenz =
   let case text heuristic name =
     Thumper.bench_with_setup
       ~setup:(fun () ->
-        compiled ~scratch:(values element) Rig.host (lorenz_kernel ~heuristic text))
+        compiled ~scratch:elements Rig.host (lorenz_kernel ~heuristic text))
       name
       (fun run -> run ())
   in
@@ -349,20 +390,21 @@ let lorenz =
 
 (* Host kernels *)
 
-(* An element of a buffer a host's kernel reads. The dividends of remainder_200,
+(* A buffer that a host's kernel reads. The dividends of remainder_200,
    remainder_16 and remainder_100_i8 are of either sign, and some are past the
    divisor. The positions and the updates of a scatter are drawn over all its
    places, each apart from the other. *)
-let host_element kernel dt n i : Dtype.value =
+let host_values kernel d dt n =
+  let integers f = values (fun _ _ i -> `Int (Bigint.of_int (f i))) d dt n in
   match kernel with
   | "remainder_200" | "remainder_16" ->
-      `Int (Bigint.of_int ((i * 7919 mod 100003) - 50001))
-  | "remainder_100_i8" -> `Int (Bigint.of_int ((i * 37 mod 256) - 128))
+      integers (fun i -> (i * 7919 mod 100003) - 50001)
+  | "remainder_100_i8" -> integers (fun i -> (i * 37 mod 256) - 128)
   | "scatter_add" when Dtype.is_int dt ->
-      `Int (Bigint.of_int (Hashtbl.hash i mod 16))
+      integers (fun i -> Hashtbl.hash i mod 16)
   | "scatter_most" ->
-      `Int (Bigint.of_int (Hashtbl.hash (Dtype.itemsize dt, i) mod 4096))
-  | _ -> element dt n i
+      integers (fun i -> Hashtbl.hash (Dtype.itemsize dt, i) mod 4096)
+  | _ -> elements d dt n
 
 let host_kernel (kernel, text) =
   Thumper.group kernel
@@ -371,7 +413,7 @@ let host_kernel (kernel, text) =
         ~setup:(fun () ->
           let made = ref [] in
           let scratch d dt n =
-            let b = values (host_element kernel) d dt n in
+            let b = host_values kernel d dt n in
             made := (n, b) :: !made;
             b
           in
@@ -413,7 +455,7 @@ let prime_loops =
   in
   let row name kernel =
     Thumper.bench_with_setup
-      ~setup:(fun () -> compiled ~scratch:(values element) Rig.host (kernel ()))
+      ~setup:(fun () -> compiled ~scratch:elements Rig.host (kernel ()))
       name
       (fun run -> run ())
   in
@@ -944,25 +986,21 @@ let kernel_actions cuda_renderer =
    candidates written in x86-64's instructions, as such a host does by default,
    and timed by a function of their optimisations alone. One domain makes them:
    of two candidates of one binary the first to end is kept, so on several a run
-   may go on from the other and time other candidates. A cap of [searched_cap]
-   instructions drops the two largest, of 413 and 453, before they are encoded:
-   the default 3000 drops none. *)
+   may go on from the other and time other candidates. *)
 
 let applied prg =
   match Ops.arg (Ops.nth prg 0) with
   | Ops.Kernel info -> info.applied_opts
   | _ -> []
 
-(* A program of more optimisations is faster, ties broken by a hash of them:
-   each round goes on to a kernel of one more, until a round's candidates are
-   all dropped. *)
+(* A program of one optimisation is the fastest, ties broken by a hash of them:
+   the search goes on to one, and ends as the next round finds none faster. *)
 let opts_time ~vars:_ prg =
   let opts = applied prg in
   let tie = Float.of_int (Hashtbl.hash opts mod 1000) /. 1e4 in
-  1e-3 /. (Float.of_int (1 + List.length opts) +. tie)
+  1e-3 *. (Float.of_int (List.length opts) +. tie)
 
 let searched = "r_32_3_2_4_3_400"
-let searched_cap = 400
 
 let searches =
   Thumper.group "beam"
@@ -981,7 +1019,7 @@ let searches =
             ]
             (fun () ->
               Search.beam_search ~part:"made-up" ~link:Ops.body ~time:opts_time
-                ~samples:{ args = []; vars = [] } ~max_uops:searched_cap 1
+                ~samples:{ args = []; vars = [] } 1
                 (Postrange.Scheduler.copy s)));
     ]
 
@@ -1039,9 +1077,8 @@ let uneven d ~n =
   Ops.sink [ Ops.after out stores ]
 
 (* A run of [big]'s schedule on [d], compiled for its [target] and linked over
-   buffers of the values [element] gives, which returns once its writes are
-   done. *)
-let scheduled ?(element = element) ?(target = Tolk_engine.target) d big =
+   buffers that [values] makes, which returns once its writes are done. *)
+let scheduled ?(values = elements) ?(target = Tolk_engine.target) d big =
   let devices _ = d in
   let linear, vars = Realized.create_linear_with_vars ~cores:Cores.host big in
   let compiled = Compile.compile_linear ~targets:(fun _ -> target d) linear in
@@ -1049,8 +1086,7 @@ let scheduled ?(element = element) ?(target = Tolk_engine.target) d big =
     List.filter_map
       (fun u ->
         match (Ops.op u, Ops.arg u) with
-        | Buffer, Param p ->
-            Some (u, values element d p.dtype (Shape.max_numel u))
+        | Buffer, Param p -> Some (u, values d p.dtype (Shape.max_numel u))
         | _ -> None)
       (Ops.toposort ~calls:Skip big)
   in
@@ -1129,22 +1165,24 @@ let launch device =
              ]);
      ]
     @ staged
-        ~setup:(fun () -> launch_kernel (alike 256))
-        "lower-256"
+        ~setup:(fun () -> launch_kernel (alike 64))
+        "lower-64"
         (fun k -> Codegen.linearize k renderer)
-    @ staged
-        ~setup:(fun () -> launch_kernel (alike 800))
-        "lower-800"
-        (fun k -> Codegen.linearize k x86_64)
-    @ staged
-        ~setup:(fun () ->
-          let ast = launch_kernel (uneven "CPU" ~n:400) in
-          Ops.src (Ops.nth (Codegen.linearize ast x86_64) 1))
-        "render-400" x86_64.render
-    @ staged
-        ~setup:(fun () -> launch_call (alike 1600))
-        "split-1600"
-        (Compile.split_launch renderer))
+    @ [
+        time
+          ~setup:(fun () -> launch_kernel (alike 100))
+          "lower-100"
+          (fun k -> Codegen.linearize k x86_64);
+        words
+          ~setup:(fun () ->
+            let ast = launch_kernel (uneven "CPU" ~n:50) in
+            Ops.src (Ops.nth (Codegen.linearize ast x86_64) 1))
+          "render-50" x86_64.render;
+        time
+          ~setup:(fun () -> launch_call (alike 200))
+          "split-200"
+          (Compile.split_launch renderer);
+      ])
 
 (* Loops of lanes *)
 
@@ -1187,12 +1225,15 @@ let heun ~n ~width ~trips =
   Ops.sink (List.map (fun (b, _) -> Ops.after b [ e ]) bufs)
 
 let lanes =
-  let on dt n i = if Dtype.is_bool dt then `Bool true else element dt n i in
+  let values d dt n =
+    if Dtype.is_bool dt then Run.buffer d dt (Array.make n (`Bool true))
+    else elements d dt n
+  in
   Thumper.group "lanes"
     [
       Thumper.bench_with_setup
         ~setup:(fun () ->
-          scheduled ~element:on Rig.host (heun ~n:1024 ~width:64 ~trips:16))
+          scheduled ~values Rig.host (heun ~n:1024 ~width:64 ~trips:16))
         "heun-64"
         (fun run -> run ());
     ]
@@ -1257,10 +1298,10 @@ let gradient n () =
 let outputs =
   Thumper.group "outputs"
     [
-      Thumper.bench "chain-2000" (fun () ->
+      Thumper.bench "chain-1000" (fun () ->
           Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
-            (chained 2000));
-      Thumper.bench_with_setup ~setup:(sharing 300) "shared-300"
+            (chained 1000));
+      Thumper.bench_with_setup ~setup:(sharing 200) "shared-200"
         (Rangeify.get_kernel_graph ~cores:Cores.host);
       Thumper.bench_with_setup ~setup:(gradient 500) "order-gradient-500"
         Schedule.create_schedule;
@@ -1276,31 +1317,30 @@ let outputs =
    each other, and [loads-first-loop] those of [summed_registers] registers that
    one loop sums into, each read again after it, whose accesses lie a loop's
    body apart. A lowering of the chain takes a second, and hides the pass.
-   [lower-divisions] lowers [divisions] divisions to instructions of NVIDIA's
-   GPUs, where each has a branch for its rare operands, and
-   [lower-gated-divisions] those of a store with a gate, which has a branch
-   around theirs. [lower-gated-divisions-amd] lowers these to instructions of
-   AMD's GPUs. [compile-divisions-float64] makes the program of [wide_divisions]
-   of float64, whose values are read by the halves of their registers, and its
-   text for the disk cache, as a first call does. [lower-apart] lowers one block
-   of [apart] chains of their own loads, whose lines pass each other where one
-   would wait, and [lower-copies] copies [copies] consecutive elements, each by
-   its own load and store, which merge. [lower-selections] lowers a loop whose
-   store sums [selections] selections, each by a flag that no trip changes and
-   that could split the store, and [lower-nested-selections] one whose
-   selections are each a side of the next. [lower-invariants] lowers, to
-   riscv64's instructions, a loop that reads [invariants] values loaded before
-   it, more than its registers hold. *)
+   [lower-gated-divisions] lowers [divisions] divisions of a store with a gate
+   to instructions of NVIDIA's GPUs, where each has a branch for its rare
+   operands and the gate one around theirs, and [lower-gated-divisions-amd] to
+   instructions of AMD's GPUs. [compile-divisions-float64] makes the program of
+   [wide_divisions] of float64, whose values are read by the halves of their
+   registers, and its text for the disk cache, as a first call does.
+   [lower-apart] lowers one block of [apart] chains of their own loads, whose
+   lines pass each other where one would wait, and [lower-copies] copies
+   [copies] consecutive elements, each by its own load and store, which merge.
+   [lower-selections] lowers a loop whose store sums [selections] selections,
+   each by a flag that no trip changes and that could split the store, and
+   [lower-nested-selections] one whose selections are each a side of the next.
+   [lower-invariants] lowers, to riscv64's instructions, a loop that reads
+   [invariants] values loaded before it, more than its registers hold. *)
 let chain_length = 10_000
 let summed_loads = 8_000
 let registers = 4_000
-let summed_registers = 2_000
-let divisions = 100
-let wide_divisions = 25
-let apart = 500
-let copies = 4_000
-let selections = 500
-let invariants = 3_000
+let summed_registers = 1_000
+let divisions = 25
+let wide_divisions = 8
+let apart = 100
+let copies = 2_000
+let selections = 100
+let invariants = 1_000
 
 let element ?gate ?(dt = Dtype.Float32) slot n i =
   let i = Ops.int ~dtype:Int32 i in
@@ -1409,7 +1449,6 @@ let summed () =
     (kernel "sum" (List.fold_left add (x 0) (List.init (n - 1) succ)))
 
 let chains =
-  let bench = Thumper.bench_with_setup in
   let affine = chain "affine" Mul (chain_length / 2) in
   let nvidia =
     Nvidia.renderer
@@ -1429,31 +1468,28 @@ let chains =
       }
   in
   let gated = chain ~is_gated:true "gated-divisions" Fdiv divisions in
+  let on renderer k = Codegen.linearize k renderer in
   Thumper.group "chains"
-    (staged ~setup:affine "linearize" Linearizer.linearize
-    @ staged ~setup:through_registers "loads-first" Order.loads_first
-    @ staged ~setup:through_loop "loads-first-loop" Order.loads_first
-    @ [ bench ~setup:summed "render-sum" (fun l -> renderer.render l) ]
-    @ staged
-        ~setup:(chain "divisions" Fdiv divisions)
-        "lower-divisions"
-        (fun k -> Codegen.linearize k nvidia)
-    @ staged ~setup:gated "lower-gated-divisions" (fun k ->
-        Codegen.linearize k nvidia)
-    @ staged ~setup:gated "lower-gated-divisions-amd" (fun k ->
-        Codegen.linearize k amd)
-    @ staged ~setup:(chain ~dt:Float64 "divisions_float64" Fdiv wide_divisions)
-        "compile-divisions-float64" (fun k ->
-          Graph.to_string (Codegen.compile (Codegen.linearize k nvidia) nvidia))
-    @ staged ~setup:copied "lower-copies" (fun k -> Codegen.linearize k nvidia)
-    @ staged ~setup:chains_apart "lower-apart" (fun k ->
-        Codegen.linearize k nvidia)
-    @ staged ~setup:(selected ~nested:false) "lower-selections" (fun k ->
-        Codegen.linearize k nvidia)
-    @ staged ~setup:(selected ~nested:true) "lower-nested-selections" (fun k ->
-        Codegen.linearize k nvidia)
-    @ staged ~setup:read_in_loop "lower-invariants" (fun k ->
-        Codegen.linearize k riscv64))
+    ([
+       time ~setup:affine "linearize" Linearizer.linearize;
+       words ~setup:through_registers "loads-first" Order.loads_first;
+       time ~setup:through_loop "loads-first-loop" Order.loads_first;
+       Thumper.bench_with_setup ~setup:summed "render-sum" (fun l ->
+           renderer.render l);
+     ]
+    @ staged ~setup:gated "lower-gated-divisions" (on nvidia)
+    @ [
+        words ~setup:gated "lower-gated-divisions-amd" (on amd);
+        words ~setup:(chain ~dt:Float64 "divisions_float64" Fdiv wide_divisions)
+          "compile-divisions-float64" (fun k ->
+            Graph.to_string (Codegen.compile (on nvidia k) nvidia));
+        words ~setup:read_in_loop "lower-invariants" (on riscv64);
+      ]
+    @ staged ~setup:copied "lower-copies" (on nvidia)
+    @ staged ~setup:chains_apart "lower-apart" (on nvidia)
+    @ staged ~setup:(selected ~nested:false) "lower-selections" (on nvidia)
+    @ staged ~setup:(selected ~nested:true) "lower-nested-selections"
+        (on nvidia))
 
 (* These groups compile kernels in their setups. Warm the disk cache in
    Thumper's workers so each GPU setup owns its device and buffers. *)

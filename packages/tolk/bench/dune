@@ -208,25 +208,25 @@
 
 ; The stream kernels are kernel graphs of products as rune compiles them for
 ; CUDA, without optimisations, each weight past the RTX 5000 Ada's 64 MiB of L2
-; but the decode step's keys, key and value projection, router and output
-; projection: a row's kernels are [row.i], run in the order of [i]. decode-kv
-; and decode-router are the Heuristic suite's gpt_oss_kv and gpt_oss_router
-; kernels on CUDA, key-projection a prefill's key projection of 512 tokens by
-; 512 over 2880, as the Heuristic suite's attention_values reads its bfloat16
-; operands, key-projection-64 the same of 64 tokens, whose calls read their
-; operands from memory (bench_tolk.ml's [cold]), routed-argmax-16-bf16 16 rows each multiplying the [2880; 2880]
-; bfloat16 matrix of one of 32 experts, which an argmax over a score of the
-; row's and the expert's positions in the kernel finds, and
+; but the decode step's keys, key and value projection and router and the
+; prefills' projections: a row's kernels are [row.i], run in the order of [i].
+; decode-kv and decode-router are the Heuristic suite's gpt_oss_kv and
+; gpt_oss_router kernels on CUDA, key-projection-64 a prefill's key projection
+; of 64 tokens by 512 over 2880, as the Heuristic suite's attention_values reads
+; its bfloat16 operands, whose calls read their operands from memory
+; (bench_tolk.ml's [cold]), routed-argmax-16-bf16 16 rows each multiplying the
+; [2880; 2880] bfloat16 matrix of one of 32 experts, which an argmax over a
+; score of the row's and the expert's positions in the kernel finds, and
 ; output-projection-64 a prefill's attention output projection of 64 tokens by
 ; 2880 over 4096, with its bias and residual, whose operand the kernel computes:
 ; the bfloat16 of the attention output times the share of each head's row the
 ; sink leaves, and mxfp4-64 and mxfp4-512 a dense product of 64 and 512 tokens
 ; by gpt-oss-20b's MXFP4 gate and up matrix, 5760 by 2880, unrouted, and
 ; q8_0-core-64 a prefill's key projection of 64 tokens by 512 over 2880 by
-; gpt-oss-20b's Q8_0 matrix, which a tensor core takes a block at a time,
-; and q8_0-512 a prefill's query, key and value projection of 512 tokens by
-; 5120 over 2880 by its Q8_0 matrix, with its bias, the calls of both reading
-; their operands from memory.
+; gpt-oss-20b's Q8_0 matrix, which a tensor core takes a block at a time, and
+; q8_0-512 a prefill's query, key and value projection of 512 tokens by 5120
+; over 2880 by its Q8_0 matrix, with its bias, the calls of both reading their
+; operands from memory.
 
 (rule
  (target stream_kernels.ml)
@@ -241,7 +241,8 @@
 ; The contract kernels are kernel graphs of dense contractions as rune compiles
 ; them for CUDA, without optimisations, each operand widened to float32 by a
 ; cast where it is narrower: a row's kernels are [row.i], run in the order of
-; [i]. batched-biased-f32, 8 float32 products of 1024 cubed plus a bias of
+; [i]. bf16-512x512x2880 is a prefill's key projection of 512 tokens, resident
+; in the L2. batched-biased-f32, 8 float32 products of 1024 cubed plus a bias of
 ; each output, and scores-masked-f32, attention's float32 scores of 4 batches
 ; of 8 heads at 1024 positions over 64 plus an additive mask of each query
 ; and key, are recorded from tinygrad's schedule of the same programs, as the

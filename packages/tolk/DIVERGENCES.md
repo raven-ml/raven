@@ -3031,14 +3031,13 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   search keeps and drops the same candidates.
 - **Reason:** (d): a beam search of lorenz_simple's step (`Rune.jit ~beam`),
   whose candidates past the cap are the largest unrolls, the slowest to
-  compile. On two of fudge's cores, the tolk bench's
-  `search/beam/r_32_3_2_4_3_400`, a width-1 search of one of the step's
-  kernels whose cap of 800 drops its two largest candidates, takes 0.64 and
-  0.66 s (medians of 11, interleaved runs) against 0.75 and 0.71 s when each
-  candidate compiles before the cap drops it. At the default cap of 3000, a
-  width-1 search of the step's three kernels drops none (the largest has
-  2,582 instructions): the gain at the workload's own settings is to
-  re-measure.
+  compile. On two of fudge's cores, compiled by Clang, a width-1 search of one
+  of the step's kernels whose cap of 800 drops its two largest candidates took
+  0.64 and 0.66 s (medians of 11, interleaved runs) against 0.75 and 0.71 s
+  when each candidate compiles before the cap drops it. A target written in
+  tolk's own instructions gains little: on x86-64 the step's candidates are
+  lowered in 3 to 9 ms and encoded in 0.1 to 0.3. At the default cap of 3000,
+  a width-1 search of the step's three kernels dropped none.
 - **Pinned by:** `Tolk.Search › beam_search compiles › compiles and times
   no candidate of max_uops instructions or more`; `Tolk.Codegen ›
   linearize and compile › compile completes linearize into the program
@@ -4737,8 +4736,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   one target different bits, since the floor moves the order of a sum (D89's
   constants).
 - **Reason:** (d): gpt-oss-20b on fudge's RTX 5000 Ada, its products at bfloat16
-  widened by a cast (D29). Since staging (D262), `stream/key-projection` and
-  `stream/dense-bf16-64` no longer reach the floors, and the key projection's
+  widened by a cast (D29). Since staging (D262), the key projection
+  (`contract/bf16-512x512x2880`) and `stream/dense-bf16-64` no longer reach
+  the floors, and the key projection's
   numbers below are those that set them; the row that still gains is
   `stream/decode-keys`, 7.4 against 7.8 us without the floors, 1.05x for about
   15 lines; gpt-oss-20b's routed experts take the unstaged path and reach the
@@ -6110,7 +6110,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   stay apart`; the Codegen suite's `bfloat16 vectors on CUDA › a bfloat16 sum
   of lanes loaded and stored together is exact` (2 and 4 lanes, on the
   machine's first CUDA GPU); the goldens generated from tinygrad with this
-  rule; the tolk bench's `contract/bf16-2048`, `contract/bf16-4096` and
+  rule; the tolk bench's `contract/bf16-2048` and
   `contract/bf16-512x5760x2880` rows on fudge, their baselines pending the
   scheduled re-record.
 
@@ -6278,7 +6278,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   where one naming allocates 190.2 M.
 - **Pinned by:** the Ops suite: `Tolk.Ops › Pattern_matcher › a part of a
   pattern that names nothing gives one naming`; the tolk bench's `sort/kernel_graph-fresh`,
-  `gpt_oss_prefill/kernel_graph-fresh` and `gpt_oss_prefill/codegen-fresh`
+  `gpt_oss_decode/kernel_graph-fresh` and `gpt_oss_prefill/codegen-fresh`
   rows.
 
 ## D240. Output upcasts have no floor of elements on the host, and in a GPU's map leave the device full
@@ -6657,7 +6657,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   - the nest, the spread and the depth: `stream/key-projection-64`
     39.7-39.8 to 15.7 us and `stream/output-projection-64` 57.8-58.0 to
     28.1-28.3.
-    An `in_flight` one trip shallower ran L2-warm `stream/key-projection`
+    An `in_flight` one trip shallower ran L2-warm `contract/bf16-512x512x2880`
     faster, but the compiler cannot see which operand is resident, so the
     cold case, a model's weights read once a step, decides.
 
@@ -7967,9 +7967,7 @@ folded to another value.
   (bfloat16 held as integers, a double narrowed to a half through a float)
   rewrite the kernel's operations instead. Defined once in the process, they
   would need the executable to export them, and a process that loads
-  libgcc_s could bind its own. The float kernels' compile time is held by
-  `search/beam/r_32_3_2_4_3_400` in `bench/bench_tolk.ml`, a float32 search
-  whose candidates Clang compiles for `x86_64,x86-64`.
+  libgcc_s could bind its own.
 - **Pinned by:** `Rune.jit on another machine's host › half casts give
   eager's bits`; `Tolk.Compiler_cpu › half conversions › an object for a
   processor without F16C defines the conversions iff its source names
@@ -8338,7 +8336,7 @@ folded to another value.
   more operations than 32 bits hold`, `host programs in blocks › a launch counts
   the blocks that the engine runs`, the Codegen suite's `a host launch splits
   into blocks of its members' operations`. The rows `launch/host/*`,
-  `launch/cuda/*`, `launch/lower-256`, rune's `Cuda/cat-16-columns-of-exp-64x64`,
+  `launch/cuda/*`, `launch/lower-64`, rune's `Cuda/cat-16-columns-of-exp-64x64`,
   `Cuda/products-of-one-vector` and `Cuda/products-of-one-input-512`, and norn's
   `nuts/schools/4` and `nuts/schools-density-cuda/4`. The estimates: the
   Codegen suite's `a launch's estimates are its members' summed`, on CUDA
