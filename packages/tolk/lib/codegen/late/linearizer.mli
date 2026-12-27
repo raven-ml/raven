@@ -137,10 +137,10 @@ val by_wait : workgroups:int -> threads:int -> Isa.t -> Ops.t list -> Ops.t list
     than a thread may hold: what it has of the file, or less where fewer of the
     launch's groups of threads would then run at once than with [lines]
     ({!Isa.type-pace}), but no less than [lines] hold where they hold the most.
-    If a thread then waits while a line that would not wait lacks registers,
-    [lines] are listed again, a thread holding up to all that the files have.
-    That list is taken if no line lacks registers in it. Fewer groups then run
-    at once.
+    If a thread then waits while a line that would not wait lacks registers of a
+    file that has more of them, [lines] are listed again, a thread holding up to
+    all that the files have. That list is taken if no line lacks registers of
+    such a file in it. Fewer groups then run at once.
 
     A register is held after a line if a path from there reads it before it
     writes it: past a branch or through it, and from the end of a loop to its

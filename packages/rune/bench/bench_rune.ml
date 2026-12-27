@@ -3089,11 +3089,11 @@ let experts_call tokens =
         fun () -> ignore (synced (f ids x w)));
   }
 
-(* The same projection with MXFP4 experts, [5760; 2880] matrices of codes,
-   every block's scale 1, through [Nx_quant.apply_experts], each token's
-   experts [route t j] or spread over all of them. *)
-let experts_mxfp4_call ?(route = fun t j -> ((t * 7) + (j * 8)) mod 32) tokens
-    =
+(* The same projection of tokens of [dt] with MXFP4 experts, [5760; 2880]
+   matrices of codes, every block's scale 1, through [Nx_quant.apply_experts],
+   each token's experts [route t j] or spread over all of them. *)
+let experts_mxfp4_call (type s) (dt : (float, s) Nx.dtype)
+    ?(route = fun t j -> ((t * 7) + (j * 8)) mod 32) tokens =
   {
     at =
       (fun at ->
@@ -3111,7 +3111,7 @@ let experts_mxfp4_call ?(route = fun t j -> ((t * 7) + (j * 8)) mod 32) tokens
         in
         let x =
           Nx.place at
-            (Nx.cast Nx.bfloat16
+            (Nx.cast dt
                (Nx.Rng.uniform ~key:(Nx.Rng.key 96) f32 [| tokens; 1; k |]))
         in
         let f =
@@ -3587,7 +3587,8 @@ let gpu_groups g =
       on_gpu g "experts-bfloat16-12x4of32-2880x5760" (experts_call 12);
       (* 18 tokens, 2.25 rows an expert: MXFP4 experts on a tensor core in
          blocks of 48, as from 1 row an expert. *)
-      on_gpu g "experts-mxfp4-18x4of32-2880x5760" (experts_mxfp4_call 18);
+      on_gpu g "experts-mxfp4-18x4of32-2880x5760"
+        (experts_mxfp4_call Nx.bfloat16 18);
       (* 4 tokens routed onto 3 of 8 experts: MXFP4 experts on a tensor
          core in blocks of 48, where blocks of 4 streamed took 248 us
          against 342. *)
@@ -3596,7 +3597,9 @@ let gpu_groups g =
          experts' 130 MB of codes pass the device's cache, so each call
          reads them from memory, as a model's step does. *)
       on_gpu g "experts-mxfp4-prompt-64x4of32-2880x5760"
-        (experts_mxfp4_call ~route:(fun t j -> prompt_route.(t).(j)) 64);
+        (experts_mxfp4_call Nx.bfloat16
+           ~route:(fun t j -> prompt_route.(t).(j))
+           64);
       (* 32 tokens, 4 rows an expert, on tensor cores in blocks of 48: the
          down projection's computed rows are stored in their own order, which
          its tile gathers as it stages them. *)
@@ -4021,6 +4024,9 @@ let gpu_groups g =
               (* Its weights are decoded in halves, two an instruction. *)
               on_gpu g "experts-relu-mxfp4-512x4of32-2880-own-instructions"
                 (in_instructions (experts_relu_call 512));
+              (* Its loads come up while a compare waits for a predicate. *)
+              on_gpu g "experts-mxfp4-float32-512x4of32-own-instructions"
+                (in_instructions (experts_mxfp4_call f32 512));
             ];
           Thumper.group "CudaWords"
             [ on_gpu g "remat-chains-2x4-grad-hit" remat_chains ];

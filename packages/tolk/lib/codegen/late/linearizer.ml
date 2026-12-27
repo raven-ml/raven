@@ -584,11 +584,12 @@ let least values st orders =
 
 (* Moving a line of [lines] up, where files have [size] units and the lines not
    yet placed follow in the order of the list. [freed u] is the units of each
-   file that placing [u] next frees. [fits freed u] is whether a file for which
-   [u] frees less than none has that many left there and after each line that
-   [u] passes. [hold u] places [u], and is the lines that free more for it: each
-   is now the last to read a register. *)
-let moving ~files ~size values lines =
+   file that placing [u] next frees. [fits freed u] is whether each file for
+   which [u] frees less than none has that many left there and after each line
+   that [u] passes, and [lacks freed u] whether one of [growing] does not. [hold
+   u] places [u], and is the lines that free more for it: each is now the last
+   to read a register. *)
+let moving ~files ~size ~growing values lines =
   let now, added = added ~files values lines in
   let lines = to_array lines in
   let to_read = Array.make values.count 0 in
@@ -612,19 +613,16 @@ let moving ~files ~size values lines =
     List.iter (add (-1)) writes;
     by_file
   in
-  let fits freed u =
-    let { at; _ } = values.line u in
+  let has_room freed u k =
+    let { at; _ } = values.line u and n = freed.(k) in
     let rec has added i left =
       left >= 0 && (i >= at || has added (i + 1) (left - added.(i)))
     in
-    let rec fits k =
-      k = Array.length freed
-      ||
-      let n = freed.(k) in
-      (n >= 0 || has added.(k) !first (size.(k) - now.(k) + n)) && fits (k + 1)
-    in
-    fits 0
+    n >= 0 || has added.(k) !first (size.(k) - now.(k) + n)
   in
+  let every = List.init (Array.length size) Fun.id in
+  let fits freed u = List.for_all (has_room freed u) every in
+  let lacks freed u = not (List.for_all (has_room freed u) growing) in
   (* Where a value's last reader in the list comes before others, the last of
      those frees it. *)
   let hold u =
@@ -652,7 +650,7 @@ let moving ~files ~size values lines =
     in
     List.filter_map pass (reads @ writes)
   in
-  (freed, fits, hold)
+  (freed, fits, lacks, hold)
 
 (* The instructions of a part of [lines] that are there for their effects, which
    keep their order: each with the one before it in that part. *)
@@ -1033,16 +1031,17 @@ module Times = Set.Make (struct
     match Int.compare t0 t1 with 0 -> Int.compare i0 i1 | c -> c
 end)
 
-(* The order of [lines], none a bound. [freed], [fits] and [hold] are what
-   [moving] says of the whole list, once the lines before them are placed. A
-   line is named by its place among them. An instruction moves the clock by a
+(* The order of [lines], none a bound. [freed], [fits], [lacks] and [hold] are
+   what [moving] says of the whole list, once the lines before them are placed.
+   A line is named by its place among them. An instruction moves the clock by a
    cycle. A line goes from [left], the lines it has to follow, to [coming], by
    the cycle at which it can read them, and once the clock is there to [ready],
    where lines that free the same are asked as one whether they fit. The [first]
    line not yet placed is always in one of the two and always fits, so that
-   waiting for what is coming ends. *)
-let spread ~own ~sources ~latency ~busy ~kept ~refused (freed, fits, hold) lines
-    =
+   waiting for what is coming ends. [refused] is told where the thread waits
+   while a line that would not [lacks] room. *)
+let spread ~own ~sources ~latency ~busy ~kept ~refused
+    (freed, fits, lacks, hold) lines =
   let effects = effects ~own lines lines in
   let lines = to_array lines in
   let count = Array.length lines in
@@ -1162,6 +1161,13 @@ let spread ~own ~sources ~latency ~busy ~kept ~refused (freed, fits, hold) lines
     let first = List.fold_left earliest count in
     match first !kept_too with i when i < count -> i | _ -> first [ ready ]
   in
+  (* Whether the ready lines that free the same lack room. The first of them
+     passes the fewest lines, so where it lacks room they all do. *)
+  let is_short (freed, places) =
+    match Places.min_elt_opt !places with
+    | Some i -> lacks freed lines.(i)
+    | None -> false
+  in
   let rec go () =
     match Times.min_elt_opt !coming with
     | Some ((at, i) as soonest) when at <= !clock ->
@@ -1174,8 +1180,7 @@ let spread ~own ~sources ~latency ~busy ~kept ~refused (freed, fits, hold) lines
             place i;
             go ()
         | _, Some (at, _) ->
-            if List.exists (fun (_, p) -> not (Places.is_empty !p)) !ready then
-              refused ();
+            if List.exists is_short !ready then refused ();
             clock := at;
             go ()
         | _, None -> ())
@@ -1208,18 +1213,23 @@ let wait ~workgroups ~threads ~files (isa : Isa.t) names lines =
         List.map (fun (f : Isa.file) -> List.length f.registers) files
       in
       (* What they may hold: as many as they have and the launch lets them in
-         [few], or all that they have in [all], and as many as they do in
-         both. *)
+         [few], or all that they have in [all], and as many as they do in both.
+         Only a file [growing] from one to the other can lack in the first what
+         the second gives. *)
       let size most = Array.of_list (List.map2 Int.max held most) in
       let few =
         size (List.map2 Int.min had (room lines ~workgroups ~threads held))
       and all = size had in
+      let grows k = few.(k) < all.(k) in
+      let growing = List.filter grows (List.init (Array.length all) Fun.id) in
       let is_folded = List.exists Isa.gives_value lines in
       let rec list ~size ~refused lines =
         let list = list ~size ~refused in
         let lines, own, sources = folded ~list lines in
         let values = if is_folded then values_of names ~own lines else whole in
-        let ((_, _, hold) as moving) = moving ~files ~size values lines in
+        let ((_, _, _, hold) as moving) =
+          moving ~files ~size ~growing values lines
+        in
         let spread = spread ~own ~sources ~latency ~busy ~kept ~refused in
         let close (order, block) =
           List.rev_append (spread moving (List.rev block)) order
@@ -1241,7 +1251,7 @@ let wait ~workgroups ~threads ~files (isa : Isa.t) names lines =
         (lines, !has_room)
       in
       let ordered, has_room = listed few in
-      if has_room || few = all then ordered
+      if has_room then ordered
       else
         let fewer_groups, has_room = listed all in
         if has_room then fewer_groups else ordered
