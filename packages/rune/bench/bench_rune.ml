@@ -1746,6 +1746,23 @@ let root_rows () =
 
 (* WarmStart: a compiled function's first call, its trace, lowering and link,
    with tolk's caches warm, as a fresh process's would be. *)
+
+(* [fresh name f] is a row of the words of a call of [f] that finds nothing of
+   an earlier one. A full collection before it leaves no node of an earlier
+   lowering for the hash-consing to find, and no collection runs within the
+   call, which must fit the minor heap of 8M words. Only the minor heap's words
+   are counted: the table of nodes goes to the major one, and how often it grows
+   depends on the ids that earlier calls used up. *)
+let fresh name f =
+  Thumper.bench_with_setup name
+    ~metrics:[ Thumper.Metric.minor_alloc_words ]
+    ~setup:(fun () ->
+      Gc.set { (Gc.get ()) with minor_heap_size = 1 lsl 23 };
+      ignore (f ()))
+    (fun () ->
+      Gc.full_major ();
+      f ())
+
 let warm_rows () =
   let x = one () and w = floats n and g = floats n in
   (* A step's first call that donates the weights it updates, as a training or
@@ -1757,15 +1774,15 @@ let warm_rows () =
     in
     synced (step (Nx.donate (Nx.copy w)) g)
   in
-  (* A step's first call over 1,000 parameters of 4 elements, each returned plus
-     its reverse, and 1,000 donated buffers it does not read: 2,000 donated
-     leaves. Each result takes an unread buffer's memory. A choice that
-     allocates as it searches, and searches more with each leaf, costs millions
-     of words more; one that searches more without allocating shows in time
-     alone. *)
-  let params =
-    List.init 1000 (fun i -> Nx.slice [ Nx.R (4 * i, (4 * i) + 4) ] w)
+  (* A step's first call over 250 parameters of 4 elements, each returned plus
+     its reverse, and 250 donated buffers it does not read: 500 donated leaves.
+     Each result takes an unread buffer's memory. A choice that allocates at
+     each buffer it looks at costs 15% more words at this size, and more with
+     each leaf. *)
+  let of_four n v =
+    List.init n (fun i -> Nx.slice [ Nx.R (4 * i, (4 * i) + 4) ] v)
   in
+  let params = of_four 250 w in
   let reflect (ws, _) = List.map (fun w -> Nx.add w (Nx.flip w)) ws in
   let state = Nx.Ptree.(pair (list tensor) (list tensor)) in
   let leaves () = List.map (fun p -> Nx.donate (Nx.copy p)) params in
@@ -1773,15 +1790,15 @@ let warm_rows () =
     let step = Rune.jit Nx.Ptree.(state @-> returns (list tensor)) reflect in
     synced_all Nx.Ptree.(list tensor) (step (leaves (), leaves ()))
   in
-  (* A step's first call over 1,000 donated buffers [b] of 4 elements, then
-     1,000 [q]. Results [b_p + b_(p+1)] take their [b_p] in clean pairs; then
-     each result [b_0 + flip b_0 + q_i + flip q_i] takes its [q_i], which costs
-     what every [b] down the chain costs it. A choice that walks the chain for
-     each such result takes time that grows with the square of the leaves and
-     allocates no more, so this row's time guards it. *)
-  let tail =
-    List.init 1000 (fun i -> Nx.slice [ Nx.R (4 * i, (4 * i) + 4) ] g)
-  in
+  (* A step's first call over 500 donated buffers [b] of 4 elements, then 500
+     [q]. Results [b_p + b_(p+1)] take their [b_p] in clean pairs; then each
+     result [b_0 + flip b_0 + q_i + flip q_i] takes its [q_i], which costs what
+     every [b] down the chain costs it. A choice that walks the chain for each
+     such result takes time that grows with the square of the leaves and
+     allocates no more, so this row's time guards it. The time counts a full
+     collection before the call: without one, the collector's own timing moves
+     the row by 3%. *)
+  let bs = of_four 500 w and qs = of_four 500 g in
   let ties (bs, qs) =
     let rec chain = function
       | b :: (c :: _ as rest) -> Nx.add b c :: chain rest
@@ -1795,7 +1812,7 @@ let warm_rows () =
   let tied () =
     let step = Rune.jit Nx.Ptree.(state @-> returns (list tensor)) ties in
     let leaves l = List.map (fun p -> Nx.donate (Nx.copy p)) l in
-    synced_all Nx.Ptree.(list tensor) (step (leaves params, leaves tail))
+    synced_all Nx.Ptree.(list tensor) (step (leaves bs, leaves qs))
   in
   (* A layer's first call over a weight stored transposed, as an imported
      checkpoint's [out; in] matrix is read as [in; out]. *)
@@ -1808,26 +1825,17 @@ let warm_rows () =
     Thumper.bench_with_setup "chain-100"
       ~setup:(fun () -> ignore (Rune.jit' chain x))
       (fun () -> synced (Rune.jit' chain x));
-    (* The same after a full collection, which leaves no node of an earlier
-       lowering for the hash-consing to find, where the words of the row above
-       move with the collector's timing. Only the minor heap's are counted: the
-       table of nodes goes to the major one, and how often it grows depends on
-       the ids that earlier calls used up. *)
-    Thumper.bench_with_setup "chain-100-fresh"
-      ~metrics:[ Thumper.Metric.minor_alloc_words ]
-      ~setup:(fun () -> ignore (Rune.jit' chain x))
-      (fun () ->
-        Gc.full_major ();
-        synced (Rune.jit' chain x));
+    fresh "chain-100-fresh" (fun () -> synced (Rune.jit' chain x));
     Thumper.bench_with_setup "donated-step-4096"
       ~setup:(fun () -> ignore (donated ()))
       donated;
-    Thumper.bench_with_setup "donated-reflect-2000-leaves"
-      ~setup:(fun () -> ignore (many ()))
-      many;
-    Thumper.bench_with_setup "donated-ties-2000-leaves"
+    fresh "donated-reflect-500-leaves" many;
+    Thumper.bench_with_setup "donated-ties-1000-leaves"
+      ~metrics:[ Thumper.Metric.wall_time ]
       ~setup:(fun () -> ignore (tied ()))
-      tied;
+      (fun () ->
+        Gc.full_major ();
+        tied ());
     Thumper.bench_with_setup "transposed-matmul-64"
       ~setup:(fun () -> ignore (transposed ()))
       transposed;
