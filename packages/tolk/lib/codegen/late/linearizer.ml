@@ -574,10 +574,12 @@ let rec by_need ~threads (isa : Isa.t) lines =
   let in_order u =
     if is_bound u then [] else List.filter (with_ u) (sources u)
   in
-  let operands u = List.stable_sort most_first (in_order u) in
+  let sorted = Tbl.create (List.length lines) in
+  let operands u = Tbl.find sorted u in
   let holds u = if is_held u then 1 else 0 in
   (* An operand is computed while those before it are held. *)
   let count u =
+    Tbl.replace sorted u (List.stable_sort most_first (in_order u));
     let add (held, most) s =
       Tbl.replace read s ();
       (held + holds s, Int.max most (held + needed s))
