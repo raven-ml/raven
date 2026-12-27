@@ -41,8 +41,10 @@
     through them as one loop of trips counted outermost first, the trip after an
     inner loop's last being the next outer trip's first, where one node closes
     them all, their extents are constant and that node closes no other loop
-    inside the outermost; it copies in one stage otherwise. Without asynchronous
-    copies a single stage copies each trip's tile at the start of the trip. *)
+    inside the outermost; it copies in one stage otherwise. So does a tile whose
+    address or gate loads, as a mask over the summed axis: the next trip's part
+    is read only once that trip runs. Without asynchronous copies a single stage
+    copies each trip's tile at the start of the trip. *)
 
 val depth : ?used:int -> Renderer.t -> int list -> int
 (** [depth ~used ren tiles] is the number of stages a core whose staged
@@ -66,19 +68,22 @@ val operands : Renderer.t -> Ops.t -> Ops.t
     such a tile copies in one stage, and is staged only where several warps read
     it: where a local range of the workgroup does not move the operand's index.
     A gate on such an operand, its index's validity or a selection of [0],
-    copies [0] where it fails. An operand computed elementwise from loads of
-    global memory, and not {!decoded}, is staged where some of its loads that
-    read the threads and lanes read such a box, and each that reads none reads
-    fewer of the threads' and lanes' elements than the box of most elements. The
-    loads whose tiles step through the loops of its tile of most elements are
-    copied, where those are the loops of each operand that is a load, and the
-    others stay loads, as a per-head scale stays while the core's loop runs
-    within a head, and as a norm's scale and shift stay beside its normalised
-    rows where their gate over a padded axis reads lanes their own box does not
-    hold; the operand computes on the copies as it did on the loads. Rows
-    gathered through a map of row indices, which hold no box and read at least
-    as many of the threads' and lanes' elements as the map's, keep their operand
-    unstaged.
+    copies [0] where it fails. An operand's tile steps through every serial loop
+    of more than one trip that its address, its gate or its row map's index
+    reads, but the steps of a trip, which it takes whole, and a core whose
+    copied tiles step through different loops stays unstaged. An operand
+    computed elementwise from loads of global memory, and not {!decoded}, is
+    staged where some of its loads that read the threads and lanes read such a
+    box, and each that reads none reads fewer of the threads' and lanes'
+    elements than the box of most elements. The loads whose tiles step through
+    the loops of its tile of most elements are copied, where those are the loops
+    of each operand that is a load, and the others stay loads, as a per-head
+    scale stays while the core's loop runs within a head, and as a norm's scale
+    and shift stay beside its normalised rows where their gate over a padded
+    axis reads lanes their own box does not hold; the operand computes on the
+    copies as it did on the loads. Rows gathered through a map of row indices,
+    which hold no box and read at least as many of the threads' and lanes'
+    elements as the map's, keep their operand unstaged.
 
     A {!decoded} operand is staged where [ren] copies asynchronously
     ({!Renderer.staging}) and each of its loads is copied or held. A load is
@@ -119,7 +124,8 @@ val stages_product : Renderer.t -> Ops.t -> bool
     {!operands} copies a core's, the product reading them back. Its loop takes
     trips of several steps: the most, at most 32 values of the sum a trip, that
     leave two trips, keep the blocks of the sum's running sums whole
-    ({!Chains.block}) and whose two stages fit {!Renderer.t.shared_max}. The
+    ({!Chains.block}) and whose two stages fit {!Renderer.t.shared_max}, where
+    its innermost loop moves both operands' addresses, and one step else. The
     steps are a loop inside the trips that the tiles take whole, so each output
     adds the same terms in the same order as the loop unstaged. A load that two
     products read, as a SwiGLU's two projections read one input, is copied once,
@@ -201,16 +207,16 @@ val tile :
     stages [s] are those {!operands} copies: {!depth} of the tiles its loads
     copy, at their types, beside the stages of the kernel's earlier cores, and
     one where the tiles step through no loop or loops that are no nest, or an
-    address gathers. While the kernel keeps fewer than [core_threads / s]
-    threads, the warp tile halves, [M] then [N], down to half of {!warp_tile} a
-    side: a pipeline overlaps a warp's copies with its cores, so it needs fewer
-    warps in flight. Where neither the whole warp tile's upcast of [N] nor its
-    half divides [n], [N] is first padded to a multiple of the whole tile's
-    ({!Opt.t.Padto}): its padded columns multiply zeros into outputs never
-    stored, and every plan divides it. [M] pads the same way where no operand
-    reads its rows in runs, so that [in_run] holds of its padded count of tiles;
-    rows in runs already have a plan, a warp's tiles falling to what a run
-    holds.
+    address or a gate gathers. While the kernel keeps fewer than
+    [core_threads / s] threads, the warp tile halves, [M] then [N], down to half
+    of {!warp_tile} a side: a pipeline overlaps a warp's copies with its cores,
+    so it needs fewer warps in flight. Where neither the whole warp tile's
+    upcast of [N] nor its half divides [n], [N] is first padded to a multiple of
+    the whole tile's ({!Opt.t.Padto}): its padded columns multiply zeros into
+    outputs never stored, and every plan divides it. [M] pads the same way where
+    no operand reads its rows in runs, so that [in_run] holds of its padded
+    count of tiles; rows in runs already have a plan, a warp's tiles falling to
+    what a run holds.
 
     Where [ren] states its compute units and the bytes a unit keeps in flight
     ({!Renderer.t.units}, {!Renderer.t.in_flight}), the core has two stages and

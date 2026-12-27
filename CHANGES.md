@@ -243,6 +243,11 @@ covers files.
 
 ### Tolk (new)
 
+- On an NVIDIA GPU, a bfloat16 or float16 matrix product that also sums a
+  further axis under `Rune.jit` no longer returns wrong values where `Nx.where`
+  masks both factors along that axis. Its tensor cores read rows that were
+  masked for another step of that axis. Nor do they read a mask along the
+  contracted axis past its end.
 - A loop with more values than registers keeps a running value in its register and
   reads a constant again instead, which needs no store.
 - A gate that compares a signed position as an unsigned integer bounds the

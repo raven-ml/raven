@@ -2094,6 +2094,300 @@ let[@inline never] [@local never] of_gathered_mxfp4 () =
     (routed_exact p map owner a weight)
     (List.assoc 0 (Run.on d prg inputs))
 
+(* Loops that a tile's address does not follow
+
+   [c.(i, j) = Σ_r Σ_s a'.(i, r, s) · b'.(r, j, s)] in float32, of bfloat16
+   integers from -2 to 2, whose sums are exact, where [a'] reads [a] at [r], and
+   is 0 where a gate fails. The core sums [r], [taken] values a trip. [a'] reads
+   [s] as [by] says:
+
+   [Row]: the row [table.(i, s)], where it is one.
+
+   [Part]: the part [table.(s)] of row [i], where it is one.
+
+   [Gate_number]: the row [i], where [table.(s)] is a part.
+
+   [Gate_bound]: the row [i], where [i < 20 (s + 1)].
+
+   [Mask]: the row [i], where [table.(r)] is a part, at every [s]: a mask over
+   the core's own loop.
+
+   [b'] is [b], or where [both], [b] where [j < 40 (s + 1)] and 0 elsewhere. Its
+   tiles then step through [r] and [s], as those of [a'] do but under [Mask].
+
+   Two warps of a workgroup take a row's columns, so both read the rows. *)
+
+type by = Row | Part | Gate_number | Gate_bound | Mask
+
+(* Where the loop over [s] runs: inside the loop over [r], or around it, closed
+   with it by one node or by a node of its own. *)
+type place = Inside | Around | Apart
+
+type followed = {
+  by : by;
+  place : place;
+  both : bool;
+  trips : int;
+  fseed : int;
+}
+
+let taken = 32
+let fm = 64
+let fn = 128
+let times = 3
+let parts = 4
+
+(* Whether the tiles of both operands step through the same loops. *)
+let same_loops p = p.both = (p.by <> Mask)
+
+(* The rows or the parts a table's numbers name. *)
+let named p = match p.by with Row -> fm | _ -> parts
+
+(* A table of numbers, a third of them of no row or part. *)
+let followed_table p =
+  let st = Random.State.make [| p.fseed |] in
+  Array.init
+    (match p.by with
+    | Row -> fm * times
+    | Mask -> p.trips * taken
+    | Part | Gate_number | Gate_bound -> times)
+    (fun _ ->
+      match Random.State.int st 6 with
+      | 0 -> named p
+      | 1 -> -1
+      | _ -> Random.State.int st (named p))
+
+let followed_size p = fm * p.trips * taken * if p.by = Part then parts else 1
+
+let followed_kernel p =
+  let k = p.trips * taken in
+  let c = Shape.param ~shape:[ Ops.Int (fm * fn) ] 0 Float32
+  and a = Shape.param ~shape:[ Ops.Int (followed_size p) ] 1 Bfloat16
+  and b = Shape.param ~shape:[ Ops.Int (k * fn) ] 2 Bfloat16
+  and table =
+    Shape.param ~shape:[ Ops.Int (Array.length (followed_table p)) ] 3 Int32
+  in
+  let r_axis, s_axis = if p.place = Inside then (2, 3) else (3, 2) in
+  let open Ops.O in
+  let i = Ops.range ~axis_type:Weak (Int fm) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int fn) [ 1 ]
+  and r = Ops.range ~axis_type:Weak (Int k) [ r_axis ]
+  and s = Ops.range ~axis_type:Weak (Int times) [ s_axis ] in
+  (* The number at [at], brought inside those that name one, and whether it
+     was. *)
+  let number at =
+    let int32 = Ops.int ~dtype:Int32 in
+    let n = Ops.index table [ at ] in
+    let inside =
+      Ops.lt (Ops.bitcast n Uint32) (Ops.int ~dtype:Uint32 (named p))
+    in
+    let last = int32 (pred (named p)) in
+    (Ops.cast (Ops.minimum (Ops.maximum n (int32 0)) last) Weak_int, inside)
+  in
+  let row, gate =
+    match p.by with
+    | Row -> number ((i * int times) + s)
+    | Part ->
+        let part, inside = number s in
+        ((i * int parts) + part, inside)
+    | Gate_number -> (i, snd (number s))
+    | Mask -> (i, snd (number r))
+    | Gate_bound -> (i, Ops.lt i ((s + int 1) * int 20))
+  in
+  let zero = Ops.float ~dtype:Bfloat16 0. in
+  let av = Ops.where gate (Ops.index a [ (row * int k) + r ]) zero
+  and bv = Ops.index b [ (r * int fn) + j ] in
+  let bv =
+    if p.both then Ops.where (Ops.lt j ((s + int 1) * int 40)) bv zero else bv
+  in
+  let product = Ops.cast av Float32 * Ops.cast bv Float32 in
+  let sum =
+    match p.place with
+    | Inside | Around -> Ops.reduce product Add [ r; s ]
+    | Apart -> Ops.reduce (Ops.reduce product Add [ r ]) Add [ s ]
+  in
+  let store = Ops.store (Ops.index c [ (i * int fn) + j ]) sum in
+  (* A core's choices take the later loops first, and count [s] among the rows
+     or the columns where one operand alone reads it: the choice of [i], [j] and
+     [r]. *)
+  let choice =
+    let k = if p.place = Inside then 1 else 0 in
+    if same_loops p then k else if p.place = Apart then 1 else Stdlib.(2 + k)
+  in
+  let opts_to_apply =
+    Opt.
+      [
+        Tc { axis = choice; tc_select = -1; tc_opt = 0; use_tc = 1 };
+        Split { axis = 1; amount = 2; target = Local; top = false };
+      ]
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply ())
+    [ Ops.end_ store [ i; j ] ]
+
+let pp_followed ppf p =
+  Format.fprintf ppf "%s by a loop %s%s, %d trips of %d values, seed %d"
+    (match p.by with
+    | Row -> "a row's number"
+    | Part -> "a part's number"
+    | Gate_number -> "a gate's number"
+    | Gate_bound -> "a gate"
+    | Mask -> "a mask over the sum, beside")
+    (match p.place with
+    | Inside -> "inside the core's"
+    | Around -> "around the core's"
+    | Apart -> "around the core's, closed apart")
+    (if p.both then ", which gates the other operand" else "")
+    p.trips taken p.fseed
+
+let followed_exact p =
+  let d, r = on_cuda () in
+  let k = p.trips * taken in
+  let table = followed_table p in
+  let a = small p.fseed (followed_size p)
+  and b = small (p.fseed + 1) (k * fn) in
+  let real n = n >= 0 && n < named p in
+  (* The row of [a] that row [i] reads at [s], if any. *)
+  let row i s =
+    let if_real n row = if real n then Some row else None in
+    match p.by with
+    | Row ->
+        let n = table.((i * times) + s) in
+        if_real n n
+    | Part -> if_real table.(s) ((i * parts) + table.(s))
+    | Gate_number -> if_real table.(s) i
+    | Gate_bound -> if i < 20 * (s + 1) then Some i else None
+    | Mask -> Some i
+  in
+  let masked q = p.by = Mask && not (real table.(q)) in
+  let expected =
+    Array.init (fm * fn) (fun e ->
+        let i = e / fn and j = e mod fn in
+        let t = ref 0. in
+        for s = 0 to times - 1 do
+          match row i s with
+          | Some row when (not p.both) || j < 40 * (s + 1) ->
+              for q = 0 to k - 1 do
+                if not (masked q) then
+                  t :=
+                    !t
+                    +. (float_of a.((row * k) + q) *. float_of b.((q * fn) + j))
+              done
+          | _ -> ()
+        done;
+        `Float !t)
+  in
+  let prg = compiled r (followed_kernel p) in
+  let numbers = Array.map (fun n -> `Int (Bigint.of_int n)) table in
+  let inputs =
+    [ (1, a); (2, b) ] @ if p.by = Gate_bound then [] else [ (3, numbers) ]
+  in
+  equal (array Dtypes.value) expected (List.assoc 0 (Run.on d prg inputs));
+  equal ~msg:"cores" int 1 (cores prg);
+  if not (same_loops p) then
+    equal ~msg:"tiles of different loops stay unstaged" (list int) []
+      (buffers prg);
+  let one = one_stage_buffers (followed_kernel p) r in
+  let two = one <> [] && buffers prg = List.map (( * ) 2) one in
+  cover "a gate by a loop inside the core's, in two stages"
+    (two && p.by = Gate_bound && p.place = Inside);
+  cover "a gate by a loop around the core's, in two stages"
+    (two && p.by = Gate_bound && p.place = Around);
+  cover "a mask over the core's loop, in one stage"
+    (p.by = Mask && one <> [] && buffers prg = one);
+  cover "one tile alone follows the loop" (not (same_loops p))
+
+let all_by = [ Row; Part; Gate_number; Gate_bound; Mask ]
+
+let followed =
+  let open Gen in
+  let+ by = of_list all_by
+  and+ place = of_list [ Inside; Around; Apart ]
+  and+ both = bool
+  and+ trips = of_list [ 1; 2; 3; 5 ]
+  and+ fseed = int_range 0 1_000_000 in
+  { by; place; both; trips; fseed }
+
+let followed_examples =
+  List.concat_map
+    (fun by ->
+      List.concat_map
+        (fun place ->
+          List.map
+            (fun both -> { by; place; both; trips = 3; fseed = 5 })
+            [ false; true ])
+        [ Inside; Around; Apart ])
+    all_by
+
+let followed_law =
+  prop ~count:8 ~examples:followed_examples
+    "a staged product whose rows, address or gate follow a loop of its sum is \
+     exact"
+    (Gen.with_pp pp_followed followed)
+    followed_exact
+
+(* At each trip of its loops a staged kernel's index of global memory is invalid
+   or inside its buffer, whatever its other ranges and the numbers it loads
+   are. *)
+let reads_inside kernel =
+  let sink = Codegen.blocked_sums kernel (sm89 ()) in
+  let loop u =
+    is Range u && List.mem (Ops.axis_type u) Ops.Axis_type.[ Weak; Loop ]
+  in
+  let rec trips = function
+    | [] -> [ [] ]
+    | r :: rest ->
+        let n = Dtype.Value.to_int (Ops.vmax r) + 1 in
+        let at n = Shape.const_like r (`Int (Bigint.of_int n)) in
+        let rest = trips rest in
+        List.concat_map
+          (fun n -> List.map (fun t -> (r, at n) :: t) rest)
+          (List.init n Fun.id)
+  in
+  (* The threads of which [gate] lets the first few alone copy, a tile's last
+     copies, over those alone. *)
+  let rec shorter gate =
+    match (Ops.op gate, Ops.src gate) with
+    | And, [ a; b ] -> shorter a @ shorter b
+    | Cmplt, [ r; n ] when is Range r && is Const n ->
+        let n = Dtype.Value.to_int (Ops.vmax n) in
+        [ (r, Ops.range ~axis_type:(Ops.axis_type r) (Int n) (Ops.axis_id r)) ]
+    | _ -> []
+  in
+  let read = ref 0 in
+  let check u trip =
+    let size = Shape.max_numel (Ops.nth u 0) in
+    let i =
+      Shape.simplify (Ops.substitute ~calls:Skip ~pass:Once (Ops.nth u 1) trip)
+    in
+    let gate = Ops.get_valid i in
+    let at =
+      Ops.substitute ~calls:Skip ~pass:Once (Ops.get_idx i) (shorter gate)
+    in
+    if Ops.vmax gate <> `Bool false then begin
+      incr read;
+      satisfies
+        ~msg:(Format.asprintf "%a" Ops.pp (Ops.nth u 1))
+        ~claim:(Printf.sprintf "inside %d elements" size)
+        (pair int int)
+        (fun (lo, hi) -> lo >= 0 && hi < size)
+        (Dtype.Value.to_int (Ops.vmin at), Dtype.Value.to_int (Ops.vmax at))
+    end
+  in
+  List.iter
+    (fun u ->
+      if is Index u && Ops.addrspace (Ops.nth u 0) = Some Dtype.Global then
+        let ranges = Ops.Nodes.to_list (Ops.ranges (Ops.nth u 1)) in
+        List.iter (check u) (trips (List.filter loop ranges)))
+    (Ops.toposort ~calls:Skip sink);
+  satisfies ~claim:"some reads" int (fun n -> n > 0) !read
+
+let followed_bounds_law =
+  prop ~count:20 ~examples:followed_examples
+    "a staged product reads nothing past a buffer's end at any loop of its sum"
+    (Gen.with_pp pp_followed followed) (fun p ->
+      reads_inside (followed_kernel p))
+
 (* A core reading gathered rows copies its tiles in one stage: each holds what
    it holds on a target whose copies wait. *)
 let gathered_one_stage () =
@@ -2484,6 +2778,60 @@ let[@inline never] [@local never] in_copies_of_8 () =
   let inputs = [ (1, values 1 (h * m * kk)); (2, values 2 (n * h * kk)) ] in
   let unstaged = List.assoc 0 (Run.on d (compiled (unstaged r) k) inputs) in
   equal (array Dtypes.value) unstaged (List.assoc 0 (Run.on d prg inputs))
+
+(* A sum of products in registers over [r] and, inside it, [s], which gates both
+   operands and moves neither address: [c.(i, j) = Σ_r Σ_s a'.(i, r, s) · b'.(j,
+   r, s)] in float32, of integers from -2 to 2, whose sums are exact, [a'] being
+   [a] where [i < 32 (s + 1)], [b'] [b] where [j < 32 (s + 1)], and 0 elsewhere.
+   Both operands are copied, and the loop over [s], which is no part of their
+   tiles, keeps its trips. *)
+let[@inline never] [@local never] gated_in_registers () =
+  let d, renderer = on_cuda () in
+  let m = 256 and n = 256 and k = 160 and times = 8 in
+  let c = Shape.param ~shape:[ Ops.Int (m * n) ] 0 Float32
+  and a = Shape.param ~shape:[ Ops.Int (m * k) ] 1 Float32
+  and b = Shape.param ~shape:[ Ops.Int (n * k) ] 2 Float32 in
+  let plain = { dt = Float32; batch = 1; m; k; n; layout = Nk; form = Plain } in
+  let opts_to_apply = chosen ~staged:true plain renderer in
+  let kernel () =
+    let open Ops.O in
+    let i = Ops.range ~axis_type:Weak (Int m) [ 0 ]
+    and j = Ops.range ~axis_type:Weak (Int n) [ 1 ]
+    and r = Ops.range ~axis_type:Weak (Int k) [ 2 ]
+    and s = Ops.range ~axis_type:Weak (Int times) [ 3 ] in
+    let gated o row =
+      Ops.where
+        (Ops.lt row ((s + int 1) * int 32))
+        (Ops.index o [ (row * int k) + r ])
+        (Ops.float ~dtype:Float32 0.)
+    in
+    let sum = Ops.reduce (gated a i * gated b j) Add [ r; s ] in
+    let store = Ops.store (Ops.index c [ (i * int n) + j ]) sum in
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~opts_to_apply ())
+      [ Ops.end_ store [ i; j ] ]
+  in
+  let prg = compiled renderer (kernel ()) in
+  let va = small 1 (m * k) and vb = small 2 (n * k) in
+  let expected =
+    Array.init (m * n) (fun e ->
+        let i = e / n and j = e mod n in
+        let open_ s = i < 32 * (s + 1) && j < 32 * (s + 1) in
+        let times = List.length (List.filter open_ (List.init times Fun.id)) in
+        let t = ref 0. in
+        for q = 0 to k - 1 do
+          t := !t +. (float_of va.((i * k) + q) *. float_of vb.((j * k) + q))
+        done;
+        `Float (Float.of_int times *. !t))
+  in
+  equal (array Dtypes.value) expected
+    (List.assoc 0 (Run.on d prg [ (1, va); (2, vb) ]));
+  equal ~msg:"both operands copied" (list int) [ 1; 2 ] (copied prg);
+  let over_s u = is Range u && List.hd (Ops.axis_id u) = 3 in
+  equal ~msg:"the loop over s, whole" (list int) [ times ]
+    (List.map
+       (fun u -> Dtype.Value.to_int (Ops.vmax u) + 1)
+       (List.filter over_s (instrs prg)))
 
 (* SwiGLU's two projections of one input, [c.(i, j) = (Σ_r x.(i, r) · w.(j, r))
    · (Σ_r x.(i, r) · v.(j, r))] in float32: the first product copies [x]'s tile
@@ -4162,6 +4510,8 @@ let () =
              group "gathered rows"
                [
                  routed_law;
+                 followed_law;
+                 followed_bounds_law;
                  tag race
                  @@ test "a routed product of gathered rows is exact"
                       of_gathered_rows;
@@ -4213,6 +4563,11 @@ let () =
                   "a product summed over heads of 110 copies runs of 8 bytes \
                    and computes its unstaged twin's bits"
                   in_copies_of_8;
+             tag race
+             @@ test
+                  "a product whose operands' gates follow a loop inside the \
+                   sum's copies both, keeps that loop whole and is exact"
+                  gated_in_registers;
              test "a load two products read is copied once" shared_input;
            ];
          group "product_tile" [ tile_law ];

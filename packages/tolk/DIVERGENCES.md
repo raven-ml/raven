@@ -6512,9 +6512,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     step through the loops of its tile of most elements, where those are the
     loops of each operand that is a load; the others, as the per-head share
     while the core's loop runs within a head, stay loads, and the operand
-    computes on the copies. A tile's loops are its serial ranges of more
-    than one trip; a range of one trip, as K unrolled whole leaves, is no
-    tile's loop.
+    computes on the copies. A tile's loops are the serial ranges of more
+    than one trip that its address, its gate or its rows' numbers read, all
+    that a copy holds; a range of one trip, as K unrolled whole leaves, is
+    no tile's loop, nor are the steps of a trip. A core whose copied tiles
+    step through different loops stays unstaged.
   - **Stages.** Two stages where the renderer copies asynchronously and they
     fit `shared_max`, the next trip's copy issued before this trip's reads
     and ordered so by the slot's offset, an AFTER of the trip at two trips,
@@ -6609,8 +6611,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     different loops, a kernel with other shared memory, and every operand on
     a renderer whose `staging` is `Direct`, as the goldens compare with
     tinygrad, stay unstaged; a tile whose
-    address gathers copies in one stage, so that no gather reads past the
-    loop's bound.
+    address or gate gathers copies in one stage, so that no gather, as of a
+    mask over the summed axis, reads past the loop's bound.
 - **Reason:** (d), GPU time on fudge's RTX 5000 Ada unless marked:
   - staging: kaun's former `GptOss/prefill-512` (random weights) 199.7-201.3 ms
     to 174.3-175.6 ms;
@@ -6665,7 +6667,9 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   nest of loops is staged in two stages …`, `staging › a core whose K its
   tile takes whole …`, `tile › a core reading gathered rows keeps the
   unstaged splits`, `operands › gathered rows › gathered rows each warp reads
-  alone stay unstaged`, `staging › a core staged under a serial range …`,
+  alone stay unstaged`, `operands › gathered rows › a staged product whose
+  rows, address or gate follow a loop …`, `› a staged product reads nothing
+  past a buffer's end …`, `staging › a core staged under a serial range …`,
   `staging › a staged kernel separates each store …` (on CUDA and on HIP's
   RDNA3 and RDNA4), `staging › races`
   (`compute-sanitizer`'s race checker in hazard mode on a kernel of each
@@ -10061,8 +10065,9 @@ folded to another value.
     within `shared_max`; the steps are a loop inside the trips, part of the
     tile, so each output adds the same terms in the same order as the
     unstaged loop. A sum over a nest of loops, as a projection's heads and
-    their dimensions, takes the steps in its innermost loop, and its two
-    stages step through the nest. A copy of 8 bytes is PTX's
+    their dimensions, takes the steps in its innermost loop, where that
+    loop moves both operands' addresses, and its two stages step through
+    the nest. A copy of 8 bytes is PTX's
     `cp.async.ca`, the only form of that size (`.cg` takes 16). D212's
     layout, the C-order `[K; N]` operand and every kernel with other shared
     memory stay unstaged.
