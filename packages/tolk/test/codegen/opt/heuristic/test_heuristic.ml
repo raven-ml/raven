@@ -9,9 +9,9 @@ module K = Postrange.Scheduler
 
 (* Goldens
 
-   renderers.tolk keeps its own table: it adds the columns [registers],
-   [per_byte_first] and [thread_registers], facts of the host's and the GPUs'
-   heuristics (D89, D187, D503) that upstream's renderers do not have.
+   renderers.tolk keeps its own table: it adds the columns [registers] and
+   [thread_registers], facts of the host's and the GPUs' heuristics (D187, D503)
+   that upstream's renderers do not have.
 
    cases.tolk adds the column [entries]: the entries of DIVERGENCES.md that a
    row whose optimisations are not tinygrad's differs by, or that its kernel
@@ -842,11 +842,9 @@ let loads_together =
 
 (* A contraction of little reuse streams, the quantised matrices of a block
    range of unit stride among them, before a tensor core up to a reuse of 32
-   when it sums 256 values or more and does at most 64 multiply-adds per byte
-   of its streamed operand's buffers; past that reuse, with a shorter sum, or
-   with blocks of rows that share their matrices past 64 a byte, the core
-   takes it. A core takes blocks of 16 rows of a decoded matrix whatever
-   their multiply-adds a byte, as its tile holds them. *)
+   when it sums 256 values or more; past that reuse or with a shorter sum, the
+   core takes it. A core takes blocks of 16 rows of a decoded matrix, as its
+   tile holds them. *)
 let applies =
   let expect = [
     ("q8_0_blocks_cuda", true); ("gguf_mxfp4_cuda", true);
@@ -1948,40 +1946,6 @@ let one_trip_product =
       K.convert_weak_to_global s;
       lacks "streamed" streams (Heuristic.hand_coded_optimizations s))
 
-(* The order reads the renderer's bound: 32 bfloat16 rows by a matrix of 32
-   outputs over 256 values, the rows streamed, do 16 multiply-adds a byte of
-   the rows, and stream where the bound is at least that. A decoded operand
-   takes a core that holds its rows whatever the bound. *)
-let per_byte_order =
-  let row =
-    List.find
-      (fun cell -> cell "renderer" = "cuda")
-      (Golden.rows "renderers.golden")
-  in
-  let at bound =
-    Kernel_opts.renderer_of_row (fun column ->
-        if column = "per_byte_first" then string_of_int bound else row column)
-  in
-  let rows =
-    List.map (fun bound -> ("rows_m32", 16., bound)) [ 15; 16 ]
-    @ List.concat_map
-        (fun bound ->
-          [
-            ("routed_at_bound", Float.infinity, bound);
-            ("routed_past_bound", Float.infinity, bound);
-          ])
-        [ 63; 72 ]
-  in
-  cases "a contraction streams before a core up to the renderer's bound a byte"
-    ~id:(fun (name, _, bound) -> Printf.sprintf "%s at %d" name bound)
-    rows
-    (fun (name, per_byte, bound) ->
-      let s = K.v (kernel name) (at bound) in
-      K.convert_weak_to_global s;
-      let o = Heuristic.hand_coded_optimizations s in
-      (if per_byte <= Float.of_int bound then shows else lacks)
-        "streamed" streams o)
-
 (* Runs of rows
 
    Rows that read an operand only through their quotient by [d], as blocks of
@@ -2074,9 +2038,9 @@ let warps_within_runs =
    multiplying the bfloat16 matrix of the expert that an argmax in the kernel
    finds, and gpt-oss-20b's gate and up and down products of a 512-token
    prompt, 158 blocks of 16 rows sharing 32 experts' MXFP4 matrices. The
-   decode products, the blocks of their own and the argmax's rows do at most 8
-   multiply-adds per byte of the matrix and stream; the shared experts do 149
-   and take a tensor core. *)
+   products of one token, whose matrix a stream reads once, and of the stored
+   matrices stream; the decoded matrices that 16 rows read take a tensor
+   core. *)
 let recorded_kernels =
   let graph path =
     let file = Filename.concat (Filename.dirname Sys.executable_name) path in
@@ -2115,8 +2079,8 @@ let handed k ren =
 
 let recorded_order =
   cases
-    "a recorded contraction streams before a tensor core up to 64 \
-     multiply-adds per byte of its streamed operand"
+    "a recorded contraction streams unless 16 rows or more read a decoded \
+     operand"
     ~id:(fun (name, _, _) -> name)
     recorded_kernels
     (fun (_, k, streamed) ->
@@ -6361,7 +6325,6 @@ let () =
              lanes_no_call;
              one_trip_product;
              applies;
-             per_byte_order;
              recorded_order;
              passes_or_core;
              passes_unstaged;

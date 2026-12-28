@@ -97,6 +97,8 @@ let sums_product r =
   (match arg r with Reduce { op = Op.Add; _ } -> true | _ -> false)
   && op (nth r 0) = Op.Mul
 
+(* The bytes of the buffers [m]'s accesses read, each once and at its largest
+   size, or [None] if one is not a parameter. *)
 let read_bytes m =
   let buffers =
     List.fold_left

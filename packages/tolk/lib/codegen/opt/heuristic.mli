@@ -22,20 +22,15 @@
     - the {{!section-rows}row layout}, for a kernel marked a row kernel
       ({!Ops.kernel_info}'s [row]), the layout {!row} finds for it;
     - {{!section-streaming}streaming}, when the reuse of the streamed operand is
-      at most 32, the contraction sums at least 8 values an output for each
+      at most 32 and the contraction sums at least 8 values an output for each
       thread of a SIMD group ({!Renderer.t.simd_threads}), 256 on CUDA, or a
-      number not known, and does at most the renderer's
-      {!Renderer.t.per_byte_first} multiply-adds per byte of the buffers the
-      streamed operand reads, or a number not known: the product of its output
-      and contracted axes' sizes against the bytes of each buffer once, unknown
-      when a size is symbolic or the operand reads a buffer that is not a
-      parameter. A reuse past 16 streams only when no tensor core of two stages
-      over a known count of workgroups ({!Stage.tile}) applies, whatever its
-      threads, since the streamed operand is then read in several passes. Where
-      the streamed operand is decoded ({!Stage.decoded}), a reuse past 1 streams
-      only when no tensor core applies: a core decodes each value once, as a
-      stream of up to 16 rows does, and multiplies the rows in its instruction
-      where the stream multiplies each on its lanes;
+      number not known. A reuse past 16 streams only when no tensor core of two
+      stages over a known count of workgroups ({!Stage.tile}) applies, whatever
+      its threads, since the streamed operand is then read in several passes.
+      Where the streamed operand is decoded ({!Stage.decoded}), a reuse past 1
+      streams only when no tensor core applies: a core decodes each value once,
+      as a stream of up to 16 rows does, and multiplies the rows in its
+      instruction where the stream multiplies each on its lanes;
     - a {{!section-cores}tensor core}, where the kernel has no contraction or
       its first reduce, which {!Opt.Tc} takes, is the contraction. The core
       takes one of its reduce axes, and the others stay loops around it, unless

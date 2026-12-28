@@ -365,12 +365,6 @@ type t = private {
       (** How a tensor core's operands reach it: through shared memory, in the
           stages {!Stage.depth} counts, or [Direct]ly. *)
   tensor_cores : Tc.t list;  (** The tensor cores, in order of preference. *)
-  per_byte_first : int;
-      (** The multiply-adds per byte of a contraction's streamed operand up to
-          which it streams before a tensor core is tried ({!Heuristic}): where a
-          core's tiles start to run faster than threads that stream the operand,
-          a crossover of the target's achieved rates. It moves the order of a
-          sum, so it is fixed per target, never read from a device. *)
   core_threads : int;
       (** The threads a kernel keeps once a tensor core's splits apply: a split
           applies only while [core_threads / t] workgroups of the core's [t]
@@ -494,7 +488,6 @@ val v :
   ?shared_max:int ->
   ?staging:staging ->
   ?tensor_cores:Tc.t list ->
-  ?per_byte_first:int ->
   ?core_threads:int ->
   ?stream_threads:int ->
   ?local_workgroups:int ->
@@ -527,9 +520,8 @@ val v :
     - [shared_max] is [32768], and [staging] is [Direct];
     - [tensor_cores] and [operations] are empty, and so are the rules of
       [extra_matcher];
-    - [per_byte_first] is [64], [sm_89]'s crossover, [core_threads] is [16384],
-      [stream_threads] [32768] and [local_workgroups] [256], [sm_89]'s, which
-      every target takes until its own are measured;
+    - [core_threads] is [16384], [stream_threads] [32768] and [local_workgroups]
+      [256], [sm_89]'s, which every target takes until its own are measured;
     - [units], [in_flight] and [l2] are [0];
     - [launch_members] is [max_int]; CUDA's and Metal's renderers bound it;
     - [launch_args] is [max_int];

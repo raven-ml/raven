@@ -1295,7 +1295,6 @@ let fields (r : Renderer.t) =
     ( "tensor_cores",
       String.concat "; " (List.map (Format.asprintf "%a" Tc.pp) r.tensor_cores)
     );
-    ("per_byte_first", i r.per_byte_first);
     ("core_threads", i r.core_threads);
     ("stream_threads", i r.stream_threads);
     ("local_workgroups", i r.local_workgroups);
@@ -1354,7 +1353,6 @@ let defaults =
     ("shared_max", "32768");
     ("staging", "direct");
     ("tensor_cores", "");
-    ("per_byte_first", "64");
     ("core_threads", "16384");
     ("stream_threads", "32768");
     ("local_workgroups", "256");
@@ -1408,11 +1406,10 @@ let given () =
     ~thread_registers:255 ~vector_lanes:4 ~has_local:false ~has_shared:false
     ~global_max:[ 1; 2; 3 ] ~local_max:[ 4; 5; 6 ] ~local_threads_max:512
     ~simd_threads:64 ~global_prod_max:[ 7; 8; 9 ] ~shared_max:49152
-    ~staging:Async ~tensor_cores:Tc.cuda_sm75 ~per_byte_first:65
-    ~core_threads:16385 ~stream_threads:32769 ~local_workgroups:257 ~units:100
-    ~in_flight:101 ~l2:102 ~seeds ~extra_matcher:doubled ~launch_members:103
-    ~launch_args:104 ~launch_locals:false ~packed_args:true
-    ~operations:(Op.Set.of_list [ Add ])
+    ~staging:Async ~tensor_cores:Tc.cuda_sm75 ~core_threads:16385
+    ~stream_threads:32769 ~local_workgroups:257 ~units:100 ~in_flight:101
+    ~l2:102 ~seeds ~extra_matcher:doubled ~launch_members:103 ~launch_args:104
+    ~launch_locals:false ~packed_args:true ~operations:(Op.Set.of_list [ Add ])
     ~native:(Dtype.equal Dtype.Float32)
     ~fma:(Dtype.equal Dtype.Float16)
     ~render:(fun uops -> string_of_int (List.length uops))
@@ -1446,7 +1443,6 @@ let given_fields =
     ("staging", "async");
     ( "tensor_cores",
       String.concat "; " (List.map (Format.asprintf "%a" Tc.pp) Tc.cuda_sm75) );
-    ("per_byte_first", "65");
     ("core_threads", "16385");
     ("stream_threads", "32769");
     ("local_workgroups", "257");

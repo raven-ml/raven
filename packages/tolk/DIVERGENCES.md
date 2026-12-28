@@ -2111,15 +2111,12 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   `Heuristic.in_flight`, `Heuristic.in_flight_held`,
   `Heuristic.row_in_flight`, `Heuristic.stream_first`,
   `Postrange.Scheduler.upcast_max`, `Postrange.Scheduler.unroll_max`,
-  `Heuristic.summed`,
-  `Renderer.t.per_byte_first`,
-  `Heuristic.per_byte`, `Heuristic_common.run`,
-  `Heuristic.reuse_ranges`, `Heuristic.reuse`, `Heuristic_common.stride`,
-  `Heuristic_common.accesses`, `Heuristic_common.reduces_in`,
-  `Heuristic_common.contraction`, `Heuristic_common.contracted`,
-  `Heuristic.units`, `Heuristic.main_access`, `Heuristic.layout`,
-  `Heuristic.streamed`, `Heuristic.early`, `Heuristic.stream`,
-  `Heuristic.streams` and their order in
+  `Heuristic.summed`, `Heuristic_common.run`, `Heuristic.reuse_ranges`,
+  `Heuristic.reuse`, `Heuristic_common.stride`, `Heuristic_common.accesses`,
+  `Heuristic_common.reduces_in`, `Heuristic_common.contraction`,
+  `Heuristic_common.contracted`, `Heuristic.units`, `Heuristic.main_access`,
+  `Heuristic.layout`, `Heuristic.streamed`, `Heuristic.early`,
+  `Heuristic.stream`, `Heuristic.streams` and their order in
   `Heuristic.hand_coded_optimizations`; `Postrange.Scheduler.split_axis`'s
   check of a group inside a reduce.
 - **Differs:**
@@ -2144,20 +2141,15 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     equal reuse, the one laid out along a contracted range. A gathered
     operand reads every row: `R = 1`;
   - the order against the tensor cores: up to `R = 32`, a contraction that
-    sums at least 256 values an output, or a number not known, and does at
-    most 64 multiply-adds per byte of the buffers `W` reads (the product of
-    its output and contracted ranges' sizes against each buffer's bytes
-    once), or a number not known, streams before the cores are tried; a
-    shorter sum, or more multiply-adds a byte, tries a core first and streams
-    where none applies. Past `R = 16` the operand is read in `ceil (R / 16)`
-    passes, and a core of two stages over a known count of workgroups
-    (`Stage.tile`) takes the kernel first, whatever its threads: sm_89 was
-    measured, the other CUDA parts of two stages, from sm_80, take the rule
-    unmeasured, and AMD and Metal, of one stage, keep streaming. Past
-    `R = 32` a core takes it where one applies, and the other rules where
-    none does. A decoded operand takes a core past `R = 1` where one
-    applies, whatever its multiply-adds a byte, and streams at any reuse
-    where none does (D230);
+    sums at least 256 values an output, or a number not known, streams before
+    the cores are tried; a shorter sum tries a core first and streams where none
+    applies. Past `R = 16` the operand is read in `ceil (R / 16)` passes, and a
+    core of two stages over a known count of workgroups (`Stage.tile`) takes the
+    kernel first, whatever its threads: sm_89 was measured, the other CUDA parts
+    of two stages, from sm_80, take the rule unmeasured, and AMD and Metal, of
+    one stage, keep streaming. Past `R = 32` a core takes it where one applies,
+    and the other rules where none does. A decoded operand takes a core past `R
+    = 1` where one applies, and streams at any reuse where none does (D230);
   - the layout: `W`'s main access is the one with a range of unit stride
     whose terms of contracted ranges span the most bytes. When that range `u`
     is contracted (rows): `W`'s reuse axes are upcast, each by its share of
@@ -2213,21 +2205,17 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     a tensor core's K, which the core contracts and no reduction closes, take
     a group in both;
   - the constants: `lanes`, `in_flight`, `in_flight_held`,
-    `stream_threads`, `stream_first`, `summed`, `per_byte_first`, D175's
-    `core_threads` and D479's `group_least` each move the order of a sum,
-    `stream_threads` also through `Heuristic.group` (D479) and the unroll of
-    a kernel of fewer threads. They are fixed
-    per target, never read from a device, since the program key names the
-    target alone (D170). `stream_threads`, D175's `local_workgroups`,
-    `core_threads` and `per_byte_first` are fields of the renderer, since a
-    second reader (rune's attention lowering) or a second target's fit
-    states another value. `lanes` reads the renderer's `simd_threads`: 64 on
-    a CDNA (gfx9) wave, unmeasured, and 32 elsewhere. Every target keeps
-    `per_byte_first` at 64 until its own crossover is placed: gfx1201's lies
-    above 149, its rows pending on nonnormal. Routing does not order the two
-    paths: across eight routings no kernel moves by more than 5% on AMD or
-    10% on CUDA, and a path chosen by data would make a row's bits depend on
-    other rows' routes. A
+    `stream_threads`, `stream_first`, `summed`, D175's `core_threads` and D479's
+    `group_least` each move the order of a sum, `stream_threads` also through
+    `Heuristic.group` (D479) and the unroll of a kernel of fewer threads. They
+    are fixed per target, never read from a device, since the program key names
+    the target alone (D170). `stream_threads`, D175's `local_workgroups` and
+    `core_threads` are fields of the renderer, since a second reader (rune's
+    attention lowering) or a second target's fit states another value. `lanes`
+    reads the renderer's `simd_threads`: 64 on a CDNA (gfx9) wave, unmeasured,
+    and 32 elsewhere. Routing does not order the two paths: across eight
+    routings no kernel moves by more than 5% on AMD or 10% on CUDA, and a path
+    chosen by data would make a row's bits depend on other rows' routes. A
     gather fused into the streamed product, its rows gathered again in each
     workgroup, costs 1.3x on CUDA, which the order does not weigh: an open
     cost.
@@ -2235,23 +2223,19 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   nx.quant's products (`Nx_quant.apply`, `Nx.map_segments` over it)
   compiled by rune, whose streamed operand tinygrad's layout reads from
   memory more than it multiplies. On fudge's RTX 5000 Ada, tolk's bench
-  `stream/q8_0-1` goes from 1230-1240 to 291 us. 64 multiply-adds a byte is
-  the measured crossover against the cores (between 60 and 66); blocks
-  sharing their matrices at 40-58 a byte stay streamed, and that band,
-  1.1-1.55x slower on fudge, is the cost of one program per target. The
-  constant is not measured on AMD's and Metal's cores: nonnormal's R9700
-  row `prefill/512` is pending, and no machine a bench may run on holds a Metal
-  device. Past `R = 16` the stream reads its operand in two passes or
-  more, and on sm_89 a core of two stages, its plan spread over the units,
-  beat it on every shape measured, short of threads too; the rule reads no
-  unit count, which would move a sum's order with one. Past `R = 32` float32
-  streamed loses to the tiles from `R = 64`; narrower operands take the
-  other rules past 32 until a tolk row confirms them streamed. Metal's
-  `stream_threads` of 16384: Reason: none. It was fitted on an M1 Max
-  (Apple7), other Apple parts unmeasured, but no machine a bench may run on
-  holds a Metal device, so no row can pin it. The columns' pad: on fudge,
-  TESSERA's distillation step's weight gradient of its 10-band input layer
-  over 23040 tokens, 440 columns that 16 does not divide, took 1.43 ms a
+  `stream/q8_0-1` goes from 1230-1240 to 291 us. Rows of stored values that
+  share their matrices many times over stream too, where a core reads each
+  matrix fewer times: no recorded program has them, and none is timed. Past `R =
+  16` the stream reads its operand in two passes or more, and on sm_89 a core of
+  two stages, its plan spread over the units, beat it on every shape measured,
+  short of threads too; the rule reads no unit count, which would move a sum's
+  order with one. Past `R = 32` float32 streamed loses to the tiles from `R =
+  64`; narrower operands take the other rules past 32 until a tolk row confirms
+  them streamed. Metal's `stream_threads` of 16384: Reason: none. It was fitted
+  on an M1 Max (Apple7), other Apple parts unmeasured, but no machine a bench
+  may run on holds a Metal device, so no row can pin it. The columns' pad: on
+  fudge, TESSERA's distillation step's weight gradient of its 10-band input
+  layer over 23040 tokens, 440 columns that 16 does not divide, took 1.43 ms a
   launch on the other rules (330 threads of 16 outputs, 14 GB/s) and 0.14
   streamed on 448 columns; its sums of 440-column products over the tokens,
   three of their five programs now streamed, 38.7 ms a call and 31.4; the
@@ -2336,13 +2320,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   threads keeps their loads in flight`, `› a contraction streams up to a
   reuse of 32, before a tensor core`, `› a contraction of several passes
   streams unless a two-stage core takes it` and `› a recorded contraction
-  streams before a tensor core up to 64 multiply-adds per byte of its
-  streamed operand` and `› a contraction streams
-  before a core up to the renderer's bound a byte`, `› a product's workgroups
-  hold at most a block's threads on every GPU`, `› a product streamed by
-  its rows reduces over a SIMD group's threads`, `› a product streamed by
-  its columns splits its reduce into threads` and `› a product streamed by
-  its columns pads what its threads do not divide`, and the cases
+  streams unless 16 rows or more read a decoded operand`, `› a product's
+  workgroups hold at most a block's threads on every GPU`, `› a product streamed
+  by its rows reduces over a SIMD group's threads`, `› a product streamed by its
+  columns splits its reduce into threads` and `› a product streamed by its
+  columns pads what its threads do not divide`, and the cases
   `vecmat_1000_{cuda,metal,amd}`; the Cstyle suite's
   `declarations › simd_threads and local_threads_max are each target's`;
   `hand_coded_optimizations › keeps a kernel's writes › experts_down ›
@@ -2733,9 +2715,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   (`Postrange.Scheduler.rngs`): the void range of a loop a back edge repeats
   (`Ops.loop`), which is no optimisation's axis, is none of them, where
   tinygrad chooses among every range an operand reads. D450 tries the cores
-  on any number of reduce axes. Blocks of up to 32 rows stream before the
-  cores unless they do more than 64 multiply-adds per byte of their matrices
-  (D89).
+  on any number of reduce axes. Blocks of up to 32 rows of a stored matrix
+  stream before the cores (D89), and of a decoded one take them (D230).
 - **Reason:** (d): `Nx.map_segments` over `Nx_quant.apply` on a prompt
   multiplies blocks of up to 16 rows by their expert's matrix,
   `W[owner[row / 16]]`, where tinygrad finds no M range, and the decoded
@@ -2751,13 +2732,13 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   (the cores apply to a product in blocks of 64 rows) and
   `routed_shared_{metal,cuda,amd}` (blocks of 16 rows sharing their
   experts' matrices), and its
-  `streaming › a recorded contraction streams before a tensor core up to 64
-  multiply-adds per byte of its streamed operand` over gpt-oss-20b's expert
-  kernels; on fudge, gpt-oss's `prefill/512`; the Postrange suite's
-  `tc_operands_swapped` (the second choice of a matmul makes its `in1` the
-  core's A); the Codegen suite's `lanes and threads › a reduction inside a back
-  edge takes no tensor core`, whose first choice takes the product's axes, not
-  the loop. On rune, the values on a GPU: missing.
+  `streaming › a recorded contraction streams unless 16 rows or more read a
+  decoded operand` over gpt-oss-20b's expert kernels; on fudge, gpt-oss's
+  `prefill/512`; the Postrange suite's `tc_operands_swapped` (the second choice
+  of a matmul makes its `in1` the core's A); the Codegen suite's `lanes and
+  threads › a reduction inside a back edge takes no tensor core`, whose first
+  choice takes the product's axes, not the loop. On rune, the values on a GPU:
+  missing.
 
 ## D106. A value a reduction reads again at its outputs stays stored
 
@@ -4226,20 +4207,19 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   against 5.0-5.1 stored), where a search over tolk's optimisations finds the
   inlined kernels faster on both, so the count stands and the codegen owes its
   sharing (D230); float32 rows, which no core takes on CUDA, streamed (D230)
-  take 4.98-6.68 ms at 64 rows, under the stored decode's 9.6; D89's order by
-  multiply-adds per byte takes the bfloat16 products of an MoE layer at 512
-  tokens to the tensor cores (4.66-4.68 ms a layer). Values of no device: a
-  one-hot gather's `arange`, stored, leaves the sum comparing a load with its
-  range, which no kernel computes at one trip, and `Nx_quant.apply_experts` of
-  gpt-oss-20b's gate and up projection at 512 tokens on fudge took 1.49 s,
-  against 26.4-27.6 ms. Across kernels, (d) too: ymir's
-  `aperture-104/compiled-grad` computes a value of no range of about 3,000 nodes
-  in 18 kernels; stored where its copies pass the budget, its cold first call
-  takes 22.7-25.9 CPU-s against 31.8-36.9 s, with the same bits; a chain of
-  scalars each read by a kernel of its own, as rune's chain of outputs reads it,
-  was quadratic in its length and is linear. A value of one element counted with
-  all it reads kept the rows jera's delayed equations gather from their history
-  stored, 500 doubles a stage to copy, where each reads one index:
+  take 4.98-6.68 ms at 64 rows, under the stored decode's 9.6; D230 takes the
+  bfloat16 products of an MoE layer at 512 tokens to the tensor cores (4.66-4.68
+  ms a layer). Values of no device: a one-hot gather's `arange`, stored, leaves
+  the sum comparing a load with its range, which no kernel computes at one trip,
+  and `Nx_quant.apply_experts` of gpt-oss-20b's gate and up projection at 512
+  tokens on fudge took 1.49 s, against 26.4-27.6 ms. Across kernels, (d) too:
+  ymir's `aperture-104/compiled-grad` computes a value of no range of about
+  3,000 nodes in 18 kernels; stored where its copies pass the budget, its cold
+  first call takes 22.7-25.9 CPU-s against 31.8-36.9 s, with the same bits; a
+  chain of scalars each read by a kernel of its own, as rune's chain of outputs
+  reads it, was quadratic in its length and is linear. A value of one element
+  counted with all it reads kept the rows jera's delayed equations gather from
+  their history stored, 500 doubles a stage to copy, where each reads one index:
   `ode-delay-tsit5-100-logistic/compiled` takes 39 µs against 46.5 (mochi, to
   re-measure on fudge). The row's wall-clock baseline is pending the scheduled
   re-record. An expansion's reads counted once: D77's reason.
@@ -5863,13 +5843,12 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 - **Differs:** on a GPU, a decoded operand (D163) that a stream would read,
   the operand of least reuse, whose `R` outputs along one axis read it at
   one index:
-  - past one row, takes a tensor core of its types before a stream, whatever
-    its multiply-adds a byte (D89's gate). Past `upcast_max` (16) rows the
-    core's pad of the axis the operand does not read is not counted against
-    D491's 6/5, only PADTO's bound; up to 16 it is, so 12 rows, which pad
-    CUDA's 16 by 4/3, stream, and 14-16 take the core on its M. 7-8 rows
-    fit only CUDA's N tile of 8, which the core's three candidates reach
-    over one reduce range, as Q8_0's partial form, or over two where K
+  - past one row, takes a tensor core of its types before a stream. Past
+    `upcast_max` (16) rows the core's pad of the axis the operand does not read
+    is not counted against D491's 6/5, only PADTO's bound; up to 16 it is, so 12
+    rows, which pad CUDA's 16 by 4/3, stream, and 14-16 take the core on its M.
+    7-8 rows fit only CUDA's N tile of 8, which the core's three candidates
+    reach over one reduce range, as Q8_0's partial form, or over two where K
     takes the last; tinygrad's MXFP4 graph, whose last range is a code
     byte's 2 halves, streams them where `core_fits` names a core. On
     sm_80 and sm_89 the staged tile's pad of N falls on a range of one
@@ -5910,10 +5889,10 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   64 share one kernel`; the Heuristic suite's `a decoded operand of up to
   16 rows takes a core that holds them` (12 and 16 rows on five
   renderers), `core_fits › names the decoded products the heuristic takes a
-  core of` (1 to 512 rows, 7-8 on CUDA streamed where it names a core) and `a contraction streams before a core up to the
-  renderer's bound a byte` (decoded blocks of 16 on a core at bounds of
-  63 and 72); rune's GPU suite's `a
-  Q8_0 product's rows take a tensor core where core_fits holds`; kaun's
+  core of` (1 to 512 rows, 7-8 on CUDA streamed where it names a core) and `a
+  contraction streams up to a reuse of 32, before a tensor core` (decoded blocks
+  of 16 on a core); rune's GPU suite's `a Q8_0 product's rows take a tensor core
+  where core_fits holds`; kaun's
   `Quant/cuda/mxfp4-product-of-16384-{7,8,12,14,16,17,32}-bfloat16-tokens`,
   `-64-float32-tokens` and
   `q8_0-product-of-16384-{7,8,12,14,16,17,32}-bfloat16-tokens`.

@@ -108,9 +108,8 @@ let rebuilt ?name ?registers ?private_max ?has_shared ?shared_max ?staging
     ~shared_max:(or_own shared_max r.shared_max)
     ~staging:(or_own staging r.staging)
     ~tensor_cores:(or_own tensor_cores r.tensor_cores)
-    ~per_byte_first:r.per_byte_first ~core_threads:r.core_threads
-    ~stream_threads:r.stream_threads ~local_workgroups:r.local_workgroups
-    ~units:(or_own units r.units)
+    ~core_threads:r.core_threads ~stream_threads:r.stream_threads
+    ~local_workgroups:r.local_workgroups ~units:(or_own units r.units)
     ~in_flight:(or_own in_flight r.in_flight)
     ~l2:r.l2 ?seeds:r.seeds ~extra_matcher:r.extra_matcher
     ~launch_members:r.launch_members ~launch_args:r.launch_args
@@ -189,7 +188,6 @@ let renderer_of_row cell =
     | _ -> (32, 1024)
   in
   Renderer.v ?registers ~simd_threads ~local_threads_max
-    ?per_byte_first:(optional "per_byte_first")
     ?core_threads:(optional "core_threads")
     ?stream_threads:(optional "stream_threads")
     ?thread_registers:(optional "thread_registers")
