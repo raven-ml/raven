@@ -3589,8 +3589,8 @@ let row_tiles p ((count, _) as file) =
   | None -> p.dm / tile_rows p.dm (min 16 (count / 2))
 
 (* The most times [trips] row tiles that share a panel decode it: their groups
-   hold at least 4. *)
-let shared_decodes trips = max 1 (trips / 4)
+   hold at least 8. *)
+let shared_decodes trips = max 1 (trips / 8)
 
 let decoded_shared =
   let shapes =
@@ -3606,7 +3606,7 @@ let decoded_shared =
   in
   cases
     "on the host a decoded operand read by several row tiles is decoded at \
-     most once for each 4"
+     most once for each 8"
     ~id:(fun (p, (c, b)) ->
       Printf.sprintf "%d rows by %d of %d on %dx%d" p.dm p.dk p.dn c b)
     rows
@@ -3635,9 +3635,10 @@ let grouped =
   let rows =
     [
       ("64 panels of 64 row tiles, a group each", (512, 512, 64));
-      ("2 panels of 128 row tiles, 32 groups each", (1024, 16, 64));
+      ("2 panels of 128 row tiles, 16 groups each", (1024, 16, 32));
       ("64 panels of 300 row tiles, 3 groups each", (2400, 512, 192));
-      ("2 panels of 8 row tiles, 2 groups each", (64, 16, 4));
+      ("2 panels of 16 row tiles, 2 groups each", (128, 16, 4));
+      ("2 panels of 15 row tiles, a group each", (120, 16, 2));
       ("2 panels of 2 row tiles, a group each", (16, 16, 2));
     ]
   in
@@ -3648,12 +3649,12 @@ let grouped =
         (launched
            (staged_program ~lower:planned ~staged:true p (host_file (16, 32)))))
 
-(* 21 row tiles for each of 2 panels: 5 groups of at least 4. *)
+(* 42 row tiles for each of 2 panels: 5 groups of at least 8. *)
 let grouped_alike =
   test "on the host the groups of a panel differ by at most one row tile"
     (fun () ->
-      let p = { dm = 168; dk = 64; dn = 16 } in
-      let each = [ 5; 4; 4; 4; 4 ] in
+      let p = { dm = 336; dk = 64; dn = 16 } in
+      let each = [ 9; 9; 8; 8; 8 ] in
       equal (list int) (each @ each)
         (groups
            (staged_program ~lower:planned ~staged:true p (host_file (16, 32)))))
@@ -3868,7 +3869,7 @@ let remainder_law =
        gen)
     remainder_bits
 
-(* Each decoded operand is decoded at most once for each 4 row tiles, where the
+(* Each decoded operand is decoded at most once for each 8 row tiles, where the
    rows take several: 64 and 128 rows by codes, beside a remainder over their
    blocks of 32. *)
 let decoded_each_shared =
@@ -3887,7 +3888,7 @@ let decoded_each_shared =
   in
   cases
     "on the host each decoded operand of several row tiles is decoded at most \
-     once for each 4"
+     once for each 8"
     ~id:(fun (p, (c, b)) ->
       Printf.sprintf "%d rows by %d of %d and its remainder on %dx%d" p.dm p.dk
         p.dn c b)

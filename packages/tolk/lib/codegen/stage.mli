@@ -325,8 +325,8 @@ val panels : Renderer.t -> Ops.t -> Ops.t
     Decoded operands are staged first, then those whose panel of the whole sum
     is larger, while they fit and read no output loop the first does not. A
     launch then runs at least 64 groups where the row tiles allow, of at most
-    128 row tiles and at least 4, 8 with a plain operand, or all there are.
-    Groups differ by at most one row tile. *)
+    128 row tiles and at least 8, or all there are. Groups differ by at most one
+    row tile. *)
 
 val packs : Renderer.t -> Ops.t -> bool
 (** [packs ren sink] is [true] iff a tile laid out for panels serves [sink]:

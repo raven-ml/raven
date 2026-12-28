@@ -1861,21 +1861,17 @@ let operand (ren : Renderer.t) ~loops ~vector ~summed ~blocks sum value =
 (* A launch's loop holds at least [launch_groups] groups of row tiles where it
    can, so that the last of them keeps the launch waiting for at most that share
    of it. A group of [group_rows] row tiles has repaid its panels' copies, and a
-   larger one only shares the rows among fewer cores. A group of decoded panels
-   alone holds at least [decoded_rows], and one with a plain panel
+   larger one only shares the rows among fewer cores. A group holds at least
    {!least_rows}. *)
 let launch_groups = 64
 let group_rows = 128
-let decoded_rows = 4
 
-(* The groups the row tiles [rows] take for each panel of the trips of [outer],
-   the operands [staged]. *)
-let groups ~outer ~rows staged =
+(* The groups the row tiles [rows] take for each panel of the trips of
+   [outer]. *)
+let groups ~outer ~rows =
   let columns = points outer and tiles = points rows in
-  let decoded = List.for_all (fun o -> o.decoded) staged in
-  let least = if decoded then decoded_rows else least_rows in
   max (Helpers.ceildiv launch_groups columns) (Helpers.ceildiv tiles group_rows)
-  |> min (tiles / least)
+  |> min (tiles / least_rows)
   |> max 1
 
 (* Operands in the order they are staged: a decoded one before any other, since
@@ -1900,7 +1896,7 @@ let footprint staged =
   match staged with
   | [] -> 0
   | { outer; rows; _ } :: _ ->
-      let tiles = Helpers.ceildiv (points rows) (groups ~outer ~rows staged) in
+      let tiles = Helpers.ceildiv (points rows) (groups ~outer ~rows) in
       let panel o = points o.inner * Dtype.itemsize (dtype o.value) in
       let totals sum =
         let lanes = List.filter is_lane (Nodes.to_list (ranges sum)) in
@@ -1962,14 +1958,14 @@ let panel kernel ~reader { value; inner; _ } =
   in
   substitute ~calls:Skip ~pass:Once kernel [ (reader, reads) ]
 
-(* [sink] with the output loops of its panels [staged], [outer] and then [rows],
-   run as one loop [c] over each trip of [outer] and each group of trips of
-   [rows], which a launch splits, and a serial one [i] over the trips of a
-   group: the trip [c / groups] of [outer], and the trip [i] of the group [c mod
-   groups]. The groups differ by at most one trip, the longer ones first. *)
-let grouped sink ~outer ~rows staged =
+(* [sink] with the output loops of its panels, [outer] and then [rows], run as
+   one loop [c] over each trip of [outer] and each group of trips of [rows],
+   which a launch splits, and a serial one [i] over the trips of a group: the
+   trip [c / groups] of [outer], and the trip [i] of the group [c mod groups].
+   The groups differ by at most one trip, the longer ones first. *)
+let grouped sink ~outer ~rows =
   let columns = points outer and tiles = points rows in
-  let groups = groups ~outer ~rows staged in
+  let groups = groups ~outer ~rows in
   let size = tiles / groups and longer = tiles mod groups in
   let id = last_axis (toposort ~calls:Skip sink) in
   let c = range ~axis_type:Weak (Int (columns * groups)) [ id + 1 ] in
@@ -2110,7 +2106,7 @@ let panels ren sink =
         panel kernel ~reader o
       in
       let kernel = List.fold_left read (Ops.sink (sink :: sums)) staged in
-      let kernel = grouped kernel ~outer ~rows staged in
+      let kernel = grouped kernel ~outer ~rows in
       let join kernel i = joined ren ~vector kernel (nth kernel i) in
       let places = List.mapi (fun i _ -> i + 1) sums in
       nth (List.fold_left join kernel places) 0

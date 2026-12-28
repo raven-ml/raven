@@ -7500,8 +7500,8 @@ folded to another value.
     those the first panel reads and the groups of the trips of the others, the
     row tiles, and a serial range over a group's row tiles. D80's launch splits
     the first. With s trips that the panel reads and t row tiles, a trip has max
-    ⌈64 / s⌉ ⌈t / 128⌉ groups, as many as leave each at least 4 row tiles, or 8
-    where a plain operand is staged. Groups differ by at most one row tile.
+    ⌈64 / s⌉ ⌈t / 128⌉ groups, as many as leave each at least 8 row tiles.
+    Groups differ by at most one row tile.
   - **Plain operands.** One that is not decoded is staged as well where at least
     8 row tiles read its panel, the output loops it reads hold at least 8
     panels, and the sums' vectors fill a register and read it apart, in a sum of
@@ -7552,10 +7552,11 @@ folded to another value.
     0.65. Blocks of rows shared out apart from the columns left each thread
     the decode of every column; a group is one thread's panel. 64 groups keep
     the last of them to 1/64 of the launch, 128 row tiles repay a copy to
-    within 3%, and a floor of 8 row tiles in place of 4 left products of one
-    decoded panel on one thread (64 by 1024 by 8 MXFP4 at 14 threads: 1.24
-    times). A plain panel repays its copy from 8: 64 x 1024 x 128 took 1.18
-    times as long as in place in groups of 4, and 1.05 in groups of 8.
+    within 3%, and a plain panel repays its copy from 8: 64 x 1024 x 128 took
+    1.18 times as long as in place in groups of 4, and 1.05 in groups of 8. A
+    decoded panel would repay it from 4: a floor of 8 leaves a product of one
+    panel, which no recorded program has, on one thread (64 by 1024 by 8 MXFP4
+    at 14 threads: 1.24 times).
   - A plain matrix read in place costs a gather of every column a tile, or a
     step across memory for each term. On mochi at one thread, best of
     interleaved calls, a 1024 x 1024 x 1024 float32 product takes 16.9 ms
@@ -7615,17 +7616,16 @@ folded to another value.
   lie in rows of storage`; the Stage suite's `panels`: `on the host a staged
   decoded product computes the bits of the same optimisations unstaged`
   (whole, block by block and refused at one row tile), `on the host a
-  decoded operand read by several row tiles is decoded at most once for each 4`
+  decoded operand read by several row tiles is decoded at most once for each 8`
   (on files of 16 and 32 registers), `on the host a long sum computes the bits
   unstaged, from panels, where` (every case), `on the host a launch shares the
   groups of row tiles of every panel` (every case), `on the host the groups of a panel
   differ by at most one row tile`, `with staging off, each row tile
   decodes the codes again`, `on the host a product of codes and a remainder,
   each staged, computes the bits unstaged`, `on the host each decoded
-  operand of several row tiles is decoded at most once for each 4`, `on the
-  host a kernel's panels take at most 96 KiB together` (every case), `on the
-  host a product
-  whose plain operand is staged computes the bits unstaged` (of the same
+  operand of several row tiles is decoded at most once for each 8`, `on the host
+  a kernel's panels take at most 96 KiB together` (every case), `on the host a
+  product whose plain operand is staged computes the bits unstaged` (of the same
   optimisations; the tile chosen without staging may unroll a sum otherwise,
   and agrees within the bound of a float sum), `on the host a
   plain operand is staged where vectors read it apart` and `on the host each step
