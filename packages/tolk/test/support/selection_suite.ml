@@ -579,6 +579,43 @@ let reads_at_a_cut_index m { cut; least; most; turned } =
   cover "an index below -2^31" (Array.exists (fun (_, n) -> n < 0) turned);
   equal_stored (Array.map (fun (k, _) -> values.(k)) turned) (List.assoc 0 out)
 
+(* A buffer read and written at [(int32) y + 5], for words [y] that have a sign
+   bit and that have none, where that place is in the buffer. *)
+let indexes_by_signed_words m () =
+  let words = List.map (of_int Dtype.Uint32) in
+  let ys = words [ 0; 0x7fff_ffff; 0x8000_0000; 0xffff_fffb ] in
+  let trips = List.length ys in
+  let i = range trips in
+  let y = Ops.load (at (buffer 2 trips Uint32) i) [] in
+  let place = Ops.add (Ops.cast y Int32) (i32 5) in
+  let is_inside = Ops.O.((i32 (-1) < place) land (place < i32 elements)) in
+  let place = Shape.valid place is_inside in
+  let read = Ops.load (at (buffer 1 elements Int32) place) [] in
+  let stores =
+    [
+      Ops.store (at (buffer 0 trips Int32) i) read;
+      Ops.store (at (buffer 3 elements Int32) place) (Ops.cast i Int32);
+    ]
+  in
+  let k = sink "signed_words" [ Ops.end_ (Ops.group stores) [ i ] ] in
+  let buffers =
+    [
+      (0, Array.make trips (of_int Int32 9));
+      (1, Array.init elements (fun k -> of_int Int32 (100 + k)));
+      (2, Array.of_list ys);
+      (3, Array.make elements (of_int Int32 9));
+    ]
+  in
+  let want = List.map (fun (slot, a) -> (slot, Array.copy a)) buffers in
+  let write (slot, i, v) = (List.assoc slot want).(i) <- v in
+  List.iter write (Interpreter.writes ~buffers k);
+  let out = m.run (compile m k) buffers in
+  let agrees slot =
+    let msg = Printf.sprintf "slot %d" slot in
+    equal_stored ~msg (List.assoc slot want) (List.assoc slot out)
+  in
+  List.iter agrees [ 0; 3 ]
+
 (* Loops *)
 
 let counts_while m ((_, dt, _, runs) as c) =
@@ -1131,6 +1168,8 @@ let kernels m =
     prop "a kernel reads at an index of 64 bits cut to 32" ~count:150
       (Gen.with_pp pp_cut_index cut_index)
       (reads_at_a_cut_index m);
+    test "a kernel reads and writes at an unsigned word read with a sign"
+      (indexes_by_signed_words m);
     prop "a kernel reads on from the first element where its index wraps"
       (Gen.with_pp pp_wrapped wrapped)
       (reads_past_the_last m);

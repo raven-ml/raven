@@ -254,6 +254,7 @@ let narrower x =
   match (Ops.op x, Ops.src x) with
   | Op.Cast, [ y ]
     when Dtype.is_int (Ops.dtype x)
+         && Dtype.itemsize (Ops.dtype x) = 8
          && Dtype.is_int (Ops.dtype y)
          && Dtype.itemsize (Ops.dtype y) <= 4 ->
       Some y

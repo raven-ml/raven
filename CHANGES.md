@@ -243,6 +243,8 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, a constant added to a uint32 index cast to int32 no
+  longer reads or writes 2^32 elements away where the index is 2^31 or more.
 - With `GPU_RENDERERS=NVIDIA`, a field of bits takes a shift and a mask. On an RTX
   5000 Ada one token takes 0.96 of the time through MXFP4 weights, 0.90 through
   routed experts; gpt-oss's prompt of 512 takes 1.01, as it stores more sums.
