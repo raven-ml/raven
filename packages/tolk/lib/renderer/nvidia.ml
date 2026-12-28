@@ -975,6 +975,16 @@ module Make () : S = struct
           ]
           [ pd; ra; b; p 68; compare_at 76 3 ])
 
+  (* [d, a, b, c, table]: whether [lop3] of the three sets a bit. Mesa's tables
+     have no class for this predicate, which takes that of [iadd3]'s carry and
+     of [isetp]'s. *)
+  let lop3_ne =
+    family sources (fun s ->
+        let form, b = second s in
+        row "lop3.ne" Alu (form lor 0x012)
+          [ field 16 8 zero; is_false 87 ]
+          [ pd; ra; b; rc; immediate 8 ~at:72 ])
+
   (* [d, a, b, c, table], as [lop3] of predicates. *)
   let plop3 =
     row "plop3" Alu 0x81c
@@ -1345,7 +1355,7 @@ module Make () : S = struct
     let all families = List.concat_map (List.map snd) families in
     List.concat
       [
-        all [ mov; sel; iadd3; iadd_carry; iadd_carried; lop3 ];
+        all [ mov; sel; iadd3; iadd_carry; iadd_carried; lop3; lop3_ne ];
         all [ fadd; fmul; fsetp; dadd; dmul; dsetp; hadd2; hmul2 ];
         all [ imad; ffma; dfma; hfma2_f16; hfma2_bf16 ];
         List.map snd guarded_rows;
@@ -2065,6 +2075,13 @@ module Make () : S = struct
     in
     (table u, List.nth_opt sources)
 
+  (* The sources of the row [family] that computes [u], of bits. *)
+  let of_table ~is_read_once dt family u =
+    let table, nth_source = looked_up ~opens:is_read_once u in
+    let source i = Option.fold ~none:(Reg, rz) ~some:source (nth_source i) in
+    let s, b = source 1 in
+    ins dt (of_width s family) [ snd (source 0); b; snd (source 2); imm table ]
+
   let on_integers ~is_read_once u =
     let dt = dtype u and a = nth u 0 in
     let b () = nth u 1 in
@@ -2080,14 +2097,7 @@ module Make () : S = struct
         let a, b = constant_last a (b ()) in
         let s, b, c = two_sources source b (nth u 2) in
         Some (ins dt (of_width s imad) [ general a; b; c ])
-    | Op.And | Op.Or | Op.Xor ->
-        let table, nth_source = looked_up ~opens:is_read_once u in
-        let source i =
-          Option.fold ~none:(Reg, rz) ~some:source (nth_source i)
-        in
-        let s, b = source 1 in
-        let srcs = [ snd (source 0); b; snd (source 2); imm table ] in
-        Some (ins dt (of_width s lop3) srcs)
+    | Op.And | Op.Or | Op.Xor -> Some (of_table ~is_read_once dt lop3 u)
     | Op.Shl -> Some (shift dt "shf.l.u32" (general a) (count (b ())) rz)
     | Op.Shr ->
         let name = if signed dt then "shf.r.s32.hi" else "shf.r.u32.hi" in
@@ -2227,12 +2237,34 @@ module Make () : S = struct
     | _, Bfloat16 -> on_bf16 u
     | _ -> None
 
+  (* The bits that the comparison [c] finds set, or finds unset, where nothing
+     else reads them: [lop3.ne] computes and tests them at once. *)
+  let tested ~is_read_once c =
+    match comparison c with
+    | { dt; a; b; holds }
+      when Dtype.is_int dt
+           && bits dt < 64
+           && literal b = Some 0L
+           && (holds = equal || holds = less + greater)
+           && Option.is_some (of_two_bits a)
+           && Gpu.is_extended a && is_read_once a ->
+        Some (a, holds = equal)
+    | _ -> None
+
+  (* The condition [c] as one that a reader of either side has by fewer
+     instructions, with whether that holds where [c] fails. *)
+  let sided ~is_read_once c =
+    match tested ~is_read_once c with
+    | Some (x, true) when is_read_once c ->
+        (Ops.ne x (Shape.const_like x (`Int Bigint.zero)), true)
+    | _ -> (c, false)
+
   (* [where c v x], for a float32 sum, product or multiply-add [v], is [v]'s
      instruction under a guard, written over [x], where nothing else reads
      either. Where [v] is read again, every thread computes it anyway. Where [x]
      is, by a loop's next step too, it would be copied first. Each takes as many
      instructions as a select, which waits less for [c]. *)
-  let under_guard readers u =
+  let under_guard ~is_read_once readers u =
     let written ~unless c v x =
       let reads_x r = List.memq x (Ops.src r) in
       let is_of_x range = Ops.Nodes.mem range (Ops.ranges x) in
@@ -2243,7 +2275,8 @@ module Make () : S = struct
       in
       let guarded v =
         let over row =
-          let guard = [ imm (Bool.to_int unless); general c ] in
+          let c, fails = sided ~is_read_once c in
+          let guard = [ imm (Bool.to_int (unless <> fails)); general c ] in
           ins Float32 row ((general x :: Ops.src_without_body v) @ guard)
         in
         let held row = List.assq_opt row guarded_rows in
@@ -2291,10 +2324,12 @@ module Make () : S = struct
         Some (of_width (signed dt, s) isetp, joined, sides)
     | _ -> None
 
-  let compared u =
+  let compared ~is_read_once u =
     let ({ dt; a; b; holds } as c) = comparison u in
     let of_ row srcs = Some (ins Dtype.Bool row (srcs @ [ imm holds ])) in
     match dt with
+    | _ when Option.map snd (tested ~is_read_once u) = Some false ->
+        Some (of_table ~is_read_once Dtype.Bool lop3_ne a)
     | Dtype.Float64 ->
         let s, b = source64 b in
         of_ (of_width s dsetp) [ general a; b ]
@@ -2337,9 +2372,10 @@ module Make () : S = struct
     if Option.is_none (of_two_bits u) then None
     else Some (of_ (looked_up ~opens u))
 
-  let selected u =
-    let dt = dtype u in
-    let c = nth u 0 and a = nth u 1 and b = nth u 2 in
+  let selected ~is_read_once u =
+    let dt = dtype u and a = nth u 1 and b = nth u 2 in
+    let c, fails = sided ~is_read_once (nth u 0) in
+    let a, b = if fails then (b, a) else (a, b) in
     let choose dt a (s, b) = ins dt (of_width s sel) [ a; b; general c ] in
     if Dtype.is_bool dt then
       ins dt plop3 [ general c; general a; general b; imm chosen ]
@@ -2396,11 +2432,11 @@ module Make () : S = struct
         Some (ins dt row [ half 1; half 0 ])
     | _ when lanes u > 1 -> if is_pair then on_float u else None
     | Op.Cast -> Some (converted u)
-    | Op.Where -> Some (selected u)
+    | Op.Where -> Some (selected ~is_read_once u)
     | _ when Dtype.is_bool dt ->
         List.find_map
           (fun by -> by u)
-          [ compared; joined; on_booleans ~is_read_once ]
+          [ compared ~is_read_once; joined; on_booleans ~is_read_once ]
     | _ when Dtype.is_float dt -> on_float u
     | _ when bits dt = 64 -> on_integers64 u
     | _ -> List.find_map (fun by -> by u) [ rotated; on_integers ~is_read_once ]
@@ -2421,7 +2457,8 @@ module Make () : S = struct
 
   (* The jump to [place] where the boolean [c] holds, or where it fails. *)
   let jump ~is_read_once ~holds c place =
-    let unless = imm (Bool.to_int (not holds)) in
+    let c, fails = sided ~is_read_once c in
+    let unless = imm (Bool.to_int (holds = fails)) in
     ins Dtype.Void (of_width true bra)
       [ place; unless; test_of ~is_read_once c ]
 
@@ -2619,7 +2656,7 @@ module Make () : S = struct
       reinterpreted;
       computed =
         (fun u ->
-          match under_guard readers u with
+          match under_guard ~is_read_once readers u with
           | Some _ as guarded -> guarded
           | None when is Op.Stack u ->
               Some (packed (dtype u) (paired (Ops.src u)))

@@ -470,6 +470,32 @@ let bits_of_three dt =
       bits " read again" (fun x y z -> x lor y lxor z * (x lor y));
     ]
 
+(* Whether bits are set, or none is, as a boolean and as a condition. *)
+let bits_set dt =
+  let test op named bits =
+    let holds x y = Ops.alu (bits x y) op [ like x 0 ] in
+    let given build = function [ x; y ] -> build x y | _ -> assert false in
+    [
+      computation ~named op [ dt; dt ] (given holds);
+      computation
+        ~named:(Printf.sprintf " by %s%s" (Op.name op) named)
+        Where [ dt; dt ]
+        (given (fun x y -> Ops.where (holds x y) x y));
+      computation
+        ~named:(Printf.sprintf " by %s%s read again" (Op.name op) named)
+        Where [ dt; dt ]
+        (given (fun x y -> Ops.where (holds x y) (bits x y) y));
+    ]
+  in
+  let on op =
+    let top = Int64.to_int (Int64.shift_left (-1L) (Dtype.bitsize dt - 1)) in
+    test op " of a bit" (fun x _ -> Ops.O.(x land like x 1))
+    @ test op " of the highest bit" (fun x _ -> Ops.O.(x land like x top))
+    @ test op " of common bits" (fun x y -> Ops.O.(x land y))
+    @ test op " of unlike bits" (fun x y -> Ops.O.(x lxor y))
+  in
+  List.concat_map on Op.[ Cmpne; Cmpeq ]
+
 (* Functions of three booleans: each of two with each other. *)
 let booleans_of_three =
   let joins = Op.[ And; Or; Xor; Cmpne; Cmpeq; Cmplt ] in
@@ -758,6 +784,8 @@ let computations =
         Op.[ Add; Or; Xor ];
       List.concat_map bits_of_three Dtype.[ Uint8; Int32; Uint32; Uint64 ];
       booleans_of_three;
+      List.concat_map bits_set
+        Dtype.[ Int8; Uint8; Uint16; Int32; Uint32; Uint64 ];
       List.concat_map sums_of_shifts
         Dtype.[ Int8; Uint16; Int32; Uint32; Int64 ];
       on fast plus_constant;

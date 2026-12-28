@@ -141,6 +141,9 @@ def kernels():
         for form in forms("f64", f"setp.{cmp}.f64 %p1, %d1, {{b}};", doubles):
             yield chosen("f64", form)
         yield chosen("u16", f"setp.{cmp}.f16 %p1, %h1, %h2;")
+    for form in forms("u32", "and.b32 %r4, %r1, {b}; setp.ne.u32 %p1, %r4, 0;",
+                      ints):
+        yield chosen("u32", form)
     for cmp in ("neu", "ltu", "geu"):
         yield chosen("f32", f"setp.{cmp}.f32 %p1, %f1, %f2;")
         yield chosen("f64", f"setp.{cmp}.f64 %p1, %d1, %d2;")

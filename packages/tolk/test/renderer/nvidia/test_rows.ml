@@ -171,6 +171,9 @@ let integer_rules =
     ("imad.wide.u32", rule integer (ternary (wide low)));
     ("imad.wide.s32", rule integer (ternary (wide signed)));
     ("lop3", rule integer (quaternary (by_table ~bits:32)));
+    ( "lop3.ne",
+      let set l = of_bool (quaternary (by_table ~bits:32) l <> 0L) in
+      rule integer set );
     ("sgxt", rule integer ~counts:[ 1; 9; 31 ] (binary extend));
     ("prmt", rule integer (ternary permute));
     ("plop3", rule integer (quaternary (by_table ~bits:1)));

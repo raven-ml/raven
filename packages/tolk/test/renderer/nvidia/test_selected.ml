@@ -97,15 +97,37 @@ let comparisons =
       equal int (if is_long then 2 else 1) (count is_compare);
       equal int 0 (count (contains "plop3")))
 
-(* How many of the instruction [name] compute what [build] makes of the first
-   elements of three buffers of [dt]. *)
-let taken name dt build =
+(* How many instructions that start with [prefix] compute what [build] makes of
+   the first elements of three buffers of [dt]. *)
+let taken prefix dt build =
   let load slot = Ops.load (at (buffer slot 1 dt) (Ops.int 0)) [] in
   let x = build (load 1) (load 2) (load 3) in
   let out = at (buffer 0 1 (Ops.dtype x)) (Ops.int 0) in
   lines (listing (compile (Lazy.force renderer) (sink "k" [ Ops.store out x ])))
-  |> List.filter (String.starts_with ~prefix:(name ^ " "))
+  |> List.filter (String.starts_with ~prefix)
   |> List.length
+
+(* A choice by whether bits are set takes one instruction to test them, and none
+   to compare what is left with zero. *)
+let bits_tested =
+  let zero = i32 0 in
+  let set a b = Ops.O.(a land i32 12 lor b) in
+  cases "whether bits are set takes one instruction" ~id:fst
+    [
+      ("set", fun a b _ -> Ops.ne (set a b) zero);
+      ("chosen by set", fun a b c -> Ops.where (Ops.ne (set a b) zero) c a);
+      ("chosen by none", fun a b c -> Ops.where (Ops.eq (set a b) zero) c a);
+      ( "a float32 added where none is",
+        fun a b c ->
+          let c = Ops.bitcast c Dtype.Float32 in
+          Ops.where
+            (Ops.eq (set a b) zero)
+            (Ops.add c (Ops.const (`Float 2.5)))
+            c );
+    ]
+    (fun (_, build) ->
+      equal (pair int int) (1, 0)
+        (taken "lop3.ne " Dtype.Int32 build, taken "isetp" Int32 build))
 
 let bits_of_three =
   let on dt = List.map (fun (named, n, build) -> (dt, named, n, build)) in
@@ -136,7 +158,7 @@ let bits_of_three =
             ("!(a ^ b) ^ c", 1, fun a b c -> Ops.logical_not (a lxor b) lxor c);
           ])
     (fun (dt, _, n, build) ->
-      let name = if Dtype.is_bool dt then "plop3" else "lop3" in
+      let name = if Dtype.is_bool dt then "plop3 " else "lop3 " in
       equal int n (taken name dt build))
 
 (* What the elements of three buffers, at the place [i] or another, give. *)
@@ -935,6 +957,7 @@ let () =
          lists;
          comparisons;
          bits_of_three;
+         bits_tested;
          extrema;
          halves_at_once;
          under_guard;
