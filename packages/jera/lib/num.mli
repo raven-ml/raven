@@ -98,3 +98,38 @@ val rms_rows : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
     summed pairwise in a fixed order so that eager and compiled calls round
     alike: of shape [[k]]. A row of no element is [0]. *)
 
+(** {1:lanes Vectors over lanes}
+
+    A vector over lanes is a tensor of shape [lanes @ [n]]: one vector of [n]
+    components for each index of [lanes], which is [[||]] for one vector. *)
+
+val lanes : ('a, 'b, 'd) Nx.t -> int array
+(** [lanes v] is the lanes' shape: [v]'s without its last axis. *)
+
+val rows : ('a, 'b, 'd) Nx.t -> ('a, 'b, 'd) Nx.t
+(** [rows v] is [v] with its lanes flattened to one axis. *)
+
+val dot : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
+(** [dot u v] is each lane's inner product, of the lanes' shape. *)
+
+val top : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
+(** [top v] is each lane's largest magnitude, of the lanes' shape and an axis of
+    one: [0] for a vector of no component. *)
+
+val largest : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
+(** [largest v] is each lane's largest magnitude, of the lanes' shape and an
+    axis of one, clamped to the dtype's normal floats: the vector divided by it
+    has a largest magnitude of one, so its squares neither underflow nor
+    overflow. *)
+
+val norm : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
+(** [norm v] is each lane's Euclidean norm, of the lanes' shape. Its sum of
+    squares is taken on the vector scaled to a largest magnitude of one, so the
+    sum neither underflows nor overflows; the norm itself overflows past the
+    largest float. A lane with an infinite component and no NaN has an infinite
+    norm, and one with a NaN a NaN norm. *)
+
+val power : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
+(** [power v] is, per lane, a power of two within a factor of 2 of {!largest},
+    of its shape: dividing by it is exact while the result is normal, and leaves
+    a largest magnitude near 1. *)

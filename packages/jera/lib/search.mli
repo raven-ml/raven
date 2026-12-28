@@ -3,29 +3,12 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** What the Newton-type searches share: vectors over lanes, the contraction
-    estimate and the backtracking line search.
+(** What the Newton-type searches share: the contraction estimate and the
+    backtracking line search.
 
-    A vector over lanes is a tensor of shape [lanes @ [n]]: one vector of [n]
-    components for each index of [lanes]. A problem that is one system has no
-    lane axis, [lanes = [||]]. Sums over a vector add pairwise in a fixed order,
-    so eager and compiled searches take the same decisions. *)
-
-val dot : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
-(** [dot u v] is each lane's inner product, of the lanes' shape. *)
-
-val largest : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
-(** [largest v] is each lane's largest magnitude, of the lanes' shape and an
-    axis of one, clamped to the dtype's normal floats: the vector divided by it
-    has a largest magnitude of one, so its squares neither underflow nor
-    overflow. *)
-
-val norm : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
-(** [norm v] is each lane's Euclidean norm, of the lanes' shape. Its sum of
-    squares is taken on the vector scaled to a largest magnitude of one, so the
-    sum neither underflows nor overflows; the norm itself overflows past the
-    largest float. A lane with an infinite component and no NaN has an infinite
-    norm, and one with a NaN a NaN norm. *)
+    They search on {{!Num.lanes}vectors over lanes}. A problem that is one
+    system has no lane axis, [lanes = [||]]. Sums over a vector add pairwise in
+    a fixed order, so eager and compiled searches take the same decisions. *)
 
 val descends : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t -> 'd Nx.bool_t
 (** [descends g d] is [true] in each lane where [gᵀ d < 0], decided on the

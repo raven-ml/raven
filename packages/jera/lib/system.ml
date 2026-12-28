@@ -24,7 +24,7 @@ let name = function
   | Anderson m -> Printf.sprintf "anderson, memory %d" m
 
 let int32 like k = Nx.scalar_at (Nx.beside like) Nx.int32 k
-let half_square v = Nx.mul_s (Search.dot v v) 0.5
+let half_square v = Nx.mul_s (Num.dot v v) 0.5
 
 (* Newton
 
@@ -50,11 +50,11 @@ let newton_search ~tol ~budget ~trials ~residual ~direction (s : _ Search.state)
         ~f:(Search.Solved s.fx) delta
     in
     let run = searching s.st in
-    let m = Search.largest s.fx in
+    let m = Num.largest s.fx in
     let merit v = half_square (Nx.div v m) in
     let accept, shrink =
       Search.armijo ~phi0:(merit s.fx)
-        ~slope0:(Search.dot (Nx.div s.fx m) (Nx.div jd m))
+        ~slope0:(Num.dot (Nx.div s.fx m) (Nx.div jd m))
     in
     let trial alpha =
       let x = Nx.add s.x (Search.along alpha step) in
@@ -123,9 +123,9 @@ let broyden_search ~tol ~budget ~trials ~residual ~solve (s : _ Search.state) =
         ~f:(Search.Solved s.fx) delta
     in
     let run = searching s.st in
-    let norm0 = Search.norm s.fx in
+    let norm0 = Num.norm s.fx in
     let eta = Nx.recip (Nx.square (Nx.add_s (Nx.cast dtype k) 1.)) in
-    let size = Search.norm delta in
+    let size = Num.norm delta in
     let accept alpha phi =
       Nx.less_equal phi
         (Nx.sub
@@ -136,7 +136,7 @@ let broyden_search ~tol ~budget ~trials ~residual ~solve (s : _ Search.state) =
     let trial alpha =
       let x = Nx.add s.x (Search.along alpha step) in
       let fx = residual x in
-      let phi = Search.norm fx in
+      let phi = Num.norm fx in
       ((x, fx), phi, accept alpha phi, Search.moves ~from:s.x x)
     in
     let (x, fx), found, tries =
@@ -148,7 +148,7 @@ let broyden_search ~tol ~budget ~trials ~residual ~solve (s : _ Search.state) =
        magnitude, whose square is below the floats' range for steps of
        10⁻¹⁵⁴. *)
     let dx = Nx.sub x s.x and df = Nx.sub fx s.fx in
-    let m = Search.largest dx in
+    let m = Num.largest dx in
     let moved = Nx.any (Nx.not_equal_s dx 0.) in
     let u = Nx.div dx m in
     let update =
@@ -156,7 +156,7 @@ let broyden_search ~tol ~budget ~trials ~residual ~solve (s : _ Search.state) =
         (Nx.mul
            (Nx.reshape [| -1; 1 |] (Nx.div (Nx.sub df (Num.matvec b dx)) m))
            (Nx.reshape [| 1; -1 |] u))
-        (Nx.where moved (Search.dot u u) (Nx.ones_like m))
+        (Nx.where moved (Num.dot u u) (Nx.ones_like m))
     in
     let b = Nx.where moved (Nx.add b update) b in
     let s = Search.limit s at_limit ~at:(Nx.logical_not found) in
@@ -223,9 +223,7 @@ let anderson_search ~tol ~budget ~memory ~residual (s : _ Search.state) =
       Search.hold probing (Nx.add x0 step) (mix (df, (dg, count)) x0 fx0)
     in
     let fx = residual x in
-    let better =
-      Nx.logical_or probing (Nx.less (Search.norm fx) (Search.norm fx0))
-    in
+    let better = Nx.logical_or probing (Nx.less (Num.norm fx) (Num.norm fx0)) in
     let x, (fx, _) =
       Rune.iterate
         Nx.Ptree.(pair tensor (pair tensor tensor))
@@ -345,7 +343,7 @@ let solve x m ~linear ~tol ~budget f guess =
     ~fix ~value ~error:(unravel s.e) ~status:s.st ~evaluations:s.n
     ~facts:
       [
-        Fact ("residual", Search.norm s.fx);
+        Fact ("residual", Num.norm s.fx);
         Fact ("contraction", Search.contraction s);
       ]
     ()
@@ -388,9 +386,7 @@ let backward_bound a u b =
   let eps = Num.eps dtype in
   Nx.mul_s
     (Nx.add
-       (Nx.mul_s
-          (Nx.add (Nx.mul frobenius (Search.norm u)) (Search.norm b))
-          eps)
+       (Nx.mul_s (Nx.add (Nx.mul frobenius (Num.norm u)) (Num.norm b)) eps)
        (Nx.mul_s (Nx.add_s frobenius 1.) (Num.tiny dtype *. eps)))
     (16. *. float k)
 
@@ -408,7 +404,7 @@ let blocks fn op b =
     in
     let a = Nx.stack ~axis:(-1) (List.init k (fun j -> op (basis j))) in
     let u = batched a b in
-    let miss = Search.norm (Nx.sub (op u) b) in
+    let miss = Num.norm (Nx.sub (op u) b) in
     let fine =
       Nx.logical_or
         (Nx.logical_not (Search.finite u))
@@ -457,7 +453,7 @@ let lanes ~tol ~budget ~jacobian f guess =
     let a = Rune.detach (jacobian x) in
     let delta = batched a (Nx.neg fx) in
     let jd = product a delta in
-    let miss = Search.norm (Nx.add jd fx) in
+    let miss = Num.norm (Nx.add jd fx) in
     let failed =
       Nx.logical_or
         (Nx.logical_not
@@ -495,7 +491,7 @@ let lanes ~tol ~budget ~jacobian f guess =
     ~fix ~value ~error:s.e ~status:s.st ~evaluations:s.n
     ~facts:
       [
-        Fact ("residual", Search.norm s.fx);
+        Fact ("residual", Num.norm s.fx);
         Fact ("contraction", Search.contraction s);
       ]
     ()

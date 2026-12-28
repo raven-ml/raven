@@ -7,56 +7,20 @@ open Elementwise
 
 (* Vectors over lanes *)
 
-let lanes v = Array.sub (Nx.shape v) 0 (Nx.ndim v - 1)
-
-let rows v =
-  let width = (Nx.shape v).(Nx.ndim v - 1) in
-  Nx.reshape [| Array.fold_left ( * ) 1 (lanes v); width |] v
-
-let width v = (Nx.shape v).(Nx.ndim v - 1)
-
-(* A vector of one component is its own sum, which needs no reduction. *)
-let dot u v =
-  let uv = Nx.mul u v in
-  if width uv = 1 then Nx.reshape (lanes uv) uv
-  else Nx.reshape (lanes uv) (Num.sum_rows (rows uv))
-
-(* Each lane's largest magnitude, as a column: 0 for a vector of no component,
-   whose maximum has no term. *)
-let top v =
-  if width v = 0 then
-    Nx.zeros_at (Nx.beside v) (Nx.dtype v) (Array.append (lanes v) [| 1 |])
-  else Nx.max ~axes:[ -1 ] ~keepdims:true (Nx.abs v)
+let width v = Nx.dim (-1) v
 
 (* Whether every component of each lane holds. *)
 let every b =
-  if width b = 1 then Nx.reshape (lanes b) b else Nx.all ~axes:[ -1 ] b
-
-(* The largest magnitude is clamped to the normal floats so that a vector of
-   zeros or with an infinite component divides by a finite, positive number. *)
-let largest v =
-  let dtype = Nx.dtype v in
-  Nx.clamp ~min:(Num.tiny dtype) ~max:(Num.huge dtype) (top v)
-
-(* The squares are summed on the vector divided by its largest magnitude: the
-   squares of components of 10⁻¹⁷⁰ are below the floats' range. *)
-let norm v =
-  match width v with
-  | 0 -> Nx.zeros_at (Nx.beside v) (Nx.dtype v) (lanes v)
-  | 1 -> Nx.reshape (lanes v) (Nx.abs v)
-  | _ ->
-      let m = largest v in
-      let u = Nx.div v m in
-      Nx.mul (Nx.reshape (lanes v) m) (Nx.sqrt (dot u u))
+  if width b = 1 then Nx.reshape (Num.lanes b) b else Nx.all ~axes:[ -1 ] b
 
 (* Each vector scaled by its largest magnitude, so a product neither underflows
    nor overflows. *)
 let descends g d =
   let scaled v =
-    let m = top v in
+    let m = Num.top v in
     Nx.div v (Nx.where (Nx.equal_s m 0.) (Nx.ones_like m) m)
   in
-  Nx.less_s (dot (scaled g) (scaled d)) 0.
+  Nx.less_s (Num.dot (scaled g) (scaled d)) 0.
 
 let hold m next last =
   let ones = Array.make (Nx.ndim next - Nx.ndim m) 1 in
@@ -66,8 +30,8 @@ let hold m next last =
    at most 1. *)
 let within ~scale e =
   let ratio = Tol.scaled ~scale e in
-  let r = if width e = 1 then ratio else Num.rms_rows (rows ratio) in
-  Nx.less_equal_s (Nx.reshape (lanes e) r) 1.
+  let r = if width e = 1 then ratio else Num.rms_rows (Num.rows ratio) in
+  Nx.less_equal_s (Nx.reshape (Num.lanes e) r) 1.
 
 let accepted tol ~e ~y = within ~scale:(Tol.scale tol y) e
 let moves ~from x = Nx.logical_not (every (Nx.equal x from))
@@ -391,7 +355,7 @@ let column v = Nx.reshape (Array.append (Nx.shape v) [| 1 |]) v
 let along alpha v = Nx.mul (column alpha) v
 
 let start x0 fx =
-  let lanes = lanes x0 in
+  let lanes = Num.lanes x0 in
   let at = Nx.beside x0 in
   let st =
     settle
@@ -456,7 +420,7 @@ let read tol s ~map =
      reduction to share. The spread is the ends' mean, [(|N x| + |N x'|) / 2]:
      their sum overflows above half the largest float, their halves do not. *)
   let moved, spread, change =
-    let length v = norm (Nx.div v scale) in
+    let length v = Num.norm (Nx.div v scale) in
     let a = Nx.sub s.x s.base
     and b = Nx.add (Nx.abs (Nx.mul_s image 0.5)) (Nx.abs (Nx.mul_s s.image 0.5))
     and c = Nx.sub image s.image in
@@ -522,7 +486,7 @@ let size ~x ~f delta =
     match f with
     | Paired f -> Nx.equal_s f 0.
     | Solved f ->
-        let m = top f in
+        let m = Num.top f in
         Nx.broadcast_to (Nx.shape delta)
           (Nx.logical_or (Nx.equal_s m 0.)
              (Nx.greater_equal_s m (tiny /. Num.eps dtype)))
@@ -543,7 +507,8 @@ let error q ~x ~f delta =
    resolution of a coupled problem's gradient, however finely its small
    components are represented. *)
 let within_ulp x step =
-  every (Nx.less_equal (Nx.abs step) (Nx.mul_s (top x) (Num.eps (Nx.dtype x))))
+  every
+    (Nx.less_equal (Nx.abs step) (Nx.mul_s (Num.top x) (Num.eps (Nx.dtype x))))
 
 (* [n ε |xᵢ|], floored at [n] times the floats' spacing at 0, [ε tiny]. *)
 let ulps n x =
@@ -553,7 +518,7 @@ let ulps n x =
 (* A lane of no component bounds no step. *)
 let ulp_along x d =
   if width x = 0 then
-    Nx.full_at (Nx.beside x) (Nx.dtype x) (lanes x) Float.infinity
+    Nx.full_at (Nx.beside x) (Nx.dtype x) (Num.lanes x) Float.infinity
   else Nx.min ~axes:[ -1 ] (Nx.div (ulps 1. x) (Nx.abs d))
 
 (* A step at the floats' resolution: within one unit of [x]'s last place in
@@ -602,12 +567,12 @@ let still x step =
    bound to 0. The magnitude [m] is the scale's at the answer, as the bound
    states. *)
 let gradient_bound ~scale ~mu g =
-  let m = largest scale in
-  let size = norm (Nx.mul g (Nx.div scale m)) in
+  let m = Num.largest scale in
+  let size = Num.norm (Nx.mul g (Nx.div scale m)) in
   let n = Float.of_int (width g) in
   let b =
     Nx.div_s
-      (Nx.div (Nx.div size mu) (Nx.reshape (lanes scale) m))
+      (Nx.div (Nx.div size mu) (Nx.reshape (Num.lanes scale) m))
       (Float.sqrt n)
   in
   let b = Nx.where (Nx.isnan mu) (Nx.full_like b Float.infinity) b in
@@ -624,14 +589,14 @@ let positive c =
    overflow. *)
 let quotient tol ~x ~x' y =
   let sigma = floored tol (Nx.maximum (Nx.abs x) (Nx.abs x')) in
-  let sigma = Nx.div sigma (largest sigma) in
+  let sigma = Nx.div sigma (Num.largest sigma) in
   let w = Nx.div (Nx.sub x' x) sigma in
-  let size = norm w in
-  positive (Nx.div (dot (Nx.mul sigma y) (Nx.div w (column size))) size)
+  let size = Num.norm w in
+  positive (Nx.div (Num.dot (Nx.mul sigma y) (Nx.div w (column size))) size)
 
 let bent tol ~x ~unit bend =
   let sigma = floored tol (Nx.abs x) in
-  let size = norm (Nx.div unit (Nx.div sigma (largest sigma))) in
+  let size = Num.norm (Nx.div unit (Nx.div sigma (Num.largest sigma))) in
   positive (Nx.div (Nx.div bend size) size)
 
 let least mu c =
@@ -821,9 +786,11 @@ let test ~budget tol s ~f delta =
    by [y], taken on [s / m], [m] its largest magnitude, so that its squares
    neither underflow nor overflow; NaN is none yet. *)
 let curvature (c, c') ~step y =
-  let m = largest step in
+  let m = Num.largest step in
   let u = Nx.div step m in
-  let r = Nx.div (dot y u) (Nx.mul (dot u u) (Nx.reshape (lanes step) m)) in
+  let r =
+    Nx.div (Num.dot y u) (Nx.mul (Num.dot u u) (Nx.reshape (Num.lanes step) m))
+  in
   let measured = Nx.logical_and (Nx.isfinite r) (Nx.greater_s r 0.) in
   (Nx.where measured r c, Nx.where measured c c')
 
@@ -836,7 +803,7 @@ let condition (c, c') =
 
 let resolution ~kappa answer =
   let dtype = Nx.dtype answer in
-  Nx.mul (Nx.mul_s (column kappa) (Num.eps dtype)) (top answer)
+  Nx.mul (Nx.mul_s (column kappa) (Num.eps dtype)) (Num.top answer)
 
 let iterations ~budget extra step (s, aux) =
   let carry =

@@ -369,35 +369,30 @@ let point_ptree () = Nx.Ptree.(pair tensor (pair tensor tensor))
 let pack p = (p.x, (p.value, p.g))
 let unpack (x, (value, g)) = { x; value; g }
 
-(* A power of two within a factor of 2 of each lane's largest magnitude in [v],
-   clamped to the normal floats, as a column: dividing by it is exact while the
-   result is normal, and leaves a largest magnitude near 1. Any power of two
-   would give the same trials; [log2]'s rounding only moves which. *)
-let power v = Nx.exp2 (Nx.floor (Nx.log2 (Search.largest v)))
-
 (* The quasi-Newton methods search to the strong Wolfe conditions, from their
    full step, so that every pair they keep has positive curvature [yᵀ s]; the
    conditions' approximate form accepts a decrease below [f]'s rounding by its
-   slope. The search runs along [δ / m] from [m], [m] the {!power} of [δ]: the
-   same trials as along [δ] from 1, with slopes [∇fᵀ δ / m] of the gradient's
-   size. At [x] of [2^-600], [∇fᵀ δ] is below the floats' range and its slope
-   would read 0. The search ends once its bracket moves no component of [x] by
-   more than an ulp: a trial inside it rounds to its ends' points or an ulp from
-   them, and from an answer the zoom would spend its trials there. *)
+   slope. The search runs along [δ / m] from [m], [m] the {!Num.power} of [δ]:
+   the same trials as along [δ] from 1, with slopes [∇fᵀ δ / m] of the
+   gradient's size. At [x] of [2^-600], [∇fᵀ δ] is below the floats' range and
+   its slope would read 0. The search ends once its bracket moves no component
+   of [x] by more than an ulp: a trial inside it rounds to its ends' points or
+   an ulp from them, and from an answer the zoom would spend its trials
+   there. *)
 let wolfe dtype ~trials evaluate ~running ~longest (p : _ point) delta =
-  let m = power delta in
+  let m = Num.power delta in
   let unit = Nx.div delta m in
   let m = Nx.reshape (Nx.shape p.value) m in
   let trial beta =
     let q = evaluate (Nx.add p.x (Search.along beta unit)) in
-    (pack q, q.value, Search.dot q.g unit)
+    (pack q, q.value, Num.dot q.g unit)
   in
   let shortest = Search.ulp_along p.x unit in
   let q, found, spent, tries, bend =
     Search.wolfe (point_ptree ()) dtype ~trials ~running ~first:m
       ~longest:(Nx.mul longest m)
       ~shortest:(Nx.reshape (Nx.shape p.value) shortest)
-      ~phi0:p.value ~slope0:(Search.dot p.g unit) trial (pack p)
+      ~phi0:p.value ~slope0:(Num.dot p.g unit) trial (pack p)
   in
   (unpack q, found, spent, tries, bend)
 
@@ -408,7 +403,7 @@ let wolfe dtype ~trials evaluate ~running ~longest (p : _ point) delta =
    and changes of [2^-540] is below the floats' range, and [ρ = 1 / yᵀs] squared
    is past it from [2^-260]. *)
 let balance s y =
-  let half v = Nx.log2 (Search.largest v) in
+  let half v = Nx.log2 (Num.largest v) in
   let eta = Nx.exp2 (Nx.floor (Nx.mul_s (Nx.add (half s) (half y)) 0.5)) in
   (Nx.div s eta, Nx.div y eta)
 
@@ -418,7 +413,7 @@ let balance s y =
    at float16 from a curvature of [2^16], or less over many components, and
    would scale the direction to zero. *)
 let inverse_curvature ~ys y v =
-  let size = Search.norm y in
+  let size = Num.norm y in
   Nx.mul (Nx.div ys size) (Nx.div v size)
 
 let outer u v = Nx.mul (Nx.reshape [| -1; 1 |] u) (Nx.reshape [| 1; -1 |] v)
@@ -466,7 +461,7 @@ let bfgs_method at dtype n ~trials evaluate =
   in
   let update step y (h, first) =
     let step, y = balance step y in
-    let ys = Search.dot y step in
+    let ys = Num.dot y step in
     let curved = Nx.greater_s ys 0. in
     let rho = Nx.recip (Nx.where curved ys (Nx.ones_like ys)) in
     let h =
@@ -477,7 +472,7 @@ let bfgs_method at dtype n ~trials evaluate =
       Nx.add
         (Nx.sub h (Nx.mul rho (Nx.add (outer step hy) (outer hy step))))
         (Nx.mul
-           (Nx.add (Nx.mul (Nx.square rho) (Search.dot y hy)) rho)
+           (Nx.add (Nx.mul (Nx.square rho) (Num.dot y hy)) rho)
            (outer step step))
     in
     (Nx.where curved h' h, Nx.logical_and first (Nx.logical_not curved))
@@ -508,7 +503,7 @@ let lbfgs_method at dtype n m ~trials evaluate =
     let q = ref s.fx in
     for i = 0 to m - 1 do
       let s, y, rho = pairs.(i) in
-      alphas.(i) <- Nx.mul rho (Search.dot s !q);
+      alphas.(i) <- Nx.mul rho (Num.dot s !q);
       q := Nx.sub !q (Nx.mul alphas.(i) y)
     done;
     let _, y, rho = pairs.(0) in
@@ -516,7 +511,7 @@ let lbfgs_method at dtype n m ~trials evaluate =
     let r = ref (Nx.where (Nx.greater_s rho 0.) scaled !q) in
     for i = m - 1 downto 0 do
       let s, y, rho = pairs.(i) in
-      let beta = Nx.mul rho (Search.dot y !r) in
+      let beta = Nx.mul rho (Num.dot y !r) in
       r := Nx.add !r (Nx.mul (Nx.sub alphas.(i) beta) s)
     done;
     (Nx.neg !r, Nx.scalar_at at Nx.bool false)
@@ -529,7 +524,7 @@ let lbfgs_method at dtype n m ~trials evaluate =
     let theta =
       Nx.where (Nx.get [ 0 ] valid)
         (Nx.div
-           (Search.dot (Nx.get [ 0 ] ys) (Nx.get [ 0 ] ys))
+           (Num.dot (Nx.get [ 0 ] ys) (Nx.get [ 0 ] ys))
            (Nx.where (Nx.get [ 0 ] valid) c0 (Nx.ones_like c0)))
         (Nx.ones_like c0)
     in
@@ -628,7 +623,7 @@ let lbfgs_method at dtype n m ~trials evaluate =
      is kept beside it, so that a direction does not take it again. *)
   let update step y (ss, (ys, rhos)) =
     let step, y = balance step y in
-    let curvature = Search.dot y step in
+    let curvature = Num.dot y step in
     let keep = Nx.greater_s curvature 0. in
     let rho = Nx.recip (Nx.where keep curvature (Nx.ones_like curvature)) in
     ( Nx.where keep (push step ss) ss,
@@ -664,15 +659,15 @@ let lbfgs_method at dtype n m ~trials evaluate =
 let projected ~trials evaluate ~project ~residual ~running ~taken (p : _ point)
     d =
   let dtype = Nx.dtype p.x in
-  let r0 = Search.norm (residual p) in
+  let r0 = Num.norm (residual p) in
   let trial alpha =
     let x = project (Nx.add p.x (Search.along alpha d)) in
     let q = evaluate x in
-    let slope = Search.dot p.g (Nx.sub x p.x) in
+    let slope = Num.dot p.g (Nx.sub x p.x) in
     let bound = Nx.add p.value (Nx.mul_s slope Search.c) in
     let decrease =
       Nx.where (Nx.equal bound p.value)
-        (Nx.less (Search.norm (residual q)) r0)
+        (Nx.less (Num.norm (residual q)) r0)
         (Nx.less_equal q.value bound)
     in
     ( pack q,
@@ -759,7 +754,7 @@ let empty_box =
    box holds no point."
 
 let free box (x : _ vector) g =
-  let w = Search.norm (projected_gradient box x g) in
+  let w = Num.norm (projected_gradient box x g) in
   let w = Nx.reshape (Array.append (Nx.shape w) [| 1 |]) w in
   (* Bertsekas bounds [ε] by a constant. Half the width is the box's own: a
      coordinate is then near one bound at most. Far from a minimum the norm can
@@ -912,7 +907,7 @@ let descend ?box ~tol ~budget (Method m) (s : _ Search.state) value =
           let c = Search.quotient tol ~x:s.x ~x':q.x (Nx.sub q.g s.fx) in
           let c = Nx.where moved c (Nx.full_like c Float.nan) in
           let mu = Search.least mu c in
-          let unit = Nx.div delta (power delta) in
+          let unit = Nx.div delta (Num.power delta) in
           (* A first search that moved nowhere says where the minimum is only if
              it closed a bracket: within the bracket's curvature of [x]. A lane
              whose trials all round to [x] has no bound and stalls. *)
@@ -946,7 +941,7 @@ let descend ?box ~tol ~budget (Method m) (s : _ Search.state) value =
               Nx.logical_and (Nx.logical_not moved) (Nx.greater_s bend 0.)
             in
             let newton =
-              Search.along (Nx.div (Search.dot s.fx unit) (Nx.neg bend)) unit
+              Search.along (Nx.div (Num.dot s.fx unit) (Nx.neg bend)) unit
             in
             let newton =
               match box with None -> newton | Some b -> clip b s.x newton
@@ -1245,7 +1240,7 @@ let gradient_solve fn x m kind linear ?lo ?hi ~tol ~budget f start =
     ~evaluations:s.n
     ~facts:
       ([
-         Solution.Fact ("gradient", Search.norm s.fx);
+         Solution.Fact ("gradient", Num.norm s.fx);
          Fact ("contraction", Search.contraction s);
        ]
       @ box_facts p.dtype box)
@@ -1358,7 +1353,7 @@ let lm_problem fn x r linear f start =
   in
   let cost v =
     let rv = residual (ravel v) in
-    Nx.mul_s (Search.dot rv rv) 0.5
+    Nx.mul_s (Num.dot rv rv) 0.5
   in
   Lm
     {
@@ -1387,12 +1382,12 @@ let lm_trial residual ~jacobian ~project ~running j x r g delta =
      at the step's start: a constant factor, which [ρ] and the rounding band do
      not see, and under which the squares of residuals below 10⁻¹⁵⁴ do not
      underflow to [ρ = 0 / 0]. *)
-  let m = Search.largest r in
+  let m = Num.largest r in
   let over v = Nx.div v m in
-  let half_square v = Nx.mul_s (Search.dot (over v) (over v)) 0.5 in
+  let half_square v = Nx.mul_s (Num.dot (over v) (over v)) 0.5 in
   let jd = Num.matvec j step in
   let predicted =
-    Nx.sub (Nx.neg (Search.dot (over g) (over step))) (half_square jd)
+    Nx.sub (Nx.neg (Num.dot (over g) (over step))) (half_square jd)
   in
   let cost = half_square r and cost' = half_square rt in
   (* Within [√ε |r|² / 2] of the cost its measured decrease is rounding. There
@@ -1403,9 +1398,7 @@ let lm_trial residual ~jacobian ~project ~running j x r g delta =
      materialises one Jacobian per iteration as before. *)
   let band = Nx.mul_s cost (sqrt (Num.eps (Nx.dtype cost))) in
   let blurred = Nx.less_equal (Nx.abs (Nx.sub cost' cost)) band in
-  let trapezoid =
-    Nx.mul_s (Search.dot (over (Nx.add g gt)) (over step)) (-0.5)
-  in
+  let trapezoid = Nx.mul_s (Num.dot (over (Nx.add g gt)) (over step)) (-0.5) in
   let decrease = Nx.where blurred trapezoid (Nx.sub cost cost') in
   let rho = Nx.div decrease predicted in
   let ok =
@@ -1552,7 +1545,7 @@ let lm_solve fn x r linear ?lo ?hi ~tol ~budget f start =
     ~evaluations:s.n
     ~facts:
       ([
-         Solution.Fact ("residual", Search.norm s.fx);
+         Solution.Fact ("residual", Num.norm s.fx);
          Fact ("contraction", Search.contraction s);
        ]
       @ box_facts p.dtype box)

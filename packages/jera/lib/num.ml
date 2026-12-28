@@ -150,3 +150,41 @@ let rms_rows r =
   if n = 0 then Nx.sum ~axes:[ 1 ] r
   else Nx.sqrt (Nx.div_s (sum_rows (Nx.square r)) (float n))
 
+(* Vectors over lanes *)
+
+let lanes v = Array.sub (Nx.shape v) 0 (Nx.ndim v - 1)
+let rows v = Nx.reshape [| Array.fold_left ( * ) 1 (lanes v); Nx.dim (-1) v |] v
+
+(* A vector of one component is its own sum, which needs no reduction. *)
+let dot u v =
+  let uv = Nx.mul u v in
+  if Nx.dim (-1) uv = 1 then Nx.reshape (lanes uv) uv
+  else Nx.reshape (lanes uv) (sum_rows (rows uv))
+
+(* Each lane's largest magnitude, as a column: 0 for a vector of no component,
+   whose maximum has no term. *)
+let top v =
+  if Nx.dim (-1) v = 0 then
+    Nx.zeros_at (Nx.beside v) (Nx.dtype v) (Array.append (lanes v) [| 1 |])
+  else Nx.max ~axes:[ -1 ] ~keepdims:true (Nx.abs v)
+
+(* The largest magnitude is clamped to the normal floats so that a vector of
+   zeros or with an infinite component divides by a finite, positive number. *)
+let largest v =
+  let dtype = Nx.dtype v in
+  Nx.clamp ~min:(tiny dtype) ~max:(huge dtype) (top v)
+
+(* The squares are summed on the vector divided by its largest magnitude: the
+   squares of components of 10⁻¹⁷⁰ are below the floats' range. *)
+let norm v =
+  match Nx.dim (-1) v with
+  | 0 -> Nx.zeros_at (Nx.beside v) (Nx.dtype v) (lanes v)
+  | 1 -> Nx.reshape (lanes v) (Nx.abs v)
+  | _ ->
+      let m = largest v in
+      let u = Nx.div v m in
+      Nx.mul (Nx.reshape (lanes v) m) (Nx.sqrt (dot u u))
+
+(* Any power of two near the magnitude would do: [log2]'s rounding only moves
+   which. *)
+let power v = Nx.exp2 (Nx.floor (Nx.log2 (largest v)))
