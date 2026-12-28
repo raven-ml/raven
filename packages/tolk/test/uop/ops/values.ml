@@ -362,16 +362,13 @@ let gen_bitcast =
   let+ ends = gen_interval src in
   (src, dst, ends)
 
-(* A float that leaves an integer type, a weak one's 800 bits included, has no
-   value there. *)
+(* A float that a weak integer's 800 bits do not hold has no value there. *)
 let defined_cast dst (v : Dtype.value) =
   match v with
-  | `Float x when Dtype.is_int dst ->
+  | `Float x when Dtype.equal dst Weak_int ->
       Float.is_finite x
-      &&
-      let t = `Int (Bigint.of_float (Float.trunc x)) in
-      compare_value (Dtype.min dst) t <= 0
-      && compare_value t (Dtype.max dst) <= 0
+      && compare_value (`Int (Bigint.of_float (Float.abs x))) (Dtype.max dst)
+         <= 0
   | _ -> true
 
 (* Bounds may be of another kind than the value: a cast of a boolean to a float
@@ -405,6 +402,14 @@ let bounds_group =
         [
           Golden.cases "cast_bounds.golden"
             ~key:[ "from"; "lo"; "hi"; "to" ]
+            ~differs:
+              [
+                ( "D24",
+                  [
+                    "from=dtypes.f32 lo=2000000000.0 hi=3000000000.0 \
+                     to=dtypes.i32";
+                  ] );
+              ]
             cast_bounds;
         ];
       test "of the least int8 divided by -1 are that int8" (fun () ->
@@ -492,6 +497,8 @@ let bounds_group =
             (Dtype.Int16, Dtype.Int8, (i 0, i 5, i 100));
             (Dtype.Uint16, Dtype.Uint8, (i 0, i 300, i 1000));
             (Dtype.Float32, Dtype.Int32, (f (-2.5), f 0., f 7.25));
+            (Dtype.Float32, Dtype.Int32, (f 5., f 0x1p32, f 0x1p33));
+            (Dtype.Float32, Dtype.Int8, (f 1., f infinity, f infinity));
           ]
         gen_cast
         (fun (src, dst, (lo, v, hi)) ->
@@ -510,6 +517,9 @@ let bounds_group =
             && compare_value (Dtype.max dst) hi < 0);
           cover "a float cast to an integer type"
             (Dtype.is_float src && Dtype.is_int dst);
+          cover "a float that leaves an integer type"
+            (Dtype.is_float src && Dtype.is_int dst
+            && Dtype.Value.compare (Dtype.max dst) v < 0);
           bounds_hold u v);
       prop "hold every value a bitcast between integers takes"
         ~examples:[ (Dtype.Int8, Dtype.Uint8, (i 0, i 3, i 100)) ]
@@ -874,9 +884,7 @@ let bounds_group =
               (Ops.where cond (Ops.float Float.neg_infinity) (Ops.float 2.7))
               Int32
           in
-          equal bounds_of
-            (`Int (Bigint.of_int32 Int32.min_int), i 2)
-            (bounds i32));
+          equal bounds_of (full Int32) (bounds i32));
       test
         "of an ungated load of a constant table are its values', and 0 where a \
          coordinate may be masked" (fun () ->

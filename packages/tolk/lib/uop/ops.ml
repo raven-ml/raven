@@ -2472,9 +2472,6 @@ let is_nan_value : Dtype.value -> bool = function
   | `Float x -> Float.is_nan x
   | _ -> false
 
-(* The types a cast's bounds are clamped to. *)
-let clamped_types = Dtype.sints @ Dtype.weaks
-
 (* The bounds of a value of [dt] that nothing proves more of. Finite float
    bounds state that the value is not NaN, and every float type holds NaN, so a
    float's are infinite even where its type has no infinities. *)
@@ -2605,9 +2602,9 @@ let wraps src dt =
    value is ({!Dtype.const}). An integer keeps its value in an integer type,
    where [min_max] wraps it. A float target holds the rounded bounds only where
    they are its values: a value past them is the greatest finite value or a NaN
-   in a type without infinities, and a NaN bound is no value. A signed target
-   holds the part of the source range that overlaps it; a float overflowing an
-   integer is undefined. *)
+   in a type without infinities, and a NaN bound is no value. An integer target
+   of a float holds them on the same terms: a float past the type converts to
+   any value. *)
 let cast_bounds src dt (lo, hi) =
   let round (x : Dtype.value) : Dtype.value =
     match x with
@@ -2619,20 +2616,9 @@ let cast_bounds src dt (lo, hi) =
         else x
   in
   let lo, hi = (round lo, round hi) in
+  let held = Value.(Dtype.min dt <= lo && hi <= Dtype.max dt) in
   if Dtype.is_int dt && not (Dtype.is_float src) then Some (lo, hi)
-  else if
-    Dtype.is_unsigned dt
-    && Value.( <= ) (`Int Bigint.zero) lo
-    && Value.( <= ) hi (Dtype.max dt)
-  then Some (lo, hi)
-  else if Dtype.is_float dt then
-    if Value.(Dtype.min dt <= lo && hi <= Dtype.max dt) then Some (lo, hi)
-    else None
-  else if
-    Dtype.mem dt clamped_types
-    && Value.( <= ) lo (Dtype.max dt)
-    && Value.( <= ) (Dtype.min dt) hi
-  then Some (Value.max (Dtype.min dt) lo, Value.min hi (Dtype.max dt))
+  else if (Dtype.is_int dt || Dtype.is_float dt) && held then Some (lo, hi)
   else None
 
 (* The bounds of a binary operation whose result is an integer or a boolean,

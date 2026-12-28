@@ -243,6 +243,8 @@ covers files.
 
 ### Tolk (new)
 
+- A comparison of a float cast to a signed integer no longer folds as if every
+  value past the type were its greatest or least: they convert to any.
 - A sum or a maximum of weak integers, those of ranges and sizes, no longer
   wraps at 32 bits: it computes at the width its bounds need, as other weak
   integers do.
