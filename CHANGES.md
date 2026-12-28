@@ -384,11 +384,12 @@ covers files.
   `float32` product of 256 by 512 by 256 takes 0.9 ms on one core of a Core Ultra
   5 235, where it took 6.5, and with `MACHINE_CODE=0` 1.2, where it took 7.7.
 - A `float32` or `float64` sum of products adds each product rounded once also
-  where the sum is padded or a mask selects its products against 0, as
-  `Codegen` states. The last bits of such sums change: on GPUs, of products
-  longer than 256 terms whose length no block divides, whose last bits also
-  depended on how many outputs a thread computes; on every device, of masked
-  products.
+  where the sum is padded, a mask selects its products against 0 or their lanes
+  are computed in several vectors, as `Codegen` states. The last bits of such
+  sums change: on GPUs, of products longer than 256 terms whose length no block
+  divides, whose last bits also depended on how many outputs a thread computes;
+  on every device, of masked products; on x86-64, of a few unrolled products for
+  several outputs.
 - A graph written with `Ops` that multiplies matrices of 8-bit floats, each cast
   to `float32`, runs on the tensor core of `float16`, which holds them exactly,
   on NVIDIA GPUs, and on AMD GPUs that have no core for them. NVIDIA's own core

@@ -6975,6 +6975,10 @@ let sources_of_products =
     ( "one gated under a view",
       sum (fun g p -> Shape.reshape (against 0. g p) [ Int 1 ]),
       true );
+    ("a stack of products", sum (fun _ p -> Shape.stack [ p; p ]), true);
+    ( "a stack of a product and none",
+      sum (fun g p -> Shape.stack [ p; against 1. g p ]),
+      false );
     ("one gated against -0.", sum (against (-0.)), false);
     ("one gated against 1.", sum (against 1.), false);
     ("one of integers", sum ~dt:Int32 (fun _ p -> p), false);
@@ -7126,6 +7130,24 @@ let same_in_any_tile ~alone ren compiled run t =
   let alone = compiled (tiled_product { t with tile = alone }) in
   equal (array Dtypes.value) (outputs alone) (outputs prg)
 
+(* Whether each of the [lanes] that a loop's trip adds into each of [outputs]
+   float sums has a running sum of its own on [ren]: the outputs leave part of a
+   host's register empty, and the lanes' running sums fit those that keep a core
+   busy. A type narrower than a float32 is computed in one. *)
+let own_sums (ren : Renderer.t) dt ~outputs ~lanes =
+  match ren.registers with
+  | Some { bytes = held; chains = Some chains; _ } ->
+      let bytes = outputs * Int.max 4 (Dtype.itemsize dt) in
+      bytes < held && bytes * lanes <= chains * held
+  | _ -> false
+
+(* [l] combined by [f]: the first half with the second while at least 4 are left
+   and their number is even, then the rest in turn. *)
+let rec by_halves f l =
+  let n = List.length l in
+  if n < 4 || n mod 2 <> 0 then List.fold_left f (List.hd l) (List.tl l)
+  else by_halves f (List.map2 f (List.take (n / 2) l) (List.drop (n / 2) l))
+
 (* The outputs of the product [t] of [a] and [b] by the order {!Codegen} states
    on [ren]: the trips in blocks, whose sums are added in order, and in a block
    each product added rounded once. Where a tile's outputs leave part of a
@@ -7135,13 +7157,7 @@ let same_in_any_tile ~alone ren compiled run t =
    are added to each other, then to the running sum. *)
 let summed_in_order (ren : Renderer.t) t a b =
   let { computed; trips; unroll; shape = m, n; tile = tm, tn; _ } = t in
-  let bytes = tm * tn * Dtype.itemsize t.dt in
-  let apart =
-    match ren.registers with
-    | Some { bytes = held; chains = Some chains; _ } ->
-        bytes < held && bytes * unroll <= chains * held
-    | _ -> false
-  in
+  let apart = own_sums ren t.dt ~outputs:(tm * tn) ~lanes:unroll in
   let block = Chains.block ~lanes:unroll trips in
   let factor at x = if computed > at then 1. /. x else x in
   let output i j =
@@ -7158,16 +7174,11 @@ let summed_in_order (ren : Renderer.t) t a b =
       let others = List.init (unroll - 1) (fun l -> at trip (l + 1)) in
       List.fold_left add (x *. y) others
     in
-    let rec by_halves = function
-      | [ x ] -> x
-      | l ->
-          let half = List.length l / 2 in
-          by_halves (List.map2 ( +. ) (List.take half l) (List.drop half l))
-    in
     let sum_of o =
       let first = o * block in
       let trips = List.init (Int.min block (trips - first)) (( + ) first) in
-      if apart || unroll = 1 then by_halves (List.init unroll (own trips))
+      if apart || unroll = 1 then
+        by_halves ( +. ) (List.init unroll (own trips))
       else List.fold_left (fun sum t -> sum +. partial t) 0. trips
     in
     let blocks = (trips + block - 1) / block in
@@ -7217,6 +7228,202 @@ let adds_in_order ren run t =
   equal (array Dtypes.value)
     (float_values (summed_in_order ren t a b))
     (List.assoc 0 (run prg [ (1, float_values a); (2, float_values b) ]))
+
+(* A reduction of lanes
+
+   [y] of [outputs] elements, all of them upcast, each the reduction by [op] of
+   [trips] trips of [lanes] unrolled lanes. A lane is an element, or the
+   reduction by [inner] of [summed] of them, unrolled too. Where [twice], the
+   innermost reduction is read twice, added to itself. *)
+type laned = {
+  dt : Dtype.t;
+  op : Op.t;
+  outputs : int;
+  trips : int;
+  lanes : int;
+  inner : Op.t;
+  summed : int;
+  twice : bool;
+}
+
+let laned_reduction { dt; op; outputs; trips; lanes; inner; summed; twice } =
+  let terms = trips * lanes in
+  let axis n i = Ops.range ~axis_type:Weak (Int n) [ i ] in
+  let o = axis outputs 0 and r = axis terms 1 and j = axis summed 2 in
+  let x = Shape.param ~shape:[ Int (outputs * terms * summed) ] 1 dt
+  and y = Shape.param ~shape:[ Int outputs ] 0 dt in
+  let first = Ops.O.(((o * int terms) + r) * int summed) in
+  let read r = if twice then Ops.O.(r + r) else r in
+  let term =
+    if summed = 1 then Ops.index x [ first ]
+    else read (Ops.reduce (Ops.index x [ Ops.O.(first + j) ]) inner [ j ])
+  in
+  let value = Ops.reduce term op [ r ] in
+  let value = if summed = 1 then read value else value in
+  (* An axis of one element is none of the kernel's, and one taken whole is one
+     no more: the last is taken first. *)
+  let take before amount =
+    let axis = List.length (List.filter (fun n -> n > 1) before) in
+    if amount = 1 then []
+    else [ Opt.Split { axis; amount; target = Upcast; top = false } ]
+  in
+  let opts_to_apply =
+    take [ outputs; terms ] summed @ take [ outputs ] lanes @ take [] outputs
+  in
+  let stored = Ops.store (Ops.index y [ o ]) value in
+  Ops.sink ~kernel:(Ops.kernel_info ~opts_to_apply ()) [ Ops.end_ stored [ o ] ]
+
+(* Whether the terms of [k] are products that its sum adds as multiply-adds. *)
+let adds_products k =
+  Op.equal k.op Op.Add && Op.equal k.inner Op.Mul && k.summed > 1
+  && (not k.twice)
+  && List.exists (Dtype.equal k.dt) Dtype.[ Float32; Float64 ]
+
+let has_own_sums ren k =
+  k.trips > 1 && Dtype.is_float k.dt && Op.equal k.op Op.Add
+  && own_sums ren k.dt ~outputs:k.outputs ~lanes:k.lanes
+
+(* What [k] stores of the elements [x], by the order {!Codegen} states on [ren]:
+   a trip's lanes in turn, then the trips, or each lane over the trips, then the
+   lanes by halves, where a float sum's have running sums of their own. A float
+   sum's trips are in blocks, whose sums are added in order. A product is added
+   rounded once, the first of a trip's lanes alone. No order changes an
+   integer's bits. *)
+let laned_in_order ren k x =
+  let { dt; op; outputs; trips; lanes; inner; summed; twice } = k in
+  let combine op a b = Ops.exec_alu op dt [ a; b ] in
+  let in_turn op l = List.fold_left (combine op) (List.hd l) (List.tl l) in
+  let read v = if twice then combine Op.Add v v else v in
+  let elements (o, r) =
+    let at j = x.((((o * trips * lanes) + r) * summed) + j) in
+    List.init summed (fun j -> (at j :> Dtype.const))
+  in
+  let term at =
+    let v = in_turn inner (elements at) in
+    if summed = 1 then v else read v
+  in
+  let onto acc at =
+    if not (adds_products k) then combine op acc (term at)
+    else
+      let l = elements at in
+      let a = in_turn inner (List.take (summed - 1) l) in
+      Ops.exec_alu Op.Mulacc dt [ a; List.nth l (summed - 1); acc ]
+  in
+  let start = Ops.identity_element op dt in
+  let block =
+    if Dtype.is_float dt && Op.equal op Op.Add then Chains.block ~lanes trips
+    else trips
+  in
+  let output o =
+    let at t l = (o, (t * lanes) + l) in
+    let trip t =
+      let others = List.init (lanes - 1) (fun l -> at t (l + 1)) in
+      List.fold_left onto (term (at t 0)) others
+    in
+    let sum_of b =
+      let first = b * block in
+      let ts = List.init (Int.min block (trips - first)) (( + ) first) in
+      let own l = List.fold_left (fun acc t -> onto acc (at t l)) start ts in
+      if has_own_sums ren k || lanes = 1 then
+        by_halves (combine op) (List.init lanes own)
+      else List.fold_left (fun acc t -> combine op acc (trip t)) start ts
+    in
+    let v =
+      if trips = 1 then trip 0
+      else in_turn op (List.init ((trips + block - 1) / block) sum_of)
+    in
+    if summed = 1 then read v else v
+  in
+  Array.init outputs output
+
+let laned_gen =
+  let pp ppf { dt; op; outputs; trips; lanes; inner; summed; twice } =
+    Format.fprintf ppf "%d %a by %s of %d trips of %d lanes of %d by %s%s"
+      outputs Dtype.pp dt (Op.name op) trips lanes summed (Op.name inner)
+      (if twice then ", read twice" else "")
+  in
+  Gen.with_pp pp
+    Gen.(
+      let+ dt =
+        of_list
+          Dtype.
+            [ Float16; Bfloat16; Float32; Float64; Int8; Uint16; Int32; Uint64 ]
+      and+ op = of_list Op.[ Add; Add; Max; Mul ]
+      and+ outputs = of_list [ 1; 2; 3; 4; 8 ]
+      and+ trips = of_list [ 1; 2; 3; 15; 75 ]
+      and+ lanes = int_range 1 17
+      and+ inner = of_list Op.[ Add; Mul; Max ]
+      and+ summed = of_list [ 1; 1; 2; 3; 4; 6 ]
+      and+ twice = of_list [ false; false; true ] in
+      { dt; op; outputs; trips; lanes; inner; summed; twice })
+
+let laned_examples =
+  let t =
+    {
+      dt = Dtype.Float32;
+      op = Op.Add;
+      outputs = 1;
+      trips = 3;
+      lanes = 4;
+      inner = Op.Add;
+      summed = 1;
+      twice = false;
+    }
+  in
+  List.concat_map
+    (fun lanes ->
+      [
+        { t with lanes };
+        { t with lanes; dt = Float64; outputs = 3 };
+        { t with lanes; dt = Int32; op = Max; trips = 1 };
+        { t with lanes; dt = Uint64; op = Max; outputs = 2 };
+        { t with lanes; op = Max; summed = 4 };
+        { t with lanes; inner = Mul; summed = 2 };
+        { t with lanes; inner = Mul; summed = 3; trips = 1; outputs = 2 };
+        { t with lanes; summed = 4; trips = 1; twice = true };
+        { t with lanes; trips = 257 };
+      ])
+    [ 2; 3; 4; 6; 7; 8; 12; 16; 17 ]
+
+(* The elements, which reach every bound of an integer. A float's have 4 orders
+   of magnitude, so that no two orders of a sum of several are likely to round
+   alike, and an extremum's are among them zeros of both signs and NaN, of which
+   it takes the one its order gives. *)
+let laned_elements { dt; op; outputs; trips; lanes; summed; _ } =
+  let n = outputs * trips * lanes * summed in
+  let st = Random.State.make [| n; lanes |] in
+  if Dtype.is_float dt then
+    let special v =
+      if Op.equal op Op.Max && Random.State.int st 4 = 0 then
+        [| 0.; -0.; Float.nan |].(Random.State.int st 3)
+      else v
+    in
+    nonzero_fractions ~dt:Float64 st n
+    |> Array.map (fun v -> Dtype.truncate dt (`Float (special v)))
+  else
+    Array.init n (fun _ ->
+        Dtype.truncate dt (`Int (Bigint.of_int (Random.State.bits st * 5))))
+
+let reduces_lanes_in_order ren run k =
+  cover "no loop" (k.trips = 1);
+  cover "a loop" (k.trips > 1);
+  cover "a reduction of reductions" (k.summed > 1);
+  cover "products added in no loop" (adds_products k && k.trips = 1);
+  cover "a reduction read twice" k.twice;
+  cover "lanes no power of two" (k.lanes land (k.lanes - 1) <> 0);
+  let chains = Option.bind ren.Renderer.registers (fun file -> file.chains) in
+  if Option.is_some chains then (
+    let own = has_own_sums ren k && k.lanes > 3 in
+    cover "running sums a lane" own;
+    cover "running sums a lane, in blocks"
+      (own && k.trips * k.lanes > Chains.chain));
+  let x = laned_elements k in
+  let prg = Codegen.to_program (laned_reduction k) ren in
+  let stored = Array.map (fun v -> (v :> Dtype.const)) in
+  equal
+    (array Dtypes.const)
+    (laned_in_order ren k x)
+    (stored (List.assoc 0 (run prg [ (1, x) ])))
 
 (* The product [t] where a flag holds, one for each element of [a] or of [b],
    has the bits of the product of factors that are 0 where it doesn't. There the
@@ -7527,6 +7734,34 @@ let multiply_adds =
                   let d, r = on_cuda_by renderer in
                   adds_in_order r (fun prg -> Run.on d prg) t))
             cuda_renderers);
+      cases "a sum of products of lanes adds each product rounded once" ~id:fst
+        [ ("by the host's renderer", host); ("by Clang", host_clang) ]
+        (fun (_, ren) ->
+          let k =
+            {
+              dt = Float32;
+              op = Add;
+              outputs = 1;
+              trips = 1;
+              lanes = 2;
+              inner = Mul;
+              summed = 2;
+              twice = false;
+            }
+          in
+          (* The second product is [1 + 2^-11 + 2^-24], a float32's tie. *)
+          let y = 1. +. 0x1p-12 in
+          let x = float_values [| -.(1. +. 0x1p-11); 1.; y; y |] in
+          let prg = Codegen.to_program (laned_reduction k) (Lazy.force ren) in
+          equal (array Dtypes.value) [| `Float 0x1p-24 |]
+            (List.assoc 0 (Run.on_host prg [ (1, x) ])));
+      group "a reduction combines its lanes in the order stated"
+        (List.map
+           (fun (name, ren) ->
+             prop ~count:60 ~examples:laned_examples name laned_gen (fun k ->
+                 let ren = Lazy.force ren in
+                 reduces_lanes_in_order ren (fun prg -> Run.on_host prg) k))
+           [ ("by the host's renderer", host); ("by Clang", host_clang) ]);
       cases
         "a sum of products of few outputs errs within the kernel contract's \
          bound"

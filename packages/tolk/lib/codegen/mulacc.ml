@@ -12,9 +12,10 @@ let pm = Pattern_matcher.v
 let ops = Op.Set.of_list
 
 (* The factors of the product that [x] is. A view of a product is the product of
-   its factors viewed alike, and a selection between a product and [+0.] that of
-   its factors selected alike: where the selection takes the zero, both factors
-   are [+0.], and so is their product. Factors broadcast as [x]'s own do. *)
+   its factors viewed alike, a stack of products that of its factors stacked,
+   and a selection between a product and [+0.] that of its factors selected
+   alike: where the selection takes the zero, both factors are [+0.], and so is
+   their product. Factors broadcast as [x]'s own do. *)
 let rec factors_of x =
   let zero z =
     let z = base z in
@@ -27,6 +28,16 @@ let rec factors_of x =
       each (fun a -> where g a z) (factors_of p)
   | Op.Where, [ g; z; p ] when zero z ->
       each (fun a -> where g z a) (factors_of p)
+  | Op.Stack, ps ->
+      let full p a =
+        if equal_shape (shape a) (shape p) then a else expand a (shape p)
+      in
+      let both p = each (full p) (factors_of p) in
+      let products = List.map both ps in
+      if List.exists Option.is_none products then None
+      else
+        let a, b = List.split (List.filter_map Fun.id products) in
+        Some (stack a, stack b)
   | _, p :: _ when is_movement x ->
       let viewed a =
         if shape a = [] then a

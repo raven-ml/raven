@@ -22,7 +22,10 @@ val factors : Renderer.t -> Ops.t -> (Ops.t * Ops.t) option
 
     A source is a product through any views and any selections against [+0.], as
     the gate of a padded range is: [where g (x * y) 0.] is the product of
-    [where g x 0.] and [where g y 0.], which adds [+0.] where [g] fails. *)
+    [where g x 0.] and [where g y 0.], which adds [+0.] where [g] fails. A stack
+    of products is one too, of the stacks of their factors: lanes computed in
+    several vectors are such a stack. A stack of which one element is no product
+    is none. *)
 
 val pm_round_once : (Renderer.t, Ops.t) Ops.Pattern_matcher.t
 (** [pm_round_once] computes a multiply-add of a float narrower than a float32

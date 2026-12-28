@@ -734,7 +734,8 @@ messages.
     unrolled lanes beside upcast ones sums a permuted view of the products;
     its products fuse too. A product selected against `+0.`, as a padded trip's
     or one that a graph masks, fuses as the product of its factors selected
-    alike, whatever views and further such selections lie around it. `fma(0, 0,
+    alike, whatever views and further such selections lie around it, and so does
+    a stack of products, as lanes computed in several vectors are. `fma(0, 0,
     acc)` is `acc + 0`. `Mulacc.factors` finds the factors when the sum is
     lowered, and the graph holds the multiply-adds from then on, so no later
     rewrite of a product separates it from its sum;
