@@ -198,6 +198,9 @@ let with_page ?(hold = false) source f =
     text p "document.querySelector('main > pre.error')?.textContent ?? ''"
   in
   if error <> "" then failf "the page is an error: %s" error;
+  (* The stream's first page then replaces the elements the HTML showed, and a
+     click whose press and release it comes between is lost. *)
+  if not hold then until p "shownDigest";
   f p;
   equal ~msg:"uncaught exceptions" (list string) [] (exceptions p)
 
