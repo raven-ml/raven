@@ -1,4 +1,4 @@
-# tolk D31 D126 D413 golden=e2c9b844b367afd1e3cac3730174c581
+# tolk D31 D126 D413 D757 golden=e2c9b844b367afd1e3cac3730174c581
 0 Ops.STACK dtypes.void []
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.EXP2 dtypes.f32 [1]
@@ -379,26 +379,21 @@
 377 Ops.WHERE dtypes.f32 [7, 376, 11]
 378 Ops.CMPEQ dtypes.bool [37, 15]
 379 Ops.CMPLT dtypes.bool [1, 15]
-380 Ops.CAST dtypes.i32 [37] dtypes.i32
-381 Ops.CAST dtypes.f32 [380] dtypes.f32
-382 Ops.CMPEQ dtypes.bool [37, 381]
-383 Ops.CMPEQ dtypes.bool [382, 6]
-384 Ops.MUL dtypes.f32 [1, 23]
-385 Ops.WHERE dtypes.f32 [379, 384, 1]
-386 Ops.LOG2 dtypes.f32 [385]
-387 Ops.MUL dtypes.f32 [386, 37]
-388 Ops.EXP2 dtypes.f32 [387]
-389 Ops.WHERE dtypes.f32 [14, 11, 388]
-390 Ops.CMPLT dtypes.bool [37, 15]
-391 Ops.MUL dtypes.f32 [37, 23]
-392 Ops.WHERE dtypes.f32 [390, 391, 37]
-393 Ops.CAST dtypes.i32 [392] dtypes.i32
-394 Ops.MOD dtypes.i32 [393, 72]
-395 Ops.CAST dtypes.bool [394] dtypes.bool
-396 Ops.MUL dtypes.f32 [388, 23]
-397 Ops.WHERE dtypes.f32 [395, 396, 388]
-398 Ops.WHERE dtypes.f32 [383, 389, 397]
-399 Ops.WHERE dtypes.f32 [379, 398, 388]
-400 Ops.WHERE dtypes.f32 [378, 26, 399]
-401 Ops.SINK dtypes.void [2, 3, 377, 400]
+380 Ops.TRUNC dtypes.f32 [37]
+381 Ops.CMPEQ dtypes.bool [37, 380]
+382 Ops.MUL dtypes.f32 [37, 36]
+383 Ops.TRUNC dtypes.f32 [382]
+384 Ops.CMPEQ dtypes.bool [382, 383]
+385 Ops.MUL dtypes.f32 [1, 23]
+386 Ops.WHERE dtypes.f32 [379, 385, 1]
+387 Ops.LOG2 dtypes.f32 [386]
+388 Ops.MUL dtypes.f32 [387, 37]
+389 Ops.EXP2 dtypes.f32 [388]
+390 Ops.MUL dtypes.f32 [389, 23]
+391 Ops.WHERE dtypes.f32 [384, 389, 390]
+392 Ops.WHERE dtypes.f32 [14, 11, 389]
+393 Ops.WHERE dtypes.f32 [381, 391, 392]
+394 Ops.WHERE dtypes.f32 [379, 393, 389]
+395 Ops.WHERE dtypes.f32 [378, 26, 394]
+396 Ops.SINK dtypes.void [2, 3, 377, 395]
 

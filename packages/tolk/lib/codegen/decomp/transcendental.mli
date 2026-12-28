@@ -79,8 +79,10 @@ val xpow : Ops.t -> Ops.t -> Ops.t
 (** [xpow base exponent] is [base] to the power [exponent], computed as
     [exp2 (exponent * log2 |base|)]. A negative [base] gives NaN for an exponent
     that is not an integer, except for [-inf], and the result's sign follows the
-    exponent's parity otherwise. Any [base] to the power [0] is [1], NaN and
-    infinities included. *)
+    exponent's parity otherwise: an infinite exponent is an even integer, as
+    every float past its type's precision is. Any [base] to the power [0] is
+    [1], NaN and infinities included. [-0] counts as [0]. An infinite power of
+    [1] or [-1] is NaN, as is a NaN power of [1]. *)
 
 val xpow_int : Ops.t -> Ops.t -> Dtype.t -> Ops.t option
 (** [xpow_int base exponent dt] is [base] to the power [exponent] in the integer

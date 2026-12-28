@@ -592,15 +592,14 @@ let xpow base exponent =
   in
   (* A negative base gives NaN for an exponent that is not an integer, and the
      sign of the exponent's parity otherwise; -inf is never NaN, its power stays
-     |base| ** exponent. *)
-  let non_int = O.(exponent <> cast (cast exponent Int32) (dtype exponent)) in
-  let magnitude = where O.(exponent < int 0) O.(-exponent) exponent in
-  let is_odd = cast (mod_ (cast magnitude Int32) (int 2)) Bool in
-  let neg_base =
-    where non_int
-      (where O.(base <> float neg_infinity) (float_like ret Dtype.nan) ret)
-      (where is_odd O.(-ret) ret)
-  in
+     |base| ** exponent. Both are asked of the float itself, since no integer
+     type holds every exponent: an infinity, and every float past the type's
+     precision, is an even integer. *)
+  let whole x = eq x (trunc x) in
+  let signed = where (whole O.(exponent * float 0.5)) ret O.(-ret) in
+  let nan = float_like ret Dtype.nan in
+  let fraction = where O.(base <> float neg_infinity) nan ret in
+  let neg_base = where (whole exponent) signed fraction in
   (* x ** 0 is 1, 0 ** 0 and inf ** 0 included. *)
   where
     (eq exponent (int 0))

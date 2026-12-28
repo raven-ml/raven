@@ -13171,3 +13171,19 @@ folded to another value.
   type that holds them`; the Spec suite's `refuses storage that states bounds
   its type does not hold`; the Decomp_dtype suite's `the words of 64-bit storage
   state none of its bounds`.
+
+## D757. A power asks of the float whether its exponent is an odd integer
+
+- **tinygrad:** `codegen/decomp/transcendental.py` `xpow`, which casts the
+  exponent to `int` and back, and takes the parity of the `int`.
+- **tolk:** `Transcendental.xpow`.
+- **Differs:** the exponent is an integer where it is its own truncation, and
+  odd where its half is not.
+- **Reason:** (e): an `int` holds neither an infinity nor an exponent of 2^31 or
+  more, and a cast of one gives any value. In tinygrad `(-2) ** inf` is `-inf`
+  for a half and NaN for a float and a double, where IEEE 754 gives `inf`, and
+  `(-0.5) ** (2**53)` is NaN for a double, where it gives `0`.
+- **Pinned by:** the Transcendental suite's `a negative base is NaN, and has a
+  sign, where the C library's power is and has`, `pow_values.tolk`,
+  `xpow_*.tolk`, `patterns_none_*.tolk`, `patterns_exp2_log2_float.tolk` and
+  `patterns_sqrt_bfloat16.tolk`; the Codegen suite's `pow_*.tolk`.

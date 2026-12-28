@@ -372,9 +372,65 @@ let xpow =
           equal float_exact
             (if odd then -.magnitude else magnitude)
             (pow b (float_of_int e)));
+      (* The greatest odd value of a float is 2^p - 1, for its precision p, and
+         every greater one is even, an infinity included. An infinite power of
+         -1 is NaN here, as one of 1 is. *)
+      cases
+        "a negative base is NaN, and has a sign, where the C library's power \
+         is and has"
+        ~id:name floats (fun dt ->
+          let odd = Float.ldexp 1. (mantissa dt + 1) -. 1. in
+          let greatest = as_float (Dtype.max dt) in
+          let exponents =
+            [ 0x1p-14; 0.5; 1.; 1.5; 2.; 3.; odd -. 1.; odd; odd +. 1. ]
+            @ [ (odd +. 1.) *. 2.; greatest; Float.infinity; Float.nan ]
+          in
+          let power = T.xpow (x dt) (x ~slot:1 dt) in
+          let special b e f =
+            Printf.sprintf "%h ^ %h is %s" b e
+              (if Float.is_nan f then "nan"
+               else if Float.sign_bit f then "negative"
+               else "positive")
+          in
+          let compare b e =
+            if not (b = -1. && Float.abs e = Float.infinity) then
+              Interpreter.eval ~params:[ (0, `Float b); (1, `Float e) ] power
+              |> as_float |> special b e
+              |> equal string (special b e (Float.pow b e))
+          in
+          List.iter
+            (fun b ->
+              List.iter
+                (fun e ->
+                  compare b e;
+                  compare b (-.e))
+                exponents)
+            [ -0.5; -1.; -2.; -3.; Float.neg_infinity ]);
       group "computes each power its golden states"
         [
-          Golden.cases ~key:[ "dtype"; "base"; "exponent" ] "pow_values.golden"
+          Golden.cases
+            ~key:[ "dtype"; "base"; "exponent" ]
+            ~differs:
+              [
+                ( "D757",
+                  "dtype=half base=-inf exponent=inf"
+                  :: "dtype=half base=-inf exponent=-inf"
+                  :: List.concat_map
+                       (fun dt ->
+                         List.concat_map
+                           (fun b ->
+                             List.map
+                               (Printf.sprintf "dtype=%s base=%s exponent=%s"
+                                  (name dt) b)
+                               [ "inf"; "-inf" ])
+                           [
+                             "-0x1.0000000000000p+1";
+                             "-0x1.0000000000000p-1";
+                             "-0x1.8000000000000p+1";
+                           ])
+                       floats );
+              ]
+            "pow_values.golden"
             (fun cell ->
               let dt = named (cell "dtype") in
               let params =

@@ -243,6 +243,9 @@ covers files.
 
 ### Tolk (new)
 
+- A float power of a negative base by an infinite exponent, or by an even one of
+  2^31 or more, is the power of its magnitude, where it was NaN or had the wrong
+  sign.
 - A comparison of a float cast to a signed integer no longer folds as if every
   value past the type were its greatest or least: they convert to any.
 - A sum or a maximum of weak integers, those of ranges and sizes, no longer
