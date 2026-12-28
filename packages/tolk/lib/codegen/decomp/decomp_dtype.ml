@@ -363,7 +363,7 @@ let l2i_define x =
         if shape x = [] then nth x 0 else size_src (Some (2 * max_numel x))
       in
       replace x
-        ~arg:(Param { p with dtype = l2i_dt p.dtype })
+        ~arg:(Param { p with dtype = l2i_dt p.dtype; vmin_vmax = None })
         ~src:(size :: List.tl (src x))
   | _ -> invalid_arg "a long definition needs a parameter argument"
 

@@ -416,6 +416,33 @@ let bounds_group =
         (Gen.pair Nodes.gen_recipe gen_point) (fun (r, (x0, x1)) ->
           let u = Nodes.build (Nodes.leaves ()) r in
           held u (eval [ ("v0", i x0); ("v1", i x1) ] u));
+      prop "hold a sum and a maximum of weak integers, at any count of terms"
+        Gen.(
+          quad
+            (of_list ~pp:Op.pp Op.[ Add; Max ])
+            (pair (int_range (-9) 9) (int_range 0 9))
+            (pair (int_range 0 4) (int_range 0 4))
+            (int_range 0 3))
+        (fun (o, (lo, n), (least, more), at) ->
+          let most = least + more in
+          let count = least + min at more in
+          cover "no term" (count = 0);
+          cover "terms below 0" (count > 0 && lo + n < 0);
+          let k = weak_var "k" least most and x = weak_var "x" lo (lo + n) in
+          let r = Ops.range ~axis_type:Weak (Ops.Sym k) [ 0 ] in
+          let term = Ops.O.(x - (r % int 2)) in
+          let u = Ops.reduce term o [ r ] in
+          let vars = [ ("k", i count); ("x", i (lo + n)) ] in
+          match Interpreter.eval ~vars u with
+          | #Dtype.value as v -> held u v
+          | `Invalid -> fail "Invalid in an expression without one");
+      test "are those that storage states, at a read of it" (fun () ->
+          let bounds = int_bounds 0 7 in
+          let read a = Ops.load (Ops.index a [ weak_var "at" 0 3 ]) [] in
+          let held = Shape.alloc ~vmin_vmax:bounds [ Ops.Int 4 ] Int32 in
+          check_bounds (read held) bounds;
+          check_bounds (read (Ops.after held [ Ops.int 0 ])) bounds;
+          check_bounds (read (Shape.alloc [ Ops.Int 4 ] Int32)) (full Int32));
       prop "are those of the values an interval wraps to"
         (Gen.triple
            (Gen.of_list ~pp:(Testable.pp dtype) Dtype.[ Int8; Uint8 ])
@@ -851,8 +878,8 @@ let bounds_group =
             (`Int (Bigint.of_int32 Int32.min_int), i 2)
             (bounds i32));
       test
-        "of a load of a constant table are its values only where it is ungated \
-         and its coordinates valid" (fun () ->
+        "of an ungated load of a constant table are its values', and 0 where a \
+         coordinate may be masked" (fun () ->
           let table = Ops.v Op.Binary ~arg:(Ops.Bytes "\002\003\005") in
           let t = weak_var "t" 0 2 in
           let at = Ops.index table [ t ] in
@@ -861,7 +888,22 @@ let bounds_group =
           equal bounds_of
             (i 0, i 255)
             (bounds (Ops.load at [ Ops.int ~dtype:Uint8 3; cond ]));
-          equal bounds_of (i 0, i 255) (bounds (Ops.load masked [])));
+          equal bounds_of (i 0, i 5) (bounds (Ops.load masked [])));
+      test "of a load through a masked run of a constant table hold 0"
+        (fun () ->
+          let bytes = "\005\000\000\000\006\000\000\000\007\000\000\000" in
+          let table =
+            Ops.bitcast (Ops.v Op.Binary ~arg:(Ops.Bytes bytes)) Int32
+          in
+          let start = Ops.where cond (weak_var "t" 0 1) Ops.invalid in
+          let run = Ops.v Op.Shrink ~src:[ table; start; Ops.int 2 ] in
+          let u = Ops.index (Ops.load run []) [ Ops.int 0 ] in
+          less ~than:(i 1) ordered_value (fst (bounds u));
+          let at = Ops.index run [ Ops.int 0 ] in
+          less ~than:(i 1) ordered_value (fst (bounds (Ops.load at []))));
+      test "of a constant table without values are its type's" (fun () ->
+          let table = Ops.v Op.Binary ~arg:(Ops.Bytes "") in
+          equal bounds_of (i 0, i 255) (bounds table));
       test "of a read at a masked coordinate take in 0" (fun () ->
           let values = Ops.v Op.Stack ~src:[ Ops.int 3; Ops.int 5 ] in
           let at c = Ops.index values [ c ] in
@@ -876,7 +918,17 @@ let bounds_group =
           equal bounds_of (i 3, i 7) (bounds (Ops.index bounded [ t ]));
           equal bounds_of
             (i 0, i 7)
-            (bounds (Ops.index bounded [ Ops.where cond t Ops.invalid ])));
+            (bounds (Ops.index bounded [ Ops.where cond t Ops.invalid ]));
+          let run = Ops.v Op.Shrink ~src:[ bounded; t; Ops.int 2 ] in
+          let masked =
+            Ops.v Op.Shrink
+              ~src:[ bounded; Ops.where cond t Ops.invalid; Ops.int 2 ]
+          in
+          equal bounds_of (i 3, i 7) (bounds (Ops.load run []));
+          equal bounds_of (i 0, i 7) (bounds (Ops.load masked []));
+          equal bounds_of
+            (i 0, i 7)
+            (bounds (Ops.load (Ops.after masked [ Ops.int 0 ]) [])));
     ]
 
 (* operand_bounds *)
@@ -981,7 +1033,7 @@ let no_ints =
           let bounded lo hi = Ops.variable "b" (`Int lo) (`Int hi) in
           let two n = Bigint.shift_left Bigint.one n in
           let r = Ops.range ~axis_type:Weak (Ops.Int 4) [ 0 ] in
-          let unknown = Ops.reduce (bounded Bigint.zero (two 3)) Op.Add [ r ] in
+          let unknown = Ops.reduce (bounded Bigint.zero (two 3)) Op.Mul [ r ] in
           let rows =
             [
               ( "0 to 2^64 - 1, a uint64's",
@@ -990,8 +1042,8 @@ let no_ints =
                 bounded (Bigint.neg (two 63)) (Bigint.pred (two 63)) );
               ("-1 to 2^63", bounded Bigint.minus_one (two 63));
               ("0 to 2^64", bounded Bigint.zero (two 64));
-              ("a reduction nothing bounds", unknown);
-              ("a sum over a reduction nothing bounds", Ops.O.(unknown + int 1));
+              ("a product nothing bounds", unknown);
+              ("a sum over a product nothing bounds", Ops.O.(unknown + int 1));
             ]
           in
           equal (list string)

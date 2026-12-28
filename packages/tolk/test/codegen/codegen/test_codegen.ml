@@ -11661,6 +11661,178 @@ let weak_max =
             (List.assoc 0 (Run.on_host prg [])));
     ]
 
+(* Reductions of weak integers
+
+   A weak integer is a number of no width: a running value of them takes one
+   that holds each partial result, and what reads the reduction computes past
+   it. *)
+
+(* [out[i] = factor (o over r < n of x[i + r] clamped to (least, most))], of the
+   terms where [x[i + r]] is below [below]. *)
+let weak_reduce_kernel o ~n ~below ~least ~most ~factor =
+  let open Ops.O in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+  let r = Ops.range ~axis_type:Loop n [ 1 ] in
+  let x = Ops.index (Shape.param ~shape:[ Int 12 ] 1 Int64) [ i + r ] in
+  let bound z = Ops.const (`Int z) in
+  let clamped = Ops.maximum (Ops.cast x Weak_int) (bound least) in
+  let term = Ops.minimum clamped (bound most) in
+  let term =
+    match below with
+    | None -> term
+    | Some b -> Ops.where (x < Ops.int ~dtype:Int64 b) term Ops.invalid
+  in
+  let out = Ops.index (Shape.param ~shape:[ Int 4 ] 0 Int64) [ i ] in
+  let value = Ops.cast (Ops.reduce term o [ r ] * int factor) Int64 in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ (Ops.store out value) [ i ] ]
+
+(* What [k]'s program leaves in the storage of slot 0, in the evaluator, which
+   refuses a store outside the bounds that its storage states. *)
+let evaluated k ~vars xs =
+  let sink = Codegen.full_rewrite_to_sink k (Lazy.force host) in
+  let nodes = Ops.toposort ~calls:Skip sink in
+  (* Registers number their slots apart from the parameters'. *)
+  let apart = 100 in
+  let own u =
+    match (Ops.op u, Ops.arg u) with
+    | (Op.Buffer | Op.Alloc), Param p ->
+        let slot = p.slot + apart in
+        let zeros = Array.make (Shape.max_numel u) (`Int Bigint.zero) in
+        Some ((u, Ops.replace u ~arg:(Param { p with slot })), (slot, zeros))
+    | _ -> None
+  in
+  let bound u =
+    let value v = Shape.const_like u (`Int (Bigint.of_int v)) in
+    if Ops.op u <> Op.Param || Ops.addrspace u <> Some Dtype.Alu then None
+    else
+      let name = Option.get (Ops.param_arg_of u).name in
+      Some (u, value (List.assoc name vars))
+  in
+  let moved, registers = List.split (List.filter_map own nodes) in
+  let given = [ (0, Array.make 4 (`Int Bigint.zero)); (1, xs) ] in
+  Ops.substitute ~calls:Skip ~pass:Fixed_point sink
+    (moved @ List.filter_map bound nodes)
+  |> Interpreter.run ~buffers:(given @ registers)
+  |> List.assoc 0
+
+(* Terms between [least] and [most], such that the partial results of a sum of
+   [count] of them come to the least and the greatest value of [bits] bits, but
+   for [under] and [over] times [count]. *)
+let clamps ~bits ~count ~under ~over =
+  let edge = Bigint.shift_left Bigint.one (bits - 1) in
+  let most = Bigint.floordiv edge (Bigint.of_int count) in
+  ( Bigint.of_int under |> Bigint.sub (Bigint.neg most),
+    Bigint.add most (Bigint.of_int over) )
+
+let weak_reduces =
+  let value v = `Int (Bigint.of_int v) in
+  prop "a reduction of weak integers holds each partial result" ~count:300
+    Gen.(
+      quad
+        (of_list ~pp:Op.pp Op.[ Add; Max ])
+        (triple
+           (of_list ~pp:Format.pp_print_int [ 32; 34; 64 ])
+           (int_range (-1) 1) (int_range (-1) 1))
+        (triple (int_range 2 9) bool (option (int_range (-2) 2)))
+        (array ~size:(constant 12) (int_range (-3) 3)))
+    (fun (o, (bits, under, over), (n, counted, below), xs) ->
+      (* [x[j]] is the least term, the greatest one, or a small one *)
+      let count = if o = Op.Max then 1 else if counted then 9 else n in
+      (* A maximum past 64 bits has no machine value. *)
+      let over = if o = Op.Max && bits = 64 then -1 else over in
+      let under = if o = Op.Max && bits = 64 then min under 0 else under in
+      let least, most = clamps ~bits ~count ~under ~over in
+      let factor = if bits = 64 then 1 else 4 in
+      let held = Dtype.commit_int in
+      let greatest = Bigint.mul most (Bigint.of_int count)
+      and smallest = Bigint.mul least (Bigint.of_int count) in
+      let fits dt = Dtype.equal (held smallest greatest) dt in
+      cover "an accumulator of 32 bits, to its edges"
+        (fits Int32 && Array.mem 3 xs && Array.mem (-3) xs);
+      cover "one past 32 bits by a unit a term" (bits = 32 && not (fits Int32));
+      cover "terms left out past 32 bits" (below <> None && bits > 32);
+      cover "a count known at launch" counted;
+      let size : Ops.sint =
+        if counted then Sym (Ops.variable "n" (value 0) (value 9)) else Int n
+      in
+      let k = weak_reduce_kernel o ~n:size ~below ~least ~most ~factor in
+      let term = function
+        | 3 -> `Int most
+        | -3 -> `Int least
+        | small -> value small
+      in
+      let xs = Array.map term xs in
+      let vars = if counted then [ ("n", n) ] else [] in
+      let want =
+        let vars = List.map (fun (v, n) -> (v, value n)) vars in
+        Interpreter.writes ~vars ~buffers:[ (1, xs) ] k
+      in
+      let got =
+        Run.on_host ~vars (Codegen.to_program k (Lazy.force host)) [ (1, xs) ]
+      in
+      let ran = evaluated k ~vars xs in
+      (* with no term, an element is left open *)
+      let got = List.assoc 0 got in
+      List.iter
+        (fun (_, j, v) ->
+          equal ~msg:"on the host" Dtypes.value v got.(j);
+          equal ~msg:"in the evaluator" Dtypes.value v ran.(j))
+        want)
+
+(* [out[i] = y[count of the x[r] below 3 i]]: a sum that indexes storage. *)
+let weak_sum_indexes =
+  let value v = `Int (Bigint.of_int v) in
+  prop "a sum of weak integers indexes storage" ~count:40
+    Gen.(pair (int_range 1 9) (array ~size:(constant 9) (int_range (-2) 10)))
+    (fun (n, xs) ->
+      let open Ops.O in
+      let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+      let r = Ops.range ~axis_type:Loop (Int n) [ 1 ] in
+      let x = Ops.index (Shape.param ~shape:[ Int 9 ] 1 Int8) [ r ] in
+      let is_below = Ops.cast x Weak_int < i * int 3 in
+      let one = Ops.where is_below (int 1) (int 0) in
+      let count = Ops.reduce one Op.Add [ r ] in
+      let y = Shape.param ~shape:[ Int 10 ] 2 Int32 in
+      let out = Ops.index (Shape.param ~shape:[ Int 4 ] 0 Int32) [ i ] in
+      let k =
+        Ops.sink ~kernel:(Ops.kernel_info ())
+          [ Ops.end_ (Ops.store out (Ops.index y [ count ])) [ i ] ]
+      in
+      let below i =
+        List.length
+          (List.filter (fun r -> Stdlib.(xs.(r) < 3 * i)) (List.init n Fun.id))
+      in
+      let want = Array.init 4 (fun i -> value Stdlib.(100 + below i)) in
+      let ys = Array.init 10 (fun j -> value Stdlib.(100 + j)) in
+      let prg = Codegen.to_program k (Lazy.force host) in
+      let got = Run.on_host prg [ (1, Array.map value xs); (2, ys) ] in
+      equal (array Dtypes.value) want (List.assoc 0 got))
+
+(* [out[i] = 4 (i s)], [i s] read from registers. *)
+let weak_stage =
+  test "a stage of weak integers holds them past 32 bits" (fun () ->
+      let value v = `Int (Bigint.of_int v) in
+      let s = Ops.variable "s" (value 1) (value (1 lsl 34)) in
+      let loop id = Ops.range ~axis_type:Loop (Int 4) [ id ] in
+      let i = loop 0 and r = loop 1 in
+      let opts : Ops.stage_opts =
+        { device = None; addrspace = Reg; keep = Whole }
+      in
+      let products = Ops.stage ~opts Ops.O.(r * s) [ r ] in
+      let out = Ops.index (Shape.param ~shape:[ Int 4 ] 0 Int64) [ i ] in
+      let read = Ops.cast Ops.O.(Ops.index products [ i ] * int 4) Int64 in
+      let k =
+        Ops.sink ~kernel:(Ops.kernel_info ())
+          [ Ops.end_ (Ops.store out read) [ i ] ]
+      in
+      let prg = Codegen.to_program k (Lazy.force host) in
+      List.iter
+        (fun s ->
+          equal (array Dtypes.value)
+            (Array.init 4 (fun i -> value (4 * i * s)))
+            (List.assoc 0 (Run.on_host ~vars:[ ("s", s) ] prg [])))
+        [ 1; 1 lsl 29; 1 lsl 34 ])
+
 (* Errors *)
 
 (* A kernel holds no conditional: only a program's instructions do. *)
@@ -16475,6 +16647,9 @@ let () =
            odd_accumulators;
            unselected_sum;
            weak_max;
+           weak_reduces;
+           weak_sum_indexes;
+           weak_stage;
            vectors;
            Gated_loads.law;
            Gated_loads.on_amd;

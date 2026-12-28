@@ -39,7 +39,7 @@ Ops.MAX	dtypes.i32	-2147483648
 Ops.MAX	dtypes.u32	0
 Ops.MAX	dtypes.i64	-9223372036854775808
 Ops.MAX	dtypes.u64	0
-Ops.MAX	dtypes.weakint	-2147483648
+Ops.MAX	dtypes.weakint	-9223372036854775808
 Ops.MAX	dtypes.f16	-inf
 Ops.MAX	dtypes.bf16	-inf
 Ops.MAX	dtypes.f32	-inf

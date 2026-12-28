@@ -779,6 +779,12 @@ let writes ?(vars = []) ?(params = []) ?(buffers = []) u =
           else None)
         (Ops.toposort ~calls:Enter s)
     in
+    let stated =
+      match Ops.arg (Ops.buf_uop dst) with
+      | Param { vmin_vmax = Some (lo, hi); _ } ->
+          fun v -> Dtype.Value.(lo <= v && v <= hi)
+      | _ -> fun _ -> true
+    in
     let write acc =
       let opened =
         match gate with
@@ -789,6 +795,8 @@ let writes ?(vars = []) ?(params = []) ?(buffers = []) u =
       | `Int i when opened ->
           let write (k, acc) lane =
             match value lane with
+            | #Dtype.value as v when not (stated v) ->
+                invalid_arg "a store leaves the bounds that its storage states"
             | #Dtype.value as v -> (k + 1, (slot, Bigint.to_int i + k, v) :: acc)
             | `Invalid -> (k + 1, acc)
           in
@@ -828,10 +836,16 @@ let run ~buffers u =
     let is_ordered u =
       List.exists (fun u -> Ops.op u = Op.After) (Ops.toposort ~calls:Skip u)
     in
+    let number u = Shape.const_like u (eval ~buffers:memory u) in
     let value u =
       if
         is_read u && Ops.Nodes.cardinal (Ops.ranges u) = 0 && not (is_ordered u)
-      then Some (u, Shape.const_like u (eval ~buffers:memory u))
+      then
+        match Shape.max_shape u with
+        | [ n ] ->
+            let lane k = number (Ops.index u [ Ops.int k ]) in
+            Some (u, Shape.stack (List.init n lane))
+        | _ -> Some (u, number u)
       else None
     in
     replace u (List.filter_map value nodes)
@@ -845,14 +859,8 @@ let run ~buffers u =
         deps @ awaited x
     | _ -> List.concat_map awaited (Ops.src u)
   in
-  (* [u] without the effects it waits for, which ran in their own turn. *)
+  (* [u] without the effects it waits for, which have run. *)
   let alone u =
-    (* A trip of a loop is the constant that replaced its range. *)
-    let has_run d =
-      List.mem (Ops.op d) Op.[ Range; Const ] || Ops.Tbl.mem ran d
-    in
-    if not (List.for_all has_run (awaited u)) then
-      invalid_arg "a store runs before an effect it waits for";
     let bare u =
       if Ops.op u = Op.After then Some (u, Ops.without_after u) else None
     in
@@ -861,11 +869,21 @@ let run ~buffers u =
   let rec perform u =
     run_effect u;
     Ops.Tbl.replace ran u ()
+  and perform_once u =
+    (* A store waits for a trip of a loop too: its range, or the value that
+       replaced it. *)
+    let is_effect = Dtype.equal (Ops.dtype u) Dtype.Void in
+    if is_effect && not (Ops.Tbl.mem ran u) then perform u
   and run_effect u =
     match (Ops.op u, Ops.src u) with
-    | Store, _ -> List.iter write (writes ~buffers:memory (alone u))
-    | Sink, effects -> List.iter perform effects
-    | After, _ :: effects when Ops.is_group u -> List.iter perform effects
+    | Store, _ ->
+        List.iter perform_once (awaited u);
+        List.iter write (writes ~buffers:memory (alone u))
+    | Sink, effects -> List.iter perform_once effects
+    | After, _ :: effects when Ops.is_group u ->
+        (* A turn of the group runs each of its effects anew. *)
+        List.iter (Ops.Tbl.remove ran) effects;
+        List.iter perform_once effects
     | End, body :: ranges ->
         let is_loop r = Ops.axis_type r <> Ops.Axis_type.Upcast in
         ranges |> List.filter is_loop

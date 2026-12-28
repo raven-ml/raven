@@ -1434,6 +1434,24 @@ let needless =
                   (Ops.sink [ Ops.after out [ Ops.store out out ] ]))));
     ]
 
+let stored_weak =
+  test "an argument of weak integers is stored at a type that holds them"
+    (fun () ->
+      let read = Shape.param ~device:cpu ~shape:[ Int 4 ] 1 Int8 in
+      let steps = Ops.O.(Ops.cast read Weak_int * int 1073741824) in
+      let out = Shape.param ~device:cpu ~shape:[ Int 4 ] 0 Int64 in
+      let body =
+        let r = Ops.range (Int 4) [ 0 ] in
+        let at slot =
+          Ops.index (Shape.param ~shape:[ Int 4 ] slot Int64) [ r ]
+        in
+        Ops.sink ~kernel:(Ops.kernel_info ())
+          [ Ops.end_ (Ops.store (at 0) (at 1)) [ r ] ]
+      in
+      let copied = Ops.call body [ out; steps ] in
+      equal (list Dtypes.dtype) [ Int64 ]
+        (new_types (schedule (Ops.sink [ Ops.after out [ copied ] ]))))
+
 (* The storages an inlined stage reads
 
    A value that reads more than three storages stays stored, unless each of its
@@ -4375,6 +4393,7 @@ let () =
          nested_reductions;
          siblings;
          needless;
+         stored_weak;
          storages;
          broadcast_exponentials;
          gathered_broadcast;

@@ -4308,15 +4308,16 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   suite's `get_kernel_graph › values that several kernels compute` (every test),
   and ymir's `aperture-104/compiled-grad` row.
 
-## D165. A weak maximum's identity is its accumulator's least value
+## D165. A weak integer's maximum starts from int64's least value
 
 - **tinygrad:** `uop/ops.py` `identity_element`, whose `Ops.MAX` identity is
   `dt.min`: for `weakint`, of bitsize 800 (`dtype.py` `DTypes.weakint`),
   `-2**799`.
 - **tolk:** `Ops.identity_element`.
-- **Differs:** a maximum over a weak type has as identity the least value of
-  `Dtype.strong` of the type, the width its accumulator is allocated at. A weak
-  maximum arises where a pad's bare fill is all that remains of a committed
+- **Differs:** a maximum of weak integers has as identity the least value of
+  `int64`, which no weak integer that a target computes is below. Its
+  accumulator starts from the least value of its own type (D756). A weak maximum
+  arises where a pad's bare fill is all that remains of a committed
   maximum's operand. In tinygrad such a maximum, gated by an Invalid, takes
   `-2**799`, which `lift_reduce_gate` (`uop/symbolic.py` `lift_reduce_gate`)
   selects where the gate fails, and committing the selection's width
@@ -4327,10 +4328,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   reaches an element the mark is the pad's weak `0`, and compiling raised:
   rune's `a fold wraps integers and holds its float bound` failed.
 - **Pinned by:** the `Codegen` suite (`test/codegen/codegen`): `a maximum of
-  weak integers › is the greatest value it reduces`; `Tolk.Ops ›
-  identity_element › is each operation's identity as identities.golden states
-  › identities.golden`; rune's `Lower_index › folds and assemblies › a fold
-  wraps integers and holds its float bound`.
+  weak integers › is the greatest value it reduces` and `a reduction of weak
+  integers holds each partial result`; `Tolk.Ops › identity_element › is each
+  operation's identity as identities.golden states › identities.golden`; rune's
+  `Lower_index › folds and assemblies › a fold wraps integers and holds its
+  float bound`.
 
 ## D166. A minimum of a minimum against one value is one selection
 
@@ -13158,3 +13160,34 @@ folded to another value.
   loaded at the end of each trip, and so was the one that stood in its place.
 - **Pinned by:** the choices that `test/support/allocation.mli` states, which
   every list of the Regalloc suite keeps.
+
+## D756. A sum of weak integers computes at the width of its bounds
+
+- **tinygrad:** `codegen/__init__.py` `lower_reduce` and `uop/ops.py`
+  `UOp.alloc_like`, whose accumulator takes `strong_dtype` of the reduction's
+  type, `int` for a `weakint`; `UOp._min_max`, which has no case for a `REDUCE`.
+- **tolk:** `Ops.running_bounds` and `Codegen.held`, which commits an
+  accumulator and a local stage; `Shape.alloc` and `Shape.placeholder`, which
+  refuse a weak type, so that what stores a weak node names `Ops.commit_dtype`
+  of it.
+- **Differs:** a sum or a maximum of weak integers over ranges has bounds, a
+  sum's holding each partial result, and is computed at the type they commit it
+  to, as every weak node is: `int32` where that holds them, and `int64` where
+  nothing bounds them, as for a product. The accumulator states the bounds,
+  which its reads have, and what reads it still reads a weak integer. `Spec`
+  refuses storage that states bounds its type does not hold, as the words of a
+  decomposed `int64` would. In tinygrad the accumulator is an `int`, and so is
+  all that is computed from it.
+- **Reason:** (e): `sum (r < 4) of (i s + r)`, stored as an `int64`, was `6,
+  -2147483642, 6, -2147483642` for `s = 2^29`. tinygrad wraps the same kernel.
+  Read without its bounds, a sum that indexes storage would index in 64 bits.
+- **Pinned by:** the Codegen suite's `a reduction of weak integers holds each
+  partial result`, `a sum of weak integers indexes storage` and `a stage of weak
+  integers holds them past 32 bits`; the Ops suite's `vmin and vmax › hold a sum
+  and a maximum of weak integers, at any count of terms` and `are those that
+  storage states, at a read of it`; the Shape suite's `alloc and placeholder
+  refuse a weak type` and `launch passes a weak scalar at a type that holds its
+  bounds`; the Rangeify suite's `an argument of weak integers is stored at a
+  type that holds them`; the Spec suite's `refuses storage that states bounds
+  its type does not hold`; the Decomp_dtype suite's `the words of 64-bit storage
+  state none of its bounds`.

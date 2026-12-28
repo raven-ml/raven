@@ -620,7 +620,7 @@ let store_copied ~which nodes tsink =
       match c with
       | Held b -> (b, [ target b ])
       | Beside b ->
-          let own = alloc ?device:(device st) s (dtype st) in
+          let own = alloc ?device:(device st) s (commit_dtype st) in
           (base own, [ index own over; target b ])
     in
     let e = written x (nth x 0) targets in
@@ -676,7 +676,7 @@ let stage_to_store st =
       invalid_arg "a stage in global memory needs a device"
   | Stage { addrspace = Global; device = Some device; _ }, value :: over ->
       let stored = stored_value st in
-      let buf = alloc ~device (shape st) (dtype stored) in
+      let buf = alloc ~device (shape st) (commit_dtype stored) in
       if is_invalid value then Some buf
       else
         let e = written st stored [ index buf over ] in

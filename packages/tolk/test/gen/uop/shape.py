@@ -245,7 +245,7 @@ def constants_like():
 def storage():
     return UOp.sink(UOp.param(2, dtypes.float, (2, 3, 4), device="CPU"),
                     UOp.param(3, dtypes.half), UOp.param(4, dtypes.float, (4,), vmin_vmax=(0.0, 1.0), name="w", volatile=True),
-                    UOp.placeholder((2, 3), dtypes.weakint, 5), UOp.placeholder((8,), dtypes.float, 6, addrspace=AddrSpace.LOCAL),
+                    UOp.placeholder((2, 3), dtypes.int, 5), UOp.placeholder((8,), dtypes.float, 6, addrspace=AddrSpace.LOCAL),
                     named(UOp.placeholder((4,), dtypes.half, 7, addrspace=AddrSpace.REG), "acc"),
                     UOp.alloc((), dtypes.int, slot=9),
                     UOp.new_buffer("CPU", 4, dtypes.float, 11).view_as((2, 2)))
@@ -284,7 +284,7 @@ def variables_and_binding():
 @graph
 def symbolic_storage():
     n = UOp.variable("n", 1, 8)
-    return UOp.sink(UOp.param(0, dtypes.float, (2, n)), UOp.param(1, dtypes.int, n), UOp.alloc((2, n), dtypes.weakfloat, slot=8))
+    return UOp.sink(UOp.param(0, dtypes.float, (2, n)), UOp.param(1, dtypes.int, n), UOp.alloc((2, n), dtypes.float, slot=8))
 
 
 # Weak constants: graphs before and after pm_uncast_const

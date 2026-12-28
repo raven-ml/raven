@@ -395,6 +395,24 @@ let tensor =
 let program =
   group "program"
     [
+      test "refuses storage that states bounds its type does not hold"
+        (fun () ->
+          let verdict_of dt =
+            let vmin_vmax = (`Int (Bigint.of_int (-1)), `Int Bigint.one) in
+            let held = Shape.alloc ~addrspace:Reg ~vmin_vmax [ Int 1 ] dt in
+            let held = Ops.base held in
+            judge Spec.program
+              (Ops.v Op.Buffer ~src:(Ops.src held) ~arg:(Ops.arg held))
+          in
+          equal verdict (Some true) (verdict_of Int32);
+          equal verdict (Some false) (verdict_of Uint32);
+          let param dt =
+            let vmin_vmax = (`Int (Bigint.of_int (-1)), `Int Bigint.one) in
+            judge Spec.program
+              (Ops.base (Shape.param ~shape:[ Int 1 ] ~vmin_vmax 0 dt))
+          in
+          equal verdict (Some true) (param Int32);
+          equal verdict (Some false) (param Uint32));
       test
         "refuses a call of rows a float apart for a parameter that starts on \
          16 bytes" (fun () ->

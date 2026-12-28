@@ -143,7 +143,8 @@ type param_arg = {
           and for the value a native returns ({!val-native}). *)
   dtype : Dtype.t;  (** The element type. *)
   vmin_vmax : (Dtype.value * Dtype.value) option;
-      (** The least and greatest value of a variable. *)
+      (** The least and greatest value of a variable, or of what storage that
+          states them holds. *)
   name : string option;  (** The name of a variable or a named buffer. *)
   addrspace : Dtype.addr_space;
       (** Where the storage lives; {!Dtype.Alu} for a scalar. *)
@@ -586,8 +587,8 @@ val promo_dtype : t list -> Dtype.t
 
 val identity_element : Op.t -> Dtype.t -> Dtype.const
 (** [identity_element op dt] is the value [e] of type [dt] with [op e x = x] and
-    [op x e = x] for every [x] of type [Dtype.strong dt] ({!Dtype.strong}), the
-    width an accumulator of [dt] takes: [0] for {!Op.Add}, [1] for {!Op.Mul},
+    [op x e = x] for every [x] of type [Dtype.strong dt] ({!Dtype.strong}), or
+    of {!Dtype.Int64} for a weak integer: [0] for {!Op.Add}, [1] for {!Op.Mul},
     and that type's least value for {!Op.Max}. The exceptions are [x = -0.]
     under {!Op.Add}, since [0. + -0.] is [0.], and a NaN [x] under {!Op.Max},
     whose maximum with [e] is [e] or the NaN by the order of the operands
@@ -771,21 +772,23 @@ val vmax : t -> Dtype.value
 
     Bounds follow interval arithmetic through the integer operations, the
     less-than and equality comparisons, selections, casts, bitcasts between
-    integers of one size and the ungated loads from constant tables whose
-    coordinates are all valid; a pad, and a read at a masked coordinate, take in
-    [0]; elsewhere they are the bounds of [u]'s type. A constant is its own
-    bounds, but a NaN, which no bounds hold, and [`Invalid], which has no value,
-    have their type's. A stack's bounds span its elements'. A number reads a
-    boolean as [0] or [1], so a numeric stack or selection with an [`Invalid]
-    element, a boolean, spans [0] and [1] too. A committed integer wraps at its
-    width, and so does a weak integer operand of an operation on one
-    ({!operand_bounds}): an interval that leaves its type moves into it whole
-    where its two ends wrap by the same multiple of 2{^ width}, and is the
-    type's bounds elsewhere. A table holding a NaN has its type's bounds. A
-    selection by an integer comparison [a < b] bounds a branch that is [a]'s
-    value plus a constant, neither sum wrapping, on that branch's side of [b]:
-    [where (x < 3) x (x - 3)] over [x] in [[0, 5]] is in [[0, 2]]. A comparison
-    of floats is never bounded to [true]: a NaN compares false.
+    integers of one size, and the sums and maxima of weak integers over ranges,
+    a sum's holding each of its partial results. A constant table has those of
+    its values, storage those it states, and a load those of what it reads; a
+    pad, and a read at a masked coordinate, take in [0]; elsewhere they are the
+    bounds of [u]'s type. A constant is its own bounds, but a NaN, which no
+    bounds hold, and [`Invalid], which has no value, have their type's. A
+    stack's bounds span its elements'. A number reads a boolean as [0] or [1],
+    so a numeric stack or selection with an [`Invalid] element, a boolean, spans
+    [0] and [1] too. A committed integer wraps at its width, and so does a weak
+    integer operand of an operation on one ({!operand_bounds}): an interval that
+    leaves its type moves into it whole where its two ends wrap by the same
+    multiple of 2{^ width}, and is the type's bounds elsewhere. A table holding
+    a NaN has its type's bounds. A selection by an integer comparison [a < b]
+    bounds a branch that is [a]'s value plus a constant, neither sum wrapping,
+    on that branch's side of [b]: [where (x < 3) x (x - 3)] over [x] in [[0, 5]]
+    is in [[0, 2]]. A comparison of floats is never bounded to [true]: a NaN
+    compares false.
 
     A sum, difference or product of committed floats with finite bounds has
     bounds that hold every rounded result and lie within the exact interval of
@@ -796,6 +799,12 @@ val vmax : t -> Dtype.value
     [a < b] bounds the branch it picks to where that holds. Finite float bounds
     state that a value is not NaN, so a float nothing bounds has infinite
     bounds, in a type without infinities too. *)
+
+val running_bounds : ?lanes:int -> t -> Dtype.value * Dtype.value
+(** [running_bounds ~lanes r] is the bounds of the sum or the maximum [r]
+    ({!Op.Reduce}) of integers, each term of [lanes] of them (default [1]): a
+    sum's hold each of its partial results, computed without wrapping. They are
+    those of [r]'s type for a product and a maximum that may have no term. *)
 
 val operand_bounds : t -> t -> Dtype.value * Dtype.value
 (** [operand_bounds u s] is the bounds of [u]'s source [s] as [u] reads it: an

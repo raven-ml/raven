@@ -903,9 +903,10 @@ let storage =
       test "alloc and placeholder raise for the slot max_int" (fun () ->
           rejects (fun () -> Shape.alloc ~slot:max_int (ints [ 8 ]) Float32);
           rejects (fun () -> Shape.placeholder ~slot:max_int [ 8 ] Float32));
-      test "placeholder commits a weak type" (fun () ->
-          equal dtype Int32
-            (Ops.dtype (Shape.placeholder ~slot:0 [ 4 ] Weak_int)));
+      cases "alloc and placeholder refuse a weak type"
+        ~id:(Format.asprintf "%a" Dtype.pp) Dtype.weaks (fun dt ->
+          rejects (fun () -> Shape.alloc ~slot:0 (ints [ 4 ]) dt);
+          rejects (fun () -> Shape.placeholder ~slot:0 [ 4 ] dt));
       test "placeholder raises for the ALU's address space" (fun () ->
           rejects (fun () ->
               Shape.placeholder ~slot:0 ~addrspace:Alu [ 4 ] Float32));
@@ -1401,6 +1402,22 @@ let launches =
             (slist (pair int (pair int int)) compare)
             (List.mapi (fun i a -> (i, Shape.storage_phase a)) [ a; b; half ])
             (Shape.param_starts (Ops.nth l 0)));
+      test "launch passes a weak scalar at a type that holds its bounds"
+        (fun () ->
+          let bound = `Int (Bigint.of_int (1 lsl 34)) in
+          let least = `Int Bigint.zero in
+          let n =
+            Shape.param ~vmin_vmax:(least, bound) ~addrspace:Alu 1 Int64
+          in
+          let out = Ops.index (Shape.param ~shape:[ Int 4 ] 0 Int64) in
+          let body = Ops.sink ~kernel [ Ops.store (out [ Ops.int 0 ]) n ] in
+          let count = Ops.variable "n" least (`Int (Bigint.of_int 1024)) in
+          let scalar = Ops.O.(count * int 16777216) in
+          let member =
+            Ops.call body [ Ops.new_buffer ~slot:5 cpu 4 Int64; scalar ]
+          in
+          let passed = Ops.nth (Ops.nth (Shape.launch [ member ]) 0) 0 in
+          equal dtype Int64 (Ops.dtype (Ops.nth passed 2)));
       test
         "launch raises for a call that is not of a kernel's sink, or is \
          compiled on its own" (fun () ->

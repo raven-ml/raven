@@ -1172,6 +1172,15 @@ let writes =
             (Interpreter.writes
                ~vars:[ ("r1", int 9); ("i", int 5) ]
                (Ops.end_ (store s i) [ s ])));
+      test "a store outside the bounds its storage states is refused" (fun () ->
+          let held = Shape.alloc ~slot:0 ~vmin_vmax:(int 0, int 7) [ Int 1 ] in
+          let stored v =
+            Ops.store
+              (Ops.index (held Int32) [ Ops.int 0 ])
+              (Ops.int ~dtype:Int32 v)
+          in
+          equal (list write) [ (0, 0, int 7) ] (writes (stored 7));
+          rejects writes (stored 8));
       test "writes raises as eval does" (fun () ->
           rejects writes (store (Ops.int 0) (Ops.cast (var "i") Dtype.Int32)));
       (* a range of no step, which binds nothing *)
@@ -1249,14 +1258,57 @@ let ordered =
   in
   group "run"
     [
-      test "an effect that a store waits for runs once" (fun () ->
+      cases "an effect that a store waits for runs before it, once" ~id:fst
+        [
+          ("listed before it", [ loop; later ]);
+          ("listed after it", [ later; loop ]);
+          ("not listed", [ later ]);
+        ]
+        (fun (_, effects) ->
           equal
             (list (pair Windtrap.int (array value)))
             [ (0, [| int 1; int 1; int 2; int 1 |]) ]
-            (run [ loop; later ]));
-      test "a store before an effect it waits for is refused" (fun () ->
-          rejects run [ later; loop ];
-          rejects run [ later ]);
+            (run effects));
+      cases "a group runs an effect that another of it waits for once a turn"
+        ~id:fst
+        [ ("listed before it", [ 0; 1 ]); ("listed after it", [ 1; 0 ]) ]
+        (fun (_, order) ->
+          let first = add (Ops.after cells [ r ]) (Ops.int 0) in
+          let next = add (Ops.after cells [ first ]) (Ops.int 1) in
+          let turn = Ops.group (List.map (List.nth [ first; next ]) order) in
+          equal
+            (list (pair Windtrap.int (array value)))
+            [ (0, [| int 4; int 4; int 0; int 0 |]) ]
+            (run [ Ops.end_ turn [ r ] ]));
+      test "two vectors that a group swaps are read before either is stored"
+        (fun () ->
+          let half k = Ops.v Op.Shrink ~src:[ cells; Ops.int k; Ops.int 2 ] in
+          let copy k k' = Ops.store (half k) (Ops.load (half k') []) in
+          equal (array value)
+            [| int 3; int 4; int 1; int 2 |]
+            (List.assoc 0
+               (Interpreter.run
+                  ~buffers:[ (0, [| int 1; int 2; int 3; int 4 |]) ]
+                  (Ops.sink [ Ops.group [ copy 0 2; copy 2 0 ] ]))));
+      test "a sum's store adds each trip to what it cleared" (fun () ->
+          let total = Shape.alloc ~slot:1 ~addrspace:Reg [ Int 1 ] Int32 in
+          let at u = Ops.index u [ Ops.int 0 ] in
+          let i = Ops.range (Int 4) [ 1 ] in
+          let cleared = Ops.after total [ i ] in
+          let cleared = Ops.store (at cleared) (Ops.int ~dtype:Int32 0) in
+          let running = at (Ops.after total [ cleared; r ]) in
+          let term = Ops.cast Ops.O.(i + r) Int32 in
+          let sum = Ops.store running Ops.O.(Ops.load running [] + term) in
+          let summed = Ops.after total [ Ops.end_ sum [ r ] ] in
+          let read = Ops.load (at summed) [] in
+          let k = Ops.end_ (Ops.store (Ops.index cells [ i ]) read) [ i ] in
+          let zeros n = Array.make n (int 0) in
+          equal (array value)
+            [| int 6; int 10; int 14; int 18 |]
+            (List.assoc 0
+               (Interpreter.run
+                  ~buffers:[ (0, zeros 4); (1, zeros 1) ]
+                  (Ops.sink [ k ]))));
     ]
 
 let () =

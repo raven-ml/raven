@@ -3306,20 +3306,21 @@ let take_slot = function
       take_unique s;
       s
 
-let alloc ?slot ?(addrspace = Dtype.Global) ?device new_shape dt =
+let alloc ?slot ?(addrspace = Dtype.Global) ?device ?vmin_vmax new_shape dt =
+  weak_storage dt;
   let slot = take_slot slot in
   let ret =
     v Op.Alloc
       ~src:[ size_src (Some (size_of (to_max_shape new_shape))) ]
-      ~arg:(Param (param_arg ~slot ~addrspace ?device (Dtype.strong dt)))
+      ~arg:(Param (param_arg ~slot ~addrspace ?device ?vmin_vmax dt))
   in
   if List.is_empty new_shape then reshape ret [] else view_as ret new_shape
 
-let alloc_like ?slot ?addrspace u =
-  alloc ?slot ?addrspace (of_ints (max_shape u)) (dtype u)
+let alloc_like ?slot ?addrspace ?vmin_vmax u =
+  alloc ?slot ?addrspace ?vmin_vmax (of_ints (max_shape u)) (commit_dtype u)
 
 let placeholder ?slot ?(addrspace = Dtype.Global) ?phase ?align new_shape dt =
-  let dt = Dtype.strong dt in
+  weak_storage dt;
   let slot = take_slot slot in
   let src = [ size_src (Some (size_of new_shape)) ] in
   let kind =
@@ -3336,7 +3337,7 @@ let placeholder ?slot ?(addrspace = Dtype.Global) ?phase ?align new_shape dt =
 let placeholder_like ?phase ?align u slot =
   if not (all_known (shape u)) then
     invalid_arg "a placeholder needs a shape of known sizes";
-  placeholder ~slot ?phase ?align (max_shape u) (dtype u)
+  placeholder ~slot ?phase ?align (max_shape u) (commit_dtype u)
 
 let param ?shape:new_shape ?device ?vmin_vmax ?name ?(addrspace = Dtype.Global)
     ?(volatile = false) ?phase ?align slot dt =
@@ -3710,10 +3711,7 @@ let launch calls =
   let scalar_param i a =
     if op a = Op.Param then param_like a i
     else
-      param
-        ~vmin_vmax:(vmin a, vmax a)
-        ~addrspace:Dtype.Alu i
-        (Dtype.strong (dtype a))
+      param ~vmin_vmax:(vmin a, vmax a) ~addrspace:Dtype.Alu i (commit_dtype a)
   in
   let params = Tbl.create 16 in
   let first = List.length storage in

@@ -2494,6 +2494,25 @@ let pass =
             (List.map
                (fun ((a : Ops.param_arg), shape) -> (a.dtype, shape))
                (params (decomps on_32_bits k))));
+      test "the words of 64-bit storage state none of its bounds" (fun () ->
+          let least = Bigint.neg (Bigint.shift_left Bigint.one 33) in
+          let vmin_vmax = (`Int least, `Int Bigint.zero) in
+          let held =
+            Shape.alloc ~addrspace:Reg ~vmin_vmax [ Ops.Int 1 ] Int64
+          in
+          let at u = Ops.index u [ Ops.int 0 ] in
+          let stored = Ops.store (at held) (Ops.int ~dtype:Int64 (-3)) in
+          let out = Shape.param ~shape:[ Int 1 ] 0 Int64 in
+          let read = Ops.load (at (Ops.after held [ stored ])) [] in
+          let k = decomps on_32_bits (Ops.sink [ Ops.store (at out) read ]) in
+          equal
+            (list (option (pair value value)))
+            [ None ]
+            (List.filter_map
+               (fun u ->
+                 if Ops.op u = Op.Alloc then Some (Ops.param_arg_of u).vmin_vmax
+                 else None)
+               (Ops.toposort ~calls:Skip k)));
       test "a 64-bit integer variable cannot be emulated" (fun () ->
           let c =
             Ops.variable ~dtype:Int64 "c" (`Int Bigint.zero)

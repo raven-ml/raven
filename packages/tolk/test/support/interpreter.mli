@@ -143,9 +143,10 @@ val writes :
     where it is not [`Invalid]; an [`Invalid] offset writes nothing.
 
     Raises [Invalid_argument] as {!eval} does, or if a store's destination is
-    neither an index of storage by one integer nor a vector of storage, or it
-    stores through a vector a value that is not a stack of the vector's length.
-*)
+    neither an index of storage by one integer nor a vector of storage, it
+    stores through a vector a value that is not a stack of the vector's length,
+    or it writes a value outside the bounds that its storage states
+    ({!Tolk.Ops.type-param_arg}). *)
 
 val run :
   buffers:(int * Dtype.value array) list ->
@@ -159,9 +160,8 @@ val run :
     ({!Tolk.Ops.val-ranges}). A read that names no range of a loop runs before
     the loop, once, as a program's does, unless an {!Tolk.Op.After} orders it.
     Lanes ({!Tolk.Ops.Axis_type.Upcast}) are one trip: each store reads for all
-    of them, then writes them. What a store waits for ({!Tolk.Op.After}) runs in
-    its own turn.
+    of them, then writes them. What a store waits for ({!Tolk.Op.After}) runs
+    before it, once.
 
     Raises [Invalid_argument] as {!writes} does, or if [u] holds an effect other
-    than those, a loop whose end reads storage or a range, or a store whose turn
-    comes before that of an effect it waits for. *)
+    than those or a loop whose end reads storage or a range. *)

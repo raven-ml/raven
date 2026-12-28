@@ -436,19 +436,29 @@ val alloc :
   ?slot:int ->
   ?addrspace:Dtype.addr_space ->
   ?device:Ops.device ->
+  ?vmin_vmax:Dtype.value * Dtype.value ->
   Ops.sint list ->
   Dtype.t ->
   Ops.t
-(** [alloc ~slot shape dt] is call-local storage of [shape], in [slot] (default
-    {!Ops.unique_num}). A given [slot] is taken ({!Ops.take_unique}), so
-    {!Ops.unique_num} returns a greater number afterwards. [slot] must not be a
-    number {!Ops.unique_num} returned for other storage: allocs equal in slot,
-    size, type and device are one node and one storage.
+(** [alloc ~slot ~vmin_vmax shape dt] is call-local storage of [shape], in
+    [slot] (default {!Ops.unique_num}). A given [slot] is taken
+    ({!Ops.take_unique}), so {!Ops.unique_num} returns a greater number
+    afterwards. [slot] must not be a number {!Ops.unique_num} returned for other
+    storage: allocs equal in slot, size, type and device are one node and one
+    storage. [vmin_vmax] bounds every value stored in it
+    ({!Ops.type-param_arg}).
 
-    Raises [Invalid_argument] if [slot] is [max_int]. *)
+    Raises [Invalid_argument] if [dt] is weak ({!Ops.commit_dtype}) or [slot] is
+    [max_int]. *)
 
-val alloc_like : ?slot:int -> ?addrspace:Dtype.addr_space -> Ops.t -> Ops.t
-(** [alloc_like ~slot u] is {!alloc} of [u]'s greatest shape and type. *)
+val alloc_like :
+  ?slot:int ->
+  ?addrspace:Dtype.addr_space ->
+  ?vmin_vmax:Dtype.value * Dtype.value ->
+  Ops.t ->
+  Ops.t
+(** [alloc_like ~slot u] is {!alloc} of [u]'s greatest shape and the type it is
+    stored as ({!Ops.commit_dtype}). *)
 
 val placeholder :
   ?slot:int ->
@@ -458,21 +468,21 @@ val placeholder :
   int list ->
   Dtype.t ->
   Ops.t
-(** [placeholder ~slot shape dt] is a parameter of [shape] and [dt] ([dt]
-    committed, {!Dtype.strong}), or a workgroup's, a thread's or register
-    storage for those address spaces, in [slot] (default {!Ops.unique_num}),
-    whose first element lies [phase] bytes past a multiple of [align] (defaults
-    [0] and [16]; see {!Ops.type-param_arg}). A given [slot] is taken
-    ({!Ops.take_unique}), so {!Ops.unique_num} returns a greater number
-    afterwards.
+(** [placeholder ~slot shape dt] is a parameter of [shape] and [dt], or a
+    workgroup's, a thread's or register storage for those address spaces, in
+    [slot] (default {!Ops.unique_num}), whose first element lies [phase] bytes
+    past a multiple of [align] (defaults [0] and [16]; see
+    {!Ops.type-param_arg}). A given [slot] is taken ({!Ops.take_unique}), so
+    {!Ops.unique_num} returns a greater number afterwards.
 
-    Raises [Invalid_argument] if the address space is the ALU's, [slot] is
-    [max_int], or [phase] and [align] are not as {!Ops.val-param_arg} takes
-    them. *)
+    Raises [Invalid_argument] if [dt] is weak ({!Ops.commit_dtype}), the address
+    space is the ALU's, [slot] is [max_int], or [phase] and [align] are not as
+    {!Ops.val-param_arg} takes them. *)
 
 val placeholder_like : ?phase:int -> ?align:int -> Ops.t -> int -> Ops.t
 (** [placeholder_like ~phase ~align u slot] is a {!placeholder} in [slot] of
-    [u]'s greatest shape and type, at [phase] and [align].
+    [u]'s greatest shape and the type it is stored as ({!Ops.commit_dtype}), at
+    [phase] and [align].
 
     Raises [Invalid_argument] if [u]'s shape has a symbolic size, [slot] is
     [max_int], or [phase] and [align] are not as {!Ops.val-param_arg} takes them

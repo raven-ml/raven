@@ -174,7 +174,7 @@ let storage () =
       Shape.param ~shape:(ints [ 4 ])
         ~vmin_vmax:(f 0., f 1.)
         ~name:"w" ~volatile:true 4 Float32;
-      placeholder ~slot:5 [ 2; 3 ] Weak_int;
+      placeholder ~slot:5 [ 2; 3 ] Int32;
       placeholder ~slot:6 ~addrspace:Local [ 8 ] Float32;
       named (placeholder ~slot:7 ~addrspace:Reg [ 4 ] Float16) "acc";
       alloc ~slot:9 [] Int32;
@@ -230,7 +230,7 @@ let symbolic_storage () =
     [
       Shape.param ~shape:[ Int 2; Sym n ] 0 Float32;
       Shape.param ~shape:[ Sym n ] 1 Int32;
-      alloc ~slot:8 [ Int 2; Sym n ] Weak_float;
+      alloc ~slot:8 [ Int 2; Sym n ] Float32;
     ]
 
 (* Each golden and the graph built for it. *)

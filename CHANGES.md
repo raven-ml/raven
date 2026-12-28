@@ -243,6 +243,9 @@ covers files.
 
 ### Tolk (new)
 
+- A sum or a maximum of weak integers, those of ranges and sizes, no longer
+  wraps at 32 bits: it computes at the width its bounds need, as other weak
+  integers do.
 - With `GPU_RENDERERS=NVIDIA`, a constant added to a uint32 index cast to int32 no
   longer reads or writes 2^32 elements away where the index is 2^31 or more.
 - With `GPU_RENDERERS=NVIDIA`, a field of bits takes a shift and a mask. On an RTX

@@ -1945,11 +1945,11 @@ let copied axis rs =
   in
   List.mapi copy rs
 
-(* A register buffer, in a kernel of nodes [all], of a value of [u]'s type at
-   each trip of [rs], and the index of such a buffer at a trip. *)
+(* A register buffer, in a kernel of nodes [all], of a value of the type [u] is
+   stored as at each trip of [rs], and the index of such a buffer at a trip. *)
 let buffer all rs u =
   let slot = free_slot [ Op.Buffer; Op.Alloc ] all in
-  Shape.alloc ~slot ~addrspace:Dtype.Reg [ Int (points rs) ] (dtype u)
+  Shape.alloc ~slot ~addrspace:Dtype.Reg [ Int (points rs) ] (commit_dtype u)
 
 let at rs = [ fst (trip rs) ]
 
@@ -1966,7 +1966,7 @@ let panel kernel ~reader { value; inner; _ } =
   let stored = end_ (store (index buf (at copies)) filled) copies in
   let reads =
     substitute ~calls:Skip ~pass:Once reader
-      [ (value, index (after buf [ stored ]) (at inner)) ]
+      [ (value, cast (index (after buf [ stored ]) (at inner)) (dtype value)) ]
   in
   substitute ~calls:Skip ~pass:Once kernel [ (reader, reads) ]
 
@@ -2016,7 +2016,8 @@ let joined ren ~vector kernel sum =
   let trips = copied (axis + (2 * n)) blocks in
   let copy u subs = substitute ~calls:Skip ~pass:Fixed_point u subs in
   let cleared =
-    let zero = const ~dtype:(dtype sum) (identity_element Op.Add (dtype sum)) in
+    let dt = dtype totals in
+    let zero = const ~dtype:dt (identity_element Op.Add dt) in
     end_ (store (index (after totals loops) (at zeros)) zero) zeros
   in
   let added =
@@ -2034,7 +2035,7 @@ let joined ren ~vector kernel sum =
   let adds = List.map at_lanes (Lanes.positions (List.map extent lanes)) in
   let run = end_ (end_ (group adds) (List.map snd together)) trips in
   substitute ~calls:Skip ~pass:Once kernel
-    [ (sum, index (after totals [ run ]) (at inner)) ]
+    [ (sum, cast (index (after totals [ run ]) (at inner)) (dtype sum)) ]
 
 (* The register storage a kernel holds, of a register stage counted apart. *)
 let reg_bytes sink =

@@ -301,6 +301,14 @@ let shared : t =
             addrspace cond = Some Dtype.Alu
             || max_numel (buf_uop cond) = 1
             || is_lanes_flag cond);
+        (* Storage states bounds that its type holds. *)
+        decide
+          (pat [ Op.Buffer; Op.Alloc; Op.Param ] ~allow_any_len:true ~name:"x")
+          "x"
+          (fun x ->
+            match (param_arg_of x).vmin_vmax with
+            | Some (lo, hi) when not (exact (dtype x) [ lo; hi ]) -> Some false
+            | _ -> None);
         (* A parameter of a run of storage names the storage, or a state of it,
            as a second source. *)
         accept (pat [ Op.Param ] ~src:[ p_size ]);

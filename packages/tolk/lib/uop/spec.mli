@@ -54,11 +54,11 @@ val shared : t
       remainders only integers;
     - casts, ranges, indexes with integer indexes, ends of ranges, each listed
       once, and loop back-edges on a scalar boolean condition;
-    - parameters, local and register buffers, binaries, groups of effects
-      ({!Ops.group}), orderings of storage and of scalars after effects, native
-      code ({!Op.Native}) of at most one source, calls of opaque bodies whose
-      arguments start where their parameters assume ({!Shape.storage_phase}),
-      and barriers;
+    - parameters, local and register buffers, each stating no bounds but those
+      its type holds, binaries, groups of effects ({!Ops.group}), orderings of
+      storage and of scalars after effects, native code ({!Op.Native}) of at
+      most one source, calls of opaque bodies whose arguments start where their
+      parameters assume ({!Shape.storage_phase}), and barriers;
     - loads and stores through an index or a shrink, a gated load's alternative
       being of the load's type and a store's value of its target's type, and
       stores into storage;

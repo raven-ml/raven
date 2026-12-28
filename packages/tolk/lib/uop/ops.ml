@@ -561,9 +561,11 @@ let identity_element op dt : Dtype.const =
   match op with
   | Op.Add -> Dtype.const dt (`Int Bigint.zero)
   | Op.Mul -> Dtype.const dt (`Int Bigint.one)
-  (* A weak type has no least value: a weak integer's minimum is that of its
-     800-bit place in the lattice, which no integer holds. *)
-  | Op.Max -> Dtype.const dt (Dtype.min (Dtype.strong dt) :> Dtype.const)
+  (* A weak integer has no width and so no least value: that of its 800-bit
+     place in the lattice is one no integer holds. *)
+  | Op.Max ->
+      let dt' = if Dtype.equal dt Dtype.Weak_int then Dtype.Int64 else dt in
+      Dtype.const dt (Dtype.min dt' :> Dtype.const)
   | op -> invalid_argf "%s has no identity element" (Op.name op)
 
 (* Hash-consing *)
@@ -2480,15 +2482,16 @@ let unbounded dt : Dtype.value * Dtype.value =
   if Dtype.is_float dt then (`Float Float.neg_infinity, `Float Float.infinity)
   else (Dtype.min dt, Dtype.max dt)
 
-(* The bounds of a read of [dt] from the storage [b]: those of its values if [b]
-   is a constant table without NaN, its type's otherwise. *)
+(* The bounds of the values of [dt] that the constant table [b] holds: the
+   type's if it holds a NaN, or nothing. *)
 let table_bounds dt b =
-  match b with
-  | { op = Op.Binary; arg = Bytes bytes; _ } ->
+  match b.arg with
+  | Bytes bytes ->
       let values = table_values dt bytes in
-      if List.exists is_nan_value values then unbounded dt else extremes values
-  | { op = Op.Binary; _ } -> invalid_arg "a constant table needs bytes"
-  | _ -> unbounded dt
+      if List.is_empty values || List.exists is_nan_value values then
+        unbounded dt
+      else extremes values
+  | _ -> invalid_arg "a constant table needs bytes"
 
 (* A number reads a boolean as 0 or 1. An Invalid branch of a numeric selection
    or stack is a boolean. *)
@@ -2804,23 +2807,22 @@ and node_bounds u =
   | Op.Stack, _ when not (List.is_empty u.src) ->
       let los, his = List.split (List.map bounds u.src) in
       (fst (extremes los), snd (extremes his))
-  (* an ungated load from a constant table, every coordinate valid, is one of
-     its values *)
-  | Op.Load, _ -> (
-      match u.src with
-      | [ i ] when i.op = Op.Index && not (masked_read i) ->
-          table_bounds dt (buf_uop i)
-      | _ -> unbounded dt)
+  | Op.Load, _ -> ( match u.src with [ at ] -> bounds at | _ -> unbounded dt)
+  (* a table of bytes, and one read at another type *)
+  | Op.Binary, _ -> table_bounds dt u
+  | Op.Bitcast, _ when (src0 ()).op = Op.Binary -> table_bounds dt (src0 ())
   | Op.Const, Const ((`Bool _ | `Int _) as c) -> (c, c)
   | Op.Const, Const (`Float x) when not (Float.is_nan x) -> (`Float x, `Float x)
   (* a pad adds zeros, as does a read at a masked coordinate *)
   | Op.Pad, _ -> with_zero (bounds (src0 ()))
-  | Op.Index, _ when masked_read u -> with_zero (bounds (src0 ()))
+  | (Op.Index | Op.Shrink), _ when masked_read u -> with_zero (bounds (src0 ()))
   | ( ( Op.Index | Op.Stage | Op.After | Op.Detach | Op.Copy
       | Op.Contiguous_backward ),
       _ ) ->
       bounds (src0 ())
   | op, _ when Op.Set.mem op Op.Set.movement -> bounds (src0 ())
+  | Op.Reduce, Reduce { num_axes = 0; _ } when Dtype.equal dt Dtype.Weak_int ->
+      running_bounds u
   | Op.Trunc, _ ->
       let trunc = function `Float x -> `Float (Float.trunc x) | v -> v in
       let lo, hi = bounds (src0 ()) in
@@ -2835,6 +2837,22 @@ and node_bounds u =
       | Some b -> b
       | None -> unbounded dt)
   | _ -> unbounded dt
+
+(* A range counts from 0, by its trips or in lanes. *)
+and running_bounds ?(lanes = 1) r =
+  let zero = Value.of_int 0 and one = Value.of_int 1 in
+  let runs r =
+    r.op <> Op.Range || Value.( <= ) one (fst (min_max (first r.op r.src)))
+  in
+  let trips n r = Value.(n * (snd (min_max r) + one)) in
+  match (r.arg, r.src) with
+  | Reduce { op = Op.Add; _ }, x :: ranges ->
+      let lo, hi = min_max x in
+      let n = List.fold_left trips (Value.of_int lanes) ranges in
+      (Value.min zero Value.(lo * n), Value.max zero Value.(hi * n))
+  | Reduce { op = Op.Max; _ }, x :: ranges when List.for_all runs ranges ->
+      min_max x
+  | _ -> unbounded r.dtype
 
 (* [selected c holds (lo, hi) t] is [t]'s bounds [(lo, hi)] narrowed to where
    [c] is [holds], which selects [t]. Where a float comparison [a < b] holds,

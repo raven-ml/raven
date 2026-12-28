@@ -452,17 +452,35 @@ let merge_reduce_ends sink =
   | [] -> None
   | subs -> Some (substitute ~calls:Skip ~pass:Fixed_point sink subs)
 
+(* The type of storage of weak integers in [(lo, hi)], and the bounds it states:
+   its reads keep them, and so does what is computed from its reads. *)
+let held (lo, hi) =
+  let dt = Dtype.commit_int (Dtype.Value.to_z lo) (Dtype.Value.to_z hi) in
+  (dt, if exact dt [ lo; hi ] then Some (lo, hi) else None)
+
+(* [r] at the type of its accumulator, and what that states. *)
+let accumulated r =
+  if not (Dtype.equal (dtype r) Dtype.Weak_int) then (r, None)
+  else
+    let op, num_axes = reduce_arg r and x = nth r 0 in
+    let lanes = Helpers.prod (List.take num_axes (max_shape x)) in
+    let dt, stated = held (running_bounds ~lanes r) in
+    let from_least (_, hi) = (Dtype.min dt, hi) in
+    let stated = if op = Op.Max then Option.map from_least stated else stated in
+    (replace r ~src:(cast x dt :: srcs r), stated)
+
 (* A reduction is read from an accumulator, which each trip of the loops around
    it sets to the operation's identity. *)
-let lower_reduce (slots, ren) r =
+let lower_reduce (slots, ren) weak =
+  let r, vmin_vmax = accumulated weak in
   let op, _ = reduce_arg r and rngs = srcs r in
   let is_around u = not (List.memq u rngs) in
   let around = List.filter is_around (Nodes.to_list (ranges (nth r 0))) in
-  let acc = alloc_like ~slot:(slots ()) ~addrspace:Dtype.Reg r in
+  let acc = alloc_like ~slot:(slots ()) ~addrspace:Dtype.Reg ?vmin_vmax r in
   let init = store (after acc around) (const (identity_element op (dtype r))) in
   let running = after acc (init :: rngs) in
   let combined = store running (Unrolled.reduce ~into:running ren r) in
-  Some (load (after acc [ end_ combined rngs ]) [])
+  Some (cast (load (after acc [ end_ combined rngs ]) []) (dtype weak))
 
 (* What leaves a loop for each reduction that is left. The reductions of lanes
    alone are lowered: only what they become tells which ranges a reader of some
@@ -545,15 +563,19 @@ let add_local_buffer slots x =
         (Nodes.to_list (ranges x))
   in
   let extent u = Int (Dtype.Value.to_int (vmax u) + 1) in
+  let dt, vmin_vmax =
+    if Dtype.equal (dtype x) Dtype.Weak_int then held (vmin x, vmax x)
+    else (commit_dtype x, None)
+  in
   let buf =
-    alloc ~slot:(slots ()) ~addrspace
+    alloc ~slot:(slots ()) ~addrspace ?vmin_vmax
       (List.map extent locals @ List.map (fun n -> Int n) (max_shape x))
-      (dtype x)
+      dt
   in
   let stored =
     end_ (store (index buf (locals @ srcs x)) (nth x 0)) (ended_ranges x)
   in
-  Some (index (after buf [ stored ]) locals)
+  Some (cast (index (after buf [ stored ]) locals) (dtype x))
 
 let pm_add_local_buffers =
   pm (fun () ->

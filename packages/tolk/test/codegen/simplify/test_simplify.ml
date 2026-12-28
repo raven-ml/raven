@@ -670,7 +670,7 @@ let effects =
         (fun (_, stored) ->
           let r = range 8 0 and zero = Ops.int 0 in
           let cell =
-            Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] Dtype.Weak_int
+            Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] Dtype.Int32
           in
           let count = Ops.index (Ops.after cell [ r ]) [ zero ] in
           (* The store runs in the loop by the storage it stores to as well. *)
