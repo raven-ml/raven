@@ -758,8 +758,9 @@ module Minimize : sig
       not scale, and rounding inside [g], as where a product in its gradient
       leaves the normal floats, changes the readings. Their first step is [−∇f]:
       where it is below [x]'s ulps their search may find no trial that moves
-      [x], and the lane then ends [Stalled] at its start: multiply [f] by a
-      constant that brings its curvature near 1.
+      [x], and where it is too long by many orders of magnitude the search may
+      spend its trials far from [x], and the lane then ends [Stalled] at its
+      start: multiply [f] by a constant that brings its curvature near 1.
 
       {b Derivative.} The answer is stated as the zero of rune's gradient of [f]
       through {!Rune.root}, so its derivative is [−H⁻¹ ∂θ∇f] through every

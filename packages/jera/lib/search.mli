@@ -108,9 +108,11 @@ val wolfe :
     bracket is at most [shortest] wide, per lane. The result is the accepted
     payload or, when the search ended without one, the one of least merit that
     met the sufficient decrease; whether a lane found either; whether its search
-    ended without an accepted payload; the trials each lane took; and, where
-    they closed a bracket, the merit's curvature [(φ' h − φ' 0) / h] over it,
-    [h] its end that is not the payload's, NaN elsewhere. *)
+    ended without an accepted payload; the trials each lane took; and, where its
+    bracket closed to at most [shortest], the merit's curvature
+    [(φ' h − φ' 0) / h] at [h], the bracket's end that is not the payload's. It
+    is NaN elsewhere: a search that spent its trials with its bracket still open
+    knows [φ]'s slopes far from 0 alone. *)
 
 (** {1:iterations Iterations} *)
 

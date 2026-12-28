@@ -317,12 +317,17 @@ let wolfe p dtype ~trials ~running ~first ~longest ~shortest ~phi0 ~slope0 trial
   let la, _ = s.lo in
   let found = Nx.logical_and running (Nx.greater_s la 0.) in
   let h, (_, slope) = s.hi in
+  (* A search can spend its trials with its bracket still far wider than
+     [shortest]: the curvature over it is the merit's far from 0. *)
+  let closed =
+    Nx.logical_and s.zoom (Nx.less_equal (Nx.abs (Nx.sub h la)) shortest)
+  in
   let bend = Nx.div (Nx.sub slope slope0) h in
   ( s.at,
     found,
     Nx.logical_and running (Nx.logical_not s.settled),
     s.tries,
-    Nx.where s.zoom bend (Nx.full_like bend Float.nan) )
+    Nx.where closed bend (Nx.full_like bend Float.nan) )
 
 
 (* Iterations

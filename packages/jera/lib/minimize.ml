@@ -1066,8 +1066,9 @@ let fix (st : Solution.status) _ =
   | Stalled ->
       "The line search found no decrease, the step was not downhill, or the \
        linear solve failed: the minimum may be below f's rounding, f may be \
-       scaled too small for a step to move x, its gradient may not be smooth, \
-       or linear may not suit its Hessian."
+       scaled too small for a step to move x or too large for a search to come \
+       back to it, its gradient may not be smooth, or linear may not suit its \
+       Hessian."
   | Not_finite -> "f or its gradient is not finite at the start."
   | Converged | Not_bracketed -> ""
 

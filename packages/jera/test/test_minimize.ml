@@ -67,11 +67,17 @@ let objective a b x =
 let gradient a b x = Nx.sub (Nx.add (Nx.matmul a x) (Nx.tanh x)) b
 let hessian a x = Nx.add a (Nx.diag (Nx.square (Nx.recip (Nx.cosh x))))
 
-let quasi_newton =
+(* A float dtype and a scale. *)
+type any = Any : (float, 'b) Nx.dtype * float -> any
+
+(* The quasi-Newton methods, at any dtype. *)
+let quasi_newtons () =
   [
     ("bfgs", Minimize.bfgs ~linear:Linear.dense);
     ("lbfgs", Minimize.lbfgs ~memory:3 ~linear:Linear.dense);
   ]
+
+let quasi_newton = quasi_newtons ()
 
 let newtons =
   [
@@ -1096,6 +1102,33 @@ let error_tests =
                  (Minimize.solve one m ?lo ~tol:(Tol.rel 1e-6) ~budget:200 f
                     (vec [| 3.; 1. |]))))
           quasi_newton);
+    cases "an f too steep for its first search does not converge far off"
+      ~id:(fun (Any (dtype, c)) -> Format.asprintf "%a, %g" Nx.Dtype.pp dtype c)
+      [
+        Any (Nx.float32, 1e22);
+        Any (Nx.float32, 1e23);
+        Any (f64, 1e48);
+        Any (f64, 1e60);
+        Any (f64, 1e110);
+      ]
+      (fun (Any (dtype, c)) ->
+        (* The first step, [−∇f], is so long that the search spends its trials
+           far from the start, where the function is a quartic's, and steeper
+           than at the start by orders of magnitude. *)
+        let f v = Nx.mul_s (rosenbrock v) (c /. 2.) in
+        let vec a = Nx.create dtype [| 2 |] a in
+        List.iter
+          (fun (name, m) ->
+            let s =
+              Minimize.solve Nx.Ptree.tensor m ~tol:(Tol.rel 1e-4) ~budget:200 f
+                (vec [| -1.2; 1. |])
+            in
+            if Oracle.status s = Converged then
+              equal ~msg:name
+                (Oracle.tensor ~abs:1e-2 ())
+                (vec [| 1.; 1. |])
+                (Solution.best s))
+          (quasi_newtons ()));
     test "a start an ulp from the minimum converges" (fun () ->
         (* [49 x² / 2 − x + (y + 1)² / 2] from [x] = 1/49 rounded, where its
            slope is [−ε / 2], and [y] at its minimum −1, or held at the bound 1
