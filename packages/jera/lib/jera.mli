@@ -633,14 +633,15 @@ module System : sig
       does.
 
       {b Method.} {!newton}'s search, with each lane's step a [k × k] direct
-      solve of [jacobian], checked against the backward error of an LU
-      factorisation as {!Linear.dense} checks, and its own line search and
-      status. {b Error.} As {!solve}'s, per lane. {b Cost.} One evaluation of
-      [f] and [jacobian] and a batch of [k × k] factorisations per iteration,
-      plus the line search's trials. {b Derivative.} Each lane's implicit one,
-      [−J⁻¹ ∂f/∂θ] with [J] rune's derivative of [f], whose blocks it probes
-      with [k] products in every lane at once; it checks its solution with one
-      more product and raises [Invalid_argument] where [f] read another lane.
+      solve of [jacobian], checked against {!Linear.dense}'s bound with the sums
+      [Σᵢⱼ |Aᵢⱼ| |uⱼ|] and [Σᵢ |rᵢ|] in place of [‖A‖ ‖u‖] and [‖r‖], and its
+      own line search and status. {b Error.} As {!solve}'s, per lane. {b Cost.}
+      One evaluation of [f] and [jacobian] and a batch of [k × k] factorisations
+      per iteration, plus the line search's trials. {b Derivative.} Each lane's
+      implicit one, [−J⁻¹ ∂f/∂θ] with [J] rune's derivative of [f], whose blocks
+      it probes with [k] products in every lane at once; it checks its solution
+      with one more product and raises [Invalid_argument] where [f] read another
+      lane.
 
       {[
       (* u + d u = x for each point of [x], shape [n; 2] *)

@@ -109,6 +109,25 @@ val prepare :
     factors the matrix once, so each right-hand side costs the substitutions and
     the check. *)
 
+val backward : float
+(** The constant [c] of {!dense}'s bound. *)
+
+val matrix_norm : int -> (float, 'q, 'd) Nx.t -> (float, 'q, 'd) Nx.t
+(** [matrix_norm n a] is, per lane, the Frobenius norm of the [n × n] matrices
+    [a / n], which is finite exactly where the entries of [a] are. *)
+
+val direct_check :
+  (float, 'q) Nx.dtype ->
+  int ->
+  (float, 'q, 'd) Nx.t ->
+  (float, 'q, 'd) Nx.t ->
+  (float, 'q, 'd) Nx.t ->
+  (float, 'q, 'd) Nx.t ->
+  (float, 'q, 'd) Nx.t * 'd Nx.bool_t
+(** [direct_check dtype n norm x r miss] is, per lane, {!dense}'s bound on
+    [‖a x − r‖] for the solution [x] of [a x = r], [norm] the {!matrix_norm} of
+    [a]'s matrix, and whether [x] is finite and [miss] at most the bound. *)
+
 val preconditioner :
   string -> ('x, 'd) Nx.Ptree.t -> 'x t -> ('x -> 'v) -> ('v -> 'x) -> 'v -> 'v
 (** [preconditioner fn x s ravel unravel] is [s]'s preconditioner on the vectors

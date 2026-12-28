@@ -1301,6 +1301,34 @@ let lane_tests =
           (Rune.grad'
              (fun b -> Nx.sum (Solution.get (in_lanes a b (Nx.zeros_like z))))
              b));
+    test "a field applied as a product Bᵀ (B x) has its derivative" (fun () ->
+        (* B's columns are orthogonal, so BᵀB is diag(4, 30 size²), whose second
+           row the product rounds by [ε size], far above its entries' share. *)
+        let size = 1e-6 in
+        let b =
+          Nx.stack ~axis:1
+            [
+              Nx.ones f64 [| 4 |];
+              vec (Array.map (( *. ) size) [| -4.; -1.; 2.; 3. |]);
+            ]
+        in
+        let y = Nx.create f64 [| 1; 4 |] [| -1.55; -0.45; 0.35; 1.65 |] in
+        let second = 30. *. size *. size in
+        let jacobian _ = Nx.create f64 [| 1; 2; 2 |] [| 4.; 0.; 0.; second |] in
+        let answer theta =
+          Nx.sum
+            (Solution.get
+               (System.lanes
+                  ~tol:(Tol.v ~rel:1e-9 ~abs:1e-9)
+                  ~budget:30 ~jacobian
+                  (fun x ->
+                    Nx.sub (Nx.matmul (Nx.matmul x (Nx.transpose b)) b) theta)
+                  (Nx.zeros f64 [| 1; 2 |])))
+        in
+        equal
+          (Oracle.tensor ~rel:1e-8 ())
+          (Nx.create f64 [| 1; 2 |] [| 0.25; 1. /. second |])
+          (Rune.grad' answer (Nx.matmul y b)));
     test "a field that mixes lanes raises in the derivative" (fun () ->
         let mixed b x =
           Nx.sub (Nx.add x (Nx.mul_s (Nx.flip ~axes:[ 0 ] x) 0.1)) b
@@ -1322,6 +1350,22 @@ let lane_tests =
                         (System.lanes ~tol:tight ~budget:30 ~jacobian (mixed b)
                            (Nx.zeros f64 [| 2; 1 |])))))
               (Nx.create f64 [| 2; 1 |] [| 1.; 2. |])));
+    test "a lane at its zero converges under a Jacobian of 2⁶⁰⁰" (fun () ->
+        (* The squares of the Jacobian are past the largest float, and the zero
+           step solves its system all the same. *)
+        let s = Float.ldexp 1. 600 in
+        let a = Nx.create f64 [| 1; 2; 2 |] [| 4.; 0.; 1.; 4. |] in
+        let a = Nx.mul_s a s in
+        let f x =
+          Nx.reshape [| 1; 2 |] (Nx.matmul a (Nx.reshape [| 1; 2; 1 |] x))
+        in
+        let st =
+          System.lanes ~tol:tight ~budget:50
+            ~jacobian:(fun _ -> a)
+            f
+            (Nx.create f64 [| 1; 2 |] [| 1.; 2. |])
+        in
+        equal (Oracle.tensor ()) (Nx.zeros f64 [| 1; 2 |]) (Solution.get st));
     test "a lane far from its zero whose line search fails stalls" (fun () ->
         (* The map contracts by 0.001 over the step from 2, which leaves 1 the
            bound 0.001 / 0.999, twice the tolerance of 5 · 10⁻⁴. The step from

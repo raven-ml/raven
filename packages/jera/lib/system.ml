@@ -371,24 +371,22 @@ let batched a b =
 let product a u =
   Num.matvec a u
 
-(* The backward error of an LU solve of [a u = b], per lane. Below the normal
-   floats a product rounds by up to half the subnormals' spacing [η = tiny ε]
-   whatever its size, so the bound adds [(|a| + 1) η] to the relative part. *)
+(* The bound on the residual of an LU solve of [a u = b], per lane, whose
+   product is the matrix's own: [c k ε (Σᵢⱼ |aᵢⱼ| (|uⱼ| + tiny) + Σᵢ |bᵢ| +
+   tiny)]. Scaling the columns changes no pivot, so LU's bound holds at every
+   scaling of them, and a large column admits no error in the other unknowns. [c
+   k ε] is applied before the sums, which stay in the floats' range where [a u]
+   does. They take a fixed order, as the search's do. *)
 let backward_bound a u b =
-  let k = Nx.dim (-1) b in
-  let dtype = Nx.dtype b in
-  let lanes = Array.sub (Nx.shape a) 0 (Nx.ndim a - 2) in
-  let frobenius =
-    Nx.sqrt
-      (Nx.reshape lanes
-         (Num.sum_rows (Nx.reshape [| -1; k * k |] (Nx.square a))))
-  in
-  let eps = Num.eps dtype in
-  Nx.mul_s
-    (Nx.add
-       (Nx.mul_s (Nx.add (Nx.mul frobenius (Num.norm u)) (Num.norm b)) eps)
-       (Nx.mul_s (Nx.add_s frobenius 1.) (Num.tiny dtype *. eps)))
-    (16. *. float k)
+  let k = Nx.dim (-1) b and dtype = Nx.dtype b in
+  let scale = Linear.backward *. float k *. Num.eps dtype in
+  let tiny = Num.tiny dtype in
+  let u = Nx.mul_s (Nx.add_s (Nx.abs u) tiny) scale in
+  let products = Nx.mul (Nx.abs a) (Nx.unsqueeze ~axes:[ -2 ] u) in
+  let sum v = Nx.reshape (Num.lanes b) (Num.sum_rows v) in
+  Nx.add
+    (sum (Nx.reshape [| -1; k * k |] products))
+    (Nx.add_s (sum (Num.rows (Nx.mul_s (Nx.abs b) scale))) (scale *. tiny))
 
 let blocks fn op b =
   let k = Nx.dim (-1) b in
@@ -405,11 +403,11 @@ let blocks fn op b =
     let a = Nx.stack ~axis:(-1) (List.init k (fun j -> op (basis j))) in
     let u = batched a b in
     let miss = Num.norm (Nx.sub (op u) b) in
-    let fine =
-      Nx.logical_or
-        (Nx.logical_not (Search.finite u))
-        (Nx.less_equal miss (Nx.mul_s (backward_bound a u b) 4.))
+    let _, met =
+      Linear.direct_check (Nx.dtype b) k (Linear.matrix_norm k a) u b
+        (Nx.div_s miss 4.)
     in
+    let fine = Nx.logical_or (Nx.logical_not (Search.finite u)) met in
     Nx.check Nx.Ptree.unit fine () (fun i () ->
         Invalid_argument
           (Printf.sprintf
@@ -454,12 +452,10 @@ let lanes ~tol ~budget ~jacobian f guess =
     let delta = batched a (Nx.neg fx) in
     let jd = product a delta in
     let miss = Num.norm (Nx.add jd fx) in
+    let bound = backward_bound a delta fx in
     let failed =
-      Nx.logical_or
-        (Nx.logical_not
-           (Search.finite (Nx.reshape (Array.append lanes [| k * k |]) a)))
-        (Nx.logical_not
-           (Nx.less_equal miss (backward_bound a delta (Nx.neg fx))))
+      Nx.logical_not
+        (Nx.logical_and (Nx.isfinite bound) (Nx.less_equal miss bound))
     in
     (delta, jd, failed)
   in
