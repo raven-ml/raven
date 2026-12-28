@@ -11228,7 +11228,7 @@ folded to another value.
 - **tinygrad:** `codegen/late/regalloc.py` `LinearScanRegallocContext`, which
   merges no registers: an instruction may take its first operand's physical
   register.
-- **tolk:** `Regalloc.allocate` (`merge_copies`).
+- **tolk:** `Regalloc.allocate` (`merge_units`).
 - **Differs:** the two registers of a copy become one where neither is written
   while the other holds another value still to be read, and the copy leaves the
   list. So do, after the copies, those of an operand and the result of an

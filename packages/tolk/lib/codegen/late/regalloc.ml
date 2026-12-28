@@ -38,7 +38,7 @@ let units_of r = List.init (Isa.units r) (Isa.part r)
 
    [read_lines] finds the units of the registers that each line names, each unit
    of one file. Each file is then allocated in turn: [lives_of] finds the lines
-   of its units and where each is live, [merge_copies] makes some of them one,
+   of its units and where each is live, [merge_units] makes some of them one,
    [scan] gives each a physical unit line by line, and [find_stores] finds the
    lines after which a unit is stored in its home. The moves beside a line,
    which fill units before it and store them after it, are of the line, so that
@@ -308,13 +308,14 @@ let lives_of lines count =
    longer may be, and each unit of the one becomes one with the unit at its
    place in the other.
 
-   So do, once the copies are merged, the result of an instruction and an
-   operand it may write over, the first that can, where the operand is written
-   more than once and both have one length: a sum that takes several steps
-   between its copies stays in one register. An instruction that must write over
-   its first operand would copy it, so there the result may be the one written
-   more than once. Where neither is, the scan gives the result that operand's
-   register, and the two keep their own homes. *)
+   So do, once no copy merges any more and by the lives that this leaves, the
+   result of an instruction and an operand it may write over, the first that
+   can, where the operand is written more than once and both have one length: a
+   sum that takes several steps between its copies stays in one register. An
+   instruction that must write over its first operand would copy it, so there
+   the result may be the one written more than once. Where neither is, the scan
+   gives the result that operand's register, and the two keep their own
+   homes. *)
 
 (* The lines of a unit that may become one with others. *)
 type web = {
@@ -351,8 +352,12 @@ let most_taken lines =
   let most, widest = Array.fold_left count (1, 1) lines in
   (most - 1) * widest
 
-(* Merges the copies of [lines], and is whether any is gone. *)
-let merge_copies (isa : Isa.t) lines (lives : Lives.t) =
+(* What is merged: copies until none is, then steps. *)
+type joined = Copies | Steps
+
+(* Merges the units that the [joined] of [lines] join, and is whether any lines
+   changed, whose lives are then others. *)
+let merge_units joined (isa : Isa.t) lines (lives : Lives.t) =
   let webs = Hashtbl.create 16
   and is_any = ref (Array.exists is_merged lines) in
   let taken = lazy (most_taken lines) in
@@ -491,15 +496,13 @@ let merge_copies (isa : Isa.t) lines (lives : Lives.t) =
     Array.length s.run.units = Array.length d.run.units
     && (is_rewritten s || (Isa.is_over_first writes && is_rewritten d))
   in
-  let merge_copy l =
-    if Isa.is_copy l.node then merge (fun _ _ -> true) (isa.writes l.node) l
-  in
-  let merge_step l =
+  let merge_line l =
     let writes = isa.writes l.node in
-    merge (is_step writes) writes l
+    match joined with
+    | Copies -> if Isa.is_copy l.node then merge (fun _ _ -> true) writes l
+    | Steps -> merge (is_step writes) writes l
   in
-  Array.iter merge_copy lines;
-  Array.iter merge_step lines;
+  Array.iter merge_line lines;
   let is_renamed r = Option.is_some r.merged in
   let merged l =
     if is_merged l then { l with operands = []; results = [] }
@@ -699,7 +702,7 @@ let scan (isa : Isa.t) ~file ~size ~banks ~copies ~new_home lines
     | None -> wanted_in := (-1, n)
   in
   (* The last line where each unit left its register, or was filled. The steps
-     of a sum are one unit ([merge_copies]), so the first of them to leave in a
+     of a sum are one unit ([merge_units]), so the first of them to leave in a
      loop pays there for those after it, whose stores are not counted. *)
   let put_out = Array.make count (-1) in
   let rec any_in first last = function
@@ -1328,10 +1331,15 @@ let allocate ~threads (isa : Isa.t) ctx nodes =
   let allocate_file index file =
     let seen i = seen_by index lines.(i) and count = !count in
     let lines = Helpers.init_array (Array.length lines) ~fill:no_line seen in
-    let lives = lives_of lines count in
-    let is_merged = merge_copies isa lines lives in
-    (* A copy that is gone reads nothing. *)
-    let lives = if is_merged then lives_of lines count else lives in
+    let merged joined lives = merge_units joined isa lines lives in
+    (* A copy that is gone reads nothing, which may let another merge, or a
+       step. Each round but the last leaves fewer units or fewer copies, so
+       there is a last. *)
+    let rec merge_copies lives =
+      if merged Copies lives then merge_copies (lives_of lines count) else lives
+    in
+    let lives = merge_copies (lives_of lines count) in
+    let lives = if merged Steps lives then lives_of lines count else lives in
     let new_home = new_home file in
     let copies = match file.overflow with Refused -> false | _ -> true in
     scan isa ~file:index ~size:(size file) ~banks:file.banks ~copies ~new_home

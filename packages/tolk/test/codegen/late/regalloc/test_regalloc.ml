@@ -1072,6 +1072,45 @@ let over_a_sum_read_second () =
   equal int ~msg:"moves in the loop" 0 (count "mov" (in_loop after));
   equal (list int) [ 12; 9 ] (last_stored 2 after)
 
+(* [x], written twice, is read by [y] and then by a copy that nothing reads. The
+   copy is gone, so [y] is a step of [x]: each leaves its register for the
+   values of a [crowd], and both for one slot. *)
+let read_by_a_copy_that_is_gone () =
+  let value slot a b = Ops.ins ~regs:[ vreg slot ] a "away" [ b ] in
+  let write x = Ops.ins ~dtype:Void output "st" [ x ] in
+  let c = made (-1) 7 in
+  let first = value (-2) c c in
+  let x = value (-2) c first in
+  let y = Ops.ins ~regs:[ vreg (-3) ] x "XOR" [ c ] in
+  let crowd slot =
+    let xs = List.init 3 (fun k -> value (slot - k) c c) in
+    xs @ List.map write xs
+  in
+  let lines =
+    [ output; c; first; write first; x ]
+    @ crowd (-10)
+    @ [ y; Isa.copy ~reg:(vreg (-4)) x ]
+    @ crowd (-20)
+    @ [ write y ]
+  in
+  let after = allocated few lines in
+  let slot u = if Isa.code u = Some "spill" then Some (Ops.nth u 2) else None in
+  let slots = List.filter_map slot after in
+  equal int ~msg:"spills" 2 (List.length slots);
+  equal int ~msg:"slots" 1 (List.length (List.sort_uniq Ops.compare slots))
+
+(* [d] is set to [s], which nothing reads there, and then to [e], made before
+   that. With the first copy gone, [s] is wanted no more where [e] is made. *)
+let set_past_a_copy_that_is_gone () =
+  let s = made (-1) 17 and e = made (-2) 5 in
+  let d = vreg (-3) in
+  let unread = Isa.copy ~reg:d s in
+  let set = Isa.copy ~reg:d e in
+  let use = Ops.ins ~dtype:Void output "st" [ set ] in
+  let after = allocated few [ output; s; e; unread; set; use ] in
+  equal int ~msg:"copies" 0 (count "mov" after);
+  equal (list int) [ 5 ] (last_stored 1 after)
+
 (* A value read after a line that must write the first register. *)
 let read_past_a_fixed_write () =
   let first = [ List.hd (Toy.general few) ] in
@@ -2121,6 +2160,9 @@ let values =
         [ true; false ] over_the_last_read;
       test "of two operands read again, one is copied" over_neither;
       test "a sum read second stays in its register" over_a_sum_read_second;
+      test "a step keeps its sum's slot past a copy that is gone"
+        read_by_a_copy_that_is_gone;
+      test "a copy goes past one that is gone" set_past_a_copy_that_is_gone;
       finds_registers;
     ]
 
