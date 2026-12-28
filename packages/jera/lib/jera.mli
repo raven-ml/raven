@@ -284,6 +284,16 @@ module Linear : sig
       is the magnitude of its residual, per component. A system of no unknowns
       is solved by the empty vector, with one application, the check.
 
+      One rounding escapes the check. Where the largest magnitude of [r] is
+      below [tiny / ε], [tiny] the dtype's least normal float and [ε] its
+      machine epsilon, {!cg} and {!gmres} meet their bound before the subnormals
+      round [u]. That rounding moves [a u] by up to order [‖a‖ n η], [η] the
+      least positive subnormal, which can exceed [‖r‖]. An [a] that is not
+      linear escapes there too. The error is the returned [u]'s all the same,
+      from one more application: where it is too large, scale the system.
+      [tiny / ε] is 1e-292 in float64 and 1e-31 in float32, but 1/16 in float16,
+      where ordinary right-hand sides are below it: read the error of each.
+
       {b Derivative.} The answer is stated as the zero of [a u − r] through
       {!Rune.root}, with the solver as its linear solve: a derivative solves a
       system of [a], or of its transpose in reverse mode, with the same solver,
@@ -326,13 +336,16 @@ module Linear : sig
       application of [a] and of [precondition] per iteration, and [O(n)] other
       work on three vectors. [precondition] approximates the inverse of [a] and
       is symmetric positive-definite itself; [Fun.id] is none. It stops when the
-      residual it carries meets [‖a u − r‖ ≤ rel ‖r‖ + n η], the vectors' norms
-      Euclidean and [η] the dtype's least positive subnormal, which is also
-      its bound, so [r = 0] gives [u = 0] with the check alone. A solution of
-      subnormal magnitude may miss it by its rounding, of order [‖a‖ n η], and
-      end [Stalled]. [budget] iterations end the lane
-      [Budget_spent], and a direction [p] with [pᵀ a p ≤ 0], which no
-      positive-definite [a] has, ends it [Stalled].
+      residual it carries meets [‖a u − r‖ ≤ rel ‖r‖], the vectors' norms
+      Euclidean, so [r = 0] gives [u = 0] with the check alone. Its bound is
+      [rel ‖r‖ + n η], [η] the dtype's least positive subnormal, to which the
+      residual is rounded. It iterates on [r] over a power of two near [r]'s
+      largest magnitude, so the squares of [r] leave the floats' range at no
+      [r], while [a]'s products and the solution must be floats at a right-hand
+      side near 1: an [a] whose inverse is past the largest float ends the lane,
+      whatever [r]. [budget] iterations end the lane [Budget_spent], and a
+      direction [p] with [pᵀ a p ≤ 0], which no positive-definite [a] has, ends
+      it [Stalled].
 
       Raises [Invalid_argument] if [rel] is not in (0, 1) or if [budget < 1]. *)
 
@@ -344,13 +357,12 @@ module Linear : sig
       an application of [a] and of [precondition], orthogonalised twice by
       Gram–Schmidt, then the [u] of least residual in their span; it keeps
       [restart + 1] vectors. Before the first cycle and after each it applies
-      [a] to [u] for the residual, and stops when [‖a u − r‖ ≤ rel ‖r‖ + n η],
-      the vectors' norms Euclidean and [η] the dtype's least positive subnormal,
-      which is also its bound (a solution of subnormal magnitude may miss it by
-      its rounding, as {!cg}'s may), so [r = 0] gives [u = 0] with one
-      application, the check. After [budget / restart] cycles, the lane ends
-      [Budget_spent]. [precondition] approximates the inverse of [a] and of its
-      transpose, as a derivative solves both; [Fun.id] is none.
+      [a] to [u] for the residual, and stops when [‖a u − r‖ ≤ rel ‖r‖], the
+      vectors' norms Euclidean, so [r = 0] gives [u = 0] with one application,
+      the check. Its bound is {!cg}'s, [rel ‖r‖ + n η], and so is the range of
+      [a]. After [budget / restart] cycles, the lane ends [Budget_spent].
+      [precondition] approximates the inverse of [a] and of its transpose, as a
+      derivative solves both; [Fun.id] is none.
 
       Raises [Invalid_argument] if [restart < 1], if [budget < restart] or if
       [rel] is not in (0, 1). *)

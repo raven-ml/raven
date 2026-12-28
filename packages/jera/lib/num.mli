@@ -131,5 +131,5 @@ val norm : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
 
 val power : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
 (** [power v] is, per lane, a power of two within a factor of 2 of {!largest},
-    of its shape: dividing by it is exact while the result is normal, and leaves
-    a largest magnitude near 1. *)
+    of its shape, and [1] for a vector of zeros: dividing by it is exact while
+    the result is normal, and leaves a largest magnitude near 1. *)

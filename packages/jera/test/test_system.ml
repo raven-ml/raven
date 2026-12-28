@@ -27,6 +27,8 @@ let within ~rel ~abs z x =
   at_most float_exact ~than:1.
     (Oracle.scaled ~rel ~abs ~y:x (Nx.abs (Nx.sub x z)))
 
+(* The spacing of the subnormals, float64's absolute resolution. *)
+let spacing = Float.ldexp 1. (-1074)
 let within_tight = within ~rel:1e-12 ~abs:1e-12
 
 (* A system [a x + sin x = b] of [n] unknowns whose zero is [z]: [a] has entries
@@ -49,6 +51,15 @@ let system =
       (frequency [ (1, constant 0); (1, constant 1); (3, int_range 2 6) ])
       system_of)
 
+(* [system] with its zero scaled by [2ᵉ], within a few bits of the least normal
+   float, where Newton's first step leaves a residual of a few subnormals. *)
+let small_system =
+  let open Gen in
+  (let+ a, z = system and+ e = int_range (-1030) (-985) in
+   (a, Nx.mul_s (Nx.mul_s z (Float.ldexp 1. (-900))) (Float.ldexp 1. (e + 900))))
+  |> with_pp (fun ppf (a, z) ->
+      Format.fprintf ppf "a = %a@ z = %a" Nx.pp a Nx.pp z)
+
 let field a b x = Nx.sub (Nx.add (Nx.matmul a x) (Nx.sin x)) b
 let rhs a z = Nx.add (Nx.matmul a z) (Nx.sin z)
 let jacobian a x = Nx.add a (Nx.diag (Nx.cos x))
@@ -57,10 +68,25 @@ let derivative f x dx = snd (Rune.jvp' f x dx)
 (* [z] moved by up to 1e-6 in each component, a seed near the zero. *)
 let seed z = Nx.add z (Nx.mul_s (Nx.cos (Nx.mul_s z 7.)) 1e-6)
 
-let newton ?(linear = Linear.dense) f guess =
+let gmres = Linear.gmres ~restart:6 ~rel:1e-13 ~budget:60 ~precondition:Fun.id
+
+let newton ?(linear = Linear.dense) ?(tol = tight) f guess =
   System.solve one
     (System.newton ~derivative:(derivative f))
-    ~linear ~tol:tight ~budget:50 f guess
+    ~linear ~tol ~budget:50 f guess
+
+(* That Newton–Krylov reaches the small zero [z] of [a x + sin x = b] from 0, to
+   10⁻¹² of [z]'s largest component [top] and a few subnormals. [f]'s evaluation
+   error is [ε top], in a component of [z] at 0 as well. *)
+let reaches_small (a, z) =
+  let top = Array.fold_left (fun m v -> Float.max m (Float.abs v)) 0. in
+  let abs = (1e-12 *. top (Oracle.floats z)) +. (8. *. spacing) in
+  let s =
+    newton ~linear:gmres ~tol:(Tol.abs abs)
+      (field a (rhs a z))
+      (Nx.zeros_like z)
+  in
+  within ~rel:0. ~abs z (Solution.get s)
 
 let broyden f guess =
   System.solve one System.broyden ~linear:Linear.dense ~tol:tight ~budget:100 f
@@ -134,9 +160,6 @@ let kinds z =
     (any (fun v -> v <> 0. && Float.abs v < Float.min_float));
   cover "a tiny normal zero"
     (any (fun v -> Float.abs v >= Float.min_float && Float.abs v < 1e-280))
-
-(* The spacing of the subnormals, float64's absolute resolution. *)
-let spacing = Float.ldexp 1. (-1074)
 
 (* [z + d r]: within [r] of a zero [z] of normal magnitude, within a thousand
    subnormal spacings of a smaller one. *)
@@ -246,11 +269,29 @@ let newton_tests =
           (Solution.get (newton (field a (rhs a z)) (Nx.zeros_like z))));
     prop "with gmres it is Newton–Krylov, to the same zero" system
       (fun (a, z) ->
-        let linear =
-          Linear.gmres ~restart:6 ~rel:1e-13 ~budget:60 ~precondition:Fun.id
-        in
         within_tight z
-          (Solution.get (newton ~linear (field a (rhs a z)) (Nx.zeros_like z))));
+          (Solution.get
+             (newton ~linear:gmres (field a (rhs a z)) (Nx.zeros_like z))));
+    test "with gmres a step whose residual is subnormal is solved" (fun () ->
+        (* The first step leaves f at 10⁻³¹¹, and the second solves for it. *)
+        reaches_small
+          ( Nx.create f64 [| 2; 2 |] [| 4.; 0.; 1.; 4. |],
+            vec [| 0x1.15368f935855bp-983; 0. |] ));
+    prop "with gmres a zero near the least normal float is reached" small_system
+      (fun (a, z) ->
+        let any p = Array.exists (fun v -> p (Float.abs v)) (Oracle.floats z) in
+        let normal = any (fun v -> v >= Float.min_float) in
+        cover "a normal zero" normal;
+        cover "a subnormal zero" (any (fun v -> v > 0.) && not normal);
+        reaches_small (a, z));
+    cases ~id:(Printf.sprintf "f scaled by 2^%d")
+      "with gmres a system whose Jacobian's squares are no floats is solved"
+      [ -1000; -540; 540; 1000 ] (fun e ->
+        let a = Nx.create f64 [| 2; 2 |] [| 4.; 0.; 1.; 4. |]
+        and z = vec [| 0.7; -1.3 |] in
+        let b = rhs a z in
+        let f x = Nx.mul_s (field a b x) (Float.ldexp 1. e) in
+        within_tight z (Solution.get (newton ~linear:gmres f (Nx.zeros_like z))));
     prop "a seed two steps from rounding converges" system (fun (a, z) ->
         (* Seeded within 1e-6 of the zero, quadratic convergence reaches f's
            evaluation level before a third point exists to measure two

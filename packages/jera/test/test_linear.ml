@@ -92,6 +92,79 @@ let residual a u r = norm (Nx.sub (product a u) r)
 let krylov_bound ~rel ~eta r =
   (rel *. norm r) +. (Float.of_int (Nx.dim 0 r) *. eta)
 
+(* [x 2ᵉ], [e] within 1074 of 0, rounded once: by halves of [e], each of which a
+   float holds. *)
+let ldexp x e =
+  Nx.mul_s (Nx.mul_s x (Float.ldexp 1. (e / 2))) (Float.ldexp 1. (e - (e / 2)))
+
+(* The exponents of two for an operator and a right-hand side: one of them, or
+   both, far enough from 0 that its square is no float. *)
+let exponents =
+  let open Gen in
+  let far =
+    let+ e = int_range 540 900 and+ below = bool in
+    if below then -e else e
+  in
+  one_of
+    [
+      map (fun e -> (e, 0)) far;
+      map (fun e -> (0, e)) far;
+      map (fun e -> (e, e)) far;
+    ]
+
+(* Every number of these well-conditioned runs stays a normal float, so powers
+   of two on the operator and the right-hand side pass through each step
+   exactly: the run is the unscaled one's, its solution and its count of
+   applications included. *)
+let scaled_law solve ((a, r), (i, j)) =
+  cover "squares of the operator underflow" (i < 0);
+  cover "squares of the operator overflow" (i > 0);
+  cover "squares of the right-hand side underflow" (j < 0);
+  cover "squares of the right-hand side overflow" (j > 0);
+  let plain = solve a r and scaled = solve (ldexp a i) (ldexp r j) in
+  equal Oracle.status_t Converged (Oracle.status scaled);
+  equal (Oracle.tensor ()) (Solution.get plain)
+    (ldexp (Solution.get scaled) (i - j));
+  equal int32
+    (Nx.item [] (Solution.evaluations plain))
+    (Nx.item [] (Solution.evaluations scaled))
+
+(* That [s]'s error is [|a u − r|] at the [u] it returns, bit for bit. *)
+let error_is_answers a r s =
+  let u = Solution.best s in
+  equal (Oracle.tensor ()) (Nx.abs (Nx.sub (product a u) r)) (Solution.error s)
+
+(* A right-hand side at the subnormals has a solution there, which the floats
+   hold to [η / 2] in each component: [Nx.solve]'s on the data scaled back to
+   normal floats, rounded once. The two are rounded apart, so they differ by
+   [η]. *)
+let subnormal_law solve ((a, r), e) =
+  let r = ldexp r e in
+  let s = solve a r in
+  let sizes = Array.map Float.abs (Oracle.floats r) in
+  let top = Array.fold_left Float.max 0. sizes in
+  cover "a right-hand side of a few η" (top > 0. && top < 100. *. eta);
+  cover "a right-hand side of many η" (top >= 100. *. eta);
+  equal Oracle.status_t Converged (Oracle.status s);
+  equal
+    (Oracle.tensor ~rel:1e-10 ~abs:eta ())
+    (ldexp (solution a (ldexp r (-e))) e)
+    (Solution.get s);
+  error_is_answers a r s
+
+(* Entries below 10⁻⁶ are 0, so that no exponent takes one to the subnormals,
+   where it would lose bits. *)
+let with_exponents g =
+  let coarse x = Nx.where (Nx.less_s (Nx.abs x) 1e-6) (Nx.zeros_like x) x in
+  Gen.pair (Gen.map (fun (a, r) -> (coarse a, coarse r)) g) exponents
+  |> Gen.with_pp (fun ppf (ar, (i, j)) ->
+      Format.fprintf ppf "%a@ a scaled by 2^%d, r by 2^%d" pp_system ar i j)
+
+let at_subnormals g =
+  Gen.(pair g (one_of [ int_range (-1074) (-1071); int_range (-1070) (-1026) ]))
+  |> Gen.with_pp (fun ppf (ar, e) ->
+      Format.fprintf ppf "%a@ r scaled by 2^%d" pp_system ar e)
+
 (* [A + θ I] and its product, for a θ that a derivative tracks. *)
 let shifted a theta u = Nx.add (product a u) (Nx.mul theta u)
 
@@ -306,6 +379,18 @@ let cg_tests =
         at_most float_exact
           ~than:(krylov_bound ~rel:1e-5 ~eta:eta32 r)
           (residual a u r));
+    prop "a system scaled by powers of two takes the same steps"
+      (with_exponents spd) (scaled_law cg);
+    prop "a right-hand side at the subnormals is solved" (at_subnormals spd)
+      (subnormal_law cg);
+    test "an affine a does not converge away from its zero" (fun () ->
+        let s =
+          Linear.solve one
+            (Linear.cg ~rel:1e-12 ~budget:100 ~precondition:Fun.id)
+            (fun u -> Nx.add_s u 1.5)
+            (vec [| 12. |])
+        in
+        not_equal Oracle.status_t Converged (Oracle.status s));
     test "an exact preconditioner takes one step" (fun () ->
         (* A diagonal a, preconditioned by its inverse: one step and the
            check. *)
@@ -402,6 +487,21 @@ let gmres_tests =
         at_most float_exact
           ~than:(krylov_bound ~rel:1e-5 ~eta:eta32 r)
           (residual a u r));
+    prop "a system scaled by powers of two takes the same steps"
+      (with_exponents system)
+      (scaled_law (gmres ~restart:9));
+    prop "a right-hand side at the subnormals is solved" (at_subnormals system)
+      (subnormal_law (gmres ~restart:9));
+    test "an affine a converges only where its value is r" (fun () ->
+        (* u + 1.5 = 12 at 10.5 alone. Each cycle shrinks the distance to it by
+           0.6. *)
+        let s =
+          Linear.solve one
+            (Linear.gmres ~restart:1 ~rel:1e-12 ~budget:100 ~precondition:Fun.id)
+            (fun u -> Nx.add_s u 1.5)
+            (vec [| 12. |])
+        in
+        equal (Oracle.tensor ~rel:1e-11 ()) (vec [| 10.5 |]) (Solution.get s));
     test "a cycle as long as the system solves it" (fun () ->
         (* The Krylov space of n steps holds the solution: the first residual's
            product, one cycle of n products, and the residual's. *)
@@ -499,8 +599,42 @@ let solvers =
     ("gmres", Linear.gmres ~restart:2 ~rel:1e-12 ~budget:10 ~precondition:Fun.id);
   ]
 
+let symmetric = Nx.create f64 [| 2; 2 |] [| 4.; 1.; 1.; 3. |]
+
+(* The iterative of the {!solvers}, whose scale the tests below reach. *)
+let krylov = List.filter (fun (n, _) -> n = "cg" || n = "gmres") solvers
+
 let solve_tests =
   [
+    cases
+      ~id:(fun ((n, _), (i, j)) -> Printf.sprintf "%s, 2^%d u = 2^%d" n i j)
+      "an answer the subnormals round reports its own error"
+      (List.concat_map
+         (fun s -> List.map (fun e -> (s, e)) [ (1000, -80); (1000, -1000) ])
+         krylov)
+      (fun ((_, solver), (i, j)) ->
+        (* u is 2^(j − i), 0 in the floats: its residual is all of r, and fails
+           an r above the subnormals' reach. *)
+        let a = vec [| Float.ldexp 1. i |] and r = vec [| Float.ldexp 1. j |] in
+        let s = Linear.solve one solver (Nx.mul a) r in
+        equal (Oracle.tensor ()) (vec [| 0. |]) (Solution.best s);
+        equal (Oracle.tensor ()) r (Solution.error s);
+        if j = -80 then not_equal Oracle.status_t Converged (Oracle.status s));
+    cases
+      ~id:(fun ((n, _), e) -> Printf.sprintf "%s, r by 2^%d" n e)
+      "compiled equals eager at the ends of the floats"
+      (List.concat_map
+         (fun s -> List.map (fun e -> (s, e)) [ -1060; -600; 600 ])
+         krylov)
+      (fun ((_, solver), e) ->
+        Compiled.here ();
+        (* Both answers meet rel 1e-12 of a system of condition below 3, and at
+           the subnormals each is within η / 2 of its solution. *)
+        let f r =
+          Solution.get (Linear.solve one solver (product symmetric) r)
+        in
+        let r = ldexp (vec [| 1.; 2. |]) e in
+        equal (Oracle.tensor ~rel:1e-11 ~abs:eta ()) (f r) (Rune.jit' f r));
     test "a structure's float tensors are one vector" (fun () ->
         (* The system [[2, 1], [1, 3]] (p, q) = (3, 5) over a pair, solved by
            (0.8, 1.4); its error has the pair's structure. *)
@@ -529,6 +663,15 @@ let solve_tests =
         in
         equal (Oracle.tensor ()) (vec [| 2.; 3. |]) u;
         equal (Oracle.tensor ()) (Nx.scalar Nx.int32 7l) k);
+    cases ~id:fst "a solution past the largest float ends the lane Stalled"
+      krylov (fun (_, solver) ->
+        (* u = 2¹⁰⁰⁰ / 2⁻¹⁰⁰, whose system scaled near 1 has a solution. *)
+        let s =
+          Linear.solve one solver
+            (fun u -> Nx.mul_s u (Float.ldexp 1. (-100)))
+            (vec [| Float.ldexp 1. 1000; 0. |])
+        in
+        equal Oracle.status_t Stalled (Oracle.status s));
     test "a singular system ends the lane Stalled" (fun () ->
         let a = Nx.create f64 [| 2; 2 |] [| 1.; 2.; 2.; 4. |] in
         equal Oracle.status_t Stalled
@@ -551,6 +694,17 @@ let solve_tests =
           Linear.solve one solver (product fixed_spd) (vec [| 1.; nan; 2. |])
         in
         equal Oracle.status_t Not_finite (Oracle.status s));
+    cases ~id:fst "a right-hand side at the largest float is solved" solvers
+      (fun (_, solver) ->
+        let r = vec [| Float.max_float; -1. |] in
+        let s = Linear.solve one solver (fun u -> Nx.mul_s u 2.) r in
+        equal (Oracle.tensor ~rel:1e-15 ()) (Nx.div_s r 2.) (Solution.get s));
+    test "gmres past a finite a's first product ends the lane Not_finite"
+      (fun () ->
+        (* [a 0 = 0], and the first product's sum is past the largest float. *)
+        let a = Nx.create f64 [| 2; 2 |] [| 1.5e308; 1.5e308; 0.; 1. |] in
+        equal Oracle.status_t Not_finite
+          (Oracle.status (gmres ~restart:2 a (vec [| 1.; 1. |]))));
     cases ~id:fst "a non-finite product of a ends the lane Not_finite" solvers
       (fun (_, solver) ->
         let s =

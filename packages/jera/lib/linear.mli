@@ -68,6 +68,10 @@ type ('q, 'd) run = {
           compute it; [gmres] keeps it from its last cycle, and is [−r] when no
           cycle ran, as when [r] is zero or not finite. *)
   bound : (float, 'q, 'd) Nx.t;  (** The bound the residual's norm must meet. *)
+  met : 'd Nx.bool_t;
+      (** Whether it does. Where [r] is so small that the subnormals round [u],
+          [cg] and [gmres] judge the solution before that rounding, and apply
+          [apply] once more for [residual]. *)
   outcomes : ('d Nx.bool_t * Solution.status) list;
       (** The conditions that end a lane before the check, in order, each with
           the status it ends the lane with. *)
@@ -111,8 +115,8 @@ val preconditioner :
 *)
 
 val failed : ('q, 'd) run -> 'd Nx.bool_t
-(** [failed r] is [true] if the norm of [r]'s residual does not meet its bound,
-    as a NaN norm does not, or if a condition of its outcomes holds. *)
+(** [failed r] is [true] unless [r.met], or if a condition of [r]'s outcomes
+    holds. *)
 
 val derivative : string -> ('x, 'd) Nx.Ptree.t -> 'x t -> ('x -> 'x) -> 'x -> 'x
 (** [derivative fn x s op b] is the [v] with [op v = b], solved by [s]: the

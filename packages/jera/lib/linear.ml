@@ -134,13 +134,15 @@ let checked fn what x a u =
 (* Solvers
 
    A solver's run on vectors: the solution, its residual [a u − r], the bound
-   the residual must meet, the conditions that end a lane before the check, in
-   order, the budget spent, the applications of [a] and the report's facts. *)
+   the residual must meet, whether it met it, the conditions that end a lane
+   before that check, in order, the budget spent, the applications of [a] and
+   the report's facts. *)
 
 type ('q, 'd) run = {
   u : (float, 'q, 'd) Nx.t;
   residual : (float, 'q, 'd) Nx.t;
   bound : (float, 'q, 'd) Nx.t;
+  met : 'd Nx.bool_t;
   outcomes : ('d Nx.bool_t * Solution.status) list;
   spent : 'd Solution.spent option;
   applications : 'd Nx.int32_t;
@@ -149,6 +151,7 @@ type ('q, 'd) run = {
 
 let finite x = Nx.all (Nx.isfinite x)
 let dot x y = Nx.sum (Nx.mul x y)
+let euclidean x = Nx.vector_norm (Nx.dtype x) x
 
 (* Dense *)
 
@@ -182,11 +185,13 @@ let materialise at dtype n apply =
 (* The run of a dense solve: the solution [x] of the materialised [m]. *)
 let checked_dense (type d) (dtype : (float, d) Nx.dtype) n apply m
     (r : (float, d, 'd) Nx.t) x =
-  let bound = direct_bound dtype n (Nx.vector_norm (Nx.dtype m) m) x r in
+  let bound = direct_bound dtype n (euclidean m) x r in
+  let residual = Nx.sub (apply x) r in
   {
     u = x;
-    residual = Nx.sub (apply x) r;
+    residual;
     bound;
+    met = Nx.less_equal (euclidean residual) bound;
     outcomes =
       [ (Nx.logical_not (Nx.logical_and (finite m) (finite r)), Not_finite) ];
     spent = None;
@@ -381,10 +386,12 @@ let band (type d) at (dtype : (float, d) Nx.dtype) n w apply =
   fun (r : (float, d, 'd) Nx.t) ->
     let x = substitute factors n w r in
     let bound = direct_bound dtype n norm x r in
+    let residual = Nx.sub (apply x) r in
     {
       u = x;
-      residual = Nx.sub (apply x) r;
+      residual;
       bound;
+      met = Nx.less_equal (euclidean residual) bound;
       outcomes =
         [ (Nx.logical_not (Nx.logical_and finite_b (finite r)), Not_finite) ];
       spent = None;
@@ -392,6 +399,52 @@ let band (type d) at (dtype : (float, d) Nx.dtype) n w apply =
         Nx.scalar_at (Nx.beside r) Nx.int32 (Int32.of_int ((2 * w) + 2));
       facts = [];
     }
+
+(* Krylov methods
+
+   A solver's run on [a u = r] is its [solve] on [a v = r / m], [m] the
+   {!Num.power} of [r], with [u = m v]. Conjugate gradients squares [r], which
+   leaves the floats' range from 10⁻¹⁶⁰ down and 10¹⁵⁵ up.
+
+   The residuals that decide are the returned [u]'s: [product v] is [a (m v) /
+   m]. Below [tiny / ε] the subnormals round [u] and [a u] by more than a [rel]
+   of [r] may allow, so that no float [u] need meet the bound. There [product v]
+   is [a v], the bound judges [v], and one more application gives the residual
+   of [u]. The bound's [n η] is the rounding of a residual scaled back. *)
+let scaled dtype apply solve r =
+  let m = Num.power r in
+  let resolved = Nx.greater_equal_s m (Num.tiny dtype /. Num.eps dtype) in
+  let k = Nx.where resolved m (Nx.ones_like m) in
+  let run = solve (fun v -> Nx.div (apply (Nx.mul v k)) k) (Nx.div r m) in
+  let u = Nx.mul run.u m and resolved = Nx.reshape [||] resolved in
+  (* A [v] that is finite, and [u] past the largest float. *)
+  let past =
+    let top = Num.top run.u in
+    Nx.reshape [||]
+      (Nx.logical_and (Nx.isfinite top)
+         (Nx.logical_not (Nx.isfinite (Nx.mul top m))))
+  in
+  let residual, _ =
+    Rune.iterate
+      Nx.Ptree.(pair tensor tensor)
+      ~max:1
+      ~until:(fun (_, settled) -> settled)
+      (fun _ -> (Nx.sub (apply u) r, Nx.ones_like resolved))
+      (Nx.mul run.residual m, resolved)
+  in
+  {
+    run with
+    u;
+    residual;
+    bound =
+      Nx.add_s
+        (Nx.mul run.bound (Nx.reshape [||] m))
+        (underflow dtype (Nx.dim 0 r));
+    outcomes =
+      (Nx.logical_not (finite r), Not_finite) :: (past, Stalled) :: run.outcomes;
+    applications =
+      Nx.add run.applications (Nx.cast Nx.int32 (Nx.logical_not resolved));
+  }
 
 (* Conjugate gradients
 
@@ -402,12 +455,8 @@ let band (type d) at (dtype : (float, d) Nx.dtype) n w apply =
    non-positive curvature, and the count of steps. *)
 
 let conjugate (type d) (dtype : (float, d) Nx.dtype) ~rel ~budget apply
-    precondition (r : (float, d, 'd) Nx.t) =
-  let target =
-    Nx.add_s
-      (Nx.mul_s (Nx.vector_norm (Nx.dtype r) r) rel)
-      (underflow dtype (Nx.dim 0 r))
-  in
+    precondition product (r : (float, d, 'd) Nx.t) =
+  let target = Nx.mul_s (euclidean r) rel in
   let step (u, (res, (p, (rz, (_, k))))) =
     let q = apply p in
     let curvature = dot p q in
@@ -423,8 +472,7 @@ let conjugate (type d) (dtype : (float, d) Nx.dtype) ~rel ~budget apply
   in
   let stops (_, (res, (_, (_, (flat, k))))) =
     Nx.logical_or
-      (Nx.logical_or flat
-         (Nx.less_equal (Nx.vector_norm (Nx.dtype res) res) target))
+      (Nx.logical_or flat (Nx.less_equal (euclidean res) target))
       (Nx.logical_or
          (Nx.greater_equal_s k (Int32.of_int budget))
          (Nx.logical_not (finite res)))
@@ -443,15 +491,17 @@ let conjugate (type d) (dtype : (float, d) Nx.dtype) ~rel ~budget apply
               ( Nx.scalar_at (Nx.beside r) Nx.bool false,
                 Nx.scalar_at (Nx.beside r) Nx.int32 0l ) ) ) ) )
   in
+  let residual = Nx.sub (product u) r in
   {
     u;
-    residual = Nx.sub (apply u) r;
+    residual;
     bound = target;
+    met = Nx.less_equal (euclidean residual) target;
     outcomes =
       [
-        (Nx.logical_not (Nx.logical_and (finite r) (finite res)), Not_finite);
+        (Nx.logical_not (finite res), Not_finite);
         (flat, Stalled);
-        (Nx.greater (Nx.vector_norm (Nx.dtype res) res) target, Budget_spent);
+        (Nx.greater (euclidean res) target, Budget_spent);
       ];
     spent = Some { used = k; unit = "iterations"; budget };
     applications = Nx.add_s k 1l;
@@ -503,7 +553,7 @@ let arnoldi (type d) (dtype : (float, d) Nx.dtype) ~restart apply precondition
     let h = Nx.add h (outer (Nx.add c (Nx.mul next norm)) column) in
     let qj = Nx.matmul here q in
     let top = dot qj c in
-    let rho = Nx.sqrt (Nx.add (Nx.square top) (Nx.square norm)) in
+    let rho = Nx.hypot top norm in
     let none = Nx.equal_s rho 0. in
     let rho = Nx.where none (Nx.ones_like rho) rho in
     let cos = Nx.where none (Nx.ones_like rho) (Nx.div top rho)
@@ -537,20 +587,16 @@ let arnoldi (type d) (dtype : (float, d) Nx.dtype) ~restart apply precondition
   precondition (Nx.matmul y (Nx.slice [ Nx.R (0, restart) ] v))
 
 let generalised (type d) (dtype : (float, d) Nx.dtype) ~restart ~rel ~budget
-    apply precondition (r : (float, d, 'd) Nx.t) =
-  let target =
-    Nx.add_s
-      (Nx.mul_s (Nx.vector_norm (Nx.dtype r) r) rel)
-      (underflow dtype (Nx.dim 0 r))
-  in
+    apply precondition product (r : (float, d, 'd) Nx.t) =
+  let target = Nx.mul_s (euclidean r) rel in
   let cycles = budget / restart in
   let cycle (u, (res, k)) =
     let u = Nx.add u (arnoldi dtype ~restart apply precondition res) in
-    (u, (Nx.sub r (apply u), Nx.add_s k 1l))
+    (u, (Nx.sub r (product u), Nx.add_s k 1l))
   in
   let stops (_, (res, k)) =
     Nx.logical_or
-      (Nx.less_equal (Nx.vector_norm (Nx.dtype res) res) target)
+      (Nx.less_equal (euclidean res) target)
       (Nx.logical_or
          (Nx.greater_equal_s k (Int32.of_int cycles))
          (Nx.logical_not (finite res)))
@@ -562,16 +608,18 @@ let generalised (type d) (dtype : (float, d) Nx.dtype) ~restart ~rel ~budget
     Rune.iterate
       Nx.Ptree.(pair tensor (pair tensor tensor))
       ~max:cycles ~until:stops cycle
-      (u0, (Nx.sub r (apply u0), Nx.scalar_at (Nx.beside r) Nx.int32 0l))
+      (u0, (Nx.sub r (product u0), Nx.scalar_at (Nx.beside r) Nx.int32 0l))
   in
+  let met = Nx.less_equal (euclidean res) target in
   {
     u;
     residual = Nx.neg res;
     bound = target;
+    met;
     outcomes =
       [
-        (Nx.logical_not (Nx.logical_and (finite r) (finite res)), Not_finite);
-        (Nx.greater (Nx.vector_norm (Nx.dtype res) res) target, Budget_spent);
+        (Nx.logical_not (finite res), Not_finite);
+        (Nx.logical_not met, Budget_spent);
       ];
     spent =
       Some
@@ -592,9 +640,11 @@ let prepare (type d) s at (dtype : (float, d) Nx.dtype) n apply precondition :
   match s with
   | Dense -> factored at dtype n apply
   | Banded w -> band at dtype n w apply
-  | Cg { rel; budget; _ } -> conjugate dtype ~rel ~budget apply precondition
+  | Cg { rel; budget; _ } ->
+      scaled dtype apply (conjugate dtype ~rel ~budget apply precondition)
   | Gmres { restart; rel; budget; _ } ->
-      generalised dtype ~restart ~rel ~budget apply precondition
+      scaled dtype apply
+        (generalised dtype ~restart ~rel ~budget apply precondition)
 
 (* The run of [s] on [apply u = r], [n] unknowns, with [precondition] on
    vectors. A dense solve of one right-hand side factors with it. *)
@@ -614,11 +664,7 @@ let preconditioner fn x s ravel unravel =
 let failed run =
   List.fold_left
     (fun acc (c, _) -> Nx.logical_or acc c)
-    (Nx.logical_not
-       (Nx.less_equal
-          (Nx.vector_norm (Nx.dtype run.residual) run.residual)
-          run.bound))
-    run.outcomes
+    (Nx.logical_not run.met) run.outcomes
 
 (* Derivatives *)
 
@@ -637,8 +683,9 @@ let derivative fn x s op b =
       (fun _ () ->
         Invalid_argument
           (Printf.sprintf
-             "%s: the derivative's solve by %s misses the solver's bound: the \
-              solver does not suit the derivative's system, or its transpose"
+             "%s: the derivative's solve by %s misses the solver's bound, or \
+              its solution is past the largest float: the solver does not suit \
+              the derivative's system, or its transpose"
              fn (name s)));
     unravel r.u
 
@@ -650,8 +697,9 @@ let fix (st : Solution.status) facts =
       "A direction p has p^T a p <= 0: a is not positive-definite, which \
        Linear.dense solves."
   | Stalled ->
-      "The residual |a u - r| exceeds the solver's bound: a is not linear, or \
-       it is singular or too ill-conditioned for the solver."
+      "The residual |a u - r| exceeds the solver's bound, or the solution is \
+       past the largest float: a is not linear, or it is singular or too \
+       ill-conditioned for the solver."
   | Not_finite -> "r or a product of a is not finite."
   | Budget_spent ->
       "Raise the budget, loosen rel, or precondition a closer to the identity."
@@ -670,6 +718,7 @@ let solve x s a r =
         u = rv;
         residual = Nx.sub (apply rv) rv;
         bound = Nx.zeros_at (Nx.beside rv) dtype [||];
+        met = Nx.scalar_at (Nx.beside rv) Nx.bool true;
         outcomes = [];
         spent = None;
         applications = Nx.scalar_at (Nx.beside rv) Nx.int32 1l;
@@ -678,15 +727,14 @@ let solve x s a r =
     else run s dtype size apply (preconditioner fn x s ravel unravel) rv
   in
   let u = Rune.detach result.u and residual = Rune.detach result.residual in
-  let norm = Nx.vector_norm (Nx.dtype residual) residual
-  and bound = Rune.detach result.bound in
+  let norm = euclidean residual and bound = Rune.detach result.bound in
   let st =
     List.fold_left
       (fun st (c, status) -> settle st (Rune.detach c) status)
       (Nx.scalar_at (Nx.beside rv) Nx.int32 running)
       result.outcomes
   in
-  let st = settle st (Nx.logical_not (Nx.less_equal norm bound)) Stalled in
+  let st = settle st (Nx.logical_not (Rune.detach result.met)) Stalled in
   let st = settle st (Nx.scalar_at (Nx.beside rv) Nx.bool true) Converged in
   let ok = Nx.equal_s st (Solution.code Converged) in
   let estimate = unravel u in

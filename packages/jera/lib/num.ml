@@ -186,5 +186,10 @@ let norm v =
       Nx.mul (Nx.reshape (lanes v) m) (Nx.sqrt (dot u u))
 
 (* Any power of two near the magnitude would do: [log2]'s rounding only moves
-   which. *)
-let power v = Nx.exp2 (Nx.floor (Nx.log2 (largest v)))
+   which. The magnitude is clamped to half the largest float, above which the
+   logarithm rounds up to the exponent of infinity. *)
+let power v =
+  let dtype = Nx.dtype v and m = top v in
+  let m = Nx.where (Nx.equal_s m 0.) (Nx.ones_like m) m in
+  let m = Nx.clamp ~min:(tiny dtype) ~max:(huge dtype /. 2.) m in
+  Nx.exp2 (Nx.floor (Nx.log2 m))
