@@ -154,6 +154,9 @@ module Make () : S = struct
         row mnemonic word [ X rd; X rs1 ])
 
   let zext_h = row "zext.h" 0x0800403b [ X rd; X rs1 ]
+
+  (* A rotation right. *)
+  let ror_imm = shift_imm "ror" 0x60005013
   let min_ = row "min" 0x0a004033 registers
   let minu = row "minu" 0x0a005033 registers
   let max_ = row "max" 0x0a006033 registers
@@ -614,7 +617,7 @@ module Make () : S = struct
       [
         all [ add; sub; mul; div; divu; rem; remu; sll; srl; sra ];
         [ and_; or_; xor; slt; sltu; lui ];
-        all [ add_imm; sll_imm; srl_imm; sra_imm ];
+        all [ add_imm; sll_imm; srl_imm; sra_imm; ror_imm ];
         [ and_imm; or_imm; xor_imm; slt_imm; sltu_imm ];
         all [ shadd; sext ];
         [ add_uw; zext_h; min_; minu; max_; maxu ];
@@ -1552,6 +1555,13 @@ module Make () : S = struct
     if Dtype.mem dt Dtype.ints then Option.map row (Selection.extremum u)
     else None
 
+  let rotated cpu u =
+    let by (x, k) =
+      let dt = dtype u in
+      ins dt (of_width (word dt) ror_imm) [ general x; imm k ]
+    in
+    if cpu.zbb then Option.map by (rotation u) else None
+
   (* The operation [u] on integers or booleans alone, or on bits. *)
   let on_general cpu u =
     let dt = dtype u in
@@ -1861,7 +1871,7 @@ module Make () : S = struct
     | _ when n > 1 && is_bool u -> on_masks u
     | _ when n > 1 -> on_vector cpu u
     | _ when is_float_alone cpu (dtype u) -> on_floating cpu u
-    | _ -> on_general cpu u
+    | _ -> List.find_map (fun by -> by cpu u) [ rotated; on_general ]
 
   let jump_if c place flags =
     ins Dtype.Void (of_width c branch) [ place; flags ]

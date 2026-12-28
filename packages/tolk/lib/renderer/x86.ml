@@ -1925,27 +1925,12 @@ module Make () : S = struct
     in
     Isa.copy (ins ~regs:[ fixed rax; fixed rdx ] dt row [ low; by; high ])
 
-  (* The value and the count of the rotation right that the sum [u] is, if it is
-     one: the bits shifted out at one end come in at the other. *)
-  let rotation u =
-    let w = bits (dtype u) in
-    let shifted o x =
-      match Ops.src x with
-      | [ v; k ] when is o x -> Option.map (fun k -> (v, k)) (literal k)
-      | _ -> None
+  let rotated u =
+    let by (x, k) =
+      let dt = dtype u in
+      ins dt (of_width (word dt) rorx) [ general x; imm k ]
     in
-    let rotated left right =
-      match (shifted Op.Shl left, shifted Op.Shr right) with
-      | Some (v, k), Some (v', k')
-        when v == v'
-             && w = word (dtype u)
-             && (not (signed (dtype u)))
-             && Int64.(add k k' = of_int w) ->
-          Some (v, k')
-      | _ -> None
-    in
-    let a = nth u 0 and b = nth u 1 in
-    match rotated a b with None -> rotated b a | found -> found
+    Option.map by (rotation u)
 
   let on_general u =
     (* A comparison gives its opposite by the other condition. *)
@@ -1967,17 +1952,12 @@ module Make () : S = struct
       | None ->
           Some (ins dt (of_width w family) [ general (a ()); general (b ()) ])
     in
-    let rotated_or family family_imm =
-      match rotation u with
-      | Some (x, k) -> Some (ins dt (of_width w rorx) [ general x; imm64 k ])
-      | None -> arithmetic family family_imm
-    in
     match Ops.op u with
-    | Op.Add -> rotated_or add add_imm
+    | Op.Add -> arithmetic add add_imm
     | Op.Sub -> arithmetic ~commutes:false sub sub_imm
     | Op.Mul -> arithmetic imul imul_imm
     | Op.And -> arithmetic and_ and_imm
-    | Op.Or -> rotated_or or_ or_imm
+    | Op.Or -> arithmetic or_ or_imm
     | Op.Xor -> arithmetic xor xor_imm
     | Op.Neg -> Some (ins dt (of_width w neg) [ general (a ()) ])
     | Op.Shl -> shift shl_imm shlx
@@ -2277,7 +2257,7 @@ module Make () : S = struct
         match in_turn u with
         | Some _ as turned -> turned
         | None when in_vector u -> on_vector ~is_settled u
-        | None -> on_general u)
+        | None -> List.find_map (fun by -> by u) [ rotated; on_general ])
 
   let jump_if condition place flags =
     ins Dtype.Void (of_width condition jump) [ place; flags ]

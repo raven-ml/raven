@@ -196,6 +196,8 @@ let integer_rules =
         ("v_mad_u32_u24", fun x y z -> add (mul (low24 x) (low24 y)) z);
         ("v_add3_u32", fun x y z -> add (add x y) z);
         ("v_lshl_add_u32", fun x n y -> add (shift_left x (count 32 n)) y);
+        ( "v_alignbit_b32",
+          fun x y n -> shift_right_logical (logor y (on_high x)) (count 32 n) );
         ("v_add_co_ci_u32", fun x y carry -> add (add x y) carry);
         ("v_sub_co_ci_u32", fun x y carry -> sub (sub x y) carry);
       ]

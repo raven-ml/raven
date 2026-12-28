@@ -1969,9 +1969,11 @@ module Make () : S = struct
         Some (of_halves dt halves)
     | _ -> None
 
-  (* The terms of a sum, each with whether it is subtracted. *)
+  (* The terms of a sum, each with whether it is subtracted. A sum that rotates
+     a word is one term: an instruction computes it. *)
   let terms (u, is_minus) =
     match Ops.op u with
+    | _ when Option.is_some (rotation u) -> [ (u, is_minus) ]
     | Op.Add -> [ (nth u 0, is_minus); (nth u 1, is_minus) ]
     | Op.Sub -> [ (nth u 0, is_minus); (nth u 1, not is_minus) ]
     | _ -> [ (u, is_minus) ]
@@ -2038,6 +2040,13 @@ module Make () : S = struct
         let name = if signed dt then "shf.r.s32.hi" else "shf.r.u32.hi" in
         Some (shift dt name rz (count (b ())) (extended a))
     | _ -> None
+
+  let rotated u =
+    let by (x, k) =
+      let x = general x in
+      shift (dtype u) "shf.l.u64.hi" x (Imm, imm (32 - k)) x
+    in
+    Option.map by (rotation u)
 
   let on_booleans u =
     let pair table =
@@ -2345,7 +2354,7 @@ module Make () : S = struct
         List.find_map (fun by -> by u) [ compared; joined; on_booleans ]
     | _ when Dtype.is_float dt -> on_float u
     | _ when bits dt = 64 -> on_integers64 u
-    | _ -> on_integers u
+    | _ -> List.find_map (fun by -> by u) [ rotated; on_integers ]
 
   (* What a jump reads, which gives the boolean [c]: the instruction that
      computes [c], if one does, or a copy. None computes a cast. *)

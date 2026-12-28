@@ -598,6 +598,9 @@ module Make () : S = struct
   let v_bfe_i32 = three "v_bfe_i32" 0x211
   let v_add3_u32 = three "v_add3_u32" 0x255
 
+  (* [d, a, b, n]: the bits of [a] over [b], from the bit [n] of [b] on. *)
+  let v_alignbit_b32 = three "v_alignbit_b32" 0x216
+
   (* [d, a, n, b]: [d = (a << n) + b]. *)
   let v_lshl_add_u32 = three "v_lshl_add_u32" 0x246
 
@@ -916,7 +919,8 @@ module Make () : S = struct
         both [ v_min_i32; v_max_i32; v_min_u32; v_max_u32 ];
         both [ v_add_f32; v_sub_f32; v_mul_f32; v_add_f64; v_mul_f64 ];
         all [ v_mul_lo_u32; v_mad_u32_u24 ];
-        all [ v_bfe_u32; v_bfe_i32; v_add3_u32; v_lshl_add_u32; v_perm_b32 ];
+        all [ v_bfe_u32; v_bfe_i32; v_add3_u32; v_alignbit_b32 ];
+        all [ v_lshl_add_u32; v_perm_b32 ];
         all [ v_add_co_u32; v_sub_co_u32; v_add_co_ci_u32; v_sub_co_ci_u32 ];
         all [ v_mad_co_u64_u32; v_mad_co_i64_i32; v_add_f16 ];
         all [ v_sub_f16; v_mul_f16 ];
@@ -1658,7 +1662,7 @@ module Make () : S = struct
     let onto c x =
       let by row a b = Some (on in_scalar dt row [ a; b; c ]) in
       match (Ops.op x, Ops.src x) with
-      | _ when in_scalar x -> None
+      | _ when in_scalar x || Option.is_some (Selection.rotation x) -> None
       | Op.Shl, [ a; n ] -> by v_lshl_add_u32 a (count in_scalar n)
       | Op.Add, [ a; b ] -> by v_add3_u32 a b
       | Op.Sub, [ a; b ] -> Option.bind (opposite b) (by v_add3_u32 a)
@@ -1667,6 +1671,10 @@ module Make () : S = struct
     match List.find_map (fun (c, x) -> onto c x) [ (b, a); (a, b) ] with
     | Some x -> x
     | None -> on_two in_scalar dt v_add_nc_u32 a b
+
+  let rotated in_scalar u =
+    let by (x, k) = on in_scalar (dtype u) v_alignbit_b32 [ x; x; imm k ] in
+    Option.map by (Selection.rotation u)
 
   let on_integers in_scalar u =
     let dt = dtype u in
@@ -2186,7 +2194,7 @@ module Make () : S = struct
       | _ when in_scalar u -> on_scalars in_scalar u
       | _ when Dtype.is_float dt -> on_float in_scalar u
       | _ when bits dt = 64 -> on_integers64 in_scalar u
-      | _ -> on_integers in_scalar u
+      | _ -> List.find_map (fun by -> by in_scalar u) [ rotated; on_integers ]
     in
     let place x =
       if Dtype.is_bool dt || in_scalar u then x else to_vectors in_scalar x

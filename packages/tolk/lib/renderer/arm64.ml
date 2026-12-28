@@ -179,6 +179,13 @@ module Make () : S = struct
   let lsr_imm = shift_right "lsr" 0x53000000
   let asr_imm = shift_right "asr" 0x13000000
 
+  (* [d, a, b, k]: the bits of [a] over [b], from the bit [k] of [b] on. *)
+  let extr =
+    family words (fun w ->
+        let from = Imm (Uint ((if w = 64 then 6 else 5), 10)) in
+        row "extr" (bitfield w 0x13800000)
+          [ R (w, rd); R (w, rn); R (w, rm); from ])
+
   (* By the width written, then the one read. *)
   let sxt =
     family
@@ -568,7 +575,7 @@ module Make () : S = struct
         all [ add; sub; and_; orr; eor; neg; cmp ];
         all [ add_imm; sub_imm; cmp_imm; and_imm; orr_imm; eor_imm ];
         all [ mul; madd; msub; udiv; sdiv ];
-        all [ lsl_; lsr_; asr_; lsl_imm; lsr_imm; asr_imm ];
+        all [ lsl_; lsr_; asr_; lsl_imm; lsr_imm; asr_imm; extr ];
         all [ sxt ];
         all [ csel ];
         all [ jump ];
@@ -1309,6 +1316,13 @@ module Make () : S = struct
     let compare, condition = flags c in
     ins dt (of_width w csel) [ general a; general b; imm condition; compare ]
 
+  let rotated u =
+    let by (x, k) =
+      let dt = dtype u and x = general x in
+      ins dt (of_width (word dt) extr) [ x; x; imm k ]
+    in
+    Option.map by (rotation u)
+
   (* The operation [u] on integers or booleans alone. *)
   let on_general u =
     let dt = dtype u in
@@ -1645,7 +1659,7 @@ module Make () : S = struct
         match in_turn u with
         | Some _ as turned -> turned
         | None when in_vector u -> on_vector u
-        | None -> on_general u)
+        | None -> List.find_map (fun by -> by u) [ rotated; on_general ])
 
   let jump_if condition place flags =
     ins Dtype.Void (of_width condition jump) [ place; flags ]

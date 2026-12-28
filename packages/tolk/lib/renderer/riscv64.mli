@@ -10,8 +10,8 @@
     The instructions are those of every processor that runs a Linux
     distribution, RV64GC, and those of seven extensions:
     - [Zba]: an index times 2, 4 or 8 added to a base;
-    - [Zbb]: integers of 8 and 16 bits extended, and the least and the greatest
-      of two;
+    - [Zbb]: integers of 8 and 16 bits extended, the least and the greatest of
+      two, and a rotation by a constant;
     - [Zfhmin]: floats of 16 bits loaded, stored, moved and converted, and
       [Zfh]: computed;
     - [V]: vector registers, whose lanes [Zvfhmin] converts to and from floats

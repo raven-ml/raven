@@ -234,6 +234,28 @@ let extremum u =
       else None
   | _ -> None
 
+let rotation u =
+  let w = bits (dtype u) in
+  let shifted o x =
+    match src x with
+    | [ v; k ] when is o x -> Option.map (fun k -> (v, k)) (literal k)
+    | _ -> None
+  in
+  let by (left, right) =
+    match (shifted Op.Shl left, shifted Op.Shr right) with
+    | Some (v, k), Some (v', k')
+      when v == v'
+           && Int64.(
+                add k k' = of_int w && compare k 0L > 0 && compare k' 0L > 0) ->
+        Some (v, Int64.to_int k')
+    | _ -> None
+  in
+  match (op u, src u) with
+  | (Op.Add | Op.Or | Op.Xor), [ a; b ]
+    when w >= 32 && Dtype.is_unsigned (dtype u) ->
+      List.find_map by [ (a, b); (b, a) ]
+  | _ -> None
+
 let lane k x =
   if lanes x = 1 then x else if is Op.Stack x then nth x k else Lanes.at x [ k ]
 

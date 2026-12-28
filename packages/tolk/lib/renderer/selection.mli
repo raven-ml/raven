@@ -186,6 +186,12 @@ val extremum : Ops.t -> extremum option
 (** [extremum u] is the one that the {!Op.Where} [u] gives of its second and
     third sources, [x] and [y], if it gives one. *)
 
+val rotation : Ops.t -> (Ops.t * int) option
+(** [rotation u] is [Some (x, k)] if [u] is the unsigned integer [x], of 32 bits
+    or 64, rotated right by the constant [k], at least 1 and less than its bits:
+    the bits that a shift moves out at one end come in at the other by another,
+    joined by a sum or by bits. *)
+
 val lane : int -> Ops.t -> Ops.t
 (** [lane k x] is the lane [k] of [x], and [x] if it is a scalar. *)
 

@@ -243,6 +243,9 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, bits are rotated, combined and tested in fewer
+  instructions. A `bernoulli` mask of 4096 by 4096 takes 0.90 of the time on an
+  RTX 5000 Ada.
 - With `GPU_RENDERERS=NVIDIA`, float32 arithmetic that `Nx.where` keeps only where
   a condition holds is skipped elsewhere, as in powers of two. On an RTX 5000 Ada
   bfloat16 attention over 2048 tokens takes 0.94 of the time.

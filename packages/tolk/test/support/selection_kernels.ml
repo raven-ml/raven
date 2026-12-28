@@ -422,11 +422,33 @@ let select_constants (a, b) dt =
 
 (* The bits of [x] moved left by [n], those that leave coming in on the
    right. *)
-let rotation op n dt =
-  computation ~named:(Printf.sprintf " rotating by %d" n) op [ dt ] (fun xs ->
-      let x = List.hd xs in
-      let right = Dtype.bitsize dt - n in
-      Ops.alu (Ops.alu x Shl [ like x n ]) op [ Ops.alu x Shr [ like x right ] ])
+let rotated op x n =
+  let right = Ops.O.(like x (Dtype.bitsize (Ops.dtype x)) - n) in
+  Ops.alu (Ops.alu x Shl [ n ]) op [ Ops.alu x Shr [ right ] ]
+
+(* By none, by some and by all of the bits. *)
+let rotations op dt =
+  let w = Dtype.bitsize dt in
+  let by n =
+    computation ~named:(Printf.sprintf " rotating by %d" n) op [ dt ] (fun xs ->
+        rotated op (List.hd xs) (like (List.hd xs) n))
+  in
+  List.map by (List.sort_uniq compare [ 0; 1; 7; w - 1; w ])
+
+(* What reads a rotation joins it with another word by the same instructions as
+   it joins any other. *)
+let rotations_read op dt =
+  let read named join =
+    computation ~named:(" rotating by 7" ^ named) op [ dt; dt ] (function
+      | [ x; y ] -> join (rotated op x (like x 7)) y
+      | _ -> assert false)
+  in
+  Ops.O.[ read ", added" ( + ); read ", with other bits" ( lxor ) ]
+
+let rotation_by_another op dt =
+  computation ~named:" rotating by another" op [ dt; dt ] (function
+    | [ x; n ] -> rotated op x n
+    | _ -> assert false)
 
 (* Sums of a value moved left and another, alone and where either is read
    again. *)
@@ -691,11 +713,11 @@ let computations =
         (fun constants -> on whole_or_fast (select_constants constants))
         [ (Some 0, None); (None, Some 0); (Some 3, Some 5) ];
       List.concat_map
-        (fun n ->
-          List.concat_map
-            (fun op -> on Dtype.uints (rotation op n))
-            Op.[ Add; Or ])
-        [ 1; 7 ];
+        (fun op ->
+          List.concat_map (rotations op) Dtype.uints
+          @ List.concat_map (rotations_read op) Dtype.uints
+          @ on Dtype.uints (rotation_by_another op))
+        Op.[ Add; Or; Xor ];
       List.concat_map sums_of_shifts
         Dtype.[ Int8; Uint16; Int32; Uint32; Int64 ];
       on fast plus_constant;

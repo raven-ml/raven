@@ -158,18 +158,71 @@ let rounds_to_bfloat16 () =
   equal (list string) []
     (List.of_seq (Seq.take 8 (Seq.filter_map Fun.id (Seq.mapi wrong out))))
 
+let renderer (device, renderer, arch) =
+  Device.renderer { Helpers.Target.empty with device; renderer; arch }
+
+let nvidia = ("CUDA", "NVIDIA", "sm_89")
+let amd = ("AMD", "AMD", "gfx1201")
+let x86 = ("CPU", "X86", "x86_64,x86-64-v3")
+
 let sets =
-  let set device renderer arch =
-    let target = { Helpers.Target.empty with device; renderer; arch } in
-    Selection_suite.selected renderer (fun () -> Device.renderer target)
+  let set ((_, name, _) as target) =
+    Selection_suite.selected name (fun () -> renderer target)
   in
-  [
-    set "CUDA" "NVIDIA" "sm_89";
-    set "AMD" "AMD" "gfx1201";
-    set "CPU" "X86" "x86_64,x86-64-v3";
-    set "CPU" "ARM64" "arm64,generic";
-    set "CPU" "RISCV64" "riscv64,rv64gc,v";
-  ]
+  List.map set
+    [
+      nvidia;
+      amd;
+      x86;
+      ("CPU", "ARM64", "arm64,generic");
+      ("CPU", "RISCV64", "riscv64,rv64gc,v");
+    ]
+
+(* A set, a word it rotates, and the instruction that does. *)
+let rotating =
+  let host = Dtype.[ Uint32; Uint64 ] and gpu = [ Dtype.Uint32 ] in
+  let set target dts mnemonic =
+    List.map (fun dt -> (target, dt, mnemonic)) dts
+  in
+  List.concat
+    [
+      set nvidia gpu "shf.l.u64.hi";
+      set amd gpu "v_alignbit_b32";
+      set x86 host "rorx";
+      set ("CPU", "ARM64", "arm64,generic") host "extr";
+      set ("CPU", "RISCV64", "riscv64,rva23u64") host "rori";
+    ]
+
+let rotates_in_one (((device, _, _) as target), dt, mnemonic) =
+  let r = renderer target in
+  let threads = if device = "CPU" then 1 else 8 in
+  let rotating (read, dts) op =
+    let dts =
+      String.concat " " (List.map (Format.asprintf "%a" Dtype.pp) dts)
+    in
+    let name = Printf.sprintf "%s rotating by 7%s %s" (Op.name op) read dts in
+    let c = List.find (fun (c : computation) -> c.name = name) computations in
+    let listed = lines (listing (compile r (one ~threads c 1))) in
+    List.length (List.filter (contains mnemonic) listed)
+  in
+  let each ((read, _) as computed) =
+    equal (list int) ~msg:("a rotation" ^ read) [ 1; 1; 1 ]
+      (List.map (rotating computed) Op.[ Add; Or; Xor ])
+  in
+  List.iter each
+    [ ("", [ dt ]); (", added", [ dt; dt ]); (", with other bits", [ dt; dt ]) ]
+
+let is_no_rotation dt =
+  let x = Shape.param 0 dt and w = Dtype.bitsize dt in
+  let by n =
+    let k n = Shape.const_like x (`Int (Bigint.of_int n)) in
+    let left = Ops.alu x Shl [ k n ] and right = Ops.alu x Shr [ k (w - n) ] in
+    Option.map snd (Selection.rotation (Ops.alu left Or [ right ]))
+  in
+  equal
+    (list (option int))
+    [ None; Some (w - 1); Some 1; None ]
+    (List.map by [ 0; 1; w - 1; w ])
 
 let few () = Checked.holding_few (Run.instructions ())
 
@@ -193,6 +246,14 @@ let () =
             Dtype.[ Global; Local; Private ]
             adds_to_storage
        :: group "every set" sets
+       :: cases "a word rotated by a constant takes one instruction"
+            ~id:(fun ((_, name, _), dt, _) ->
+              Format.asprintf "%a on %s" Dtype.pp dt name)
+            rotating rotates_in_one
+       :: cases "a word rotated by none or all of its bits is no rotation"
+            ~id:(Format.asprintf "%a" Dtype.pp)
+            Dtype.[ Uint32; Uint64 ]
+            is_no_rotation
        :: group "listed for a processor that holds few"
             (Selection_suite.kernels (host few))
        :: Selection_suite.tests (host Run.instructions)))
