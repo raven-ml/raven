@@ -15,6 +15,12 @@ let host x = Nx.place Nx.Host.on x
 let shape_str s =
   "[" ^ String.concat "; " (Array.to_list (Array.map string_of_int s)) ^ "]"
 
+(* A metric depends on the order of the scores alone, and a NaN has no place in
+   it. *)
+let refuse_nan ~fn name scores =
+  if Nx.item [] (Nx.any (Nx.isnan scores)) then
+    invalid_argf fn "%s hold a NaN" name
+
 (* Validates the [[...; classes]] predictions / class-index labels convention
    and returns the class count with the labels as a flat row-major array. *)
 let check_predictions ~fn predictions (labels : Nx.host Nx.int64_t) =
@@ -30,6 +36,7 @@ let check_predictions ~fn predictions (labels : Nx.host Nx.int64_t) =
   if labels_shape <> batch_shape then
     invalid_argf fn "labels shape %s does not match predictions batch shape %s"
       (shape_str labels_shape) (shape_str batch_shape);
+  refuse_nan ~fn "predictions" predictions;
   Nx.Host.read labels @@ fun labels ->
   let n = Bigarray.Array1.dim labels in
   if n = 0 then invalid_argf fn "there are no examples";
@@ -137,6 +144,7 @@ let auc_roc scores labels =
   if labels_shape <> scores_shape then
     invalid_argf fn "labels shape %s does not match scores shape %s"
       (shape_str labels_shape) (shape_str scores_shape);
+  refuse_nan ~fn "scores" scores;
   let s = Nx.to_array scores in
   let positive =
     Array.map

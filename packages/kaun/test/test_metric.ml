@@ -359,23 +359,27 @@ let raises_prefixed fn f =
     (function Invalid_argument m -> String.starts_with ~prefix m | _ -> false)
     f
 
-(* Predictions' shape and the labels. *)
+(* Predictions and the labels. *)
 let bad_inputs =
+  let zeros = Nx.zeros Nx.float64 in
+  let row = Nx.create Nx.float64 [| 1; 3 |] in
   [
-    ("labels of another shape", [| 4; 3 |], [| 0L; 0L |]);
-    ("a label out of range", [| 1; 3 |], [| 3L |]);
-    ("a negative label", [| 1; 3 |], [| -1L |]);
-    ("no examples", [| 0; 3 |], [||]);
+    ("labels of another shape", zeros [| 4; 3 |], [| 0L; 0L |]);
+    ("a label out of range", zeros [| 1; 3 |], [| 3L |]);
+    ("a negative label", zeros [| 1; 3 |], [| -1L |]);
+    ("no examples", zeros [| 0; 3 |], [||]);
+    ("NaN for the label's class", row [| 0.; 1.; nan |], [| 2L |]);
+    ("NaN for another class", row [| nan; 1.; 2. |], [| 2L |]);
   ]
 
 let refusal_rows =
   let rows suffix m =
     List.map
-      (fun (why, shape, ls) ->
+      (fun (why, predictions, ls) ->
         let labels = Nx.create Nx.int64 [| Array.length ls |] in
         ( m.name ^ suffix ^ ", " ^ why,
           m.name,
-          fun () -> m.f (Nx.zeros Nx.float64 shape) (labels ls) ))
+          fun () -> m.f predictions (labels ls) ))
       bad_inputs
   in
   List.concat_map (rows "") metrics @ List.concat_map (rows " micro") micro
@@ -391,6 +395,7 @@ let auc_refusals =
     ( "only positives",
       fun () -> Metric.auc_roc (s [| 0.1; 0.9 |]) (l [| 1L; 1L |]) );
     ("no examples", fun () -> Metric.auc_roc (s [||]) (l [||]));
+    ("a NaN score", fun () -> Metric.auc_roc (s [| nan; 0.9 |]) (l [| 0L; 1L |]));
   ]
 
 let () =
@@ -410,8 +415,8 @@ let () =
                split_gen decomposes;
              prop "confusion matrices sum over batches" split_gen confusion_sums;
              cases
-               "raise with the function's prefix on bad shapes, labels or an \
-                empty batch"
+               "raise with the function's prefix on bad shapes or labels, a \
+                NaN or an empty batch"
                ~id:(fun (id, _, _) -> id)
                refusal_rows
                (fun (_, fn, f) -> raises_prefixed fn f);
@@ -490,8 +495,8 @@ let () =
                 ties half"
                ~examples:auc_examples auc_gen auc_law;
              cases
-               "raises on mismatched shapes, a label other than 0 and 1, or \
-                one class"
+               "raises on mismatched shapes, a label other than 0 and 1, a NaN \
+                score or one class"
                ~id:fst auc_refusals (fun (_, f) -> raises_prefixed "auc_roc" f);
            ];
        ])

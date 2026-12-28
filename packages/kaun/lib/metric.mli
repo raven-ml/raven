@@ -31,8 +31,8 @@
     lowest class index.
 
     All functions raise [Invalid_argument] — with messages prefixed by
-    [Metric.<function>:] — if shapes disagree, a label is out of range, or there
-    are no examples. *)
+    [Metric.<function>:] — if shapes disagree, a label is out of range,
+    [predictions] or [scores] hold a NaN, or there are no examples. *)
 
 (** {1:accuracy Accuracy} *)
 
@@ -96,5 +96,5 @@ val auc_roc : (float, 'a, 'd) Nx.t -> 'd Nx.int64_t -> float
     order matters) and [labels], of [scores]' shape, marks each example [0]
     (negative) or [1] (positive). Computed by sorting, in O(n log n).
 
-    Raises [Invalid_argument] if the shapes differ, if a label is neither [0]
-    nor [1], or if either class is absent — the curve is then undefined. *)
+    Raises [Invalid_argument] if a label is neither [0] nor [1], or if either
+    class is absent — the curve is then undefined. *)

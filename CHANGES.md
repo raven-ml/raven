@@ -1555,7 +1555,8 @@ other than the alpha3 calls they replace:
 - `Metric.accuracy` reads the last axis as the classes, so predictions of shape
   `[batch]` raise `Invalid_argument`, where alpha3 thresholded them at 0.5.
   `Metric.accuracy (Nx.stack ~axis:(-1) [ Nx.full_like p 0.5; p ]) y` is
-  alpha3's value where no prediction is NaN.
+  alpha3's value. A NaN prediction raises too, where alpha3 counted it as
+  below 0.5.
 
 The changes most ported code meets:
 
