@@ -1,16 +1,17 @@
 open Windtrap
 open Tolk
 
-let specs =
+(* The specifications with a column of verdicts.golden, and all of them. *)
+let recorded_specs =
   Spec.
     [
       ("shared", shared);
       ("tensor", tensor);
       ("program", program);
-      ("full", full);
       ("kernel_graph", kernel_graph);
     ]
 
+let specs = ("accesses", Spec.accesses) :: recorded_specs
 let judge spec u = Ops.Pattern_matcher.rewrite spec () u
 let verdict = option bool
 
@@ -93,11 +94,7 @@ let verdicts_differ =
         "case=an end of a value over a range";
         "case=an end of a store alone";
       ] );
-    ( "D146",
-      [
-        "case=a program of a parameter";
-        "case=a program of a global buffer after a store";
-      ] );
+    ("D139", [ "case=a stack of parameters" ]);
     ( "D170",
       [ "case=a named parameter on a device"; "case=a variable on a device" ] );
     ("D220", [ "case=a load after a store" ]);
@@ -111,15 +108,14 @@ let verdicts_differ =
       ] );
   ]
 
-(* Each row's five verdicts. [full]'s order shows where [tensor] and [program]
-   disagree: [a named parameter on a device] passes [tensor] and fails
-   [program], and [full], which asks [tensor]'s rules first, accepts it. *)
 let judged_as_its_golden cell =
   let u = node_of verdicts cell in
   equal
     (list (pair string verdict))
-    (List.map (fun (name, _) -> (name, verdict_of_cell (cell name))) specs)
-    (List.map (fun (name, spec) -> (name, judge spec u)) specs)
+    (List.map
+       (fun (name, _) -> (name, verdict_of_cell (cell name)))
+       recorded_specs)
+    (List.map (fun (name, spec) -> (name, judge spec u)) recorded_specs)
 
 let specifications =
   group "Specifications"
@@ -390,6 +386,59 @@ let tensor =
       test "accepts a call whatever its arguments' starts" (fun () ->
           equal verdict (Some true)
             (judge Spec.tensor (call_on_rows ~align:16 5)));
+    ]
+
+(* Nodes of a kernel whose accesses are lowered, and each way to break what
+   [accesses] states of them. [shared] accepts them all. *)
+let lowered =
+  let x = buffer 4 and y = buffer 4 in
+  let i = var "i" 0 3 and g = flag "g" in
+  let gated v = Ops.v Op.Where ~src:[ g; v; Ops.invalid ] in
+  let at buf places = Ops.v Op.Index ~src:(buf :: places) in
+  let read buf = Ops.load (at buf [ i ]) [] in
+  let one = Ops.int ~dtype:Int32 1 and zero = Ops.int 0 in
+  let lanes = Ops.v Op.Stack ~src:[ read x; one ] in
+  let bools = buffer ~dtype:Bool 4 in
+  let stored = Ops.store (at y [ i ]) (read x) in
+  let ordered = Ops.after (gated i) [ stored ] in
+  group "accesses"
+    [
+      cases "accepts" ~id:fst
+        [
+          ("a sum of loads", Ops.v Op.Add ~src:[ read x; read y ]);
+          ("a lane of a stack", at lanes [ zero ]);
+          ("a load at a gated place", Ops.load (at x [ gated i ]) []);
+          ("a store at a gated place", Ops.store (at x [ gated i ]) (read y));
+          ("the selection that gates a place", gated i);
+          ("a gated place after a store", ordered);
+          ("a gated place after a store, gated again", gated ordered);
+          ("a place read from storage", at x [ read y ]);
+          ("a boolean", g);
+        ]
+        (fun (_, u) -> equal verdict (Some true) (judge Spec.accesses u));
+      cases "refuses, and so does program," ~id:fst
+        [
+          ("a sum that reads storage", Ops.v Op.Add ~src:[ at x [ i ]; one ]);
+          ("a stack of storage", Ops.v Op.Stack ~src:[ at x [ i ]; one ]);
+          ("a store of storage", Ops.store (at x [ i ]) (at y [ i ]));
+          ("a place in storage", at x [ at y [ i ] ]);
+          ("an index without a place", at x []);
+          ("an index of two places", at x [ i; i ]);
+          ("an index of lanes", at x [ Ops.v Op.Stack ~src:[ i; i ] ]);
+          ("storage of booleans", bools);
+          ("a place in storage of booleans", at bools [ i ]);
+          ("a sum of a gated value", Ops.v Op.Add ~src:[ gated i; one ]);
+          ("a sum of one after a store", Ops.v Op.Add ~src:[ ordered; one ]);
+          ("a store of the invalid value", Ops.store (at x [ i ]) Ops.invalid);
+          ("a selection of a gated value", Ops.v Op.Where ~src:[ g; gated i; i ]);
+          ( "a selection by the invalid value",
+            Ops.v Op.Where ~src:[ Ops.invalid; i; i ] );
+        ]
+        (fun (_, u) ->
+          equal
+            (triple verdict verdict verdict)
+            (Some true, Some false, Some false)
+            (judge Spec.shared u, judge Spec.accesses u, judge Spec.program u));
     ]
 
 let program =
@@ -696,13 +745,13 @@ let type_verify =
 let construction =
   group "construction"
     [
-      test "builds a node that breaks the full specification, whatever SPEC"
+      test "builds a node that breaks its specification, whatever SPEC"
         (fun () ->
           let ill_typed () = Ops.v ~src:[ fresh (); fvar "b" ] Op.And in
           List.iter
             (fun level ->
               let u = Setting.context [ B (Setting.spec, level) ] ill_typed in
-              equal verdict (Some false) (judge Spec.full u))
+              equal verdict (Some false) (judge Spec.shared u))
             [ 0; 1; 2; 3 ]);
     ]
 
@@ -713,6 +762,7 @@ let () =
          specifications;
          shared;
          tensor;
+         lowered;
          program;
          kernel_graph;
          type_verify;

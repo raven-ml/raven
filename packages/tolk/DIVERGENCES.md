@@ -3378,22 +3378,27 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   elements`; the `codegen` suite's `recorded kernels › every access of memory is
   gated or within its buffer`.
 
-## D139. Construction checks no specification
+## D139. A kernel is checked between stages, not as its nodes are made
 
 - **tinygrad:** `uop/ops.py` `UOpMetaClass.__call__` (checks each node against
-  `spec_full` when `SPEC` is above 1, computes its shape above 2).
-- **tolk:** `Ops.v` and `Setting.spec`.
-- **Differs:** `Ops.v` checks nothing and computes no shape, whatever `SPEC`.
-  `SPEC=0` checks nothing, and any other value checks the graphs passed
-  between stages, as `SPEC=1` does in tinygrad. A malformed node is reported
-  at the end of its stage; `Spec.type_verify ~calls:Enter Spec.full` checks a
-  graph after a suspect rewrite.
-- **Reason:** (a). The full specification reads shapes, which read
-  `simplify`, which builds nodes, so the check is defined above construction,
-  and calling it from there needs a hook that holds only while every module is
-  linked.
-- **Pinned by:** the `Spec` suite: `construction › builds a node that breaks
-  the full specification, whatever SPEC`.
+  `spec_full` when `SPEC` is above 1, computes its shape above 2);
+  `codegen/__init__.py` `full_rewrite_to_sink`, which checks the kernel it is
+  given and the program it makes, and `spec_program`, which accepts storage read
+  without a load, several places in an index, and an index of lanes.
+- **tolk:** `Ops.v`, `Setting.spec`, `Spec.accesses` and `Spec.program`.
+- **Differs:** `Ops.v` checks nothing and computes no shape, whatever `SPEC`,
+  and there is no `spec_full`. `SPEC=0` checks nothing, and any other value
+  checks the graphs passed between stages, as `SPEC=1` does in tinygrad. A
+  kernel is also checked once its accesses are lowered, and `Spec.program` keeps
+  what that check states.
+- **Reason:** (a). A specification reads shapes, which read `simplify`, which
+  builds nodes, so the check is defined above construction, and calling it from
+  there needs a hook that holds only while every module is linked. The check of
+  the accesses tells the stage that left a malformed node, which `spec_full`
+  tells in tinygrad.
+- **Pinned by:** the `Spec` suite: `construction › builds a node that breaks its
+  specification, whatever SPEC`, `accesses`, and `verdicts.tolk`'s row `a stack
+  of parameters`.
 
 ## D140. A call of a loop takes its trip as a scalar argument
 
@@ -3703,8 +3708,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   (each recorded program, loop and refusal on Metal, CUDA, NV and AMD where
   the machine has one), `lanes and words` and `runs`; the jit goldens
   (`test/engine/jit/*_lowered.golden`), which `gen/engine/jit.py` makes
-  without batches; the Spec suite's `verdicts.tolk` rows `a program of a
-  parameter` and `a program of a global buffer after a store`.
+  without batches.
 
 ## D147. The x86 and arm64 hosts hold bfloat16 as its bits
 

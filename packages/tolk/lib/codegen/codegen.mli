@@ -128,9 +128,10 @@ val full_rewrite_to_sink :
     where [ren] has an instruction set: a compiler divides its own way.
 
     When the setting {!Setting.spec} is [1] or more, [ast] is checked against
-    {!Spec.tensor} and the result against {!Spec.program}, and a load of storage
-    that the kernel makes is refused if it follows no write of it
-    ({!Order.check}); when {!Setting.dbgtv} is not empty, a result that fails is
+    {!Spec.tensor}, the kernel against {!Spec.accesses} once its accesses are
+    lowered, and the result against {!Spec.program}, and a load of storage that
+    the kernel makes is refused if it follows no write of it ({!Order.check});
+    when {!Setting.dbgtv} is not empty, a graph that fails its specification is
     first printed on standard output ({!Uir.render}). When {!Setting.debug} is
     [5] or more, [ast] is printed so before it is lowered.
 

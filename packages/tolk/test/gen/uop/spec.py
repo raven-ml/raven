@@ -25,9 +25,9 @@ z3_unknown = types.ModuleType("tinygrad.uop.validate")
 z3_unknown.validate_index_with_z3 = lambda sz, idx, gate: False
 sys.modules["tinygrad.uop.validate"] = z3_unknown
 
-from tinygrad.uop.spec import spec_full, spec_kernel_graph, spec_program, spec_shared, spec_tensor, type_verify  # noqa: E402
+from tinygrad.uop.spec import spec_kernel_graph, spec_program, spec_shared, spec_tensor, type_verify  # noqa: E402
 
-SPECS = [("shared", spec_shared), ("tensor", spec_tensor), ("program", spec_program), ("full", spec_full),
+SPECS = [("shared", spec_shared), ("tensor", spec_tensor), ("program", spec_program),
          ("kernel_graph", spec_kernel_graph)]
 
 

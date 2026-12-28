@@ -13,18 +13,18 @@
     judges one node at a time, from its operation, type, argument and sources;
     {!type_verify} judges a graph.
 
-    {!shared} holds at every stage. {!tensor} and {!program} add the operations
-    of tensor graphs and of programs. {!full} accepts the nodes of every stage
-    and of the forms passes produce in between. {!kernel_graph} judges the graph
-    of kernel calls that scheduling produces. *)
+    {!shared} holds at every stage. {!tensor} adds the operations of tensor
+    graphs, {!accesses} restricts them for a kernel whose accesses are lowered,
+    and {!program} has those of programs. {!kernel_graph} judges the graph of
+    kernel calls that scheduling produces. *)
 
 type t = (unit, bool) Ops.Pattern_matcher.t
 (** The type for specifications. *)
 
 (** {1:specs Specifications}
 
-    {!tensor} and {!program} include {!shared}'s rules, so these hold in all
-    three.
+    {!tensor}, {!accesses} and {!program} include {!shared}'s rules, so these
+    hold in all four.
 
     A weak type ({!Dtype.weaks}) matches any type of its kind ({!Dtype.weak}),
     and {!Ops.invalid} any type.
@@ -76,21 +76,25 @@ val tensor : t
     bodies wherever their arguments start, since scheduling decides what each
     becomes. *)
 
-val program : t
-(** [program] is {!shared} as programs restrict it: every width is stated, so a
-    constant appears only under the cast that types it and nothing else is weak;
-    there is no movement but a shrink of storage by a constant length, no global
-    buffer, no parameter that names a device, since a program runs on the
-    devices of its call's arguments, no storage of booleans, which hold any byte
-    and are stored as [uint8]s, and no {!Ops.invalid}. Its local and register
-    storage is a {!Op.Buffer}. It adds conditionals ({!Op.If}, {!Op.Endif}) and
-    lowered, [int32] {!Op.Special}s. *)
+val accesses : t
+(** [accesses] is {!tensor} as a kernel keeps it once its accesses are lowered:
+    - storage is read by a load alone: every operation but a bitcast, which can
+      view storage, and every stack, index and stored value takes values;
+    - an index into storage or a vector is one integer, not lanes of them;
+    - no storage is of booleans, which hold any byte and are stored as [uint8]s;
+    - {!Ops.invalid} is in the place of an access alone: the place itself, or
+      the false arm of the selection that gates it. The place can be ordered
+      after effects, and gated again. *)
 
-val full : t
-(** [full] is the rules of the forms between stages (ends of loops over any
-    integers, any ordering, any load or store) and of the markers of a gradient
-    ({!Op.Detach}, {!Op.Contiguous_backward}), then {!tensor}'s and {!program}'s
-    rules, in that order. *)
+val program : t
+(** [program] is {!shared} as programs restrict it. What {!accesses} states of
+    accesses holds; every width is stated, so a constant appears only under the
+    cast that types it and nothing else is weak; there is no movement but a
+    shrink of storage by a constant length, no global buffer, no parameter that
+    names a device, since a program runs on the devices of its call's arguments,
+    and no {!Ops.invalid}. Its local and register storage is a {!Op.Buffer}. It
+    adds conditionals ({!Op.If}, {!Op.Endif}) and lowered, [int32]
+    {!Op.Special}s. *)
 
 val kernel_graph : t
 (** [kernel_graph] accepts the graph of kernel calls: a sink of calls of opaque

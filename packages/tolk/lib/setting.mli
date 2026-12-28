@@ -286,9 +286,9 @@ val debug_linearize : bool t
     [DEBUG_LINEARIZE]. Defaults to [false]. Reaches {!Process}. *)
 
 val dbgtv : string t
-(** [dbgtv], when not empty, makes code generation print the instructions of a
-    program that fails its specification check ({!Codegen}), from [DBGTV].
-    Defaults to [""]. Reaches {!Process}. *)
+(** [dbgtv], when not empty, makes code generation print the graph of a kernel
+    that fails a specification check ({!Codegen}), from [DBGTV]. Defaults to
+    [""]. Reaches {!Process}. *)
 
 (**/**)
 

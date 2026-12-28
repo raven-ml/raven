@@ -191,6 +191,22 @@ let closes_ranges x =
   List.for_all (fun r -> op r = Op.Range) closed
   && List.compare_lengths (dedup_nodes closed) closed = 0
 
+(* Whether [u] is the invalid value or a gated place, [where gate i invalid],
+   itself or ordered after effects. *)
+let rec is_gated u =
+  match (op u, src u) with
+  | Op.Where, [ _; _; alt ] -> is_invalid (base alt)
+  | Op.After, x :: _ -> is_gated x
+  | _ -> is_invalid (base u)
+
+(* Whether [u] computes with a gated place, where an access takes one, and one
+   can be ordered after effects or gated again. *)
+let computes_gated u =
+  match op u with
+  | Op.Index | Op.Shrink | Op.After -> false
+  | Op.Where when is_gated u -> is_gated (nth u 0)
+  | _ -> List.exists is_gated (src u)
+
 let shared : t =
   Pattern_matcher.fold (fun () ->
       [
@@ -538,17 +554,37 @@ let tensor : t =
          ]))
     shared
 
+(* What a kernel states of its accesses from their lowering to its program. *)
+let lowered_accesses : t =
+  let refuse ops broken =
+    decide (Upat.v ~op:ops ~name:"x" ()) "x" (fun x ->
+        if broken x then Some false else None)
+  in
+  let reads_storage = List.exists in_storage in
+  let computing =
+    Op.Set.(
+      diff (union elementwise (ops [ Op.Stack; Op.Wmma ])) (ops [ Op.Bitcast ]))
+  in
+  Pattern_matcher.fold (fun () ->
+      [
+        refuse computing (fun x -> reads_storage (src x));
+        refuse
+          (ops [ Op.Index; Op.Store ])
+          (fun x -> reads_storage (List.tl (src x)));
+        refuse (ops [ Op.Index ]) (fun x ->
+            match src x with [ _; i ] -> shape_opt i <> Some [] | _ -> true);
+        (* A boolean is a byte that is not 0, and its storage can hold any byte,
+           so a kernel holds boolean storage as bytes. *)
+        refuse Op.Set.all (fun x -> Dtype.is_bool (dtype x) && in_storage x);
+        refuse Op.Set.all computes_gated;
+      ])
+
+let accesses : t = Pattern_matcher.append lowered_accesses tensor
+
 let program : t =
   Pattern_matcher.append
     (Pattern_matcher.fold (fun () ->
          [
-           (* A boolean is a byte that is not 0, and its storage can hold any
-              byte, so a program holds boolean storage as bytes. *)
-           decide (Upat.v ~op:Op.Set.all ~dtype:[ Dtype.Bool ] ~name:"x" ()) "x"
-             (fun x ->
-               match addrspace x with
-               | Some Dtype.(Global | Local | Reg) -> Some false
-               | _ -> None);
            (* A program's parameters name no device: its call's arguments do. *)
            decide (pat [ Op.Param ] ~name:"x") "x" (fun x ->
                if Option.is_some (param_arg_of x).device then Some false
@@ -616,36 +652,7 @@ let program : t =
                     (fun d -> List.mem (op d) [ Op.Range; Op.End; Op.Backedge ])
                     (List.tl (src a)));
          ]))
-    shared
-
-let full : t =
-  Pattern_matcher.concat
-    [
-      Pattern_matcher.fold (fun () ->
-          [
-            (* An end may also close the launch dimensions that replaced its
-               ranges. *)
-            check
-              (pat [ Op.End ]
-                 ~src:[ Upat.v ~dtype:[ Dtype.Void ] (); Upat.wild ]
-                 ~allow_any_len:true ~name:"x")
-              "x"
-              (fun x ->
-                no_arg x
-                && List.for_all
-                     (fun u -> Dtype.is_int (dtype u))
-                     (List.tl (src x)));
-            accept (pat [ Op.After ] ~src:[ Upat.wild ] ~allow_any_len:true);
-            accept (pat [ Op.Load; Op.Store ]);
-            (* A caller drops the markers of a gradient before compiling. *)
-            accept
-              (pat
-                 [ Op.Detach; Op.Contiguous_backward ]
-                 ~src:[ Upat.wild ] ~arg:No_arg);
-          ]);
-      tensor;
-      program;
-    ]
+    (Pattern_matcher.append lowered_accesses shared)
 
 let kernel_graph : t =
   Pattern_matcher.fold (fun () ->

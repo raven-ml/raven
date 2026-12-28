@@ -759,6 +759,13 @@ let apply_opts ?beam ?samples sink ren =
   Postrange.apply_opts ?beam ~hand_coded:Heuristic.hand_coded_optimizations sink
     ren
 
+let verify spec sink =
+  if setting Setting.spec <> 0 then (
+    try Spec.type_verify ~calls:Skip spec sink
+    with Invalid_argument _ as e when setting Setting.dbgtv <> "" ->
+      print_endline (Uir.render sink);
+      raise e)
+
 (* [sink]'s loops simplified for the optimisations. *)
 let simplified sink =
   let rows =
@@ -779,7 +786,7 @@ let simplified sink =
    keep their ranges until the expander. *)
 let preprocessed ast =
   if setting Setting.debug >= 5 then print_endline (Uir.render ast);
-  if setting Setting.spec <> 0 then Spec.type_verify ~calls:Skip Spec.tensor ast;
+  verify Spec.tensor ast;
   rewrite_down () (Prepare.pm_mops ++ pm_expand_value_bitcast) ast
   |> Simplify.pin_effects
 
@@ -904,6 +911,7 @@ let computed (ren : Renderer.t) sink =
               pm_bool_storage;
             ])
   in
+  verify Spec.accesses sink;
   (* do memory coalescing (late) *)
   let sink =
     Coalesce.memory_coalescing sink ren
@@ -954,13 +962,6 @@ let branched sink =
   else
     rewrite () (Shape.symbolic_simple ++ Vectors.pm_constants) split
     |> rewrite_once () Uop_weak.pm_cast_const
-
-let check_program sink =
-  if setting Setting.spec <> 0 then (
-    try Spec.type_verify ~calls:Skip Spec.program sink
-    with Invalid_argument _ as e when setting Setting.dbgtv <> "" ->
-      print_endline (Uir.render sink);
-      raise e)
 
 (* The kernel [ast] as its builder gave it: each loop has an identity of its own
    and something closes it, and two over one range that runs in order have an
@@ -1042,7 +1043,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
       (num_params, name_bounds sink, Hashtbl.create 8)
       pm_number_params sink
   in
-  check_program sink;
+  verify Spec.program sink;
   sink
 
 (* Linearizing *)
