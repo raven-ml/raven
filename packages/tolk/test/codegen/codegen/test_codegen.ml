@@ -11833,6 +11833,66 @@ let weak_stage =
             (List.assoc 0 (Run.on_host ~vars:[ ("s", s) ] prg [])))
         [ 1; 1 lsl 29; 1 lsl 34 ])
 
+(* Bounds under a gate
+
+   A gate bounds the place of the access it guards, and nothing else that reads
+   the same integers. *)
+
+(* [out[i] = i s + c] and [read[i] = g ? x[i s + c] : 0], where [g] bounds the
+   place by [x]'s 64 elements, by itself or by what it is computed from. *)
+let shared_place_kernel ~gate ~offset ~access_first =
+  let most = `Int (Bigint.of_int (1 lsl 34)) in
+  let s = Ops.variable "s" (`Int Bigint.one) most in
+  let open Ops.O in
+  let i = Ops.range ~axis_type:Weak (Int 8) [ 0 ] in
+  let place = (i * s) + int offset in
+  let g =
+    match gate with
+    | `Place -> place < int 64
+    | `Factor -> (s < int 4) land (place < int 64)
+    | `Trip -> (i < int 1) land (place < int 64)
+  in
+  let at slot dt = Ops.index (Shape.param ~shape:[ Int 8 ] slot dt) [ i ] in
+  let x = Shape.param ~shape:[ Int 64 ] 1 Float32 in
+  let read = Ops.where g (Ops.index x [ Shape.valid place g ]) (float 0.) in
+  let stores =
+    [
+      Ops.store (at 0 Int64) (Ops.cast place Int64);
+      Ops.store (at 2 Float32) read;
+    ]
+  in
+  let stores = if access_first then List.rev stores else stores in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ (Ops.group stores) [ i ] ]
+
+let shared_places =
+  let value v = `Int (Bigint.of_int v) in
+  let xs = Array.init 64 (fun i -> `Float (float_of_int (i + 1))) in
+  let gates = [ ("place", `Place); ("factor", `Factor); ("trip", `Trip) ] in
+  let pp_gate ppf (name, _) = Format.pp_print_string ppf name in
+  prop "a gate bounds the place it guards for no other reader" ~count:100
+    Gen.(
+      quad
+        (of_list ~pp:pp_gate gates)
+        (of_list ~pp:Format.pp_print_int
+           [ 1; 3; 9; 1 lsl 29; 1 lsl 31; 1 lsl 34 ])
+        (int_range 0 9) bool)
+    (fun ((_, gate), s, offset, access_first) ->
+      cover "a place past 32 bits" (s >= 1 lsl 29);
+      cover "places in the buffer" (s <= 3);
+      let k = shared_place_kernel ~gate ~offset ~access_first in
+      let want =
+        Interpreter.writes ~vars:[ ("s", value s) ] ~buffers:[ (1, xs) ] k
+      in
+      let got =
+        Run.on_host
+          ~vars:[ ("s", s) ]
+          (Codegen.to_program k (Lazy.force host))
+          [ (1, xs) ]
+      in
+      List.iter
+        (fun (slot, j, v) -> equal Dtypes.value v (List.assoc slot got).(j))
+        want)
+
 (* Errors *)
 
 (* A kernel holds no conditional: only a program's instructions do. *)
@@ -16650,6 +16710,7 @@ let () =
            weak_reduces;
            weak_sum_indexes;
            weak_stage;
+           shared_places;
            vectors;
            Gated_loads.law;
            Gated_loads.on_amd;
