@@ -1658,17 +1658,14 @@ let stages_every_product ren sink = stages_product ren (deepen ren sink)
    23-31.
 
    The sum is unrolled by a copy's run: 16 bytes, or where they do not divide
-   it, 8, whose copies move half as much, taken only for a sum of at least
-   [narrow_copies] times 16 bytes. A run of 4 bytes, one float32 value, holds no
-   lanes for the tile's innermost dimension ({!interleaved}). An attention's
-   output projection, 4 heads of 110 float32 values, whose rows lie 440 bytes
-   apart, runs at 8 bytes; on an RTX 5000 Ada a float32 product of 16384 rows
-   over 110 by 440 took 94 us so against 147 split across threads, but a
-   bfloat16 one over 36, 72 bytes, 18.4 us against 14.3-15.2, and one of 163840
-   rows over 10 float32 values 578-581 us against 584. *)
+   it, 8, whose copies move half as much. A run of 4 bytes, one float32 value,
+   holds no lanes for the tile's innermost dimension ({!interleaved}). An
+   attention's output projection, 4 heads of 110 float32 values, whose rows lie
+   440 bytes apart, runs at 8 bytes; on an RTX 5000 Ada a float32 product of
+   16384 rows over 110 by 440 took 94 us so against 147 split across threads,
+   but a bfloat16 one over 36, 72 bytes, 18.4 us against 14.3-15.2, and one of
+   163840 rows over 10 float32 values 578-581 us against 584. *)
 type product_tile = { threads : int * int; outputs : int * int; run : int }
-
-let narrow_copies = 16
 
 (* The outputs a thread holds along an axis of [n]: [most], or the least power
    of two with which its [threads] hold the whole axis. More would leave each of
@@ -1683,12 +1680,7 @@ let product_tile (ren : Renderer.t) ~itemsize ~sizes:(m, n, k) ~short =
       (fun b -> if b mod itemsize = 0 then Some (b / itemsize) else None)
       [ copy; copy / 2 ]
   in
-  let takes run =
-    k mod run = 0
-    &&
-    if run * itemsize = copy then k / run >= 2
-    else k * itemsize >= narrow_copies * copy
-  in
+  let takes run = k mod run = 0 && k / run >= 2 in
   match List.find_opt takes runs with
   | Some run when depth ren [ copy ] = 2 ->
       let tm, tn = (16, 8) and most = if short then 4 else 8 in

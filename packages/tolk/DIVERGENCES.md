@@ -10042,9 +10042,8 @@ folded to another value.
     thread (4 by 4 short of the units), or along an axis the least power of
     two with which the threads hold all of it, where that is fewer, each axis
     padded to the tile, and its reduce unrolled by a copy of 16 bytes, 4
-    float32 values, or where 16 bytes do not divide the sum and it holds at
-    least 16 copies of them, of 8 bytes, where D212 unrolls by 4 and splits
-    the reduce into threads.
+    float32 values, or where 16 bytes do not divide the sum, of 8 bytes, where
+    D212 unrolls by 4 and splits the reduce into threads.
   - **Staging.** A sum of products in registers (a `Mul` a `Reduce` of `Add`
     sums) is staged as D262 stages a core's operands, where each staged
     tile's innermost dimension is the sum's lanes and every other dimension
@@ -10086,7 +10085,9 @@ folded to another value.
   283 us against 336-341 and `stream/q8_0-64` 2.56 ms against 3.00.
   Copies of 8 bytes and a nest's trips stage the medium student's output
   projection, a sum over 4 heads of 110: perf_500's model time falls from
-  29.6-30.1 to 28.4-28.5 s. Shared tiles: AION-1's SwiGLU, `silu (x·W1ᵀ) *
+  29.6-30.1 to 28.4-28.5 s. They serve a short sum too, where the split was
+  faster: 16384 rows by 36 bfloat16 values, a shape no recorded program has,
+  take 18.4 us against 14.3-15.2. Shared tiles: AION-1's SwiGLU, `silu (x·W1ᵀ) *
   (x·W3ᵀ)` in one kernel, of 16 × 383 rows from 768 to 2048, 2.28-2.32 to
   1.32 ms, where one product into 4096 columns takes 1.29; aion's
   `cuda/generate/base/16` 920-946 to 778-781 ms.

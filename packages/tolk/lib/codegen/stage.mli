@@ -160,16 +160,15 @@ val product_tile :
 (** [product_tile ren ~itemsize ~sizes:(m, n, k) ~short] is the tile of a staged
     product ({!stages_product}) of [m] rows by [n] columns over [k] values,
     whose operands of [itemsize] bytes are laid out along K; [None] where [ren]
-    copies no tile in two stages, or where [k] takes neither run below. A
+    copies no tile in two stages, or where neither run below divides [k]. A
     workgroup takes 16 threads along M and 8 along N. A thread holds 8 by 8
     outputs, 4 by 4 where [short], or along an axis the least power of two with
     which the threads hold all of it, where that is fewer; there is no tile
-    where one output each does. K is unrolled by a copy's run: the values of a
-    copy of [16] bytes where they divide [k] at least twice, else of a copy of
-    [8] bytes where they divide [k] and [k]'s values take at least [256] bytes,
-    since such a copy moves half as much. Each output axis splits into its
-    threads first, so that they take its adjacent rows, then its outputs, and is
-    padded to their product where that does not divide it. *)
+    where one output each does. K is unrolled by a copy's run, the values of a
+    copy of [16] bytes, or of [8] where those do not divide [k], leaving at
+    least two trips. Each output axis splits into its threads first, so that
+    they take its adjacent rows, then its outputs, and is padded to their
+    product where that does not divide it. *)
 
 val steps : Renderer.t -> Ops.t -> k:Ops.t -> int
 (** [steps ren sink ~k] is the least count of steps of the range [k] a trip at

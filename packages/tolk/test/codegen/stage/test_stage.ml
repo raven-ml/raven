@@ -2950,17 +2950,14 @@ type tile_case = {
 (* [stage.mli]'s tile: on a target that copies in two stages, 16 threads along M
    by 8 along N, 8 by 8 outputs a thread or 4 by 4 where [short], fewer along an
    axis that the threads hold with a lesser power of two, no tile where they
-   hold it with one, and a run of 16 bytes where those values divide K at least
-   twice, else of 8 bytes where they divide K and K holds at least 256 bytes. *)
+   hold it with one, and a run of 16 bytes, else of 8, where those values divide
+   K at least twice. *)
 let expected_tile c =
   let run bytes =
     if bytes mod c.itemsize <> 0 then None
     else
       let run = bytes / c.itemsize in
-      let enough =
-        if bytes = 16 then c.tk / run >= 2 else c.tk * c.itemsize >= 256
-      in
-      if c.tk mod run = 0 && enough then Some run else None
+      if c.tk mod run = 0 && c.tk / run >= 2 then Some run else None
   in
   let along threads n =
     let counts = if c.short then [ 1; 2; 4 ] else [ 1; 2; 4; 8 ] in
