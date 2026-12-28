@@ -155,61 +155,107 @@ let euclidean x = Nx.vector_norm (Nx.dtype x) x
 
 (* Dense *)
 
-(* The constant of the dense solve's bound on its backward error. *)
+(* The constant of the bounds on LU's backward error, [c n ε] of the terms that
+   LU with partial pivoting multiplies. It is a practical bound: the theorem's
+   grows with the pivots, by up to [2ⁿ⁻¹], and a matrix whose pivots grow that
+   much fails it. *)
 let backward = 16.
 
-(* [n η], [η] the dtype's least positive subnormal: a solution of subnormal
-   magnitude is a multiple of [η], so its residual keeps a rounding of order
-   [‖A‖ n η] that a bound proportional to the data's norms loses to
-   underflow. *)
+(* [n η], [η] the dtype's least positive subnormal. *)
 let underflow dtype n = float n *. Num.tiny dtype *. Num.eps dtype
 
-(* A direct solve's bound on the residual: [c n ε (‖A‖ ‖x‖ + ‖r‖) +
-   c n η (1 + ‖A‖)], the backward error of LU with partial pivoting and the
-   rounding of a subnormal solution. *)
-let direct_bound dtype n norm_a x r =
-  Nx.add
-    (Nx.mul_s
-       (Nx.add (Nx.mul norm_a (Nx.vector_norm (Nx.dtype x) x))
-          (Nx.vector_norm (Nx.dtype r) r))
-       (backward *. float n *. Num.eps dtype))
-    (Nx.mul_s (Nx.add_s norm_a 1.) (backward *. underflow dtype n))
+(* [‖A / n‖] of the [n × n] matrices [a], of any lanes: finite exactly where
+   their entries are, as [‖A‖] is not. *)
+let matrix_norm n a =
+  Nx.vector_norm (Nx.dtype a) ~axes:[ -2; -1 ]
+    (Nx.mul_s a (1. /. float (Int.max 1 n)))
 
-(* The matrix of [apply], one column per vector of the standard basis. *)
-let materialise at dtype n apply =
-  Nx.transpose
-    (Rune.vmap
-       Nx.Ptree.(tensor @-> returns tensor)
-       apply (Nx.eye_at at dtype n))
+(* The bound [c n ε (‖A‖ (‖x‖ + tiny) + ‖r‖ + tiny)], [norm_a] the matrix's
+   {!matrix_norm}, and whether [x] is finite and [miss] at most that. The
+   residual of a product also rounds as the product does: that of [Bᵀ (B x)] by
+   [ε ‖B‖² ‖x‖], which can pass a bound on [A = BᵀB] column by column, and is at
+   most [√n ‖A‖ ‖x‖]. [tiny] is the rounding of subnormals, to multiples of [ε
+   tiny]. The constants are applied before the norms, and [n] twice after, as
+   [n²] is past float16's largest float from 256: the bound is infinite only
+   where it is past the largest float, and every finite [miss] below it. *)
+let direct_check dtype n norm_a x r miss =
+  let n = float (Int.max 1 n) and c = backward *. Num.eps dtype in
+  let tiny = Num.tiny dtype in
+  let norm v k = Nx.vector_norm dtype ~axes:[ -1 ] (Nx.mul_s v k) in
+  let solution = Nx.add_s (norm x c) (c *. tiny) in
+  let bound =
+    Nx.add_s
+      (Nx.mul_s
+         (Nx.mul_s (Nx.add (Nx.mul norm_a solution) (norm r (c /. n))) n)
+         n)
+      (n *. c *. tiny)
+  in
+  ( bound,
+    Nx.logical_and
+      (Nx.isfinite (Nx.add miss solution))
+      (Nx.less_equal miss bound) )
 
-(* The run of a dense solve: the solution [x] of the materialised [m]. *)
-let checked_dense (type d) (dtype : (float, d) Nx.dtype) n apply m
-    (r : (float, d, 'd) Nx.t) x =
-  let bound = direct_bound dtype n (euclidean m) x r in
+(* The outcomes of [a 0], [zero]: a linear [a] maps 0 to exactly 0. No bound on
+   a residual finds an affine [a], whose constant a large column or row
+   hides. *)
+let at_zero (zero : (float, 'q, 'd) Nx.t) :
+    ('d Nx.bool_t * Solution.status) list =
+  let top = Nx.reshape [||] (Num.top zero) in
+  [
+    (Nx.logical_not (Nx.isfinite top), Not_finite);
+    (Nx.not_equal_s top 0., Stalled);
+  ]
+
+(* [apply] of each row of [probes], whose last is 0: the others' products, and
+   whether [apply 0] is not 0. *)
+let products apply probes =
+  let k = Nx.dim 0 probes - 1 in
+  let y = Rune.vmap Nx.Ptree.(tensor @-> returns tensor) apply probes in
+  ( Nx.slice [ Nx.R (0, k) ] y,
+    Nx.any (Nx.not_equal_s (Nx.slice [ Nx.I k ] y) 0.) )
+
+(* The run of a direct solve on a matrix read from [probes] applications,
+   [norm_a] its {!matrix_norm} and [affine] whether [apply 0] is not 0: the
+   solution [x] of [r]. *)
+let checked_direct (type d) (dtype : (float, d) Nx.dtype) n apply ~probes
+    (norm_a, affine) (r : (float, d, 'd) Nx.t) x =
   let residual = Nx.sub (apply x) r in
+  let bound, met = direct_check dtype n norm_a x r (euclidean residual) in
   {
     u = x;
     residual;
     bound;
-    met = Nx.less_equal (euclidean residual) bound;
+    met;
     outcomes =
-      [ (Nx.logical_not (Nx.logical_and (finite m) (finite r)), Not_finite) ];
+      [
+        ( Nx.logical_not (Nx.logical_and (Nx.isfinite norm_a) (finite r)),
+          Not_finite );
+        (affine, Stalled);
+      ];
     spent = None;
-    applications = Nx.scalar_at (Nx.beside r) Nx.int32 (Int32.of_int (n + 1));
+    applications =
+      Nx.scalar_at (Nx.beside r) Nx.int32 (Int32.of_int (probes + 1));
     facts = [];
   }
 
+(* The matrix of [apply], one column per vector of the standard basis, with its
+   {!matrix_norm} and whether [apply 0] is not 0. *)
+let materialise at dtype n apply =
+  let rows, affine = products apply (Nx.eye_at ~m:n at dtype (n + 1)) in
+  (Nx.transpose rows, (matrix_norm n rows, affine))
+
 let direct dtype n apply r =
-  let m = materialise (Nx.beside r) dtype n apply in
-  checked_dense dtype n apply m r (Nx.solve m r)
+  let m, checks = materialise (Nx.beside r) dtype n apply in
+  checked_direct dtype n apply ~probes:(n + 1) checks r (Nx.solve m r)
 
 (* The dense matrix factored once, for many right-hand sides. *)
 let factored at dtype n apply =
-  let m = materialise at dtype n apply in
+  let m, checks = materialise at dtype n apply in
   let perm, l, u = Nx.lu m in
   fun r ->
     let z = Nx.solve_triangular ~unit_diag:true l (Nx.take perm r) in
-    checked_dense dtype n apply m r (Nx.solve_triangular ~triangle:Upper u z)
+    checked_direct dtype n apply ~probes:(n + 1) checks r
+      (Nx.solve_triangular ~triangle:Upper u z)
 
 (* Banded
 
@@ -236,26 +282,27 @@ let gather shape index mask x =
   let v = Nx.take at (Nx.reshape [| -1 |] x) in
   Nx.reshape shape (Nx.where inside v (Nx.zeros_like v))
 
-(* The band of [apply], [n] unknowns, half-width [w]. *)
+(* The band of [apply], [n] unknowns, half-width [w], with its {!matrix_norm},
+   which an entry out of the band does not enter, and whether [apply 0] is not
+   0. No column has the residue [k], whose probe is 0. *)
 let probe (type d) at (dtype : (float, d) Nx.dtype) n w apply =
   let k = (2 * w) + 1 in
   let residues =
     Nx.equal
-      (Nx.reshape [| k; 1 |] (Nx.arange_at at Nx.int32 0 k 1))
+      (Nx.reshape [| k + 1; 1 |] (Nx.arange_at at Nx.int32 0 (k + 1) 1))
       (Nx.reshape [| 1; n |]
          (Nx.mod_s (Nx.arange_at at Nx.int32 0 n 1) (Int32.of_int k)))
   in
-  let y =
-    Rune.vmap
-      Nx.Ptree.(tensor @-> returns tensor)
-      apply (Nx.cast dtype residues)
-  in
+  let y, affine = products apply (Nx.cast dtype residues) in
   let cell f = Array.init (n * k) (fun e -> f (e / k) (e mod k)) in
   let column i d = i + d - w in
-  gather [| n; k |]
-    (cell (fun i d -> (((column i d mod k) + k) mod k * n) + i))
-    (cell (fun i d -> column i d >= 0 && column i d < n))
-    y
+  let b =
+    gather [| n; k |]
+      (cell (fun i d -> (((column i d mod k) + k) mod k * n) + i))
+      (cell (fun i d -> column i d >= 0 && column i d < n))
+      y
+  in
+  (b, (matrix_norm n b, affine))
 
 (* The factors of the band [b]: [U]'s rows, [n × (2w + 1)] from the diagonal,
    the multipliers, [n × w], and the interchanges, the offset of the row moved
@@ -380,25 +427,12 @@ let substitute (type d) (u, l, p) n w (r : (float, d, 'd) Nx.t) =
   Nx.flip ~axes:[ 0 ] x
 
 let band (type d) at (dtype : (float, d) Nx.dtype) n w apply =
-  let b = probe at dtype n w apply in
+  let b, checks = probe at dtype n w apply in
   let factors = factor b n w in
-  let norm = Nx.vector_norm (Nx.dtype b) b and finite_b = finite b in
   fun (r : (float, d, 'd) Nx.t) ->
-    let x = substitute factors n w r in
-    let bound = direct_bound dtype n norm x r in
-    let residual = Nx.sub (apply x) r in
-    {
-      u = x;
-      residual;
-      bound;
-      met = Nx.less_equal (euclidean residual) bound;
-      outcomes =
-        [ (Nx.logical_not (Nx.logical_and finite_b (finite r)), Not_finite) ];
-      spent = None;
-      applications =
-        Nx.scalar_at (Nx.beside r) Nx.int32 (Int32.of_int ((2 * w) + 2));
-      facts = [];
-    }
+    checked_direct dtype n apply
+      ~probes:((2 * w) + 2)
+      checks r (substitute factors n w r)
 
 (* Krylov methods
 
@@ -410,41 +444,49 @@ let band (type d) at (dtype : (float, d) Nx.dtype) n w apply =
    m]. Below [tiny / ε] the subnormals round [u] and [a u] by more than a [rel]
    of [r] may allow, so that no float [u] need meet the bound. There [product v]
    is [a v], the bound judges [v], and one more application gives the residual
-   of [u]. The bound's [n η] is the rounding of a residual scaled back. *)
-let scaled dtype apply solve r =
-  let m = Num.power r in
-  let resolved = Nx.greater_equal_s m (Num.tiny dtype /. Num.eps dtype) in
-  let k = Nx.where resolved m (Nx.ones_like m) in
-  let run = solve (fun v -> Nx.div (apply (Nx.mul v k)) k) (Nx.div r m) in
-  let u = Nx.mul run.u m and resolved = Nx.reshape [||] resolved in
-  (* A [v] that is finite, and [u] past the largest float. *)
-  let past =
-    let top = Num.top run.u in
-    Nx.reshape [||]
-      (Nx.logical_and (Nx.isfinite top)
-         (Nx.logical_not (Nx.isfinite (Nx.mul top m))))
-  in
-  let residual, _ =
-    Rune.iterate
-      Nx.Ptree.(pair tensor tensor)
-      ~max:1
-      ~until:(fun (_, settled) -> settled)
-      (fun _ -> (Nx.sub (apply u) r, Nx.ones_like resolved))
-      (Nx.mul run.residual m, resolved)
-  in
-  {
-    run with
-    u;
-    residual;
-    bound =
-      Nx.add_s
-        (Nx.mul run.bound (Nx.reshape [||] m))
-        (underflow dtype (Nx.dim 0 r));
-    outcomes =
-      (Nx.logical_not (finite r), Not_finite) :: (past, Stalled) :: run.outcomes;
-    applications =
-      Nx.add run.applications (Nx.cast Nx.int32 (Nx.logical_not resolved));
-  }
+   of [u]. The bound's [n η] is the rounding of a residual scaled back.
+
+   [a 0], taken once for every [r], finds an affine [a], which the bound on [v]
+   would pass there. *)
+let scaled at dtype n apply solve =
+  let outcomes = at_zero (apply (Nx.zeros_at at dtype [| n |])) in
+  fun r ->
+    let m = Num.power r in
+    let resolved = Nx.greater_equal_s m (Num.tiny dtype /. Num.eps dtype) in
+    let k = Nx.where resolved m (Nx.ones_like m) in
+    let run = solve (fun v -> Nx.div (apply (Nx.mul v k)) k) (Nx.div r m) in
+    let u = Nx.mul run.u m and resolved = Nx.reshape [||] resolved in
+    (* A [v] that is finite, and [u] past the largest float. *)
+    let past =
+      let top = Num.top run.u in
+      Nx.reshape [||]
+        (Nx.logical_and (Nx.isfinite top)
+           (Nx.logical_not (Nx.isfinite (Nx.mul top m))))
+    in
+    let residual, _ =
+      Rune.iterate
+        Nx.Ptree.(pair tensor tensor)
+        ~max:1
+        ~until:(fun (_, settled) -> settled)
+        (fun _ -> (Nx.sub (apply u) r, Nx.ones_like resolved))
+        (Nx.mul run.residual m, resolved)
+    in
+    {
+      run with
+      u;
+      residual;
+      bound =
+        Nx.add_s
+          (Nx.mul run.bound (Nx.reshape [||] m))
+          (underflow dtype (Nx.dim 0 r));
+      outcomes =
+        ((Nx.logical_not (finite r), Solution.Not_finite) :: outcomes)
+        @ ((past, Stalled) :: run.outcomes);
+      applications =
+        Nx.add_s
+          (Nx.add run.applications (Nx.cast Nx.int32 (Nx.logical_not resolved)))
+          1l;
+    }
 
 (* Conjugate gradients
 
@@ -601,14 +643,12 @@ let generalised (type d) (dtype : (float, d) Nx.dtype) ~restart ~rel ~budget
          (Nx.greater_equal_s k (Int32.of_int cycles))
          (Nx.logical_not (finite res)))
   in
-  (* The residual of [u = 0] takes one application, which checks the answer when
-     no cycle runs, as at [r = 0]. *)
-  let u0 = Nx.zeros_like r in
+  (* [a 0 = 0], so the residual of [u = 0] is [r]. *)
   let u, (res, k) =
     Rune.iterate
       Nx.Ptree.(pair tensor (pair tensor tensor))
       ~max:cycles ~until:stops cycle
-      (u0, (Nx.sub r (product u0), Nx.scalar_at (Nx.beside r) Nx.int32 0l))
+      (Nx.zeros_like r, (r, Nx.scalar_at (Nx.beside r) Nx.int32 0l))
   in
   let met = Nx.less_equal (euclidean res) target in
   {
@@ -628,22 +668,22 @@ let generalised (type d) (dtype : (float, d) Nx.dtype) ~restart ~rel ~budget
           unit = "iterations";
           budget;
         };
-    applications = Nx.add_s (Nx.mul_s k (Int32.of_int (restart + 1))) 1l;
+    applications = Nx.mul_s k (Int32.of_int (restart + 1));
     facts = [];
   }
 
 (* [s] prepared for [apply], [n] unknowns, with [precondition] on vectors: the
    matrix materialised and factored once, so each right-hand side costs the
-   substitutions. *)
+   substitutions, and [a 0] taken once. *)
 let prepare (type d) s at (dtype : (float, d) Nx.dtype) n apply precondition :
     (float, d, 'd) Nx.t -> (d, 'd) run =
   match s with
   | Dense -> factored at dtype n apply
   | Banded w -> band at dtype n w apply
   | Cg { rel; budget; _ } ->
-      scaled dtype apply (conjugate dtype ~rel ~budget apply precondition)
+      scaled at dtype n apply (conjugate dtype ~rel ~budget apply precondition)
   | Gmres { restart; rel; budget; _ } ->
-      scaled dtype apply
+      scaled at dtype n apply
         (generalised dtype ~restart ~rel ~budget apply precondition)
 
 (* The run of [s] on [apply u = r], [n] unknowns, with [precondition] on

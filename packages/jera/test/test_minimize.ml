@@ -1612,6 +1612,28 @@ let levenberg_marquardt_tests =
           (Nx.mul_s (Solution.best plain) s)
           (Solution.best small);
         equal Oracle.status_t (Oracle.status plain) (Oracle.status small));
+    cases ~id:(Printf.sprintf "times of size %g")
+      "a line fitted at small centred times converges" [ 1e-2; 1e-3; 1e-6 ]
+      (fun size ->
+        (* The columns of J, 1 and t, are orthogonal to rounding. Jᵀ (J v)
+           rounds by [ε |J|²|v|], far above the entries of its matrix in t's
+           row: the step's solve must allow for that. *)
+        let t = vec (Array.map (( *. ) size) [| -3.; -1.; 1.; 3. |]) in
+        let y = vec [| 1.; 2.1; 2.9; 4.2 |] in
+        let r p =
+          Nx.sub (Nx.add (Nx.get [ 0 ] p) (Nx.mul (Nx.get [ 1 ] p) t)) y
+        in
+        let s =
+          Minimize.solve one lm
+            ~tol:(Tol.v ~rel:1e-9 ~abs:1e-9)
+            ~budget:100 r
+            (vec [| 2.55; 0. |])
+        in
+        (* The means of y, and of [t y] over [t²]: 10.4 / 20. *)
+        equal
+          (Oracle.tensor ~rel:1e-8 ())
+          (vec [| 2.55; 0.52 /. size |])
+          (Solution.get s));
     test "Rosenbrock's residual fits at (1, 1)" (fun () ->
         let r v =
           let x = Nx.get [ 0 ] v and y = Nx.get [ 1 ] v in

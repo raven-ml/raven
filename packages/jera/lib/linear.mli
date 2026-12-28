@@ -66,7 +66,8 @@ type ('q, 'd) run = {
   residual : (float, 'q, 'd) Nx.t;
       (** [apply u − r]. [cg] and the direct solvers apply [apply] once more to
           compute it; [gmres] keeps it from its last cycle, and is [−r] when no
-          cycle ran, as when [r] is zero or not finite. *)
+          cycle ran, as when [r] is zero or not finite, [apply 0] being [0]
+          unless an outcome says otherwise. *)
   bound : (float, 'q, 'd) Nx.t;  (** The bound the residual's norm must meet. *)
   met : 'd Nx.bool_t;
       (** Whether it does. Where [r] is so small that the subnormals round [u],
@@ -104,8 +105,9 @@ val prepare :
   ('q, 'd) run
 (** [prepare s at dtype n apply precondition] is
     [run s dtype n apply precondition], prepared for many right-hand sides at
-    [at]. Under {!dense} it materialises and factors the matrix once, so each
-    right-hand side costs the substitutions and the check. *)
+    [at]. It applies [apply] to 0 once, and under {!dense} materialises and
+    factors the matrix once, so each right-hand side costs the substitutions and
+    the check. *)
 
 val preconditioner :
   string -> ('x, 'd) Nx.Ptree.t -> 'x t -> ('x -> 'v) -> ('v -> 'x) -> 'v -> 'v

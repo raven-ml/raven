@@ -276,10 +276,11 @@ module Linear : sig
           r
       ]}
 
-      {b Check.} Every answer is checked by one more application of [a]: its
-      residual [a u − r] must meet the solver's bound, stated with each. A miss,
-      or a non-finite [u] from a finite system, ends the lane [Stalled]: [a] is
-      not linear, or it is singular or too ill-conditioned for the solver. A
+      {b Check.} Every solve applies [a] once to 0, which a linear [a] maps to
+      exactly 0, and once more to its answer, whose residual [a u − r] must meet
+      the solver's bound, stated with each. An [a 0] that is not 0, a miss, or a
+      non-finite [u] from finite products ends the lane [Stalled]: [a] is not
+      linear, or it is singular or too ill-conditioned for the solver. A
       non-finite [r] or product of [a] ends it [Not_finite]. The answer's error
       is the magnitude of its residual, per component. A system of no unknowns
       is solved by the empty vector, with one application, the check.
@@ -288,11 +289,12 @@ module Linear : sig
       below [tiny / ε], [tiny] the dtype's least normal float and [ε] its
       machine epsilon, {!cg} and {!gmres} meet their bound before the subnormals
       round [u]. That rounding moves [a u] by up to order [‖a‖ n η], [η] the
-      least positive subnormal, which can exceed [‖r‖]. An [a] that is not
-      linear escapes there too. The error is the returned [u]'s all the same,
-      from one more application: where it is too large, scale the system.
-      [tiny / ε] is 1e-292 in float64 and 1e-31 in float32, but 1/16 in float16,
-      where ordinary right-hand sides are below it: read the error of each.
+      least positive subnormal, which can exceed [‖r‖]. An [a] that maps 0 to 0
+      without being linear, such as a square, escapes there too. The error is
+      the returned [u]'s all the same, from one more application: where it is
+      too large, scale the system. [tiny / ε] is 1e-292 in float64 and 1e-31 in
+      float32, but 1/16 in float16, where ordinary right-hand sides are below
+      it: read the error of each.
 
       {b Derivative.} The answer is stated as the zero of [a u − r] through
       {!Rune.root}, with the solver as its linear solve: a derivative solves a
@@ -307,14 +309,15 @@ module Linear : sig
   val dense : 'x t
   (** [dense] materialises [a] as an [n × n] matrix, [n] the size of the vector,
       with one application to each vector of the standard basis, and solves it
-      with {!Nx.solve}: [n + 1] applications with the check, and [2n³/3] flops.
-      Its bound is [c n ε (‖A‖ ‖u‖ + ‖r‖) + c n η (1 + ‖A‖)]: the backward
-      error of an LU factorisation with partial pivoting, and the rounding of
-      a solution of subnormal magnitude, whose components are multiples of
-      [η], with [c = 16], [ε] the dtype's machine epsilon, [η] its least
-      positive subnormal, [‖A‖] the Frobenius norm of the matrix and the
-      vectors' norms Euclidean. It suits systems of up to some thousands of
-      elements. *)
+      with {!Nx.solve}: [n + 2] applications with those of the check, and
+      [2n³/3] flops. Its bound is [c n ε (‖A‖ (‖u‖ + tiny) + ‖r‖ + tiny)], [‖A‖]
+      the Frobenius norm of the matrix, the vectors' norms Euclidean, [c = 16],
+      [ε] the dtype's machine epsilon and [tiny] its least normal float. It is a
+      practical bound on the backward error of an LU factorisation with partial
+      pivoting whose pivots do not grow much, on the rounding of [a]'s own
+      product and on that of subnormals. A matrix whose pivots grow, by up to
+      [2ⁿ⁻¹], misses it, and so does one whose factors pass the largest float.
+      It suits systems of up to some thousands of elements. *)
 
   val banded : width:int -> 'x t
   (** [banded ~width] is for an [a] whose matrix has entries only within [width]
@@ -322,10 +325,12 @@ module Linear : sig
       [a] with [2 width + 1] applications, each to the sum of the basis vectors
       of one residue modulo [2 width + 1], whose columns share no row, and
       factors the band by LU with partial pivoting, whose upper band grows to
-      [2 width]: [2 width + 2] applications with the check, and [O(n width²)]
-      flops in loops of [n] steps. Its bound is {!dense}'s, with [‖A‖] the
-      band's Frobenius norm. A band too narrow for [a] mixes its columns, and
-      the solution misses the check.
+      [2 width]: [2 width + 3] applications with those of the check, and
+      [O(n width²)] flops in loops of [n] steps. Its bound is {!dense}'s, with
+      [‖A‖] the band's Frobenius norm. In float16 from [n = 64], and in bfloat16
+      from [n = 8], which {!dense} does not take, [c n ε] reaches 1 and the
+      bound checks nothing: read the error. A band too narrow for [a] mixes its
+      columns, and the solution misses the check.
 
       Raises [Invalid_argument] if [width < 0]. *)
 
@@ -337,15 +342,15 @@ module Linear : sig
       work on three vectors. [precondition] approximates the inverse of [a] and
       is symmetric positive-definite itself; [Fun.id] is none. It stops when the
       residual it carries meets [‖a u − r‖ ≤ rel ‖r‖], the vectors' norms
-      Euclidean, so [r = 0] gives [u = 0] with the check alone. Its bound is
-      [rel ‖r‖ + n η], [η] the dtype's least positive subnormal, to which the
-      residual is rounded. It iterates on [r] over a power of two near [r]'s
-      largest magnitude, so the squares of [r] leave the floats' range at no
-      [r], while [a]'s products and the solution must be floats at a right-hand
-      side near 1: an [a] whose inverse is past the largest float ends the lane,
-      whatever [r]. [budget] iterations end the lane [Budget_spent], and a
-      direction [p] with [pᵀ a p ≤ 0], which no positive-definite [a] has, ends
-      it [Stalled].
+      Euclidean, so [r = 0] gives [u = 0] with the check's two applications
+      alone. Its bound is [rel ‖r‖ + n η], [η] the dtype's least positive
+      subnormal, to which the residual is rounded. It iterates on [r] over a
+      power of two near [r]'s largest magnitude, so the squares of [r] leave the
+      floats' range at no [r], while [a]'s products and the solution must be
+      floats at a right-hand side near 1: an [a] whose inverse is past the
+      largest float ends the lane, whatever [r]. [budget] iterations end the
+      lane [Budget_spent], and a direction [p] with [pᵀ a p ≤ 0], which no
+      positive-definite [a] has, ends it [Stalled].
 
       Raises [Invalid_argument] if [rel] is not in (0, 1) or if [budget < 1]. *)
 
@@ -356,13 +361,13 @@ module Linear : sig
       non-singular [a]. A cycle takes [restart] steps of Arnoldi's process, each
       an application of [a] and of [precondition], orthogonalised twice by
       Gram–Schmidt, then the [u] of least residual in their span; it keeps
-      [restart + 1] vectors. Before the first cycle and after each it applies
-      [a] to [u] for the residual, and stops when [‖a u − r‖ ≤ rel ‖r‖], the
-      vectors' norms Euclidean, so [r = 0] gives [u = 0] with one application,
-      the check. Its bound is {!cg}'s, [rel ‖r‖ + n η], and so is the range of
-      [a]. After [budget / restart] cycles, the lane ends [Budget_spent].
-      [precondition] approximates the inverse of [a] and of its transpose, as a
-      derivative solves both; [Fun.id] is none.
+      [restart + 1] vectors. After each cycle it applies [a] to [u] for the
+      residual, and stops when [‖a u − r‖ ≤ rel ‖r‖], the vectors' norms
+      Euclidean, so [r = 0] gives [u = 0] with one application, to 0. Its bound
+      is {!cg}'s, [rel ‖r‖ + n η], and so is the range of [a]. After
+      [budget / restart] cycles, the lane ends [Budget_spent]. [precondition]
+      approximates the inverse of [a] and of its transpose, as a derivative
+      solves both; [Fun.id] is none.
 
       Raises [Invalid_argument] if [restart < 1], if [budget < restart] or if
       [rel] is not in (0, 1). *)
@@ -1691,12 +1696,13 @@ module Ode : sig
       [f t0 y0] in the range of [M]. The first stage is explicit, so an
       inconsistent [y0]'s residual enters the first step's stages and its error
       estimate, which need not shrink with the step: the step can collapse.
-      {b Cost.} Per attempt, one preparation of [linear] ([n] applications of
-      [derivative] and a factorisation for {!Linear.dense}), and one evaluation
-      of the field and one linear solve per Newton iteration. {b Derivative.} In
-      the answer each accepted stage is stated as a zero of its stage equation
-      through {!Rune.root}, solved by [linear], so the derivative is the
-      accepted steps' with their stages' implicit derivatives. *)
+      {b Cost.} Per attempt, one preparation of [linear] ([n + 1] applications
+      of [derivative] and a factorisation for {!Linear.dense}), and one
+      evaluation of the field and one linear solve per Newton iteration.
+      {b Derivative.} In the answer each accepted stage is stated as a zero of
+      its stage equation through {!Rune.root}, solved by [linear], so the
+      derivative is the accepted steps' with their stages' implicit derivatives.
+  *)
 
   (** {1:marches Marches} *)
 

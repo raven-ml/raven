@@ -79,11 +79,11 @@ let solution a r = if Nx.dim 0 r = 0 then r else Nx.solve a r
 let near_solution = Oracle.tensor ~rel:1e-12 ~abs:1e-12 ()
 
 (* The bound that Linear.dense states on the norm of its residual, in floats,
-   [16 n ε (‖A‖ ‖u‖ + ‖r‖) + 16 n η (1 + ‖A‖)]. *)
+   [16 n ε (‖A‖ (‖u‖ + tiny) + ‖r‖ + tiny)], [tiny = η / ε]. *)
 let dense_bound ~eps ~eta a u r =
-  let n = Float.of_int (Nx.dim 0 r) and norm_a = norm a in
-  (16. *. n *. eps *. ((norm_a *. norm u) +. norm r))
-  +. (16. *. n *. eta *. (1. +. norm_a))
+  let n = Nx.dim 0 r and tiny = eta /. eps in
+  let a = norm (Nx.reshape [| -1 |] a) in
+  16. *. Float.of_int n *. eps *. ((a *. (norm u +. tiny)) +. norm r +. tiny)
 
 (* [‖a u − r‖] of an answer, its residual computed in its dtype. *)
 let residual a u r = norm (Nx.sub (product a u) r)
@@ -216,10 +216,10 @@ let dense_tests =
             (vec [| 6. *. eta |])
         in
         equal (Oracle.tensor ()) (vec [| eta |]) (Solution.get s));
-    test "it applies a once per unknown and once to check" (fun () ->
+    test "it applies a once per unknown, to 0 and to its answer" (fun () ->
         let a = Nx.add (Nx.eye f64 5) (Nx.full f64 [| 5; 5 |] 0.1) in
         let s = dense a (Nx.ones f64 [| 5 |]) in
-        equal int32 6l (Nx.item [] (Solution.evaluations s)));
+        equal int32 7l (Nx.item [] (Solution.evaluations s)));
     prop "grad in r is A⁻ᵀ 1" system (fun (a, r) ->
         let expected =
           if Nx.dim 0 r = 0 then r
@@ -305,14 +305,50 @@ let banded_tests =
           (Oracle.tensor ~rel:1e-15 ~abs:1e-15 ())
           (vec [| -2.; 1.; 2.; 0. |])
           (Solution.get (banded 1 a (vec [| 1.; 2.; 3.; 4. |]))));
-    test "it applies a 2 width + 1 times and once to check" (fun () ->
+    test "it applies a 2 width + 1 times, to 0 and to its answer" (fun () ->
         let a =
           Nx.add
             (Nx.mul_s (Nx.eye f64 20) 4.)
             (Nx.diag ~k:1 (Nx.ones f64 [| 19 |]))
         in
         let s = banded 1 a (Nx.ones f64 [| 20 |]) in
-        equal int32 4l (Nx.item [] (Solution.evaluations s)));
+        equal int32 5l (Nx.item [] (Solution.evaluations s)));
+    test "256 unknowns in float16 solve r = 0, and at a zero cotangent"
+      (fun () ->
+        (* n² is past float16's largest float. *)
+        let f r =
+          Solution.get
+            (Linear.solve one (Linear.banded ~width:1)
+               (fun u -> Nx.mul_s u 0.1)
+               r)
+        in
+        let zero = Nx.zeros Nx.float16 [| 256 |] in
+        equal (Oracle.tensor ()) zero (f zero);
+        equal (Oracle.tensor ()) zero
+          (Rune.grad'
+             (fun r -> Nx.sum (Nx.mul_s (f r) 0.))
+             (Nx.ones Nx.float16 [| 256 |])));
+    test "256 unknowns in float16 are held to the bound" (fun () ->
+        (* The cube maps 0 to 0 and reads as the identity, whose solution of 10
+           it takes to 1000: a miss of 16 (1000 − 10) = 15840 where the bound,
+           [c n ε = 4] of [‖A‖ ‖u‖ + ‖r‖], is 4 (16 · 160 + 160) = 10880. *)
+        let s =
+          Linear.solve one (Linear.banded ~width:1)
+            (fun u -> Nx.mul u (Nx.square u))
+            (Nx.full Nx.float16 [| 256 |] 10.)
+        in
+        equal Oracle.status_t Stalled (Oracle.status s));
+    test "an entry outside the band does not widen its bound" (fun () ->
+        (* Both entries out of the band are left out, which reads as the
+           identity: (1, 1, 0, 1), for (1, 1, 0, 0). *)
+        let a =
+          Nx.create f64 [| 4; 4 |]
+            [|
+              1.; 0.; 1e20; 0.; 0.; 1.; 0.; 0.; 0.; 0.; 1.; 0.; 0.; 1.; 0.; 1.;
+            |]
+        in
+        equal Oracle.status_t Stalled
+          (Oracle.status (banded 1 a (vec [| 1.; 1.; 0.; 1. |]))));
     test "a band too narrow for a misses the check" (fun () ->
         (* A pentadiagonal matrix probed as a tridiagonal one. *)
         let n = 8 in
@@ -383,17 +419,9 @@ let cg_tests =
       (with_exponents spd) (scaled_law cg);
     prop "a right-hand side at the subnormals is solved" (at_subnormals spd)
       (subnormal_law cg);
-    test "an affine a does not converge away from its zero" (fun () ->
-        let s =
-          Linear.solve one
-            (Linear.cg ~rel:1e-12 ~budget:100 ~precondition:Fun.id)
-            (fun u -> Nx.add_s u 1.5)
-            (vec [| 12. |])
-        in
-        not_equal Oracle.status_t Converged (Oracle.status s));
     test "an exact preconditioner takes one step" (fun () ->
-        (* A diagonal a, preconditioned by its inverse: one step and the
-           check. *)
+        (* A diagonal a, preconditioned by its inverse: one step, and the
+           check's two. *)
         let d = vec [| 1.; 10.; 100.; 1000. |] in
         let s =
           Linear.solve one
@@ -404,11 +432,11 @@ let cg_tests =
           (Oracle.tensor ~rel:1e-15 ())
           (Nx.div (Nx.ones f64 [| 4 |]) d)
           (Solution.get s);
-        equal int32 2l (Nx.item [] (Solution.evaluations s)));
+        equal int32 3l (Nx.item [] (Solution.evaluations s)));
     test "r = 0 gives u = 0 with the check alone" (fun () ->
         let s = cg (Nx.eye f64 3) (Nx.zeros f64 [| 3 |]) in
         equal (Oracle.tensor ()) (Nx.zeros f64 [| 3 |]) (Solution.get s);
-        equal int32 1l (Nx.item [] (Solution.evaluations s)));
+        equal int32 2l (Nx.item [] (Solution.evaluations s)));
     cases ~id:fst "a direction of non-positive curvature ends the lane Stalled"
       [
         ("−I", Nx.neg (Nx.eye f64 3));
@@ -427,7 +455,7 @@ let cg_tests =
             (product a) (Nx.ones f64 [| 5 |])
         in
         equal Oracle.status_t Budget_spent (Oracle.status s);
-        equal int32 3l (Nx.item [] (Solution.evaluations s)));
+        equal int32 4l (Nx.item [] (Solution.evaluations s)));
     test "grad is dense's" (fun () ->
         (* cg's forward and transposed solves each meet rel 1e-13 of a system of
            condition below 50, so its gradient is within about 1e-11 of
@@ -492,19 +520,9 @@ let gmres_tests =
       (scaled_law (gmres ~restart:9));
     prop "a right-hand side at the subnormals is solved" (at_subnormals system)
       (subnormal_law (gmres ~restart:9));
-    test "an affine a converges only where its value is r" (fun () ->
-        (* u + 1.5 = 12 at 10.5 alone. Each cycle shrinks the distance to it by
-           0.6. *)
-        let s =
-          Linear.solve one
-            (Linear.gmres ~restart:1 ~rel:1e-12 ~budget:100 ~precondition:Fun.id)
-            (fun u -> Nx.add_s u 1.5)
-            (vec [| 12. |])
-        in
-        equal (Oracle.tensor ~rel:1e-11 ()) (vec [| 10.5 |]) (Solution.get s));
     test "a cycle as long as the system solves it" (fun () ->
-        (* The Krylov space of n steps holds the solution: the first residual's
-           product, one cycle of n products, and the residual's. *)
+        (* The Krylov space of n steps holds the solution: the product of 0, one
+           cycle of n products, and the residual's. *)
         let a =
           Nx.create f64 [| 4; 4 |]
             [|
@@ -537,16 +555,6 @@ let gmres_tests =
         let s = gmres ~restart:3 (Nx.eye f64 3) (Nx.zeros f64 [| 3 |]) in
         equal (Oracle.tensor ()) (Nx.zeros f64 [| 3 |]) (Solution.get s);
         equal int32 1l (Nx.item [] (Solution.evaluations s)));
-    test "an affine a at r = 0 does not converge" (fun () ->
-        (* a 0 = 1: the first residual is not zero, so the check that ends a
-           solve at r = 0 cannot pass. *)
-        let s =
-          Linear.solve one
-            (Linear.gmres ~restart:3 ~rel:1e-12 ~budget:30 ~precondition:Fun.id)
-            (fun u -> Nx.add_s (Nx.mul_s u 2.) 1.)
-            (Nx.zeros f64 [| 3 |])
-        in
-        not_equal Oracle.status_t Converged (Oracle.status s));
     test "a spent budget ends the lane Budget_spent" (fun () ->
         let a = Nx.diag (vec [| 1.; 2.; 3.; 4.; 5. |]) in
         let s =
@@ -600,6 +608,27 @@ let solvers =
   ]
 
 let symmetric = Nx.create f64 [| 2; 2 |] [| 4.; 1.; 1.; 3. |]
+
+(* The solvers that read the matrix of a. *)
+let direct = List.filter (fun (n, _) -> n = "dense" || n = "banded") solvers
+
+(* Affine operators at a right-hand side, each with a wrong answer that a bound
+   on the residual admits: a large column or row hides the constant, or the
+   subnormals round the system. *)
+let affine_systems =
+  let system name scale shift r =
+    let scale = vec scale and shift = vec shift in
+    (name, ((fun u -> Nx.add (Nx.mul scale u) shift), vec r))
+  in
+  [
+    system "u + 1.5 at 12" [| 1. |] [| 1.5 |] [| 12. |];
+    system "u + 1.5 at 0" [| 1. |] [| 1.5 |] [| 0. |];
+    system "u + 1.5 at 1.5 2⁻¹⁰⁰⁰" [| 1. |] [| 1.5 |] [| 0x1.8p-1000 |];
+    system "0.5 u + 0.75 at 1.5 2⁻¹⁰⁰⁰" [| 0.5 |] [| 0.75 |] [| 0x1.8p-1000 |];
+    system "a column of 1e20" [| 1.; 1e20 |] [| 1.; 0. |] [| 3.; 0. |];
+    system "a column of 1e200" [| 1.; 1e200 |] [| 1.; 0. |] [| 1e150; 0. |];
+    system "a row of 1e20" [| 1e20; 1. |] [| 0.; 1. |] [| 1e20; 3. |];
+  ]
 
 (* The iterative of the {!solvers}, whose scale the tests below reach. *)
 let krylov = List.filter (fun (n, _) -> n = "cg" || n = "gmres") solvers
@@ -664,7 +693,7 @@ let solve_tests =
         equal (Oracle.tensor ()) (vec [| 2.; 3. |]) u;
         equal (Oracle.tensor ()) (Nx.scalar Nx.int32 7l) k);
     cases ~id:fst "a solution past the largest float ends the lane Stalled"
-      krylov (fun (_, solver) ->
+      solvers (fun (_, solver) ->
         (* u = 2¹⁰⁰⁰ / 2⁻¹⁰⁰, whose system scaled near 1 has a solution. *)
         let s =
           Linear.solve one solver
@@ -672,17 +701,81 @@ let solve_tests =
             (vec [| Float.ldexp 1. 1000; 0. |])
         in
         equal Oracle.status_t Stalled (Oracle.status s));
+    cases
+      ~id:(fun ((n, _), (system, _)) -> Printf.sprintf "%s, %s" n system)
+      "an affine a ends the lane Stalled"
+      (List.concat_map
+         (fun s -> List.map (fun a -> (s, a)) affine_systems)
+         solvers)
+      (fun ((_, solver), (_, (a, r))) ->
+        equal Oracle.status_t Stalled
+          (Oracle.status (Linear.solve one solver a r)));
+    cases ~id:fst "a solution whose bound is past the largest float is one"
+      direct (fun (_, solver) ->
+        (* |A| |u| = 1e350. *)
+        let r = vec [| 1e150; 0. |] in
+        equal
+          (Oracle.tensor ~rel:1e-15 ())
+          r
+          (Solution.get
+             (Linear.solve one solver (Nx.mul (vec [| 1.; 1e200 |])) r)));
+    cases
+      ~id:(fun ((n, _), size) -> Printf.sprintf "%s, a column of %g" n size)
+      "an a applied as a product Bᵀ (B v) is solved"
+      (List.concat_map
+         (fun s -> List.map (fun e -> (s, e)) [ 1e-3; 1e-6 ])
+         direct)
+      (fun ((_, solver), size) ->
+        (* B's columns are orthogonal, so BᵀB is diag(4, 30 size²), whose second
+           row the product rounds by [ε size]. *)
+        let b =
+          Nx.stack ~axis:1
+            [
+              Nx.ones f64 [| 4 |];
+              vec (Array.map (( *. ) size) [| -4.; -1.; 2.; 3. |]);
+            ]
+        in
+        let bt = Nx.transpose b in
+        let gram v = Nx.matmul bt (Nx.matmul b v) in
+        let r = Nx.matmul bt (vec [| -1.55; -0.45; 0.35; 1.65 |]) in
+        equal
+          (Oracle.tensor ~rel:1e-8 ~abs:1e-8 ())
+          (vec [| 0.; 0.41 /. size |])
+          (Solution.get (Linear.solve one solver gram r)));
+    cases ~id:fst "a factor past the largest float ends the lane Stalled" direct
+      (fun (_, solver) ->
+        (* The second pivot, 2e308, is infinite, and gives (1e-8, 0) where the
+           solution is (0, 1e-8). The norm of the matrix is past the largest
+           float as well. *)
+        let a = Nx.create f64 [| 2; 2 |] [| 1e308; 1e308; -1e308; 1e308 |] in
+        equal Oracle.status_t Stalled
+          (Oracle.status
+             (Linear.solve one solver (product a) (vec [| 1e300; 1e300 |]))));
+    cases ~id:fst "a matrix whose norm is past the largest float is solved"
+      direct (fun (_, solver) ->
+        let r = vec [| 1e300; 1e300 |] in
+        equal
+          (Oracle.tensor ~rel:1e-15 ())
+          (Nx.div_s r 1.5e308)
+          (Solution.get
+             (Linear.solve one solver (fun u -> Nx.mul_s u 1.5e308) r)));
+    cases ~id:fst "r = 0 gives u = 0 in float32"
+      [
+        ("dense", Linear.dense);
+        ("banded", Linear.banded ~width:1);
+        ("cg", Linear.cg ~rel:1e-6 ~budget:10 ~precondition:Fun.id);
+        ( "gmres",
+          Linear.gmres ~restart:2 ~rel:1e-6 ~budget:10 ~precondition:Fun.id );
+      ]
+      (fun (_, solver) ->
+        (* Where the device flushes subnormals, the bound is 0 as well. *)
+        let r = Nx.zeros Nx.float32 [| 2 |] in
+        let s = Linear.solve one solver (fun u -> Nx.mul_s u 2.) r in
+        equal (Oracle.tensor ()) r (Solution.get s));
     test "a singular system ends the lane Stalled" (fun () ->
         let a = Nx.create f64 [| 2; 2 |] [| 1.; 2.; 2.; 4. |] in
         equal Oracle.status_t Stalled
           (Oracle.status (dense a (vec [| 1.; 1. |]))));
-    test "an affine a misses the check and ends the lane Stalled" (fun () ->
-        let s =
-          Linear.solve one Linear.dense
-            (fun u -> Nx.add_s (Nx.mul_s u 2.) 1.)
-            (vec [| 1.; 2.; 3. |])
-        in
-        equal Oracle.status_t Stalled (Oracle.status s));
     cases ~id:fst "a system of no unknowns applies a once, to check" solvers
       (fun (_, solver) ->
         let s = Linear.solve one solver (fun u -> Nx.mul_s u 2.) (vec [||]) in
@@ -694,9 +787,13 @@ let solve_tests =
           Linear.solve one solver (product fixed_spd) (vec [| 1.; nan; 2. |])
         in
         equal Oracle.status_t Not_finite (Oracle.status s));
-    cases ~id:fst "a right-hand side at the largest float is solved" solvers
+    cases ~id:fst "a right-hand side near the largest float is solved" solvers
       (fun (_, solver) ->
-        let r = vec [| Float.max_float; -1. |] in
+        (* The norm of r is past the largest float. An answer an ulp off still
+           has a finite product, which at the largest float itself it has
+           not. *)
+        let top = 0.9 *. Float.max_float in
+        let r = vec [| top; -.top |] in
         let s = Linear.solve one solver (fun u -> Nx.mul_s u 2.) r in
         equal (Oracle.tensor ~rel:1e-15 ()) (Nx.div_s r 2.) (Solution.get s));
     test "gmres past a finite a's first product ends the lane Not_finite"
