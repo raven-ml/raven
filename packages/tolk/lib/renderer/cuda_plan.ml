@@ -18,11 +18,6 @@ open Ops
 let sm89_units = 100
 let sm89_in_flight = 18304
 
-(* sm_89's L2 is that of the part its facts were measured on, fudge's RTX 5000
-   Ada: 64 MiB, its CUDA's cudaDevAttrL2CacheSize. Other sm_89 parts hold other
-   caches and take the same programs ({!Renderer.t.l2}). *)
-let sm89_l2 = 64 * 1024 * 1024
-
 (* The registers the heuristic lets a thread's values hold
    ({!Renderer.t.thread_registers}): the most a thread has. The count is no
    allocation. Of 47 recorded kernels whose lanes count past it on sm_89, ptxas
@@ -93,8 +88,8 @@ let renderer ~name ~staging ~launch_members ?seeds ~extra_matcher ~operations
     || (Dtype.equal dt Dtype.Float16 && ver >= 53)
     || (Dtype.equal dt Dtype.Bfloat16 && ver >= 80)
   in
-  let units, in_flight, l2 =
-    if ver = 89 then (sm89_units, sm89_in_flight, sm89_l2) else (0, 0, 0)
+  let units, in_flight =
+    if ver = 89 then (sm89_units, sm89_in_flight) else (0, 0)
   in
   (* NVRTC compiles without --ftz, and PTX's float multiplies keep subnormals
      ("By default, subnormal numbers are supported", PTX ISA §9.7.4.4, of half
@@ -109,5 +104,5 @@ let renderer ~name ~staging ~launch_members ?seeds ~extra_matcher ~operations
     ~full_rate_subnormals ~launch_members ~launch_args:512
     ~global_max:[ 2147483647; 65535; 65535 ]
     ~local_max:[ 1024; 1024; 64 ] ~local_threads_max ~shared_max:49152 ~staging
-    ~tensor_cores ~units ~in_flight ~l2 ?seeds ~extra_matcher ~operations
-    ~native ~fma ~render ~output target
+    ~tensor_cores ~units ~in_flight ?seeds ~extra_matcher ~operations ~native
+    ~fma ~render ~output target

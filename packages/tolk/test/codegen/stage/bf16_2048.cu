@@ -20,14 +20,14 @@ extern "C" __global__ void __launch_bounds__(128) r_16_16_2_2_32_2_2_2_4_4_2_64_
   float buf0[128];
   __shared__ __align__(16) nv_bfloat16 buf1[8192];
   __shared__ __align__(16) nv_bfloat16 buf2[8192];
-  int gidx1 = blockIdx.y; /* 16 */
+  int gidx0 = blockIdx.x; /* 16 */
   int lidx0 = threadIdx.x; /* 32 */
   int lidx1 = threadIdx.y; /* 2 */
   int lidx2 = threadIdx.z; /* 2 */
   int alu0 = (lidx0>>2);
   int alu1 = (alu0<<11);
   int alu2 = ((lidx1<<14)+(lidx2<<15)+alu1);
-  int alu3 = (gidx1<<18);
+  int alu3 = (gidx0<<18);
   int alu4 = (lidx0&3);
   int alu5 = (alu4<<3);
   int alu6 = (alu2+(alu5+alu3));
@@ -35,10 +35,10 @@ extern "C" __global__ void __launch_bounds__(128) r_16_16_2_2_32_2_2_2_4_4_2_64_
   nv_bfloat168 val1 = (*((nv_bfloat168*)((data1_4194304+(alu6+196608)))));
   nv_bfloat168 val2 = (*((nv_bfloat168*)((data1_4194304+(alu6+65536)))));
   nv_bfloat168 val3 = (*((nv_bfloat168*)((data1_4194304+alu6))));
-  int gidx0 = blockIdx.x; /* 16 */
+  int gidx1 = blockIdx.y; /* 16 */
   int alu7 = (lidx0>>4);
   int alu8 = ((lidx1<<12)+(lidx2<<13)+(alu7<<11));
-  int alu9 = (gidx0<<7);
+  int alu9 = (gidx1<<7);
   int alu10 = (lidx0&15);
   int alu11 = (alu10<<3);
   int alu12 = (alu8+(alu11+alu9));

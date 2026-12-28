@@ -6480,8 +6480,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   the opts, a search's candidates' included (D489); `Stage.depth`,
   `Stage.layout`, `Stage.tile` and `Stage.steps`;
   `Heuristic.staged_tile`; `Chains`, the blocks of a sum's running sums
-  that codegen and the tile both read; `Renderer.t.staging`, `units`,
-  `in_flight` and `l2`; `Opt.target`'s `Global`.
+  that codegen and the tile both read; `Renderer.t.staging`, `units` and
+  `in_flight`; `Opt.target`'s `Global`.
 - **Differs:**
   - **Tiles.** After the opts, each core operand that reads global memory
     through an index whose terms reading the workgroup's threads and lanes
@@ -6550,16 +6550,14 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     three tiles takes one warp, and the heuristic takes it only where
     `Stage.admits` the kernel as the core leaves it, so a core staging
     refuses keeps the unstaged splits.
-  - **Groups.** Where the operand the faster workgroup axis walks is larger
-    than the renderer's `l2` and the kernel's workgroups are the core's
-    tiles of rows and of columns alone, more than one of each, the slower
-    axis is split into groups of the most tiles up to 16 that divide it, a
-    workgroup axis too (a split to `Opt.Global`, which tinygrad's
+  - **Groups.** Where the renderer states `units` and the kernel's workgroups
+    are the core's tiles of rows and of columns alone, more than one of each,
+    the slower axis is split into groups of the most tiles up to 16 that
+    divide it, a workgroup axis too (a split to `Opt.Global`, which tinygrad's
     `split_targets` cannot make), so that the launch walks a group's tiles
-    across the faster axis before the next group: the operand stays in the
-    L2 between them. `l2` is the RTX 5000 Ada's 64 MiB for sm_89 and 0
-    elsewhere. Only the order the workgroups start in moves, so no sum's
-    order does.
+    across the faster axis before the next group: an operand larger than the
+    L2 stays in it between them. Only the order the workgroups start in moves,
+    so no sum's order does.
   - **Gathered rows.** One dimension of a tile may be rows gathered through
     a row map: a term whose only read of the box's ranges is one load of
     global memory, whose own index's terms form one dimension of the box,

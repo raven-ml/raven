@@ -1611,12 +1611,11 @@ let passes_or_core =
       (if streamed then shows else lacks) "streamed" streams o;
       (if streamed then lacks else shows) "on a tensor core" takes_core o)
 
-(* A staged core's workgroups start in groups of up to 16 tiles along the
-   slower of its two workgroup axes, the one of the lesser id ({!Stage}):
-   that axis splits into the groups and the group's tiles, the latter
-   launched first, by the most tiles to 16 that divide it, where the
-   operand the faster axis walks is larger than the target's L2 and the
-   kernel's workgroups are the core's tiles of rows and of columns alone.
+(* A staged core's workgroups start in groups of up to 16 tiles along the slower
+   of its two workgroup axes, the one of the lesser id ({!Stage}): that axis
+   splits into the groups and the group's tiles, the latter launched first, by
+   the most tiles to 16 that divide it, where the target states its units and
+   the kernel's workgroups are the core's tiles of rows and of columns alone.
    The grid lists the workgroup axes by id. *)
 let grouped_tiles =
   let gpu arch =
@@ -1635,7 +1634,7 @@ let grouped_tiles =
       ("16 tiles of rows in one group", gpu "sm_89", (1, 2), 2048, 16384,
        Some [ 128; 16 ]);
       ("one tile of columns", gpu "sm_89", (1, 2), 20480, 64, None);
-      ("a weight the L2 holds", gpu "sm_89", (1, 2), 4096, 4096, None);
+      ("a weight of 32 MiB", gpu "sm_89", (1, 2), 4096, 4096, Some [ 2; 32; 16 ]);
       ("a part stating no units", gpu "sm_86", (1, 2), 20480, 16384, None);
     ]
     (fun (_, ren, ids, rows, cols, grid) ->

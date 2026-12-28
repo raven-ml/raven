@@ -394,12 +394,12 @@ type t = private {
   units : int;
       (** The compute units over which a part of the target spreads its
           workgroups, [0] where not stated: a staged core's tile counts the
-          bytes its busiest unit copies ({!Stage.tile}). No sum's order follows
-          it, but a program is kept under its target alone
-          ({!Codegen.program_key}), so it is fixed per target, at the count of
-          the part measured, as [local_workgroups] is: a part of another count
-          takes the same programs, whose sums keep their order, at another
-          speed. *)
+          bytes its busiest unit copies, and its workgroups start in groups
+          ({!Stage.tile}). No sum's order follows it, but a program is kept
+          under its target alone ({!Codegen.program_key}), so it is fixed per
+          target, at the count of the part measured, as [local_workgroups] is: a
+          part of another count takes the same programs, whose sums keep their
+          order, at another speed. *)
   in_flight : int;
       (** The bytes of copies from memory a compute unit keeps in flight to fill
           its shared memory near its peak rate: a copy's least latency times the
@@ -409,14 +409,6 @@ type t = private {
           where unmeasured, which keeps a staged core's trips at [32] values and
           its tile at [core_threads]'s. It moves no sum's order. Fixed per
           target, as [core_threads] is. *)
-  l2 : int;
-      (** The bytes of the cache a part of the target's units share between them
-          and memory, [0] where not stated, which starts no workgroup in a
-          group: a staged core's workgroups start in groups where the operand
-          they walk is larger ({!Stage.tile}). It moves no sum's order, but a
-          program is kept under its target alone ({!Codegen.program_key}), so it
-          is fixed per target, at the part measured, as [units] is: a part of
-          another cache takes the same programs at another speed. *)
   seeds : seeds option;
       (** The estimates from which code generation computes the quotients of
           floats and of integers, the remainders of integers and the square
@@ -493,7 +485,6 @@ val v :
   ?local_workgroups:int ->
   ?units:int ->
   ?in_flight:int ->
-  ?l2:int ->
   ?seeds:seeds ->
   ?extra_matcher:(unit, Ops.t) Ops.Pattern_matcher.t ->
   ?launch_members:int ->
@@ -522,7 +513,7 @@ val v :
       [extra_matcher];
     - [core_threads] is [16384], [stream_threads] [32768] and [local_workgroups]
       [256], [sm_89]'s, which every target takes until its own are measured;
-    - [units], [in_flight] and [l2] are [0];
+    - [units] and [in_flight] are [0];
     - [launch_members] is [max_int]; CUDA's and Metal's renderers bound it;
     - [launch_args] is [max_int];
     - [launch_locals] is [true];

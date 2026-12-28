@@ -111,7 +111,7 @@ let rebuilt ?name ?registers ?private_max ?has_shared ?shared_max ?staging
     ~core_threads:r.core_threads ~stream_threads:r.stream_threads
     ~local_workgroups:r.local_workgroups ~units:(or_own units r.units)
     ~in_flight:(or_own in_flight r.in_flight)
-    ~l2:r.l2 ?seeds:r.seeds ~extra_matcher:r.extra_matcher
+    ?seeds:r.seeds ~extra_matcher:r.extra_matcher
     ~launch_members:r.launch_members ~launch_args:r.launch_args
     ~launch_locals:r.launch_locals ~packed_args:r.packed_args
     ~operations:r.operations ~native:(or_own native r.native) ~fma:r.fma

@@ -1363,29 +1363,26 @@ let warp_tile = 64
    the other axis's operand before the next run reads it again: the first FFN
    product of TESSERA's teacher, 20480 bfloat16 rows by a weight of 16384 by
    4096, its 128 column tiles on the faster axis, streamed its 134 MB weight
-   from memory for each band of rows, at the same time whatever the clock. An
-   operand the L2 holds is read from it whatever the order, and grouping a 4096
-   × 4096 bfloat16 weight's product cost 2.5%. On an RTX 5000 Ada it took 27.9
-   ms so and 16.3 grouped by 16 rows, with the same bits, 32768 rows 44.6 and
-   26.0 ms, and a teacher call 5.9-6.0 s against 6.88; in groups of 8,
-   alternated with 16, a call took 6.09-6.16 s against 6.02-6.07. CUDA does not
-   promise the order its workgroups start in; this is the order an RTX 5000 Ada
-   was measured to start them in, their ids' order, the first axis fastest. The
-   groups are a split of the slower axis whose inner part takes the kernel's
-   next id, which gpudims gives the hardware's first axis ({!Opt.target}). *)
+   from memory for each band of rows, at the same time whatever the clock. On an
+   RTX 5000 Ada it took 27.9 ms so and 16.3 grouped by 16 rows, with the same
+   bits, 32768 rows 44.6 and 26.0 ms, and a teacher call 5.9-6.0 s against 6.88;
+   in groups of 8, alternated with 16, a call took 6.09-6.16 s against
+   6.02-6.07. An operand the L2 holds is read from it whatever the order. CUDA
+   does not promise the order its workgroups start in; this is the order an RTX
+   5000 Ada was measured to start them in, their ids' order, the first axis
+   fastest. The groups are a split of the slower axis whose inner part takes the
+   kernel's next id, which gpudims gives the hardware's first axis
+   ({!Opt.target}). *)
 let group_tiles = 16
 
 (* The groups a staged core's workgroups start in, as [Some (axis, tiles)] for a
    split of [axis], [0] for N and [1] for M, into groups of [tiles]: the axis
    the launch numbers the slower of the two, the one of the lesser id, by the
-   most tiles to {!group_tiles} that divide it, where the operand the faster
-   axis walks is larger than the target's L2 and the kernel's workgroups are the
-   core's [tiles] of columns and of rows alone, more than one of each: gpudims
-   folds a third axis into the hardware's first and would undo the order.
-   [bytes] is the bytes of the operand read along N and of the one read along
-   M. *)
-let grouping (ren : Renderer.t) all ~axes:(rn, rm) ~tiles:(columns, rows)
-    ~bytes:(bn, bm) =
+   most tiles to {!group_tiles} that divide it, where the target states its
+   units and the kernel's workgroups are the core's [tiles] of columns and of
+   rows alone, more than one of each: gpudims folds a third axis into the
+   hardware's first and would undo the order. *)
+let grouping (ren : Renderer.t) all ~axes:(rn, rm) ~tiles:(columns, rows) =
   let global r = axis_type r = Axis_type.Global in
   let alone =
     global rm && global rn && rows > 1 && columns > 1
@@ -1397,13 +1394,12 @@ let grouping (ren : Renderer.t) all ~axes:(rn, rm) ~tiles:(columns, rows)
            || axis_id u = axis_id rn)
          all
   in
-  let slow, tiles, walked =
-    if compare_range_arg rm rn < 0 then (1, rows, bn) else (0, columns, bm)
+  let slow, tiles =
+    if compare_range_arg rm rn < 0 then (1, rows) else (0, columns)
   in
   let rec most d = if d <= 1 || tiles mod d = 0 then d else most (d - 1) in
   let group = most (min group_tiles tiles) in
-  if ren.l2 > 0 && walked > ren.l2 && alone && group > 1 then Some (slow, group)
-  else None
+  if ren.units > 0 && alone && group > 1 then Some (slow, group) else None
 
 (* Whether the range [k] is the innermost range of more than one trip of every
    sum over it, of which [all] has one. A core's trips over [k] then add the
@@ -1603,11 +1599,8 @@ let tile (ren : Renderer.t) ast (w : wmma) ~core_threads ~workgroups
             | None -> List.fold_left max unroll depths
         in
         let um, un, lm, ln = best in
-        let operand_bytes rows = rows * sk * kd * Dtype.itemsize w.dtype_in in
         let groups =
-          grouping ren all ~axes:(rn, rm)
-            ~tiles:(sn / (un * ln), sm / (um * lm))
-            ~bytes:(operand_bytes (sn0 * n), operand_bytes (sm0 * m))
+          grouping ren all ~axes:(rn, rm) ~tiles:(sn / (un * ln), sm / (um * lm))
         in
         let when_ c opt = if c then [ opt ] else [] in
         let split axis amount target =

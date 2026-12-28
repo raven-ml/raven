@@ -1300,7 +1300,6 @@ let fields (r : Renderer.t) =
     ("local_workgroups", i r.local_workgroups);
     ("units", i r.units);
     ("in_flight", i r.in_flight);
-    ("l2", i r.l2);
     ( "seeds",
       match r.seeds with
       | None -> "none"
@@ -1358,7 +1357,6 @@ let defaults =
     ("local_workgroups", "256");
     ("units", "0");
     ("in_flight", "0");
-    ("l2", "0");
     ("seeds", "none");
     ("extra_matcher", "no rewrite");
     ("launch_members", string_of_int max_int);
@@ -1407,8 +1405,8 @@ let given () =
     ~global_max:[ 1; 2; 3 ] ~local_max:[ 4; 5; 6 ] ~local_threads_max:512
     ~simd_threads:64 ~global_prod_max:[ 7; 8; 9 ] ~shared_max:49152
     ~staging:Async ~tensor_cores:Tc.cuda_sm75 ~core_threads:16385
-    ~stream_threads:32769 ~local_workgroups:257 ~units:100 ~in_flight:101
-    ~l2:102 ~seeds ~extra_matcher:doubled ~launch_members:103 ~launch_args:104
+    ~stream_threads:32769 ~local_workgroups:257 ~units:100 ~in_flight:101 ~seeds
+    ~extra_matcher:doubled ~launch_members:103 ~launch_args:104
     ~launch_locals:false ~packed_args:true ~operations:(Op.Set.of_list [ Add ])
     ~native:(Dtype.equal Dtype.Float32)
     ~fma:(Dtype.equal Dtype.Float16)
@@ -1448,7 +1446,6 @@ let given_fields =
     ("local_workgroups", "257");
     ("units", "100");
     ("in_flight", "101");
-    ("l2", "102");
     ("seeds", seeds_text);
     ("extra_matcher", Format.asprintf "%a" Ops.pp Ops.O.(probe + probe));
     ("launch_members", "103");
