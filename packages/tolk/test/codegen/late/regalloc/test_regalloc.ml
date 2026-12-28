@@ -974,6 +974,53 @@ let stored lines xs =
   let after = allocated few (output :: (lines @ List.map write xs)) in
   last_stored (List.length xs) after
 
+let vector (m : Toy.machine) =
+  List.init m.vector (fun k -> Isa.reg (Toy.first_vector + k))
+
+(* The machine with its two kinds of registers in files of their own. Its sums
+   can read either operand from a slot. *)
+let in_two_files machine : Isa.t =
+  let isa = Toy.isa machine in
+  let file registers : Isa.file = { registers; overflow = Frame; banks = 1 } in
+  let from_memory u k load =
+    match Ops.src u with
+    | [ body; a; b ] when k = 0 ->
+        isa.from_memory (Ops.replace u ~src:[ body; b; a ]) 1 load
+    | _ -> isa.from_memory u k load
+  in
+  let files _ = [ file (Toy.general machine); file (vector machine) ] in
+  { isa with files; from_memory }
+
+(* A sum of a value of each file, both in slots by then. *)
+let read_from_one_slot () =
+  let machine = { Toy.general = 3; vector = 2 } in
+  let write x = Ops.ins ~dtype:Void output "st" [ x ] in
+  let value choices k =
+    let x = made ~choices (-1 - (2 * k)) (k + 1) in
+    (x, Ops.ins ~regs:[ vreg ~choices (-2 - (2 * k)) ] x "NEG" [])
+  in
+  let values =
+    List.init 3 (value (Toy.general machine))
+    @ List.init 3 (fun k -> value (vector machine) (k + 3))
+  in
+  let results = List.map snd values in
+  let a = List.nth results 0 and b = List.nth results 3 in
+  let others = List.filter (fun x -> x != a && x != b) results in
+  let sum = vreg ~choices:(Toy.general machine) (-20) in
+  let sum = Ops.ins ~regs:[ sum ] a "ADD" [ b ] in
+  let lines =
+    (output :: List.concat_map (fun (x, y) -> [ x; y ]) values)
+    @ List.map write others
+    @ [ sum; write sum ]
+  in
+  let before, after =
+    Allocation.allocate ~sets_flags:Toy.sets_flags (in_two_files machine) lines
+  in
+  equal int ~msg:"sums that read a slot" 1
+    (List.length (List.filter reads_slot after));
+  equal int ~msg:"the other is filled" 1 (count "fill" after);
+  equal (list store) (Toy.run before) (Toy.run after)
+
 (* A constant and a value beside more than the registers hold, the value read
    [later] lines after the constant. *)
 let one_leaves later =
@@ -2182,6 +2229,8 @@ let values =
 let registers =
   group "registers"
     [
+      test "a line reads one operand from a slot, whatever its files"
+        read_from_one_slot;
       fits;
       no_more;
       test "two values read together lie in two banks" apart;
