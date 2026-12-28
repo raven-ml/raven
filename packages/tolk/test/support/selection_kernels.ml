@@ -450,6 +450,44 @@ let rotation_by_another op dt =
     | [ x; n ] -> rotated op x n
     | _ -> assert false)
 
+(* Bits of three values or of constants, where one is read again or not. *)
+let bits_of_three dt =
+  let bits named build =
+    computation ~named Or [ dt; dt; dt ] (function
+      | [ x; y; z ] -> build x y z
+      | _ -> assert false)
+  in
+  Ops.O.
+    [
+      bits " of a mask" (fun x y _ -> x land like x 12 lor y);
+      bits " to a mask" (fun x y _ -> y lor (x land like x 12));
+      bits " of two masks" (fun x y _ -> x land like x 12 lor (y land like y 3));
+      bits " of masks by one" (fun x y z -> x land y lor (z land y));
+      bits " of three" (fun x y z -> x lor y lor z);
+      bits " and bits unlike others" (fun x y z -> x lor y lxor (z lxor x));
+      bits " and not of another" (fun x y z ->
+          x land (y lxor like y (-1)) lor z);
+      bits " read again" (fun x y z -> x lor y lxor z * (x lor y));
+    ]
+
+(* Functions of three booleans: each of two with each other. *)
+let booleans_of_three =
+  let joins = Op.[ And; Or; Xor; Cmpne; Cmpeq; Cmplt ] in
+  let of_two outer inner =
+    let named =
+      Printf.sprintf " of %s and of a boolean, and of two" (Op.name inner)
+    in
+    let on op x y = Ops.alu x op [ y ] in
+    computation ~named outer
+      Dtype.[ Bool; Bool; Bool ]
+      (function
+        | [ x; y; z ] ->
+            let one = on outer (on inner x y) z in
+            on Cmpne one (on outer (on inner y z) (on inner x y))
+        | _ -> assert false)
+  in
+  List.concat_map (fun outer -> List.map (of_two outer) joins) joins
+
 (* Sums of a value moved left and another, alone and where either is read
    again. *)
 let sums_of_shifts dt =
@@ -718,6 +756,8 @@ let computations =
           @ List.concat_map (rotations_read op) Dtype.uints
           @ on Dtype.uints (rotation_by_another op))
         Op.[ Add; Or; Xor ];
+      List.concat_map bits_of_three Dtype.[ Uint8; Int32; Uint32; Uint64 ];
+      booleans_of_three;
       List.concat_map sums_of_shifts
         Dtype.[ Int8; Uint16; Int32; Uint32; Int64 ];
       on fast plus_constant;

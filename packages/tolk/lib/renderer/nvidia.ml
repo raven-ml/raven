@@ -1559,12 +1559,9 @@ module Make () : S = struct
 
   (* The bits of three sources by which [lop3] and [plop3] name a table. *)
   let both = 0xc0
-  let either = 0xfc
   let first = 0xf0
-  let one_alone = 0x3c
-  let alike = 0xc3
-  let second_alone = 0x0c
-  let not_first = 0x0f
+  let second = 0xcc
+  let third = 0xaa
   let chosen = 0xca
   let logic dt table a (s, b) = ins dt (of_width s lop3) [ a; b; rz; imm table ]
   let from_zero = [ none; imm (less + greater) ]
@@ -1915,6 +1912,20 @@ module Make () : S = struct
         let high = add al bh (Isa.part lows 1) in
         of_halves dt (Isa.part lows 0, add ah bl high)
 
+  (* The function of two bits that [x] is, of integers or of booleans. *)
+  let of_two_bits x =
+    match Ops.op x with
+    | Op.And -> Some ( land )
+    | Op.Or -> Some ( lor )
+    | Op.Xor -> Some ( lxor )
+    | _ when not (is_bool x && List.for_all is_bool (Ops.src x)) -> None
+    | Op.Mul -> Some ( land )
+    | Op.Add -> Some ( lor )
+    | Op.Cmpne -> Some ( lxor )
+    | Op.Cmpeq -> Some (fun a b -> a lxor b lxor 0xff)
+    | Op.Cmplt -> Some (fun a b -> a lxor 0xff land b)
+    | _ -> None
+
   let count k =
     match literal k with Some v -> (Imm, imm64 v) | None -> (Reg, in_word k)
 
@@ -1937,11 +1948,10 @@ module Make () : S = struct
     | Op.Mul -> Some (product64 dt a (b ()))
     | Op.Mulacc -> Some Ops.O.((a * b ()) + nth u 2)
     | (Op.And | Op.Or | Op.Xor) as o ->
-        let table =
-          match o with And -> both | Or -> either | _ -> one_alone
-        in
+        let of_two = Option.get (of_two_bits u) in
         let a, b = constant_last a (b ()) in
-        Some (of_halves dt (on_halves (logic_half o table) a b))
+        let half = logic_half o (of_two first second) in
+        Some (of_halves dt (on_halves half a b))
     | Op.Shl ->
         let l, h = halves a in
         let into_low k = shift Dtype.Uint32 "shf.l.u32" l k rz in
@@ -2013,13 +2023,51 @@ module Make () : S = struct
     ins dt (of_width s iadd3)
       [ general (term 0); b; general (term 2); imm signs ]
 
-  let on_integers u =
+  (* [u], a function of bits, as the table that [lop3] and [plop3] look up and
+     the three sources they look it up by, a constant second. A source that is
+     itself such a function, and that [opens] admits, gives way to its own
+     operands where there is room. A word that bits rotate stays whole: one
+     instruction computes it. *)
+  let looked_up ~opens u =
+    let same_everywhere x =
+      match literal x with
+      | Some 0L -> Some 0
+      | Some v when Int64.equal v (if is_bool x then 1L else -1L) -> Some 0xff
+      | _ -> None
+    in
+    let in_order sources =
+      let vary x = Option.is_none (same_everywhere x) in
+      let sources = List.filter vary (Ops.dedup_nodes sources) in
+      match List.partition is_immediate sources with
+      | [], ([] | [ _ ] | [ _; _ ] | [ _; _; _ ]) -> Some sources
+      | [ k ], (([ x ] | [ x; _ ]) as others) -> Some (x :: k :: List.tl others)
+      | _ -> None
+    in
+    let rec opened sources =
+      let without x =
+        let inner y = if y == x then Ops.src x else [ y ] in
+        let is_whole = Option.is_some (rotation x) || not (opens x) in
+        if Option.is_some (of_two_bits x) && not is_whole then
+          in_order (List.concat_map inner sources)
+        else None
+      in
+      Option.fold ~none:sources ~some:opened (List.find_map without sources)
+    in
+    let sources =
+      opened (Option.value (in_order (Ops.src u)) ~default:(Ops.src u))
+    in
+    let rec table x =
+      match (List.find_index (( == ) x) sources, same_everywhere x) with
+      | Some i, _ -> List.nth [ first; second; third ] i
+      | None, Some bits -> bits
+      | None, None ->
+          (Option.get (of_two_bits x)) (table (nth x 0)) (table (nth x 1))
+    in
+    (table u, List.nth_opt sources)
+
+  let on_integers ~is_read_once u =
     let dt = dtype u and a = nth u 0 in
     let b () = nth u 1 in
-    let combined table =
-      let a, b = constant_last a (b ()) in
-      Some (logic dt table (general a) (source b))
-    in
     match Ops.op u with
     | Op.Add | Op.Sub -> Some (sum u)
     | Op.Neg -> Some (ins dt (of_width Reg iadd3) [ rz; general a; rz; imm 2 ])
@@ -2032,9 +2080,14 @@ module Make () : S = struct
         let a, b = constant_last a (b ()) in
         let s, b, c = two_sources source b (nth u 2) in
         Some (ins dt (of_width s imad) [ general a; b; c ])
-    | Op.And -> combined both
-    | Op.Or -> combined either
-    | Op.Xor -> combined one_alone
+    | Op.And | Op.Or | Op.Xor ->
+        let table, nth_source = looked_up ~opens:is_read_once u in
+        let source i =
+          Option.fold ~none:(Reg, rz) ~some:source (nth_source i)
+        in
+        let s, b = source 1 in
+        let srcs = [ snd (source 0); b; snd (source 2); imm table ] in
+        Some (ins dt (of_width s lop3) srcs)
     | Op.Shl -> Some (shift dt "shf.l.u32" (general a) (count (b ())) rz)
     | Op.Shr ->
         let name = if signed dt then "shf.r.s32.hi" else "shf.r.u32.hi" in
@@ -2047,22 +2100,6 @@ module Make () : S = struct
       shift (dtype u) "shf.l.u64.hi" x (Imm, imm (32 - k)) x
     in
     Option.map by (rotation u)
-
-  let on_booleans u =
-    let pair table =
-      let srcs = [ general (nth u 0); general (nth u 1); holds; imm table ] in
-      Some (ins Dtype.Bool plop3 srcs)
-    in
-    match (Selection.inverted u, Ops.op u) with
-    | Some x, _ ->
-        let srcs = [ general x; holds; holds; imm not_first ] in
-        Some (ins Dtype.Bool plop3 srcs)
-    | None, (Op.And | Op.Mul) -> pair both
-    | None, (Op.Or | Op.Add) -> pair either
-    | None, (Op.Xor | Op.Cmpne) -> pair one_alone
-    | None, Op.Cmpeq -> pair alike
-    | None, Op.Cmplt -> pair second_alone
-    | None, _ -> None
 
   (* Floats *)
 
@@ -2290,6 +2327,16 @@ module Make () : S = struct
     | Op.Or | Op.Add -> by Op.Or
     | _ -> None
 
+  (* A boolean that a compare is joined to takes no instruction of its own. *)
+  let on_booleans ~is_read_once u =
+    let opens x = is_read_once x && Option.is_none (joined x) in
+    let of_ (table, nth_source) =
+      let source i = Option.fold ~none:holds ~some:general (nth_source i) in
+      ins Dtype.Bool plop3 [ source 0; source 1; source 2; imm table ]
+    in
+    if Option.is_none (of_two_bits u) then None
+    else Some (of_ (looked_up ~opens u))
+
   let selected u =
     let dt = dtype u in
     let c = nth u 0 and a = nth u 1 and b = nth u 2 in
@@ -2338,7 +2385,7 @@ module Make () : S = struct
         | Float32, Bfloat16 -> ins dt f2fp_bf16 [ rz; general x ]
         | _ -> ins dt (of_width (w, wx) f2f) [ general x ])
 
-  let computed u =
+  let computed ~is_read_once u =
     let dt = dtype u in
     (* Two halves, which one instruction computes. *)
     let is_pair = lanes u = 2 && Dtype.mem dt Dtype.[ Float16; Bfloat16 ] in
@@ -2351,16 +2398,18 @@ module Make () : S = struct
     | Op.Cast -> Some (converted u)
     | Op.Where -> Some (selected u)
     | _ when Dtype.is_bool dt ->
-        List.find_map (fun by -> by u) [ compared; joined; on_booleans ]
+        List.find_map
+          (fun by -> by u)
+          [ compared; joined; on_booleans ~is_read_once ]
     | _ when Dtype.is_float dt -> on_float u
     | _ when bits dt = 64 -> on_integers64 u
-    | _ -> List.find_map (fun by -> by u) [ rotated; on_integers ]
+    | _ -> List.find_map (fun by -> by u) [ rotated; on_integers ~is_read_once ]
 
   (* What a jump reads, which gives the boolean [c]: the instruction that
      computes [c], if one does, or a copy. None computes a cast. *)
-  let test_of c =
+  let test_of ~is_read_once c =
     let is_computed = Ops.is_elementwise c && not (is Op.Cast c) in
-    let computing = if is_computed then computed c else None in
+    let computing = if is_computed then computed ~is_read_once c else None in
     let row, srcs =
       match
         Option.map (fun u -> (row_of u, Ops.src_without_body u)) computing
@@ -2371,9 +2420,10 @@ module Make () : S = struct
     ins ~regs:[ test ] Dtype.Void row srcs
 
   (* The jump to [place] where the boolean [c] holds, or where it fails. *)
-  let jump ~holds c place =
+  let jump ~is_read_once ~holds c place =
     let unless = imm (Bool.to_int (not holds)) in
-    ins Dtype.Void (of_width true bra) [ place; unless; test_of c ]
+    ins Dtype.Void (of_width true bra)
+      [ place; unless; test_of ~is_read_once c ]
 
   (* Threads *)
 
@@ -2471,9 +2521,8 @@ module Make () : S = struct
      operands are put side by side instead, by the same rule, where that takes
      fewer lines. A result that something else reads too is computed alone: all
      that it is computed from would be computed twice. *)
-  let by_two readers =
+  let by_two ~is_read_once =
     let known = Ops.Tbl.create 64 in
-    let is_read_once x = readers x = 1 in
     let are_alike a b =
       Ops.op a = Ops.op b
       && Dtype.equal (dtype a) (dtype b)
@@ -2558,7 +2607,8 @@ module Make () : S = struct
       }
     in
     let readers = Selection.readers sink in
-    let paired = by_two readers in
+    let is_read_once x = readers x = 1 in
+    let paired = by_two ~is_read_once in
     {
       Lines.name = "NVIDIA";
       as_c = "GPU_RENDERERS=CUDA";
@@ -2573,8 +2623,8 @@ module Make () : S = struct
           | Some _ as guarded -> guarded
           | None when is Op.Stack u ->
               Some (packed (dtype u) (paired (Ops.src u)))
-          | None -> computed u);
-      jump;
+          | None -> computed ~is_read_once u);
+      jump = jump ~is_read_once;
       own = own places;
     }
 

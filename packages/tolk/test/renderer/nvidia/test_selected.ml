@@ -97,6 +97,48 @@ let comparisons =
       equal int (if is_long then 2 else 1) (count is_compare);
       equal int 0 (count (contains "plop3")))
 
+(* How many of the instruction [name] compute what [build] makes of the first
+   elements of three buffers of [dt]. *)
+let taken name dt build =
+  let load slot = Ops.load (at (buffer slot 1 dt) (Ops.int 0)) [] in
+  let x = build (load 1) (load 2) (load 3) in
+  let out = at (buffer 0 1 (Ops.dtype x)) (Ops.int 0) in
+  lines (listing (compile (Lazy.force renderer) (sink "k" [ Ops.store out x ])))
+  |> List.filter (String.starts_with ~prefix:(name ^ " "))
+  |> List.length
+
+let bits_of_three =
+  let on dt = List.map (fun (named, n, build) -> (dt, named, n, build)) in
+  cases "a table of three sources takes one instruction"
+    ~id:(fun (dt, named, _, _) -> Format.asprintf "%s, %a" named Dtype.pp dt)
+    Ops.O.(
+      on Dtype.Int32
+        [
+          ("a & 12 | b", 1, fun a b _ -> a land i32 12 lor b);
+          ("b | a & 12", 1, fun a b _ -> b lor (a land i32 12));
+          ("a ^ (b ^ c)", 1, fun a b c -> a lxor (b lxor c));
+          ("a & b | a & c", 1, fun a b c -> a land b lor (a land c));
+          ("a & 12 | b & 12", 1, fun a b _ -> a land i32 12 lor (b land i32 12));
+          ("a & 12 | b & 3", 2, fun a b _ -> a land i32 12 lor (b land i32 3));
+          ("(a | b | c) * (a | b)", 2, fun a b c -> a lor b lor c * (a lor b));
+        ]
+      @ on Dtype.Uint32
+          [
+            ( "~a & b & c",
+              1,
+              fun a b c ->
+                let ones = Ops.int ~dtype:Uint32 0xffffffff in
+                a lxor ones land b land c );
+          ]
+      @ on Dtype.Bool
+          [
+            ("a ^ b ^ c", 1, fun a b c -> a lxor b lxor c);
+            ("!(a ^ b) ^ c", 1, fun a b c -> Ops.logical_not (a lxor b) lxor c);
+          ])
+    (fun (dt, _, n, build) ->
+      let name = if Dtype.is_bool dt then "plop3" else "lop3" in
+      equal int n (taken name dt build))
+
 (* What the elements of three buffers, at the place [i] or another, give. *)
 type 'a by_elements = (?at:Ops.t -> int -> Ops.t) -> i:Ops.t -> 'a
 
@@ -892,6 +934,7 @@ let () =
        [
          lists;
          comparisons;
+         bits_of_three;
          extrema;
          halves_at_once;
          under_guard;
