@@ -813,7 +813,11 @@ let cut_at_turns red =
     let piece (first, next) =
       let at i = const_like r (i : V.t :> Dtype.const) in
       let value = at_trip u [ (r, at first) ] in
-      reduce value o [ replace r ~src:[ at V.(next - first) ] ]
+      let count = V.(next - first) in
+      if V.(count = of_int 1) then value
+      else
+        let p = reduce value o [ replace r ~src:[ at count ] ] in
+        Option.value ~default:p (reduce_unparented p)
     in
     match List.map piece (pairwise ((V.of_int 0 :: turns) @ [ n ])) with
     | first :: rest when List.length rest < most_pieces ->

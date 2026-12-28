@@ -1468,6 +1468,13 @@ let load_collapsing =
           equal int 0 (count Reduce u);
           equal Dtypes.const (`Float 12.)
             (Interpreter.eval ~vars:[ ("k", i 3) ] ~params:[ (0, `Float 2.) ] u));
+      test "a reduction cut at constant comparisons leaves no reduce" (fun () ->
+          let r3 = range 3 0 and x = Shape.param 0 Float32 in
+          let v = Ops.where (Ops.eq r3 (Ops.int 0)) x (f32 2.) in
+          let u = load_collapse (sum Ops.O.(v * v) [ r3 ]) in
+          equal int 0 (count Reduce u);
+          equal Dtypes.const (`Float 17.)
+            (Interpreter.eval ~params:[ (0, `Float 3.) ] u));
       cases "an element selected twice by one condition is one element" ~id:fst
         (let other = Ops.O.(label <> r) and element = Ops.index table [ r ] in
          [

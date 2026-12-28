@@ -759,6 +759,21 @@ let apply_opts ?beam ?samples sink ren =
   Postrange.apply_opts ?beam ~hand_coded:Heuristic.hand_coded_optimizations sink
     ren
 
+(* A permissive row-kernel budget that accepts any row any device can lay out,
+   used only to check whether {!Simplify.pm_load_collapse} removed the
+   reductions a marked row kernel needed. *)
+let any_row_cores : Heuristic.cores =
+  {
+    tensor = [];
+    at_once = true;
+    local_threads = 256;
+    simd_threads = 1;
+    shared_bytes = max_int;
+    thread_registers = None;
+    private_bytes = None;
+    fill = 1;
+  }
+
 (* [sink]'s loops simplified for the optimisations. *)
 let simplified sink =
   let rows =
@@ -766,14 +781,26 @@ let simplified sink =
     | Kernel { row = true; _ } -> Simplify.pm_split_row_ranges
     | _ -> pm (fun () -> [])
   in
-  sink
   (* collapse loads reduce (indexing by a tensor) *)
-  |> rewrite () Simplify.pm_load_collapse
-  |> rewrite (Tbl.create 8) (rows ++ Simplify.pm_split_ranges)
-  (* symbolic (NOTE: this is a requirement for pm_simplify_ranges to be
-     correct) *)
-  |> rewrite () Symbolic.sym
-  |> rewrite (Tbl.create 8) Simplify.pm_simplify_ranges
+  let collapsed = rewrite () Simplify.pm_load_collapse sink in
+  let out =
+    collapsed
+    |> rewrite (Tbl.create 8) (rows ++ Simplify.pm_split_ranges)
+    (* symbolic (NOTE: this is a requirement for pm_simplify_ranges to be
+       correct) *)
+    |> rewrite () Symbolic.sym
+    |> rewrite (Tbl.create 8) Simplify.pm_simplify_ranges
+  in
+  (* When [pm_load_collapse] collapsed a reduction away, a marked row kernel
+     may have no reduction or row dependence left; clear the mark so the
+     heuristic optimises what remains instead of refusing it. *)
+  if collapsed == sink then out
+  else
+    match arg out with
+    | Kernel ({ row = true; _ } as k)
+      when Option.is_none (Heuristic.kernel_row any_row_cores out) ->
+        replace out ~arg:(Kernel { k with row = false })
+    | _ -> out
 
 (* [ast] with its movements and value bitcasts lowered, its effects pinned: they
    keep their ranges until the expander. *)

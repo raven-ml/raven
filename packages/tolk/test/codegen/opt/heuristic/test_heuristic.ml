@@ -6466,4 +6466,105 @@ let () =
          copy_entries_cases;
          group "held_registers" [ held_cases; held_apart ];
          live_registers;
+         group "row kernels after pm_load_collapse"
+           [
+             test
+               "a row kernel with a comparison reduction cut at turns keeps \
+                its row layout" (fun () ->
+                 let open Ops in
+                 let p0 = Shape.param ~shape:[ Int 1344 ] 0 Dtype.Float32 in
+                 let p1 = Shape.param ~shape:[ Int 7 ] 1 Dtype.Int64 in
+                 let p2 = Shape.param ~shape:[ Int 1344 ] 2 Dtype.Float32 in
+                 let p3 = Shape.param ~shape:[ Int 448 ] 3 Dtype.Float32 in
+                 let r5 = range ~axis_type:Weak (Int 64) [ 3 ] in
+                 let r1 = range ~axis_type:Weak (Int 7) [ 4 ] in
+                 let r3 = range ~axis_type:Weak (Int 3) [ 5 ] in
+                 let idx1 = index p1 [ r1 ] in
+                 let g =
+                   cast
+                     (alu idx1 Op.Max [ int ~dtype:Dtype.Int64 0 ])
+                     Dtype.Weak_int
+                 in
+                 let r22 = range ~axis_type:Weak (Int 3) [ 0 ] in
+                 let v22 = index p2 [ O.((g * int 3) + (r5 * int 21) + r22) ] in
+                 let red1 = reduce O.(v22 * v22) Op.Add [ r22 ] in
+                 let v3 = index p2 [ O.((g * int 3) + (r5 * int 21) + r3) ] in
+                 let b3 = index p3 [ O.((r5 * int 7) + r1) ] in
+                 let r65 = range ~axis_type:Weak (Int 3) [ 1 ] in
+                 let v65 =
+                   where
+                     (alu r65 Op.Cmpeq [ int 0 ])
+                     b3
+                     (float ~dtype:Dtype.Float32 2.0)
+                 in
+                 let red2 = reduce O.(v65 * v65) Op.Add [ r65 ] in
+                 let r168 = range ~axis_type:Weak (Int 3) [ 2 ] in
+                 let v168 =
+                   where
+                     (alu red2 Op.Cmplt [ float ~dtype:Dtype.Float32 1.0 ])
+                     (where
+                        (alu r168 Op.Cmplt [ int 1 ])
+                        b3
+                        (float ~dtype:Dtype.Float32 0.0))
+                     b3
+                 in
+                 let red3 = reduce O.(v168 * v168) Op.Add [ r168 ] in
+                 let out =
+                   where
+                     (alu (float ~dtype:Dtype.Float32 0.5) Op.Cmplt [ red1 ])
+                     (alu v3 Op.Fdiv [ red1 ])
+                     (alu
+                        (where
+                           (alu r3 Op.Cmplt [ int 1 ])
+                           b3
+                           (float ~dtype:Dtype.Float32 0.0))
+                        Op.Fdiv [ red3 ])
+                 in
+                 let st =
+                   store (index p0 [ O.((r1 * int 3) + r3 + (r5 * int 21)) ]) out
+                 in
+                 let ast =
+                   sink ~kernel:(kernel_info ~row:true ())
+                     [ end_ st [ r5; r1; r3 ] ]
+                 in
+                 let ren = renderer "amd" in
+                 let c = Heuristic.cores ren in
+                 is_true (Option.is_some (Heuristic.kernel_row c ast));
+                 let prep = Codegen.prepared ast in
+                 is_true (Option.is_some (Heuristic.kernel_row c prep));
+                 ignore
+                   (Postrange.apply_opts
+                      ~hand_coded:Heuristic.hand_coded_optimizations prep ren));
+             test
+               "a row kernel whose dependent reduction collapses clears its \
+                row mark" (fun () ->
+                 let open Ops in
+                 let p0 = Shape.param ~shape:[ Int 448 ] 0 Dtype.Float32 in
+                 let p1 = Shape.param ~shape:[ Int 1344 ] 1 Dtype.Float32 in
+                 let p2 = Shape.param ~shape:[ Int 448 ] 2 Dtype.Float32 in
+                 let r5 = range ~axis_type:Weak (Int 64) [ 2 ] in
+                 let r1 = range ~axis_type:Weak (Int 7) [ 3 ] in
+                 let r0 = range ~axis_type:Weak (Int 3) [ 0 ] in
+                 let v0 = index p1 [ O.((r5 * int 21) + (r1 * int 3) + r0) ] in
+                 let red1 = reduce O.(v0 * v0) Op.Add [ r0 ] in
+                 let b = index p2 [ O.((r5 * int 7) + r1) ] in
+                 let r2 = range ~axis_type:Weak (Int 3) [ 1 ] in
+                 let v2 = where (alu r2 Op.Cmpeq [ int 0 ]) red1 b in
+                 let red2 = reduce v2 Op.Add [ r2 ] in
+                 let st = store (index p0 [ O.((r5 * int 7) + r1) ]) red2 in
+                 let ast =
+                   sink ~kernel:(kernel_info ~row:true ()) [ end_ st [ r5; r1 ] ]
+                 in
+                 let ren = renderer "amd" in
+                 let c = Heuristic.cores ren in
+                 is_true (Option.is_some (Heuristic.kernel_row c ast));
+                 let prep = Codegen.prepared ast in
+                 let row_after =
+                   match arg prep with Kernel k -> k.row | _ -> true
+                 in
+                 is_false row_after;
+                 ignore
+                   (Postrange.apply_opts
+                      ~hand_coded:Heuristic.hand_coded_optimizations prep ren));
+           ];
        ])
