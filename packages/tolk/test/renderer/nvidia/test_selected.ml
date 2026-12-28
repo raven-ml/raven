@@ -129,6 +129,46 @@ let bits_tested =
       equal (pair int int) (1, 0)
         (taken "lop3.ne " Dtype.Int32 build, taken "isetp" Int32 build))
 
+(* What moves and clears bits of a word is one shift and one mask, or one of the
+   two. *)
+let bits_moved =
+  let of_word op n x =
+    Ops.alu x op [ Shape.const_like x (`Int (Bigint.of_int n)) ]
+  in
+  let byte x = Ops.cast x Dtype.Uint8 and word x = Ops.cast x Dtype.Uint32 in
+  cases "bits moved and cleared take a shift and a mask at most"
+    ~id:(fun (_, name, _, _) -> name)
+    [
+      ( Dtype.Uint32,
+        "(a & 15 << 4) & 0xc0",
+        (1, 1),
+        fun a -> a |> of_word And 15 |> of_word Shl 4 |> of_word And 0xc0 );
+      ( Uint32,
+        "a >> 16 << 16",
+        (0, 1),
+        fun a -> a |> of_word Shr 16 |> of_word Shl 16 );
+      ( Uint32,
+        "a >> 28 & 15",
+        (1, 0),
+        fun a -> a |> of_word Shr 28 |> of_word And 15 );
+      ( Uint32,
+        "the high half of a byte",
+        (1, 1),
+        fun a -> a |> byte |> of_word Shr 4 |> word );
+      ( Uint32,
+        "a & 8 << 28",
+        (1, 1),
+        fun a -> a |> of_word And 8 |> of_word Shl 28 );
+      (Uint8, "a loaded byte >> 4", (1, 0), of_word Shr 4);
+      ( Uint8,
+        "a loaded byte as a word >> 4 & 15",
+        (1, 0),
+        fun a -> a |> word |> of_word Shr 4 |> of_word And 15 );
+    ]
+    (fun (dt, _, taken_by, build) ->
+      let build a _ _ = build a in
+      equal (pair int int) taken_by (taken "shf" dt build, taken "lop3" dt build))
+
 let bits_of_three =
   let on dt = List.map (fun (named, n, build) -> (dt, named, n, build)) in
   cases "a table of three sources takes one instruction"
@@ -214,9 +254,12 @@ let halves_of dt =
     halves "a product of a sum by itself" 4 (fun x ~i:_ ->
         let sum = Ops.add (x 1) (x 2) in
         Ops.mul sum sum);
-    halves "a conversion" 18 (fun x ~i:_ ->
-        Ops.cast (Ops.mul (float (x 1)) (float (x 2))) dt);
-    halves "a conversion of a negation" 22 (fun x ~i:_ ->
+    halves "a conversion"
+      (if Dtype.equal dt Bfloat16 then 14 else 18)
+      (fun x ~i:_ -> Ops.cast (Ops.mul (float (x 1)) (float (x 2))) dt);
+    halves "a conversion of a negation"
+      (if Dtype.equal dt Bfloat16 then 18 else 22)
+      (fun x ~i:_ ->
         Ops.cast (negated (Ops.mul (float (x 1)) (float (x 2)))) dt);
     halves "a sum widened too" 14
       ~widened:(fun x ~i:_ -> [ Ops.add (x 1) (x 2) ])
@@ -958,6 +1001,7 @@ let () =
          comparisons;
          bits_of_three;
          bits_tested;
+         bits_moved;
          extrema;
          halves_at_once;
          under_guard;

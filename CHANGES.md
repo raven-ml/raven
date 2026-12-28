@@ -243,6 +243,9 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, a field of bits takes a shift and a mask. On an RTX
+  5000 Ada one token takes 0.96 of the time through MXFP4 weights, 0.90 through
+  routed experts; gpt-oss's prompt of 512 takes 1.01, as it stores more sums.
 - With `GPU_RENDERERS=NVIDIA`, bits are rotated, combined and tested in fewer
   instructions. A `bernoulli` mask of 4096 by 4096 takes 0.90 of the time on an
   RTX 5000 Ada.

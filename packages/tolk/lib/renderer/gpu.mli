@@ -113,8 +113,9 @@ val is_extended : Ops.t -> bool
 (** [is_extended x] is whether the register of the integer [x], of one lane,
     holds its value in all of its 32 bits, where [x] may be of fewer. A load
     from memory extends what it reads, but for a gated one. A right shift's is,
-    as each set of instructions extends the operand it shifts. An unsigned mask
-    clears the bits that either side has clear. *)
+    as each set of instructions extends the operand it shifts, and so is a
+    boolean's, which is 0 or 1. A choice between two that are is one too, and an
+    unsigned mask clears the bits that either side has clear. *)
 
 (** {1:lanes Lanes} *)
 
@@ -122,6 +123,23 @@ val place : Ops.t -> Ops.t * int
 (** [place x] is the register that holds the scalar [x], and the byte of it
     where [x] starts. A lane of fewer than 32 bits is found in its vector's
     register; any other scalar is its own, at [0]. *)
+
+val ones : int -> int64
+(** [ones n] has its [n] lowest bits set, for [n] below 64. *)
+
+type field = {
+  word : Ops.t;  (** The register that holds the bits. *)
+  left : int;  (** How far left they move, or right where it is below 0. *)
+  mask : int64;  (** Which bits of the moved register are kept, of its 32. *)
+}
+(** The type for bits of a register, moved and masked. *)
+
+val field : opens:(Ops.t -> bool) -> Ops.t -> field
+(** [field ~opens x] is the integer [x], of 32 bits or fewer, as bits of a
+    register: the bits past [x]'s own are clear. Masks and shifts by constants,
+    lanes, and conversions that keep the value's bits are all one shift and one
+    mask, however many they are. An operand that [opens] refuses is a register
+    of its own, as is what is none of these. *)
 
 val words :
   pick:('a -> int list -> 'a -> 'a) -> int -> ('a * int) list -> 'a list

@@ -144,6 +144,8 @@ let rec is_extended x =
   | _ when w >= 32 -> true
   | Op.Load, [ at ] -> not (Selection.is_register at || Selection.is_bool x)
   | Op.Shr, _ -> true
+  | Op.Cast, [ y ] -> Selection.is_bool y
+  | Op.Where, [ _; a; b ] -> clears a && clears b
   | Op.And, sides when not (Selection.signed (Ops.dtype x)) ->
       List.exists clears sides
   | _ -> false
@@ -155,6 +157,45 @@ let place x =
   match Lanes.lane_of x with
   | Some (v, k) when w < 32 -> (Isa.part v (k * w / 32), k * w mod 32 / 8)
   | _ -> (x, 0)
+
+let ones n = Int64.pred (Int64.shift_left 1L n)
+
+type field = { word : Ops.t; left : int; mask : int64 }
+
+let own_field x =
+  let w = Selection.bits (Ops.dtype x) in
+  let word, byte = place x in
+  { word; left = -8 * byte; mask = ones w }
+
+let rec field ~opens x =
+  let dt = Ops.dtype x in
+  let w = Selection.bits dt in
+  let of_ y = if opens y then field ~opens y else own_field y in
+  let within f mask = { f with mask = Int64.logand mask (ones w) } in
+  let moved left y =
+    let f = of_ y in
+    let mask =
+      if left < 0 then Int64.shift_right f.mask (-left)
+      else Int64.shift_left f.mask left
+    in
+    within { f with left = f.left + left } mask
+  in
+  let keeps_bits y =
+    let from = Ops.dtype y in
+    Dtype.is_int from
+    && Selection.bits from <= 32
+    && (w <= Selection.bits from || not (Selection.signed from))
+  in
+  let constant = Option.bind (List.nth_opt (Ops.src x) 1) Selection.literal in
+  match (Ops.op x, Ops.src x, Option.map Int64.to_int constant) with
+  | Op.And, y :: _, Some mask ->
+      let f = of_ y in
+      within f (Int64.logand f.mask (Int64.of_int mask))
+  | Op.Shl, y :: _, Some n when 0 <= n && n < w -> moved n y
+  | Op.Shr, y :: _, Some n when 0 <= n && n < w && not (Selection.signed dt) ->
+      moved (-n) y
+  | Op.Cast, [ y ], _ when keeps_bits y -> moved 0 y
+  | _ -> own_field x
 
 (* The register of [bytes], two or four, each a register and a place in it. *)
 let rec word ~pick bytes =

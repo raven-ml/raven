@@ -1584,16 +1584,47 @@ module Make () : S = struct
 
      The halves of a value are its two registers, the low one first. *)
 
-  (* An integer of 32 bits with the value of [x], of fewer. *)
-  let extended x =
-    let dt = dtype x and x' = general x in
-    if Gpu.is_extended x then x'
-    else if signed dt then ins Dtype.Int32 sgxt [ x'; imm (bits dt) ]
-    else logic Dtype.Uint32 both x' (Imm, imm ((1 lsl bits dt) - 1))
-
   let shift dt mnemonic low count high =
     let s, count = count in
     ins dt (of_width (mnemonic, s) shf) [ low; count; high ]
+
+  let word32 v = Ops.cconst Dtype.Uint32 (`Int (Bigint.of_int64 v))
+
+  (* A register that has the bits [read] of a field, and the mask that clears
+     the others of [read] in it, if one is not clear. *)
+  let masked ~read { Gpu.word; left; mask } =
+    let may_be_set =
+      let w = bits (dtype word) in
+      let is_clear_past_w =
+        lanes word = 1 && Dtype.is_unsigned (dtype word) && Gpu.is_extended word
+      in
+      Gpu.ones (if is_clear_past_w then w else 32)
+    in
+    let word = general word and dt = Dtype.Uint32 in
+    let moved, filled =
+      if left > 0 then
+        ( shift dt "shf.l.u32" word (Imm, imm left) rz,
+          Int64.shift_left may_be_set left )
+      else if left < 0 then
+        ( shift dt "shf.r.u32.hi" rz (Imm, imm (-left)) word,
+          Int64.shift_right may_be_set (-left) )
+      else (word, may_be_set)
+    in
+    let others = Int64.(logand (logand read filled) (lognot mask)) in
+    (moved, if Int64.equal others 0L then None else Some (word32 mask))
+
+  let of_field dt field =
+    match masked ~read:(Gpu.ones 32) field with
+    | x, None -> x
+    | x, Some mask -> logic dt both x (source mask)
+
+  (* An integer of 32 bits with the value of [x], of fewer. What [x] is computed
+     from is a register, as others may read it: this doesn't ask. *)
+  let extended x =
+    let dt = dtype x in
+    if Gpu.is_extended x then general x
+    else if signed dt then ins Dtype.Int32 sgxt [ general x; imm (bits dt) ]
+    else of_field Dtype.Uint32 (Gpu.field ~opens:(Fun.const false) x)
 
   let sign_of x = shift Dtype.Int32 "shf.r.s32.hi" rz (Imm, imm 31) x
 
@@ -1936,6 +1967,29 @@ module Make () : S = struct
     | Op.Cmplt -> Some (fun a b -> a lxor 0xff land b)
     | _ -> None
 
+  (* How [x] is computed bit by bit: by a function of two values, one the mask
+     of a field where [x] is one, or by moving another's bits alone. One that
+     rotates a word is none of these: one instruction computes it. *)
+  type bitwise =
+    | Joined of (int -> int -> int) * Ops.t * Ops.t
+    | Moved of Ops.t
+    | Neither
+
+  let bitwise ~is_read_once x =
+    let dt = dtype x in
+    let field = lazy (Gpu.field ~opens:is_read_once x) in
+    if Option.is_some (rotation x) then Neither
+    else if Dtype.is_int dt && bits dt <= 32 && (Lazy.force field).word != x
+    then
+      let read = Gpu.ones (if Gpu.is_extended x then 32 else bits dt) in
+      match masked ~read (Lazy.force field) with
+      | moved, Some mask -> Joined (( land ), moved, mask)
+      | moved, None -> Moved moved
+    else
+      match of_two_bits x with
+      | Some f -> Joined (f, nth x 0, nth x 1)
+      | None -> Neither
+
   let count k =
     match literal k with Some v -> (Imm, imm64 v) | None -> (Reg, in_word k)
 
@@ -2033,12 +2087,11 @@ module Make () : S = struct
     ins dt (of_width s iadd3)
       [ general (term 0); b; general (term 2); imm signs ]
 
-  (* [u], a function of bits, as the table that [lop3] and [plop3] look up and
-     the three sources they look it up by, a constant second. A source that is
-     itself such a function, and that [opens] admits, gives way to its own
-     operands where there is room. A word that bits rotate stays whole: one
-     instruction computes it. *)
-  let looked_up ~opens u =
+  (* A function of bits and its two operands, as the table that [lop3] and
+     [plop3] look up and the three sources they look it up by, a constant
+     second. A source that is itself such a function, and that [opens] admits,
+     gives way to its own operands where there is room. *)
+  let looked_up ~is_read_once ~opens (f, a, b) =
     let same_everywhere x =
       match literal x with
       | Some 0L -> Some 0
@@ -2053,36 +2106,44 @@ module Make () : S = struct
       | [ k ], (([ x ] | [ x; _ ]) as others) -> Some (x :: k :: List.tl others)
       | _ -> None
     in
+    let operands x =
+      match if opens x then bitwise ~is_read_once x else Neither with
+      | Joined (f, a, b) -> Some (f, a, b)
+      | Moved _ | Neither -> None
+    in
     let rec opened sources =
       let without x =
-        let inner y = if y == x then Ops.src x else [ y ] in
-        let is_whole = Option.is_some (rotation x) || not (opens x) in
-        if Option.is_some (of_two_bits x) && not is_whole then
-          in_order (List.concat_map inner sources)
-        else None
+        let within (_, a, b) y = if y == x then [ a; b ] else [ y ] in
+        let open_ op = in_order (List.concat_map (within op) sources) in
+        Option.bind (operands x) open_
       in
       Option.fold ~none:sources ~some:opened (List.find_map without sources)
     in
-    let sources =
-      opened (Option.value (in_order (Ops.src u)) ~default:(Ops.src u))
-    in
+    let sources = opened (Option.value (in_order [ a; b ]) ~default:[ a; b ]) in
     let rec table x =
       match (List.find_index (( == ) x) sources, same_everywhere x) with
       | Some i, _ -> List.nth [ first; second; third ] i
       | None, Some bits -> bits
       | None, None ->
-          (Option.get (of_two_bits x)) (table (nth x 0)) (table (nth x 1))
+          let f, a, b = Option.get (operands x) in
+          f (table a) (table b)
     in
-    (table u, List.nth_opt sources)
+    (f (table a) (table b), List.nth_opt sources)
 
-  (* The sources of the row [family] that computes [u], of bits. *)
-  let of_table ~is_read_once dt family u =
-    let table, nth_source = looked_up ~opens:is_read_once u in
+  (* The row [family] of [lop3]'s sources that computes a function of bits. *)
+  let of_table ~is_read_once dt family op =
+    let table, nth_source = looked_up ~is_read_once ~opens:is_read_once op in
     let source i = Option.fold ~none:(Reg, rz) ~some:source (nth_source i) in
     let s, b = source 1 in
     ins dt (of_width s family) [ snd (source 0); b; snd (source 2); imm table ]
 
-  let on_integers ~is_read_once u =
+  let on_bits ~is_read_once u =
+    match bitwise ~is_read_once u with
+    | Joined (f, a, b) -> Some (of_table ~is_read_once (dtype u) lop3 (f, a, b))
+    | Moved x -> Some x
+    | Neither -> None
+
+  let on_integers u =
     let dt = dtype u and a = nth u 0 in
     let b () = nth u 1 in
     match Ops.op u with
@@ -2097,7 +2158,6 @@ module Make () : S = struct
         let a, b = constant_last a (b ()) in
         let s, b, c = two_sources source b (nth u 2) in
         Some (ins dt (of_width s imad) [ general a; b; c ])
-    | Op.And | Op.Or | Op.Xor -> Some (of_table ~is_read_once dt lop3 u)
     | Op.Shl -> Some (shift dt "shf.l.u32" (general a) (count (b ())) rz)
     | Op.Shr ->
         let name = if signed dt then "shf.r.s32.hi" else "shf.r.u32.hi" in
@@ -2237,26 +2297,42 @@ module Make () : S = struct
     | _, Bfloat16 -> on_bf16 u
     | _ -> None
 
-  (* The bits that the comparison [c] finds set, or finds unset, where nothing
-     else reads them: [lop3.ne] computes and tests them at once. *)
+  (* The function of bits that the comparison [c] finds to set one, or to set
+     none, and which of the two: [lop3.ne] computes and tests them at once,
+     where nothing else reads them. Those of a field are tested in their
+     places. *)
   let tested ~is_read_once c =
-    match comparison c with
-    | { dt; a; b; holds }
-      when Dtype.is_int dt
-           && bits dt < 64
-           && literal b = Some 0L
-           && (holds = equal || holds = less + greater)
-           && Option.is_some (of_two_bits a)
-           && Gpu.is_extended a && is_read_once a ->
-        Some (a, holds = equal)
-    | _ -> None
+    let { dt; a; b; holds } = comparison c in
+    let is_test =
+      Dtype.is_int dt
+      && bits dt < 64
+      && literal b = Some 0L
+      && (holds = equal || holds = less + greater)
+    in
+    let of_bits () =
+      let { Gpu.word; left; mask } = Gpu.field ~opens:is_read_once a in
+      let in_place =
+        if left > 0 then Int64.shift_right mask left
+        else Int64.shift_left mask (-left)
+      in
+      if word != a || not (Gpu.is_extended a) then
+        Some (( land ), general word, word32 in_place)
+      else
+        match bitwise ~is_read_once a with
+        | Joined (f, a, b) -> Some (f, a, b)
+        | Moved _ | Neither -> None
+    in
+    if is_test && is_read_once a then
+      Option.map (fun f -> (f, holds = less + greater)) (of_bits ())
+    else None
 
   (* The condition [c] as one that a reader of either side has by fewer
      instructions, with whether that holds where [c] fails. *)
   let sided ~is_read_once c =
     match tested ~is_read_once c with
-    | Some (x, true) when is_read_once c ->
-        (Ops.ne x (Shape.const_like x (`Int Bigint.zero)), true)
+    | Some (_, false) when is_read_once c ->
+        let { a; b; _ } = comparison c in
+        (Ops.alu a Op.Cmpne [ b ], true)
     | _ -> (c, false)
 
   (* [where c v x], for a float32 sum, product or multiply-add [v], is [v]'s
@@ -2324,12 +2400,15 @@ module Make () : S = struct
         Some (of_width (signed dt, s) isetp, joined, sides)
     | _ -> None
 
-  let compared ~is_read_once u =
+  let set ~is_read_once u =
+    match tested ~is_read_once u with
+    | Some (f, true) -> Some (of_table ~is_read_once Dtype.Bool lop3_ne f)
+    | Some (_, false) | None -> None
+
+  let compared u =
     let ({ dt; a; b; holds } as c) = comparison u in
     let of_ row srcs = Some (ins Dtype.Bool row (srcs @ [ imm holds ])) in
     match dt with
-    | _ when Option.map snd (tested ~is_read_once u) = Some false ->
-        Some (of_table ~is_read_once Dtype.Bool lop3_ne a)
     | Dtype.Float64 ->
         let s, b = source64 b in
         of_ (of_width s dsetp) [ general a; b ]
@@ -2369,8 +2448,9 @@ module Make () : S = struct
       let source i = Option.fold ~none:holds ~some:general (nth_source i) in
       ins Dtype.Bool plop3 [ source 0; source 1; source 2; imm table ]
     in
-    if Option.is_none (of_two_bits u) then None
-    else Some (of_ (looked_up ~opens u))
+    match bitwise ~is_read_once u with
+    | Joined (f, a, b) -> Some (of_ (looked_up ~is_read_once ~opens (f, a, b)))
+    | Moved _ | Neither -> None
 
   let selected ~is_read_once u =
     let dt = dtype u and a = nth u 1 and b = nth u 2 in
@@ -2416,7 +2496,10 @@ module Make () : S = struct
         | (Fp8e4m3 | Fp8e5m2), Float32 ->
             let half = ins Float16 (of_width dx f16_of_f8) [ general x ] in
             ins dt f32_of_f16 [ half ]
-        | Bfloat16, Float32 -> shift dt "shf.l.u32" (general x) (Imm, imm 16) rz
+        | Bfloat16, Float32 ->
+            let word, byte = Gpu.place x in
+            let mask = Int64.shift_left (Gpu.ones 16) 16 in
+            of_field dt { word; left = 16 - (8 * byte); mask }
         | Float32, Float16 -> ins dt f2fp_f16 [ rz; general x ]
         | Float32, Bfloat16 -> ins dt f2fp_bf16 [ rz; general x ]
         | _ -> ins dt (of_width (w, wx) f2f) [ general x ])
@@ -2436,10 +2519,13 @@ module Make () : S = struct
     | _ when Dtype.is_bool dt ->
         List.find_map
           (fun by -> by u)
-          [ compared ~is_read_once; joined; on_booleans ~is_read_once ]
+          [ set ~is_read_once; compared; joined; on_booleans ~is_read_once ]
     | _ when Dtype.is_float dt -> on_float u
     | _ when bits dt = 64 -> on_integers64 u
-    | _ -> List.find_map (fun by -> by u) [ rotated; on_integers ~is_read_once ]
+    | _ ->
+        List.find_map
+          (fun by -> by u)
+          [ rotated; on_bits ~is_read_once; on_integers ]
 
   (* What a jump reads, which gives the boolean [c]: the instruction that
      computes [c], if one does, or a copy. None computes a cast. *)

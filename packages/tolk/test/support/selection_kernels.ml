@@ -470,6 +470,31 @@ let bits_of_three dt =
       bits " read again" (fun x y z -> x lor y lxor z * (x lor y));
     ]
 
+(* Bits moved and cleared in two steps, of an integer and of what it converts to
+   in between, then tested and joined to its own. *)
+let moved_twice (dt, dt') =
+  let w = Dtype.bitsize dt and w' = Dtype.bitsize dt' in
+  let steps w =
+    [ (Op.And, 6); (And, 0xf0); (Shl, 3); (Shl, w - 1); (Shr, 1) ]
+    @ [ (Shr, w - 4) ]
+  in
+  let by (op, n) x = Ops.alu x op [ like x n ] in
+  let twice one other =
+    let named =
+      let pp (op, n) = Printf.sprintf "%s %d" (Op.name op) n in
+      Printf.sprintf " of %s to %s, of %s," (pp one) (Dtype.name dt') (pp other)
+    in
+    computation ~named Where [ dt ] (function
+      | [ x ] ->
+          let moved = by other (Ops.cast (by one x) dt') in
+          Ops.where
+            (Ops.ne moved (like moved 0))
+            (Ops.bitwise_or moved (like moved 1))
+            (Ops.cast x dt')
+      | _ -> assert false)
+  in
+  List.concat_map (fun one -> List.map (twice one) (steps w')) (steps w)
+
 (* Whether bits are set, or none is, as a boolean and as a condition. *)
 let bits_set dt =
   let test op named bits =
@@ -784,6 +809,17 @@ let computations =
         Op.[ Add; Or; Xor ];
       List.concat_map bits_of_three Dtype.[ Uint8; Int32; Uint32; Uint64 ];
       booleans_of_three;
+      List.concat_map moved_twice
+        Dtype.
+          [
+            (Uint32, Uint32);
+            (Int32, Int32);
+            (Uint8, Uint8);
+            (Uint8, Uint32);
+            (Int8, Uint32);
+            (Uint32, Uint16);
+            (Uint64, Uint32);
+          ];
       List.concat_map bits_set
         Dtype.[ Int8; Uint8; Uint16; Int32; Uint32; Uint64 ];
       List.concat_map sums_of_shifts
