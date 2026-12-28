@@ -234,10 +234,14 @@ let check sink =
   let is_end u = is Op.End u || is Op.Backedge u in
   let ended = List.concat_map ended_ranges (List.filter is_end nodes) in
   let ends r = List.length (List.filter (( == ) r) ended) in
+  (* Threads run at once: every end may close theirs. *)
+  let is_loop u =
+    is Op.Range u && not (List.mem (axis_type u) Axis_type.[ Global; Local ])
+  in
   let unended r =
     if ends r = 1 then None
     else Some (Printf.sprintf "the loop %s has %d ends" (range_str r) (ends r))
   in
   match clash sink with
   | Some _ as fault -> fault
-  | None -> List.find_map unended (List.filter (is Op.Range) nodes)
+  | None -> List.find_map unended (List.filter is_loop nodes)

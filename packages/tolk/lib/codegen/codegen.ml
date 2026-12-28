@@ -1023,13 +1023,13 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   let sink =
     if Branches.splits sink then Simplify.pinned branched sink else sink
   in
+  Option.iter (refuse sink "%s") (Own_ranges.check sink);
   (* hardware ranges are no longer loops; preserve their already lowered
      bounds *)
   let sink = rewrite () Gpudims.pm_range_to_special sink in
   (* from here on only dependences order the accesses, and the loops are not yet
      chained: a chain would hide a load that lost its write *)
   if setting Setting.spec <> 0 then Order.check sink;
-  Option.iter (refuse sink "%s") (Own_ranges.check sink);
   let sink = Order.loads_first sink |> Linearizer.add_control_flow in
   (* put the variables in slots, past every slot a PARAM takes: the slots can
      skip some, and a split's bounds take the first two past the others *)

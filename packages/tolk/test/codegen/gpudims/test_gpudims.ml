@@ -19,6 +19,22 @@ let renderer ?global_max ?local_max ?global_prod_max () =
 let grouped ?reverse ?(axis = `Global) dims max_sizes =
   Gpudims.grouped_dims ?reverse axis dims max_sizes
 
+(* [u] with each hardware range identified by its axis alone, as tinygrad's are
+   (D725). *)
+let by_axis u =
+  let axis_alone r =
+    match (Ops.axis_id r, Ops.axis_type r) with
+    | [ _; axis ], ((Global | Local) as axis_type) ->
+        Some (Ops.replace r ~arg:(Range { axis_id = [ axis ]; axis_type }))
+    | _ -> None
+  in
+  let rule =
+    Ops.Pattern_matcher.rule (Ops.Upat.op Op.Range ~name:"r") (fun m ->
+        axis_alone (m "r"))
+  in
+  Ops.graph_rewrite ~calls:Skip ~pass:Once ~ctx:() u
+    (After_sources (Ops.Pattern_matcher.v (fun () -> [ rule ])))
+
 let rejects f = raises_match (Exn.invalid_arg ?sub:None) f
 
 (* [idxs] with their hardware ranges made hardware indices. *)
@@ -220,7 +236,7 @@ let four_axes =
       numbers_once dims idxs;
       fits max_sizes idxs)
 
-let hardware axis n = Ops.range ~axis_type:Global (Int n) [ axis ]
+let hardware axis n = Ops.range ~axis_type:Global (Int n) [ -1; axis ]
 
 let direct_dims =
   test "a loop that keeps its own axis is that hardware index" (fun () ->
@@ -236,7 +252,7 @@ let untouched =
         (grouped (ints [ 2; 3; 4; 5 ]) None))
 
 let graph_of name idxs =
-  Golden.graph (name ^ ".golden") (fun () -> Ops.sink (idxs ()))
+  Golden.graph (name ^ ".golden") (fun () -> by_axis (Ops.sink (idxs ())))
 
 let symbolic =
   [
@@ -296,7 +312,8 @@ let group_kernel ?(renderer = renderer ()) sink =
   Ops.graph_rewrite ~calls:Skip ~pass:Once ~ctx:renderer sink
     (After_sources Gpudims.pm_group_gpudims)
 
-let rewritten ?renderer sink = Ops.sink [ sink; group_kernel ?renderer sink ]
+let rewritten ?renderer sink =
+  Ops.sink [ sink; by_axis (group_kernel ?renderer sink) ]
 
 let rewrites name ?renderer sink =
   Golden.graph (name ^ ".golden") (fun () -> rewritten ?renderer (sink ()))
@@ -437,7 +454,7 @@ let group_gpudims_graphs =
         in
         Ops.sink ~kernel:(Ops.kernel_info ())
           [ Ops.end_ (Ops.store (Ops.index (buffer 16) [ g ]) loaded) [ g; r ] ]);
-    (* The mask reads the hardware ranges, which share the loops' identities. *)
+    (* The mask reads the hardware ranges, whose axes are the loops' numbers. *)
     rewrites "group_gpudims_masks_by_hardware_ranges" (fun () ->
         let g = global (Int 3) 0 and l = local (Int 2) 5 in
         let out = Shape.param ~shape:[ Int 3 ] 0 Int32 in
@@ -544,7 +561,7 @@ let symbolic_warp =
 let specializes name ?renderer sink =
   Golden.graph (name ^ ".golden") (fun () ->
       let grouped = group_kernel ?renderer (sink ()) in
-      Ops.sink [ grouped; List.hd (to_special [ grouped ]) ])
+      Ops.sink [ by_axis grouped; List.hd (to_special [ grouped ]) ])
 
 let range_to_special =
   let open Ops.O in
@@ -791,6 +808,20 @@ let keeps_writes (k, global_max, local_max) =
         (launched_writes g))
     grouped
 
+let own_identities =
+  test "gives each hardware index an identity that no other loop has" (fun () ->
+      let u = range ~axis_type:Upcast (Int 2) 0 in
+      let g = global (Int 3) 1 and l = local (Int 4) 2 in
+      let index = Ops.O.((((g * int 4) + l) * int 2) + u) in
+      let sink = kernel index one [ g; l; u ] in
+      let grouped = require_some (Gpudims.group_gpudims (renderer ()) sink) in
+      equal
+        (list (list int))
+        [ [ -2; 0 ]; [ -1; 0 ]; [ 0 ] ]
+        (Ops.toposort ~calls:Skip grouped
+        |> List.filter (fun x -> Ops.op x = Op.Range)
+        |> List.map Ops.axis_id |> List.sort compare))
+
 (* The threads of each workgroup read the cell that its first one writes. *)
 let shared_cell =
   let loops = [ (Ops.Axis_type.Global, 2); (Local, 2) ] in
@@ -807,6 +838,7 @@ let group_gpudims =
          the indices its store uses"
         Gen.(triple (with_pp pp_launch_kernel launch_kernels) bounds bounds)
         keeps_writes;
+      own_identities;
       within_prod_max;
       group "is None for each kernel its golden lists" [ declines ];
       group "refuses a masked store of two indices" [ failures ];

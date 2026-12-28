@@ -175,6 +175,7 @@ let check =
   let trip = Ops.cast r Dtype.Int32 in
   let unended = Ops.sink [ trip ] in
   let reduced = Ops.sink [ Ops.reduce trip Op.Add [ r ] ] in
+  let threads axis_type = Ops.range ~axis_type (Int 4) [ 0 ] in
   cases "check"
     ~id:(fun (name, _, _) -> name)
     [
@@ -187,6 +188,12 @@ let check =
       ( "finds two loops of one identity",
         stores [ r; Ops.range (Int 3) [ 0 ] ],
         Some "two loops have the identity 0, one below 4 and one below 3" );
+      ( "finds nothing where two ends close the ranges of threads",
+        stores [ threads Global; threads Global ],
+        None );
+      ( "finds workgroups and threads of one identity",
+        stores [ threads Global; threads Local ],
+        Some "two loops have the identity 0, one below 4 and one below 4" );
     ]
     (fun (_, sink, fault) ->
       equal (option string) fault (Own_ranges.check sink))

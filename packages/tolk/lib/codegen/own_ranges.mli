@@ -46,4 +46,5 @@ val unordered : Ops.t -> string option
 val check : Ops.t -> string option
 (** [check sink] is what is wrong with the loops of [sink], a kernel whose loops
     are lowered, if anything is: a {!clash}, or a range that not exactly one
-    {!Op.End} or {!Op.Backedge} ends. *)
+    {!Op.End} or {!Op.Backedge} ends, unless its trips are workgroups or threads
+    ({!Ops.Axis_type.Global}, {!Ops.Axis_type.Local}). *)

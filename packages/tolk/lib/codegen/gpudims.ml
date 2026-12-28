@@ -145,12 +145,16 @@ let launch dims max_sizes =
    [axis] on axes of sizes [limited]. *)
 let indices axis dims limited =
   (* The hardware indices stay ranges through index lowering, identified by
-     their axis. *)
-  let axis_type =
-    match axis with `Global -> Axis_type.Global | `Local -> Axis_type.Local
+     their axis after a number that starts no loop's identity. *)
+  let axis_type, number =
+    match axis with
+    | `Global -> (Axis_type.Global, -1)
+    | `Local -> (Axis_type.Local, -2)
   in
   let hw =
-    List.mapi (fun i s -> range ~axis_type (ssimplify (node s)) [ i ]) limited
+    List.mapi
+      (fun i s -> range ~axis_type (ssimplify (node s)) [ number; i ])
+      limited
   in
   let flat =
     List.fold_left2
@@ -289,8 +293,6 @@ let group (r : Renderer.t) s s_topo =
             else Option.map (on_threads x) (Hashtbl.find_opt idx_of (arg x)))
           s_topo
       in
-      (* A hardware index may be the same node as a loop: replace every loop at
-         once, those in the masks included. *)
       let masked = substitute ~calls:Skip ~pass:Fixed_point s masks in
       Some (rerun masked runs)
 

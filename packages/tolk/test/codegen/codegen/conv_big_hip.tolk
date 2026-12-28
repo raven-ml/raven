@@ -58,14 +58,14 @@
 56 Ops.CAST dtypes.i32 [55] dtypes.i32
 57 Ops.WHERE dtypes.i32 [54, 7, 56]
 58 Ops.AFTER dtypes.i32 [57, 5, 31, 43, 14]
-59 Ops.RANGE dtypes.i32 [58] (AxisType.LOOP, 3)
+59 Ops.RANGE dtypes.i32 [58] (AxisType.LOOP, 1)
 60 Ops.SHL dtypes.i32 [19, 13]
 61 Ops.ADD dtypes.i32 [60, 25]
 62 Ops.CMPLT dtypes.bool [61, 27]
 63 Ops.WHERE dtypes.i32 [62, 7, 56]
 64 Ops.AFTER dtypes.i32 [63, 5, 31, 43, 14, 25, 59]
 65 Ops.AFTER dtypes.i32 [64, 59]
-66 Ops.RANGE dtypes.i32 [65] (AxisType.LOOP, 4)
+66 Ops.RANGE dtypes.i32 [65] (AxisType.LOOP, 2)
 67 Ops.AFTER dtypes.f32 [49, 5, 25, 14, 43, 31, 37, 59, 66]
 68 Ops.INDEX dtypes.f32 [67, 56]
 69 Ops.CONST dtypes.weakfloat [] 0.0

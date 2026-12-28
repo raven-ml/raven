@@ -12332,13 +12332,17 @@ folded to another value.
   to the same trips they are one node, and an assertion refuses the kernel
   (`codegen/late/linearizer.py` `add_control_flow`). It lowers a range that
   nothing ends too, and renders C without the loop's closing brace.
+  `codegen/gpudims.py` `get_grouped_dims` numbers the ranges of workgroups and of
+  threads by their axis, from 0 each, as another loop may be.
 - **tolk:** `Own_ranges.clash`, at the start of `Codegen.full_rewrite_to_sink`,
-  and `Own_ranges.check`, before `Linearizer.add_control_flow`.
+  and `Own_ranges.check`, before `Gpudims.pm_range_to_special`;
+  `Gpudims.grouped_dims`.
 - **Differs:** a kernel two of whose ranges have one identity is refused,
   whatever their axis types, naming the kernel, the identity and the bounds. So
   is one that leaves a range other than of lanes open, and one that lowering
   leaves with two of one identity or with a range that has not exactly one end,
-  under `SPEC=0` as well.
+  under `SPEC=0` as well. The hardware ranges of `Gpudims` have -1 or -2
+  before their axis, which still names their index: no loop's identity starts so.
 - **Reason:** (e): a range's index is named by its identity, so where one such
   loop is inside the other, the source reads the inner's index for both, and in
   instructions the two loops' branches take one label. Where the bounds fold to
@@ -12348,7 +12352,9 @@ folded to another value.
   would start after the first of them.
 - **Pinned by:** the Codegen suite's `full_rewrite_to_sink › a kernel two of
   whose loops have one identity is refused` and `› a kernel that leaves a loop
-  open is refused`, and the Own_ranges suite's `check`.
+  open is refused`, the Own_ranges suite's `check`, and the Gpudims suite's
+  `gives each hardware index an identity that no other loop has`, whose goldens
+  are read with the axes alone.
 
 ## D726. A rewrite is bounded by the graph it is given
 

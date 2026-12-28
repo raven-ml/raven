@@ -14,10 +14,11 @@
     ([global_max], [local_max] and [global_prod_max] of {!Renderer.t}), so loops
     are merged or split to fit, and each loop's index is recovered from the
     hardware indices by division and remainder. The hardware indices stay
-    ranges, {!Ops.Axis_type.Global} and {!Ops.Axis_type.Local} ones whose
-    identity is their axis, so that their index arithmetic is lowered as any
-    other's; once lowered, they become {!Op.Special} nodes named [gidx0],
-    [gidx1], ... and [lidx0], [lidx1], .... *)
+    ranges, {!Ops.Axis_type.Global} and {!Ops.Axis_type.Local} ones identified
+    by [-1] or [-2], which start no loop's identity, and their axis, so that
+    their index arithmetic is lowered as any other's; once lowered, they become
+    {!Op.Special} nodes named [gidx0], [gidx1], ... and [lidx0], [lidx1], ....
+*)
 
 val grouped_dims :
   ?reverse:bool ->
@@ -27,9 +28,10 @@ val grouped_dims :
   Ops.t list
 (** [grouped_dims ~reverse axis dims max_sizes] is the index of each loop of
     sizes [dims], in terms of hardware indices, one per axis, whose sizes fit
-    [max_sizes] if given. A hardware index is a range identified by its axis,
-    [0] first, {!Ops.Axis_type.Global} for [`Global] and {!Ops.Axis_type.Local}
-    for [`Local]. The sizes are fit as follows:
+    [max_sizes] if given. A hardware index is a range of identity [[-1; a]] and
+    type {!Ops.Axis_type.Global} for [`Global], and [[-2; a]] and
+    {!Ops.Axis_type.Local} for [`Local], with [a] its axis, [0] first. The sizes
+    are fit as follows:
     - if [dims] has more sizes than [max_sizes] or one exceeds its bound
       (counting a symbolic size at its upper bound), adjacent sizes are merged,
       the leftmost pair that fits first, until they fit;
@@ -60,10 +62,8 @@ val group_gpudims : Renderer.t -> Ops.t -> Ops.t option
     A warp keeps its own thread axis. A store to global memory whose index, its
     validity included, does not use every workgroup and thread index is masked
     to the threads whose unused indices are [0], so it runs once for each point
-    of the indices it uses. Every loop is replaced at once, so a hardware index
-    that is the same node as a loop, of one identity, type and size, stays. It
-    is [None] if [sink] carries no kernel information, has hardware indices
-    already, or has no global or local loop.
+    of the indices it uses. It is [None] if [sink] carries no kernel
+    information, has hardware indices already, or has no global or local loop.
 
     A tensor core ({!Op.Wmma}) computes on its lanes as the hardware numbers a
     warp's threads, so a kernel holding one of more than one thread must have a

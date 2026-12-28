@@ -20,7 +20,7 @@
 18 Ops.CAST dtypes.i32 [17] dtypes.i32
 19 Ops.WHERE dtypes.i32 [14, 16, 18]
 20 Ops.AFTER dtypes.i32 [19, 5]
-21 Ops.RANGE dtypes.i32 [20] (AxisType.LOOP, 1)
+21 Ops.RANGE dtypes.i32 [20] (AxisType.LOOP, 0)
 22 Ops.AFTER dtypes.i32 [11, 21]
 23 Ops.CONST dtypes.weakint [] 12
 24 Ops.CAST dtypes.i32 [23] dtypes.i32
@@ -78,7 +78,7 @@
 76 Ops.WHERE dtypes.i32 [75, 16, 18]
 77 Ops.AFTER dtypes.i32 [76, 5]
 78 Ops.AFTER dtypes.i32 [77, 72]
-79 Ops.RANGE dtypes.i32 [78] (AxisType.LOOP, 2)
+79 Ops.RANGE dtypes.i32 [78] (AxisType.LOOP, 1)
 80 Ops.AFTER dtypes.i32 [11, 79]
 81 Ops.CONST dtypes.weakint [] 7
 82 Ops.CAST dtypes.i32 [81] dtypes.i32
