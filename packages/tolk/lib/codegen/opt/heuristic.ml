@@ -1900,10 +1900,10 @@ let staged_product blocking k =
   | _ -> None
 
 (* Whether [k]'s upcasts take an axis by 4 before 3, of a kernel that reduces: a
-   narrow contraction whose two output axes, each unread by some operand, would
-   pass {!block}'s guard once upcast by 4, and whose blocked threads, a 64th of
-   its outputs, number at least [core_threads], or which the staged product's
-   tile takes ({!staged_product}, short, on a copy). Of an output axis split in
+   narrow contraction whose two output axes, each unread by some operand, pads
+   to a multiple of 4 within [waste], and whose blocked threads, a 64th of its
+   outputs, number at least [core_threads], or which the staged product's tile
+   takes ({!staged_product}, short, on a copy). Of an output axis split in
    parts, each read by the same operands, as a projection's heads and their
    width, the innermost part counts, which the upcast loop takes and {!block}
    doubles. Taken 3 first, such a product holds 4 by 3 outputs a thread: on an
@@ -1943,14 +1943,9 @@ let product_four_first ~waste ~core_threads k =
         | Some n -> Bigint.floordiv n (Bigint.of_int 64)
         | None -> Bigint.zero
       in
-      (* A part's runs of 4, padded to even, then the threads they hold. *)
-      let doubled n =
-        run_threads ~waste ~lanes:(lanes k) ((((n + 3) / 4) + 1) / 2)
-      in
       match (size a, size b) with
       | Some x, Some y ->
           pads_within ~waste x 4 && pads_within ~waste y 4
-          && doubled x * doubled y >= lanes k
           && (Bigint.geq threads (Bigint.of_int core_threads)
              ||
              let r parts = List.nth (K.rngs k) (last parts) in
