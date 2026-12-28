@@ -11379,11 +11379,10 @@ folded to another value.
 - **Differs:** a compiler makes vectors of the loops that a kernel of many
   independent operations, or of axes of odd lengths, keeps. Where the renderer
   selects instructions, the first takes the lanes of one register. An axis of at
-  most 16 that the lanes hold is upcast whole, and the next fills the rest,
-  unless a loop within it takes vectors of its own (D576). Another that the
-  lanes do not divide is cut: blocks of 8 vectors, the last followed by one
-  vector of the lanes left over, unless one loop over it waits for another. A
-  `cut` is no `Opt.t`.
+  most 16 that the lanes hold is upcast whole, and the next fills the rest.
+  Another that the lanes do not divide is cut: blocks of 8 vectors, the last
+  followed by one vector of the lanes left over, unless one loop over it waits
+  for another. A `cut` is no `Opt.t`.
 - **Reason:** (d): nothing makes vectors after selection.
   `host/multiply_add_1027` in `bench/bench_tolk.ml` measures it. A short axis
   was cut too, into one register's lanes and a rest, and each row waited for the
@@ -11893,7 +11892,7 @@ folded to another value.
   copies its 64 outputs so took 8.5 times Clang's time, and a loop of lanes copies
   its carries so each trip. A solver's step over lanes that stop apart is several
   such loops, of which one took lanes: 9.3 times Clang's time, and 1.07 with each.
-  `host/loop_of_rows` and `lanes/heun-64` in `bench/bench_tolk.ml` measure it.
+  `lanes/heun-64` in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Store_lanes suite; the X86, Arm64 and Riscv64 selection
   suites, `a loop that only stores takes vectors`; the Selection suite, the
   kernels named `loops of rows of …` and `a loop writes what its trips do in

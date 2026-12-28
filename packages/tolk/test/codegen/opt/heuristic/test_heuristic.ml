@@ -6256,14 +6256,14 @@ let apart columns =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ store Weak columns 0 0; store Loop 1027 1 2 ]
 
-(* A loop that only stores takes vectors itself, if it has their trips, and
-   lanes around it would stop them. No vector takes the steps of a state. *)
+(* The columns take their lanes whatever loops of the kernel's own run inside or
+   after them. *)
 let beside_loops =
   let own = crossed ~own:true Dtype.Float32 in
-  cases "a host's short axis is upcast whole but around a loop of vectors"
+  cases "a host's short axis is upcast whole beside and around loops"
     ~id:(fun (name, _, _) -> name)
     [
-      ("3 rows, each a loop of 1027", own (3, 1027), []);
+      ("3 rows, each a loop of 1027", own (3, 1027), [ (0, 3) ]);
       ("3 rows, each a loop of 5", own (3, 5), [ (0, 3) ]);
       ("7 columns before a loop of 1027", apart 7, [ (0, 7) ]);
       ("a state of 7 in a loop", state 7, [ (0, 7) ]);

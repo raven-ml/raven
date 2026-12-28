@@ -161,16 +161,6 @@ let loops (ren : Renderer.t) sink =
         List.filter_map loop nodes
   | _ -> []
 
-(* The optimisations see effects pinned to their ranges, and [take] bare
-   ones. *)
-let takes_within ren sink axis =
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
-      (After_sources Simplify.pm_unpin_effects)
-  in
-  let within (_, { body; r; _ }) = r != axis && Nodes.mem axis (ranges body) in
-  List.exists within (loops ren sink)
-
 let take ren sink =
   match loops ren sink with
   | [] -> sink

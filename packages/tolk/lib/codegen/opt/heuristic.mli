@@ -339,8 +339,8 @@
     axes hold.
 
     Unrolled lanes with running values of their own ({!Chains.apart}) are not in
-    that count. An unroll takes more than 4 of them only where those of
-    every reduce in its loop fit {!Renderer.accumulators} together
+    that count. An unroll takes more than 4 of them only where those of every
+    reduce in its loop fit {!Renderer.accumulators} together
     ({!Heuristic_host.unrolled_lanes}). An unroll by 4, or of a whole axis,
     bounds each reduce's by itself, so a loop of several may hold more, and
     spill.
@@ -396,9 +396,8 @@
     A compiler then makes vectors of the loops left. Where the renderer selects
     instructions itself ({!Renderer.selects}), such a kernel of many operations
     takes the lanes of one register. An axis of at most 16 that they hold goes
-    whole, unless a loop within it keeps its vectors
-    ({!Store_lanes.takes_within}). Before any upcast, another that they do not
-    divide is cut into vectors and a rest ({!Postrange.Scheduler.cut}). *)
+    whole. Before any upcast, another that they do not divide is cut into
+    vectors and a rest ({!Postrange.Scheduler.cut}). *)
 
 val hand_coded_optimizations : Postrange.Scheduler.t -> Postrange.Scheduler.t
 (** [hand_coded_optimizations k] is a copy of [k] with the optimisations these

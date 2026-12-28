@@ -712,10 +712,8 @@ let cuts k r =
    reads at positions it loads, lane by lane: the loop costs a copy as much as
    its vector. An axis they hold is taken whole, as 7 columns, and the next
    fills the rest: the rows would else wait for one another, each as long as its
-   chain. Not where it would cost a loop within it its vectors
-   ({!Store_lanes.takes_within}). Another is cut where the most lanes it is
-   longer than do not divide it: 1026 would else take 2, and 64 rows of 1027 the
-   rows of a column. *)
+   chain. Another is cut where the most lanes it is longer than do not divide
+   it: 1026 would else take 2, and 64 rows of 1027 the rows of a column. *)
 let upcast_vectors k =
   let values = stored_operations k in
   let dtypes = value_dtypes k (List.concat values) in
@@ -736,11 +734,8 @@ let upcast_vectors k =
         upcast (room / n)
       in
       let r = List.nth (K.rngs k) axis in
-      if
-        selects && is_longer 1
-        && (not (is_longer most))
-        && not (Store_lanes.takes_within (K.ren k) (K.ast k) r)
-      then Some (take_lanes (Bigint.to_int (size_at k axis)))
+      if selects && is_longer 1 && not (is_longer most) then
+        Some (take_lanes (Bigint.to_int (size_at k axis)))
       else
         match List.find_opt is_longer (pow2s_within room) with
         | Some lanes when selects && (not (divisible size lanes)) && cuts k r ->
