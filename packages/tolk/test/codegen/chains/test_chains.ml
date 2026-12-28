@@ -93,6 +93,83 @@ let calls_in_its_trips renderer =
   let calls = Ops.reduce (int32 1) Op.Add (Ops.ended_ranges loop) in
   equal Dtypes.const (`Int (Bigint.of_int trips)) (Interpreter.eval calls)
 
+(* Lanes *)
+
+let avx2 =
+  X86.renderer
+    {
+      Helpers.Target.empty with
+      device = "CPU";
+      renderer = "X86";
+      arch = "x86_64,x86-64-v3";
+    }
+
+(* A reduction of [lanes] unrolled lanes for each of [outputs], in a loop of 3
+   trips or in none, and the lanes of the reductions that say its order, the
+   first combined first: [1] is a loop of one lane a trip. *)
+type lanes = {
+  op : Op.t;
+  dt : Dtype.t;
+  lanes : int;
+  outputs : int;
+  loop : bool;
+  order : int list;
+}
+
+let orders =
+  let sum =
+    {
+      op = Op.Add;
+      dt = Float64;
+      lanes = 8;
+      outputs = 1;
+      loop = true;
+      order = [];
+    }
+  in
+  let most = { sum with op = Max; dt = Int32 } in
+  let flat = { most with loop = false } in
+  [
+    ("a float sum, in a loop", { sum with order = [ 1; 2; 2; 2 ] });
+    ("of 2 lanes", { sum with lanes = 2; order = [ 1; 2 ] });
+    ("of 3 lanes", { sum with lanes = 3; order = [ 1; 3 ] });
+    ("of 12 lanes", { sum with lanes = 12; order = [ 1; 2; 2; 3 ] });
+    ("of 14 lanes", { sum with lanes = 14; order = [ 1; 2; 7 ] });
+    ("of 3 outputs", { sum with outputs = 3; order = [ 1; 2; 2; 2 ] });
+    ("whose outputs fill a register", { sum with outputs = 4; order = [ 8 ] });
+    ("a float sum, in no loop", { sum with loop = false; order = [ 8 ] });
+    ("a float extremum", { sum with op = Max; order = [ 8 ] });
+    ("an integer extremum, in a loop", { most with order = [ 1; 2; 2; 2 ] });
+    ("an integer extremum, in no loop", { flat with order = [ 2; 2; 2 ] });
+    ("of 2 outputs, in no loop", { flat with outputs = 2; order = [ 8 ] });
+    ( "whose lanes are too many for a value each",
+      { most with dt = Int64; lanes = 40; order = [ 2; 2; 2; 5; 1 ] } );
+  ]
+
+let states_its_order (_, { op; dt; lanes; outputs; loop; order }) =
+  let n = lanes * outputs and k = Ops.range ~axis_type:Loop (Int 3) [ 1 ] in
+  let at i =
+    let place = Ops.O.((k * Ops.int n) + Ops.int i) in
+    let x = Shape.param ~shape:[ Int (3 * n) ] 1 dt in
+    Ops.load (Ops.index x [ (if loop then place else Ops.int i) ]) []
+  in
+  let shape : Ops.sint list =
+    if outputs = 1 then [ Int lanes ] else [ Int lanes; Int outputs ]
+  in
+  let x = Shape.reshape (Shape.stack (List.init n at)) shape in
+  let ranges = if loop then [ k ] else [] in
+  let arg = Ops.Reduce { op; num_axes = 1 } in
+  let r = Ops.v Op.Reduce ~src:(x :: ranges) ~arg in
+  let lanes_of u =
+    let _, num_axes = Ops.reduce_arg u in
+    List.fold_left ( * ) 1 (List.take num_axes (Shape.max_shape (Ops.nth u 0)))
+  in
+  let nested = Chains.nest avx2 (Ops.sink [ r ]) in
+  equal (list int) order
+    (Ops.toposort ~calls:Skip nested
+    |> List.filter (Ops.is Op.Reduce)
+    |> List.map lanes_of)
+
 let () =
   exit
   @@ run "Tolk.Chains"
@@ -111,4 +188,6 @@ let () =
                  test ("a call runs in no such trip, on " ^ name) (fun () ->
                      calls_in_its_trips renderer))
                gpus);
+         cases "on AVX2, says the order of the lanes of" ~id:fst orders
+           states_its_order;
        ]

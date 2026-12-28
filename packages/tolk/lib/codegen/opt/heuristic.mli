@@ -338,8 +338,8 @@
     fewer output lanes. These upcasts apply however few elements the upcastable
     axes hold.
 
-    Unrolled lanes with running values of their own ({!Unrolled.by_lanes}) are
-    not in that count. An unroll takes more than 4 of them only where those of
+    Unrolled lanes with running values of their own ({!Chains.apart}) are not in
+    that count. An unroll takes more than 4 of them only where those of
     every reduce in its loop fit {!Renderer.accumulators} together
     ({!Heuristic_host.unrolled_lanes}). An unroll by 4, or of a whole axis,
     bounds each reduce's by itself, so a loop of several may hold more, and

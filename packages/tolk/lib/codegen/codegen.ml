@@ -499,12 +499,28 @@ let pm_reduce_lanes =
             if closes_none r then Some (Unrolled.reduce ren r) else None);
       ])
 
+(* A reduction of lanes that combines the values of one by its own operation, as
+   {!Chains.nest} writes an order, is lowered before the one it reads: it takes
+   lanes of that value, and computes none of them again. Any other comes after,
+   as a sum that fuses the product it reads ({!Mulacc}). *)
+let pm_reduce_nests =
+  let nests r =
+    let op r = fst (reduce_arg r) in
+    let reads x = Op.equal (op x) (op r) in
+    srcs r = [] && Option.fold ~none:false ~some:reads (Chains.under (nth r 0))
+  in
+  pm (fun () ->
+      [
+        rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ren m ->
+            let r = m "r" in
+            if nests r then Pattern_matcher.rewrite pm_reduce_lanes ren r
+            else None);
+      ])
+
 let pm_reduce_local =
   pm (fun () ->
       [
         (* remove reduces *)
-        rule_ctx (Upat.op Op.Reduce ~name:"r") (fun (_, ren) m ->
-            Unrolled.by_lanes ren (m "r"));
         rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ctx m ->
             lower_reduce ctx (m "r"));
         rule (Upat.op Op.Sink ~name:"sink") (fun m ->
@@ -723,6 +739,10 @@ let rewrite ctx m sink =
 
 let rewrite_once ctx m sink =
   graph_rewrite ~calls:Skip ~pass:Once ~ctx sink (After_sources m)
+
+let rewrite_around ctx ~before ~after sink =
+  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx sink
+    (Around_sources { before; after })
 
 let rewrite_down ctx m sink =
   graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx sink (Before_sources m)
@@ -996,7 +1016,8 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   in
   let sink =
     sink
-    |> rewrite ren (lift Shape.mop_cleanup ++ pm_reduce_lanes)
+    |> rewrite_around ren ~before:pm_reduce_nests
+         ~after:(lift Shape.mop_cleanup ++ pm_reduce_lanes)
     |> Own_ranges.give
     |> rewrite (slots, ren) (lift Shape.mop_cleanup ++ pm_reduce_local)
     |> Trips.run_together ren

@@ -363,20 +363,6 @@ let widest (ren : Renderer.t) r =
 
 (* Reducing *)
 
-(* Whether the reduce [r] gives the same bits in any order of its lanes. *)
-let any_order r =
-  (not (Dtype.is_float (dtype r)))
-  && Op.Set.mem (fst (reduce_arg r)) (ops Op.[ Add; Mul; Max; And; Or; Xor ])
-
-(* Whether the lanes of the reduce [r] are combined by halves: on vectors, where
-   no compiler does it, to a scalar, and in any order with the same result. A
-   vector register holds more than one lane, so [ren] computes on vectors where
-   tolk fills them. *)
-let halves (ren : Renderer.t) r =
-  Renderer.fills_vectors ren && shape r = [] && any_order r
-
-let computed_bytes dt = max 4 (Dtype.itemsize dt)
-
 let rec blocks n = function
   | [] -> []
   | l -> List.take n l :: blocks n (List.drop n l)
@@ -384,75 +370,6 @@ let rec blocks n = function
 let combine f = function
   | x :: rest -> List.fold_left f x rest
   | [] -> assert false
-
-(* [lanes], scalars that are terms of [outputs] values each, one term after the
-   other, combined by [alu] into one term, a vector where it has several values:
-   the halves of the terms as two vectors, until fewer than 4 are left or their
-   number is odd. *)
-let rec halved alu ~outputs lanes =
-  let n = List.length lanes in
-  let terms = n / outputs in
-  if terms < 4 || terms mod 2 <> 0 then
-    let term = function [ x ] -> x | xs -> stack xs in
-    combine alu (List.map term (blocks outputs lanes))
-  else
-    let low = stack (List.take (n / 2) lanes)
-    and high = stack (List.drop (n / 2) lanes) in
-    let both = alu low high in
-    halved alu ~outputs (List.init (n / 2) (fun i -> Lanes.at both [ i ]))
-
-(* Running values of a vector register's worth cost one register, whatever they
-   are the running values of, and a loop waits for each one's last operation. So
-   where [r]'s outputs leave a register part empty its lanes have one each, up
-   to those a core keeps in flight; outputs that fill registers keep it busy by
-   themselves. Where no order changes the bits a compiler does so itself, with
-   as many lanes as it finds fit, and is left to. It may not reorder a float
-   sum, whose order is tolk's to state ({!Codegen}). It keeps its order where
-   the file states no [chains], as without a multiply-add: each lane's is a call
-   of a function, around which its running values are packed and unpacked. An
-   integer's lanes need no such fact. An extremum of floats keeps its order: it
-   may give either of two operands of which neither is less. *)
-let apart (ren : Renderer.t) ~outputs ~lanes rs =
-  match ren.registers with
-  | Some file when lanes > 1 ->
-      let bytes r = outputs * computed_bytes (dtype r) in
-      let ours r =
-        if Dtype.is_float (dtype r) then
-          Op.equal (fst (reduce_arg r)) Op.Add && Option.is_some file.chains
-        else any_order r && Renderer.fills_vectors ren
-      in
-      let held = List.fold_left (fun n r -> n + (lanes * bytes r)) 0 rs in
-      List.for_all (fun r -> ours r && bytes r < file.bytes) rs
-      && held <= Renderer.accumulators file * file.bytes
-  | _ -> false
-
-let by_lanes ren r =
-  let op, num_axes = reduce_arg r and ranges = List.tl (src r) in
-  let dims = max_shape (nth r 0) in
-  let lanes = Helpers.prod (List.take num_axes dims)
-  and outputs = Helpers.prod (List.drop num_axes dims) in
-  if ranges = [] || not (apart ren ~outputs ~lanes [ r ]) then None
-  else
-    (* The running values are one run, so that they fill registers: a run of its
-       own for each output took a maximum of flags over 4 rows 1.9 times as
-       long. The longer of the outputs and the lanes varies fastest, as in
-       {!widest}. *)
-    let split = lanes > outputs in
-    let x = reshape (nth r 0) [ Int lanes; Int outputs ] in
-    let x = if split then permute x [ 1; 0 ] else x in
-    let each = reduce (reshape x [ Int (lanes * outputs) ]) op ranges in
-    let at i =
-      let lane = i / outputs and output = i mod outputs in
-      let j = if split then (output * lanes) + lane else i in
-      Lanes.at each [ j ]
-    in
-    let sum =
-      halved
-        (fun x y -> alu x op [ y ])
-        ~outputs
-        (List.init (lanes * outputs) at)
-    in
-    Some (reshape sum (shape r))
 
 (* A term of a reduce: its value, and it combined into a running value. *)
 type term = { alone : Ops.t; onto : Ops.t -> Ops.t }
@@ -545,9 +462,6 @@ let reduce ?into (ren : Renderer.t) r =
   in
   match through_cores ?into ~lanes r with
   | Some x -> x
-  | None when halves ren r ->
-      let x = halved alu ~outputs:1 (List.map (Lanes.at inp) lanes) in
-      Option.fold ~none:x ~some:(fun acc -> alu acc x) into
   | None when in_vectors ren r -> by_runs ()
   | None when num_axes = 0 -> onto into [ term Fun.id ]
   | None -> onto into (List.map (fun k -> term (fun x -> Lanes.at x k)) lanes)

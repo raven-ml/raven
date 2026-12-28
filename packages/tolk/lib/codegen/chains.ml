@@ -234,21 +234,98 @@ let nested ren r =
         Some (replace r ~src:(nth r 0 :: taken), outer)
     | _ -> None
 
+(* The order of lanes
+
+   A reduce combines its lanes in turn on each trip. Two lanes in turn are two
+   by halves, so lanes by halves are reduces of two lanes, one inside another:
+   of 12, [6 a + 3 b + c], the two of [a], then the two of [b], then the three
+   of [c] in turn. Lanes inside the loop's reduce combine on each trip; lanes
+   outside it have a running value each. *)
+
+(* An integer's or a boolean's combine to the same bits in any order. *)
+let any_order r = not (Dtype.is_float (dtype r))
+let computed_bytes dt = max 4 (Dtype.itemsize dt)
+
+let halves (ren : Renderer.t) r =
+  Renderer.fills_vectors ren && shape r = [] && any_order r
+
+(* Running values of a vector register's worth cost one register, whatever they
+   are the running values of, and a loop waits for each one's last operation. So
+   where [r]'s outputs leave a register part empty its lanes have one each, up
+   to those a core keeps in flight; outputs that fill registers keep it busy by
+   themselves. Where no order changes the bits a compiler does so itself, with
+   as many lanes as it finds fit, and is left to. It may not reorder a float
+   sum, whose order is tolk's to state ({!Codegen}). It keeps its order where
+   the file states no [chains], as without a multiply-add: each lane's is a call
+   of a function, around which its running values are packed and unpacked. An
+   integer's lanes need no such fact. An extremum of floats keeps its order: it
+   may give either of two operands of which neither is less. *)
+let apart (ren : Renderer.t) ~outputs ~lanes rs =
+  match ren.registers with
+  | Some file when lanes > 1 ->
+      let bytes r = outputs * computed_bytes (dtype r) in
+      let ours r =
+        if any_order r then Renderer.fills_vectors ren
+        else Op.equal (fst (reduce_arg r)) Op.Add && Option.is_some file.chains
+      in
+      let held = List.fold_left (fun n r -> n + (lanes * bytes r)) 0 rs in
+      List.for_all (fun r -> ours r && bytes r < file.bytes) rs
+      && held <= Renderer.accumulators file * file.bytes
+  | _ -> false
+
+(* The [lanes] of [x], along its first axes, combined by halves while at least 4
+   are left and their number is even, and the rest in turn: as one axis, the
+   values that a lane has. *)
+let rec by_halves op lanes x =
+  let first = if lanes >= 4 && lanes mod 2 = 0 then 2 else lanes in
+  let x = reshape x [ Int first; Int (max_numel x / first) ] in
+  let x = v Op.Reduce ~src:[ x ] ~arg:(Reduce { op; num_axes = 1 }) in
+  if first = lanes then x else by_halves op (lanes / first) x
+
+(* [x], [lanes] by [outputs], reduced by [each], which keeps its elements apart,
+   as one run of them, so that the running values fill registers: a run of its
+   own for each output took a maximum of flags over 4 rows 1.9 times as long.
+   The longer of the two varies fastest, as in {!Unrolled.widest}. *)
+let as_one_run each ~lanes ~outputs x =
+  let run x = reshape x [ Int (lanes * outputs) ] in
+  if lanes <= outputs then each (run x)
+  else
+    let by_output = permute (reshape x [ Int lanes; Int outputs ]) [ 1; 0 ] in
+    let held = reshape (each (run by_output)) [ Int outputs; Int lanes ] in
+    permute held [ 1; 0 ]
+
+(* [r] with its lanes in the order that [ren] combines them in. *)
+let in_order ren r =
+  let op, num_axes = reduce_arg r and ranges = srcs r and x = nth r 0 in
+  let dims = max_shape x in
+  let lanes = Helpers.prod (List.take num_axes dims)
+  and outputs = Helpers.prod (List.drop num_axes dims) in
+  let over_trips x = if ranges = [] then x else reduce x op ranges
+  and over_lanes x = reshape (by_halves op lanes x) (shape r) in
+  if lanes = 1 then r
+  else if ranges <> [] && apart ren ~outputs ~lanes [ r ] then
+    over_lanes (as_one_run over_trips ~lanes ~outputs x)
+  else if halves ren r then over_trips (over_lanes x)
+  else r
+
 let nest ren sink =
   let sink = split ren sink in
-  let sums = List.filter (is Op.Reduce) (toposort ~calls:Skip sink) in
   let nest r =
-    let over (block, outer) = (r, reduce block (fst (reduce_arg r)) outer) in
-    Option.map over (nested ren r)
+    match nested ren r with
+    | None -> in_order ren r
+    | Some (block, outer) ->
+        reduce (in_order ren block) (fst (reduce_arg r)) outer
   in
-  match List.filter_map nest sums with
+  let reduces = List.filter (is Op.Reduce) (toposort ~calls:Skip sink) in
+  let nested = List.map (fun r -> (r, nest r)) reduces in
+  match List.filter (fun (r, r') -> r != r') nested with
   | [] -> sink
   | subs ->
       (* A sum's terms may hold another, which nests too. *)
       substitute ~calls:Skip ~pass:Fixed_point sink subs
 
-(* The reduce under [x]'s reshapes and permutes, which the expander leaves
-   between an outer sum and its blocks. *)
+(* The expander leaves reshapes and permutes between an outer sum and its
+   blocks. *)
 let rec under x =
   match op x with
   | Op.Reduce -> Some x

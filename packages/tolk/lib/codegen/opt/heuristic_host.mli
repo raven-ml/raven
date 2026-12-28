@@ -143,9 +143,9 @@ val unrolled_lanes : Postrange.Scheduler.t -> Ops.t -> int list
 (** [unrolled_lanes k r] is the lanes an unroll of the long range [r] of [k]'s
     reduces may take, the most first: 4, and those of two registers or fewer
     where the reduces over [r] have a running value for each of them
-    ({!Unrolled.apart}), or where none has and each combines integers or
-    booleans in instructions that tolk selects ({!Unrolled.halves}), within the
-    trip. It is 4 alone where the target's registers are not known. *)
+    ({!Chains.apart}), or where none has and each combines integers or booleans
+    in instructions that tolk selects ({!Chains.halves}), within the trip. It is
+    4 alone where the target's registers are not known. *)
 
 val cut_long_reduce : Postrange.Scheduler.t -> unit
 (** [cut_long_reduce k] cuts the last reduce axis of [k]

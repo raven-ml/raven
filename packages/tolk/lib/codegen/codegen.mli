@@ -49,19 +49,21 @@
     320 bytes, which a second running sum would spill. The terms come in the
     order the kernel's optimisations give them: an unrolled reduce adds its
     lanes in place and adds that partial into the thread's running sum, or,
-    where {!Unrolled.apart} says so, adds each lane into a running sum of its
-    own and those by halves ({!Unrolled.by_lanes}); a tensor core's step adds
-    its products at once, aligning and truncating them; a workgroup adds its
-    threads' partials in order; and a sum the schedule splits into two kernels
-    adds the second's partials in order. Where the renderer writes a
-    multiply-add of float32 or float64 values, a product is added into its
-    running sum, or into its unrolled lanes' partial, as one multiply-add,
-    rounded once, the first lane's product of a partial rounded alone. So is a
-    product that a selection takes against [+0.], as a mask or a padded trip's
-    gate, which adds [+0.] where it is not taken ({!Mulacc}). A term of a sum of
-    [n] terms so passes at most [⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉] roundings, a
-    core's step counting [5/4] a product, and [s - 1] more where the schedule
-    splits the sum into [s] partials.
+    where {!Chains.apart} says so, adds each lane into a running sum of its own
+    and those by halves ({!Chains.nest}); a tensor core's step adds its products
+    at once, aligning and truncating them; a workgroup adds its threads'
+    partials in order; and a sum the schedule splits into two kernels adds the
+    second's partials in order. Where the renderer writes a multiply-add of
+    float32 or float64 values, a product, a reduce by {!Op.Mul} over lanes alone
+    among them, is added into its running sum, or into its unrolled lanes'
+    partial, as one multiply-add, rounded once, the first lane's product of a
+    partial rounded alone. So is a product that a selection takes against [+0.],
+    as a mask or a padded trip's gate, which adds [+0.] where it is not taken
+    ({!Mulacc}). A reduce by {!Op.Mul} over a loop rounds before it is added. A
+    term of a sum of [n] terms so passes at most
+    [⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉] roundings, a core's step counting [5/4] a
+    product, and [s - 1] more where the schedule splits the sum into [s]
+    partials.
 
     An integer division or remainder whose divisor's bounds reach 0 divides by 1
     where the divisor is 0, and selects its value there: a quotient by 0 is 0,
@@ -474,7 +476,8 @@ val blocked_sums :
 (** [blocked_sums ~optimize ~beam ~samples ast ren] is [ast] lowered as
     {!full_rewrite_to_sink} lowers it, up to its reductions: each float sum of
     more than 256 terms a thread nested into blocks of at most 256 terms, whose
-    sums an outer reduce adds in order. *)
+    sums an outer reduce adds in order, and the order of each reduction's lanes
+    written ({!Chains.nest}). *)
 
 val allocate_registers : threads:int -> Isa.t -> Ops.t list -> Ops.t list
 (** [allocate_registers ~threads isa lines] is the machine's list {!to_program}

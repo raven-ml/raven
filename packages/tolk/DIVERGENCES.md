@@ -12667,13 +12667,14 @@ folded to another value.
 - **tinygrad:** `codegen/__init__.py` (`lower_reduce`: an unrolled reduce
   combines its lanes with each other, then with its one accumulator);
   `codegen/opt/heuristic.py`, which unrolls a long reduce by 4.
-- **tolk:** `Unrolled.by_lanes`, `Unrolled.apart` and `Unrolled.reduce`;
+- **tolk:** `Chains.nest`, `Chains.apart` and `Chains.halves`;
   `Heuristic_host.unrolled_lanes`; `Renderer.registers.chains`, which
   `Cpu_arch.registers` states.
 - **Differs:** on a host that states its vector registers, a float sum in a loop
   whose outputs leave part of a register empty, as 1 to 3 of float64 or 1 to 7
   of float32 do in 32 bytes, holds a running sum for each unrolled lane, as one
-  vector. The lanes' sums are added by halves after the loop. Its unroll takes
+  vector. The lanes' sums are added by halves after the loop, which the kernel
+  states as reduces of two lanes, one inside another. Its unroll takes
   the lanes of two registers, or half as many, down to 4, where they divide its
   length and the running sums of its loop fit those that keep a core's
   multiply-adds in flight, 8 registers on x86-64. Lanes that would take more are

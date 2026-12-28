@@ -38,7 +38,7 @@ let tile_split k axis amounts ~keep =
 let on_host k = (K.ren k).target.device = "CPU"
 let registers k = if on_host k then (K.ren k).registers else None
 let budgeted k = Option.is_some (registers k)
-let computed_bytes = Unrolled.computed_bytes
+let computed_bytes = Chains.computed_bytes
 
 (* The accumulators a kernel holds at once take at most {!Renderer.accumulators}
    of the registers: 8 of AVX2's 16, a tile of 16 floats by 4 rows. The operands
@@ -46,7 +46,7 @@ let computed_bytes = Unrolled.computed_bytes
    chain it delays. Every reduce holds one accumulator for each output lane, as
    many to a register as fit and as its stores write at consecutive addresses,
    since Clang packs registers as wide as the stores. The unrolled lanes that
-   have running values of their own ({!Unrolled.by_lanes}) are left out:
+   have running values of their own ({!Chains.apart}) are left out:
    [unrolled_lanes] counts those of a loop. Counted here beside the sums around
    their loop, they keep one kernel's 32 lanes from unrolling, which take it
    from 13.6 us to 1.0 on a Core Ultra 5 235. *)
@@ -972,13 +972,13 @@ let unrolled_lanes k r =
       let over_r u = List.memq r (ended_ranges u) in
       let reduces = List.filter over_r (K.reduceops k) in
       let takes lanes =
-        let apart = Unrolled.apart ren ~outputs ~lanes in
+        let apart = Chains.apart ren ~outputs ~lanes in
         (* Integers with no running value a lane, whose outputs fill registers
            or whose lanes don't fit, as 16 of 5 to 7 int32 outputs on AVX2,
            combine two registers of lanes within a trip. By 4 lanes, 7 of 18
            kernels whose outputs fill registers took 1.10 to 1.16 times as long
            on a Core Ultra 5 235. *)
-        let in_trip u = Unrolled.halves ren u && not (apart [ u ]) in
+        let in_trip u = Chains.halves ren u && not (apart [ u ]) in
         lanes = 4 || apart reduces || List.for_all in_trip reduces
       in
       let most = min (2 * file.bytes / widest_bytes k) K.unroll_max in
@@ -992,7 +992,7 @@ let cut_long_reduce k =
     && not (List.exists (divisible size) lanes)
   in
   match (K.reduceops k, List.rev (K.upcastable_dims ~reduce:true k)) with
-  | [ u ], axis :: _ when Unrolled.halves (K.ren k) u ->
+  | [ u ], axis :: _ when Chains.halves (K.ren k) u ->
       let r = List.nth (K.rngs k) axis in
       let lanes = unrolled_lanes k r in
       if is_cut lanes (shape_at k axis) then
