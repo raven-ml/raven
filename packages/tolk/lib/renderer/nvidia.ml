@@ -2957,12 +2957,20 @@ module Make () : S = struct
       | Finished _ -> nearer
 
   (* A warp's accesses take turns on its way to memory: 2 cycles for each
-     register a thread that one loads or stores. So timed by the processor's
-     clock on an RTX 5000 Ada for loads of shared memory. Global loads that the
-     cache has, and stores, take up to 6 cycles more, global stores of 16 bytes
-     up to 9. A miss was not timed. The warps of a processor also share a port
-     at most twice as wide: once they ask for all of its time it bounds them, in
-     whatever order. *)
+     register a thread that one loads or stores, by the processor's clock on an
+     RTX 5000 Ada, one warp alone, for loads of neighbouring values.
+
+     A global load that the cache has goes in parts of as many threads as 128
+     bytes hold. A part takes 2 cycles for each line of 128 bytes that its
+     threads touch, and a load at least 4: 64 where each thread has a line of
+     its own. One that misses takes 6, 10 and 23 cycles for 4, 8 and 16 bytes
+     while all processors ask, and a copy into shared memory takes 6. Stores
+     take up to 6 cycles more than counted here, global ones of 16 bytes up to
+     9. To count the 4 for each global load makes five kernels it moves most no
+     faster, and one 2% slower.
+
+     The warps of a processor also share a port at most twice as wide: once they
+     ask for all of its time it bounds them, in whatever order. *)
   let busy =
     let registers ((w, _), row) =
       let _, _, registers = width w in
