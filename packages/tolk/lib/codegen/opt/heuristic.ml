@@ -635,31 +635,16 @@ let layout k w =
                (fun g -> List.memq g units)
                (ranges_of k [ Global ])))
 
-(* Whether the first of a product's two operands streams, where [c] compares its
-   reuse with the second's and [along] says which of them are laid out along the
-   reduce: the one of least reuse, and of two of equal reuse the one laid out
-   along the reduce, the first where both or neither are. *)
-let first_streams c ~along:(rows_a, rows_b) =
-  c < 0 || (c = 0 && (rows_a || not rows_b))
-
 (* The streamed operand [w] of [k]'s summed product, the other operand and [w]'s
-   reuse ({!first_streams}). *)
+   reuse: the operand of least reuse, the first of two of equal reuse. *)
 let streamed k =
   match contraction k with
   | Some (m, _) -> (
       let a = nth m 0 and b = nth m 1 in
-      let rows_first o =
-        match layout k o with Some (`Rows _) -> true | _ -> false
-      in
       match (reuse k a, reuse k b) with
-      | Some ra, Some rb ->
-          if
-            first_streams (Bigint.compare ra rb)
-              ~along:(rows_first a, rows_first b)
-          then Some (a, b, ra)
-          else Some (b, a, rb)
+      | Some ra, Some rb when Bigint.leq ra rb -> Some (a, b, ra)
+      | _, Some rb -> Some (b, a, rb)
       | Some ra, None -> Some (a, b, ra)
-      | None, Some rb -> Some (b, a, rb)
       | None, None -> None)
   | None -> None
 
@@ -2586,10 +2571,10 @@ let cores_of ren ~dtype_in ~dtype_out =
 (* Whether a core comes before a stream of a contraction of two factors laid out
    along the reduce, the first of [rows] and the second of [outputs] free, each
    decoded from integers as [decoded] says: the factor that streams
-   ({!first_streams}) comes after a core past its reuse ({!core_from}). *)
+   ({!streamed}) comes after a core past its reuse ({!core_from}). *)
 let comes_first ~decoded:(da, db) ~rows ~outputs =
-  let first = first_streams (Int.compare outputs rows) ~along:(true, true) in
-  min rows outputs > core_from ~decoded:(if first then da else db) ~staged:false
+  let decoded = if outputs <= rows then da else db in
+  min rows outputs > core_from ~decoded ~staged:false
 
 (* [rows] and [outputs] as a core's bound counts them, each a function of the
    core's tile along it: a decoded factor's pad of the extent it does not read

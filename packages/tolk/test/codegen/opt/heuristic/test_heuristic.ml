@@ -507,7 +507,7 @@ let main_access o w =
        (accesses w))
 
 (* Whether the main access of [o] in [k] reads a contracted range at unit
-   stride: of two operands of equal reuse, that one is streamed. *)
+   stride. *)
 let along_reduce k o =
   match main_access k o with
   | None -> false
@@ -523,12 +523,7 @@ let streamed k o =
   match (operands k, operands ~weak:false o) with
   | Some (a, b), Some (a', b') ->
       let ra = reuse k [ Global ] a and rb = reuse k [ Global ] b in
-      let c = Bigint.compare ra rb in
-      let w, r =
-        if c < 0 || (c = 0 && (along_reduce k a || not (along_reduce k b)))
-        then (a, ra)
-        else (b, rb)
-      in
+      let w, r = if Bigint.leq ra rb then (a, ra) else (b, rb) in
       let same x = buffers x = buffers w in
       if same a' then Some (w, r, a') else if same b' then Some (w, r, b') else None
   | _ -> None
@@ -2034,13 +2029,12 @@ let warps_within_runs =
 
 (* Kernels rune compiles for CUDA, recorded without optimisations: products of
    one token by a Q8_0, an MXFP4 and a bfloat16 matrix, a prompt's blocks of 16
-   rows each multiplying a bfloat16 matrix of its own, 16 rows each
-   multiplying the bfloat16 matrix of the expert that an argmax in the kernel
-   finds, and gpt-oss-20b's gate and up and down products of a 512-token
-   prompt, 158 blocks of 16 rows sharing 32 experts' MXFP4 matrices. The
-   products of one token, whose matrix a stream reads once, and of the stored
-   matrices stream; the decoded matrices that 16 rows read take a tensor
-   core. *)
+   rows each multiplying a bfloat16 matrix of its own, 16 rows each multiplying
+   the bfloat16 matrix of the expert that an argmax in the kernel finds, and
+   gpt-oss-20b's gate and up and down products of a 512-token prompt, 158 blocks
+   of 16 rows sharing 32 experts' MXFP4 matrices. The products of one token,
+   whose matrix a stream reads once, and of the stored matrices stream; the
+   decoded matrices that 16 rows read take a tensor core. *)
 let recorded_kernels =
   let graph path =
     let file = Filename.concat (Filename.dirname Sys.executable_name) path in

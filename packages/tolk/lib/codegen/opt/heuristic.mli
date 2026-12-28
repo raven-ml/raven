@@ -79,11 +79,10 @@
     over the experts finds runs in the row alone, and is computed once for the
     row. An operand's reuse is the product of the sizes of the global axes it
     does not read, times [d] for each it reads only as its quotient by [d]. The
-    operand of least reuse is streamed, or of two of equal reuse the one laid
-    out along a contracted axis. Its main access is the one with an axis of unit
-    stride, a term of its index, whose terms of an axis the reduce contracts
-    span the most bytes. No layout applies, and the kernel falls to the next
-    rule, when it has no such access.
+    operand of least reuse is streamed, the first of two of equal reuse. Its
+    main access is the one with an axis of unit stride, a term of its index,
+    whose terms of an axis the reduce contracts span the most bytes. No layout
+    applies, and the kernel falls to the next rule, when it has no such access.
 
     When that axis [u] is contracted, the kernel takes the rows layout, when [u]
     splits into more than one thread and a global axis that the streamed operand

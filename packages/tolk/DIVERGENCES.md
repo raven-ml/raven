@@ -2137,9 +2137,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     that reads a buffer is stored (`Fusion.stays_stored`);
   - the streamed operand: an operand's reuse `R` is the product of the sizes
     of the global axes it does not read, times `d` for each it reads only as
-    its quotient by `d`. The operand of least `R` is streamed, `W`; of two of
-    equal reuse, the one laid out along a contracted range. A gathered
-    operand reads every row: `R = 1`;
+    its quotient by `d`. The operand of least `R` is streamed, `W`, the first of
+    two of equal reuse. A gathered operand reads every row: `R = 1`;
   - the order against the tensor cores: up to `R = 32`, a contraction that
     sums at least 256 values an output, or a number not known, streams before
     the cores are tried; a shorter sum tries a core first and streams where none
@@ -5859,12 +5858,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 
   `core_fits` and `core_rows` take whether each factor is decoded, in the
   product's order, and decide by the heuristic's own rules
-  (`Heuristic.first_streams`, `core_from` and `pad_shared`): a core past 1
-  where the factor that streams is decoded, the first at a tie, and the pad
-  of an extent past 16 that no decoded factor reads uncounted, so that rune
-  writes such rows of a Q8_0 matrix in the partial form a core takes, and
-  `Loops` gives a product of a decoded factor a kernel of its own where
-  the core takes it (D137).
+  (`Heuristic.streamed`, `core_from` and `pad_shared`): a core past 1 where the
+  factor that streams is decoded, the first at a tie, and the pad of an extent
+  past 16 that no decoded factor reads uncounted, so that rune writes such rows
+  of a Q8_0 matrix in the partial form a core takes, and `Loops` gives a product
+  of a decoded factor a kernel of its own where the core takes it (D137).
 
   A core decodes a value once a tile of its rows where its floor (D175)
   refuses their upcast, and once in each lane its fragment holds it (two on
