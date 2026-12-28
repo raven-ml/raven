@@ -653,16 +653,17 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
     in
     List.filter_map left run
   in
-  let clear ps =
+  let keep_homes stays =
     let keep n p =
-      if List.memq p ps then begin
+      if stays n p then Some p
+      else begin
         Hashtbl.replace left_at n !here;
         None
       end
-      else Some p
     in
     Hashtbl.filter_map_inplace keep homes
   in
+  let clear ps = keep_homes (fun _ p -> not (List.memq p ps)) in
   let settle_in ?n p =
     Option.iter (fun n -> clear (left_behind (n, p))) n;
     clear [ p ];
@@ -676,8 +677,7 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
     Ints.exists is_one (at_register held p)
   in
   let leave_loop ~there held =
-    let keep n p = if there n p && holds held p n then Some p else None in
-    Hashtbl.filter_map_inplace keep homes
+    keep_homes (fun n p -> there n p && holds held p n)
   in
   let is_made n =
     Option.is_some (Tbl.find computed (Hashtbl.find registers n))

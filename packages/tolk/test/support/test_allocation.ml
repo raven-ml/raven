@@ -167,6 +167,38 @@ let allocated_over ?(between = 0) () =
   in
   List.concat_map line after
 
+(* The body of a loop [i] counts, whose values share three registers. [x] is
+   written before a branch, where [p] and [q] leave it the first register, and
+   again in it, where it takes another, as [other] must have the first. So past
+   the branch [x] is in none. The sum [y] reads [x] from its slot and is one
+   with it. [d] and [e] then need two registers, and [y] leaves for one: [other]
+   is wanted later, and [y], stored since the loop began, costs no store. *)
+let over_one_parted i =
+  let three = List.take 3 (List.drop 1 units) in
+  let value ?(among = three) ?as_ k =
+    let c = Toy.imm (i32 (k + 1)) in
+    (c, ins (name ~among (Option.value as_ ~default:k)) "MAX" i [ c ])
+  in
+  let line (c, x) = [ c; x ] and read (_, x) = store x in
+  let x = value 0 and x' = value ~as_:0 1 in
+  let p = value ~among:(List.drop 1 three) 2 in
+  let q = value ~among:(List.drop 1 three) 3 in
+  let start = Ops.range ~dtype:Int32 (Int 1) [ 0 ] in
+  let place = Ops.v Op.Noop ~arg:(Ops.arg start) in
+  let jump = Ops.ins ~dtype:Void place "jz" [ i ] in
+  let start = Ops.replace start ~src:[ jump ] in
+  let other = value ~among:(List.take 1 three) 4 in
+  let a = value 5 and b = value 6 and d = value 7 and e = value 8 in
+  let y = ins (name ~among:three 9) "ADD" (snd a) [ snd x' ] in
+  List.concat_map line [ p; q; x ]
+  @ [ read p; read q; read x; start ]
+  @ line x'
+  @ [ Ops.end_ (Ops.v Op.Noop) [ start ] ]
+  @ List.concat_map line [ other; a; b ]
+  @ [ y; read b ]
+  @ List.concat_map line [ d; e ]
+  @ [ read d; read e; store y; read other ]
+
 (* [after] with the second store in a slot, and the second fill, of slot [k]. *)
 let second_in k after =
   let second name = List.nth (List.filter (is_named name) after) 1 in
@@ -202,6 +234,10 @@ let () =
              broken_on_eight ~sub:"no dearer to evict"
                (over_one_that_left ~result:7 ())
                (second_in 100 after));
+         test "a value that a branch parts has left its register" (fun () ->
+             let lines = Toy.counted eight ~id:(-50) 2 over_one_parted in
+             let isa = Toy.isa eight and sets_flags = Toy.sets_flags in
+             ignore (Allocation.allocate ~sets_flags isa lines));
          test "one wanted more than twice as late is the better to evict"
            (fun () ->
              broken_on_eight ~sub:"no dearer to evict"
