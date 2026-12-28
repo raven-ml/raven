@@ -777,8 +777,8 @@ let simplified sink =
   (* collapse loads reduce (indexing by a tensor) *)
   |> rewrite () Simplify.pm_load_collapse
   |> rewrite (Tbl.create 8) (rows ++ Simplify.pm_split_ranges)
-  (* symbolic (NOTE: this is a requirement for pm_simplify_ranges to be
-     correct) *)
+  (* [pm_simplify_ranges] reads a store's guards off its index, where these laws
+     put them, and merges ranges only where the quotient and remainder fold *)
   |> rewrite () Symbolic.sym
   |> rewrite (Tbl.create 8) Simplify.pm_simplify_ranges
 
@@ -847,9 +847,8 @@ let decomposed (ren : Renderer.t) sink =
   let early =
     Shape.symbolic_simple ++ Decomp_op.simplifying_patterns supported_ops
   in
-  (* late decomps + move gates from unrenderable INVALID where. A compiler
-     divides by a constant its own way, and a renderer without one would issue a
-     division. *)
+  (* A compiler divides by a constant its own way, and a renderer without one
+     would issue a division. *)
   let late =
     concat
       [
@@ -865,8 +864,11 @@ let decomposed (ren : Renderer.t) sink =
      uint64 of Payne-Hanek's reduction *)
   |> rewrite ren (Decomp_dtype.pm_dtype_decomps ++ lift Uop_weak.pm_commit_weak)
   |> Option.fold ~none:Fun.id ~some:Exact.lower ren.seeds
+  (* an access takes the gate of its index: no target computes [Invalid] *)
   |> rewrite () Gater.pm_move_gates_from_index
-  (* final rules for the renderer (without sym) *)
+  (* final rules for the renderer. [late]'s laws fold the comparisons of
+     constants that [folds] makes, whose weak type fits no register. Beside
+     [Symbolic.sym] they loop on some kernels *)
   |> rewrite ren
        (concat
           ([ lift Uop_weak.pm_commit_weak; late ]
@@ -888,6 +890,8 @@ let computed (ren : Renderer.t) sink =
     |> rewrite ()
          (concat
             [
+              (* these write a cast to a boolean as comparisons with constants,
+                 which are broadcast here or not at all *)
               Shape.symbolic_simple;
               pm_expand_broadcast;
               pm_add_loads;
@@ -901,7 +905,8 @@ let computed (ren : Renderer.t) sink =
               devectorizer2;
               lift Coalesce.indexing_simplify;
             ])
-    (* some coalescing misses without this *)
+    (* accesses merge where their indices are one node plus constants, a form
+       that these laws give them *)
     |> rewrite ()
          (concat
             [
@@ -915,23 +920,18 @@ let computed (ren : Renderer.t) sink =
   (* do memory coalescing (late) *)
   let sink =
     Coalesce.memory_coalescing sink ren
-    (* extra symbolic before decomp. crashes without this? *)
-    (* NOTE: also run indexing_simplify here, while the index is still weakint
-       and (x+y)*c -> x*c+y*c applies *)
-    (* commit widths minted in this fixpoint before lowering inspects INDEX
-       shapes *)
+    (* a stored constant takes the type of its storage, before the next rewrite
+       gives what is still weak a type that its storage may not have *)
     |> rewrite ()
          (concat
             [
               Symbolic.sym; Coalesce.indexing_simplify; Uop_weak.pm_commit_weak;
             ])
     (* the boundary: required compute dtypes settle here; derivable const edges
-       may stay bare *)
-    (* NOTE: we need indexing_simplify to remove the cast to long using the
-       Invalid *)
-    (* NOTE: symbolic must NOT be composed here -- pm_data_invalid pushes the
-       weak result CAST into a gated WHERE, remaking the weak node, and it
-       cycles *)
+       may stay bare. An index computes in 64 bits where its bounds need them,
+       and [indexing_simplify] drops those that its gate shows it does not.
+       [Shape.symbolic_simple] cannot run beside them: it moves a cast into a
+       gated index, [pm_lower_weak] takes it out, and the two never end *)
     |> rewrite () (Uop_weak.pm_lower_weak ++ Coalesce.indexing_simplify)
     (* final symbolic before decomp *)
     |> rewrite () Shape.symbolic
@@ -1030,11 +1030,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
      chained: a chain would hide a load that lost its write *)
   if setting Setting.spec <> 0 then Order.check sink;
   Option.iter (refuse sink "%s") (Own_ranges.check sink);
-  let sink =
-    Order.loads_first sink
-    (* this was the linearizer *)
-    |> Linearizer.add_control_flow
-  in
+  let sink = Order.loads_first sink |> Linearizer.add_control_flow in
   (* put the variables in slots, past every slot a PARAM takes: the slots can
      skip some, and a split's bounds take the first two past the others *)
   let num_params = free_slot [ Op.Param ] (toposort ~calls:Skip sink) in
