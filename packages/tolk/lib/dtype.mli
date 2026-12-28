@@ -250,8 +250,9 @@ val const : t -> [< const ] -> const
     [`Bool], [true] iff [c] is nonzero. Otherwise it is an [`Int]: a float
     rounded towards zero, then, for an integer [dt] of known width, wrapped to
     it modulo 2{^ bitsize}, as its arithmetic does: [const Uint8 (`Int (-1))] is
-    [`Int 255] and [const Int8 (`Int 300)] is [`Int 44]; NaN is [0] of such a
-    [dt], and an infinity its least or greatest value. A weak integer and
+    [`Int 255] and [const Int8 (`Int 300)] is [`Int 44]; NaN and the infinities
+    are [0] of such a [dt]. So a constant converted to an integer type through a
+    wider one is the constant converted to it at once. A weak integer and
     {!Void} keep the value.
 
     Raises [Invalid_argument] if [c] is a NaN or an infinity and [dt] is

@@ -243,6 +243,8 @@ covers files.
 
 ### Tolk (new)
 
+- An infinity cast to an integer type folds to 0, as a NaN does. It was the
+  greatest or the least value of the type that the cast was folded in.
 - A float power of a negative base by an infinite exponent, or by an even one of
   2^31 or more, is the power of its magnitude, where it was NaN or had the wrong
   sign.

@@ -13187,3 +13187,18 @@ folded to another value.
   sign, where the C library's power is and has`, `pow_values.tolk`,
   `xpow_*.tolk`, `patterns_none_*.tolk`, `patterns_exp2_log2_float.tolk` and
   `patterns_sqrt_bfloat16.tolk`; the Codegen suite's `pow_*.tolk`.
+
+## D758. An infinity converted to an integer is 0
+
+- **tinygrad:** `dtype.py` `DType.const`, which gives an infinity the integer
+  type's greatest or least value, and a NaN 0.
+- **tolk:** `Dtype.const`.
+- **Differs:** an infinity is 0 of an integer type of known width, as a NaN is.
+- **Reason:** (e): a conversion of a float that the type can't hold is left open
+  (D148), but one program must give it one value. A finite constant wraps to the
+  type's width, so a step through a wider integer type changes nothing. An
+  infinity did not: `i8(inf)`, stored by a kernel of 2 lanes and by one of 16,
+  was -1 and 127, by which of the laws reached the conversion first.
+- **Pinned by:** the Dtype suite's `const › of an integer type is one through
+  any wider integer type` and `const.tolk`; the Shape suite's `symbolic_simple ›
+  constants › a cast of an infinity or a NaN to an integer is 0`.

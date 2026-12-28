@@ -766,10 +766,8 @@ let const dt (c : [< const ]) : const =
   | #value as v when is_float dt -> `Float (to_precision dt (float_value dt v))
   | #value as v when is_bool dt -> `Bool (Value.to_bool v)
   | #value as v when dt = Weak_int || dt = Void -> `Int (Value.to_z v)
-  (* An integer of known width makes NaN 0 and saturates an infinity. *)
-  | `Float x when Float.is_nan x -> `Int Bigint.zero
-  | `Float x when not (Float.is_finite x) ->
-      (if x > 0. then max dt else min dt :> const)
+  (* 0 in every width, so that a step through a wider integer changes none. *)
+  | `Float x when not (Float.is_finite x) -> `Int Bigint.zero
   | #value as v -> (truncate dt (`Int (Value.to_z v)) :> const)
 
 let is_pos_zero dt (c : [< const ]) =

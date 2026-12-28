@@ -952,7 +952,26 @@ let const_group =
     [
       group "is each constant of each data type as its golden states"
         [
-          Golden.cases "const.golden" ~key:[ "dtype"; "value" ] (fun cell ->
+          Golden.cases "const.golden" ~key:[ "dtype"; "value" ]
+            ~differs:
+              [
+                ( "D758",
+                  [
+                    "dtype=dtypes.i8 value=inf";
+                    "dtype=dtypes.i8 value=-inf";
+                    "dtype=dtypes.u8 value=inf";
+                    "dtype=dtypes.i16 value=inf";
+                    "dtype=dtypes.i16 value=-inf";
+                    "dtype=dtypes.u16 value=inf";
+                    "dtype=dtypes.i32 value=inf";
+                    "dtype=dtypes.i32 value=-inf";
+                    "dtype=dtypes.u32 value=inf";
+                    "dtype=dtypes.i64 value=inf";
+                    "dtype=dtypes.i64 value=-inf";
+                    "dtype=dtypes.u64 value=inf";
+                  ] );
+              ]
+            (fun cell ->
               let dt = dtype_of_cell (cell "dtype")
               and c = const_of_cell (cell "value") in
               match c with
@@ -965,6 +984,24 @@ let const_group =
         ];
       prop "is idempotent" constable (fun (dt, c) ->
           Law.idempotent const (Dtype.const dt) c);
+      prop "of an integer type is one through any wider integer type"
+        ~examples:
+          [
+            ((Dtype.Int8, Dtype.Int32), infinity);
+            ((Dtype.Uint8, Dtype.Int64), neg_infinity);
+          ]
+        Gen.(
+          pair
+            (such_that
+               (fun (narrow, wide) ->
+                 Dtype.itemsize narrow <= Dtype.itemsize wide)
+               (pair (dtype_list Dtype.ints) (dtype_list Dtype.ints)))
+            (one_of
+               [ finite_float; of_list [ infinity; neg_infinity; Float.nan ] ]))
+        (fun ((narrow, wide), x) ->
+          equal const
+            (Dtype.const narrow (`Float x))
+            (Dtype.const narrow (Dtype.const wide (`Float x))));
       cases "keeps the bits of every word of an 8- or 16-bit float" ~id:alias
         narrow_floats (fun dt ->
           equal (list value) []

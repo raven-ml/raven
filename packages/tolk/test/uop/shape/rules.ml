@@ -849,20 +849,15 @@ let constants =
             stack [ u16 0; u16 6 ] );
         ]
         folds;
-      cases "a cast of an infinity or a NaN to an integer is its constant" ~id
+      cases "a cast of an infinity or a NaN to an integer is 0" ~id
         (let of_type dt =
-           let least, most = Dtypes.int_bounds dt in
-           let row (name, v, n) =
+           let row (name, v) =
              ( Printf.sprintf "%s to %s" name (Dtypes.alias dt),
                Ops.cast (Ops.float ~dtype:Float32 v) dt,
-               Ops.const ~dtype:dt (`Int n) )
+               Ops.int ~dtype:dt 0 )
            in
            List.map row
-             [
-               ("inf", infinity, most);
-               ("-inf", neg_infinity, least);
-               ("nan", nan, Bigint.zero);
-             ]
+             [ ("inf", infinity); ("-inf", neg_infinity); ("nan", nan) ]
          in
          List.concat_map of_type Dtype.ints)
         folds;
