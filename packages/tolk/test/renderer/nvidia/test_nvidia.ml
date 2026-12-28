@@ -123,8 +123,8 @@ let encoding_tests =
         equal (list string)
           (List.sort_uniq compare names)
           (List.sort compare names));
-    test "a load that may not happen reads its register" (fun () ->
-        let is_guarded_load (row : row) =
+    test "an instruction that may not happen reads its register" (fun () ->
+        let is_guarded (row : row) =
           match row.operands with
           | { kind = Rd _; _ } :: _ ->
               List.exists (fun o -> o.Word.kind = When) row.operands
@@ -132,7 +132,7 @@ let encoding_tests =
         in
         List.iter
           (fun (row : row) ->
-            equal ~msg:row.name bool (is_guarded_load row)
+            equal ~msg:row.name bool (is_guarded row)
               (Isa.is_over_first row.writes))
           rows);
     refuses "registers that do not start at a multiple"

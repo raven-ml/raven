@@ -388,6 +388,7 @@ let choices (row : row) rule (registers, predicates) { Word.kind; _ } =
   | Bits 16 -> (rest, List.map constant [ 0x6240; 0x7351 ])
   | Bits _ -> (rest, List.map constant [ 0xca; 0x10; 0x02; 0x96; 0x80 ])
   | Compare -> (rest, List.map constant (comparisons_of rule))
+  | When -> (rest, List.map constant [ 0; 1 ])
   | Signs letters | Sum_signs letters | In_order letters ->
       let n = String.length letters in
       let of_mask mask =
@@ -436,14 +437,15 @@ let cases_of_row (row : row) =
   let product rest choices =
     each rest (fun l -> List.map (fun c -> c :: l) choices)
   in
-  let writes kind = List.exists (fun o -> o.Word.kind = kind) row.operands in
+  let has kind = List.exists (fun o -> o.Word.kind = kind) row.operands in
+  let is_guarded = has When and held = ins "mov r, r" [ d; c ] in
   let flag =
-    if not (writes Pd) then []
+    if not (has Pd) then []
     else
       [
         ins "mov r, imm" [ spare; i 1 ];
         ins "sel r, r, r, p"
-          [ (if writes (Rd 1) then d_high else d); spare; rz; p 0 ];
+          [ (if has (Rd 1) then d_high else d); spare; rz; p 0 ];
       ]
   in
   let case choices =
@@ -467,15 +469,25 @@ let cases_of_row (row : row) =
           match kind with In_order _ -> true | _ -> false)
         row.operands
     in
+    (* The last two that a guarded row reads are its guard. Elsewhere [d] keeps
+       [c]. *)
+    let computed z values =
+      match List.rev values with
+      | holds :: unless :: sources when is_guarded ->
+          if holds <> unless then rule.f (List.rev sources) else low z
+      | _ -> rule.f values
+    in
     let want x y z =
-      let of_half half = rule.f (List.mapi (source ~half (x, y, z)) reads) in
+      let of_half half =
+        computed z (List.mapi (source ~half (x, y, z)) reads)
+      in
       if computes_lanes then
         Int64.logor (of_half 0) (Int64.shift_left (of_half 1) 16)
       else of_half 0
     in
     {
       name = String.trim (print [ word line ]);
-      lines = line :: flag;
+      lines = (if is_guarded then [ held; line ] else line :: flag);
       want;
       agrees =
         (let agrees = agrees rule.result.to_float ~error:rule.error in

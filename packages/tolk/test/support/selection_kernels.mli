@@ -68,6 +68,10 @@ type computation = {
 }
 (** The type for what a kernel computes of one element of each source. *)
 
+val changes : (string * (Ops.t -> Ops.t -> Ops.t)) list
+(** [changes] is operations on [x] and [y] that a thread may do over the
+    register of [x], each named by its formula. *)
+
 val computations : computation list
 (** [computations] is every operation on every type, and the pairs of them that
     an instruction may compute at once. *)

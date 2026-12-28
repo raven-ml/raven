@@ -168,6 +168,14 @@ def kernels():
                "neg.f32 %f7, %f1; fma.rn.f32 %f5, %f7, {b}, {c};"):
         for form in forms("f32", op, floats):
             yield computes("f32", form)
+    # What a thread does where a predicate holds, over one of its sources.
+    for guard in ("@%p1", "@!%p1"):
+        for op in ("add.f32 %f1, %f1, {b};", "sub.f32 %f1, %f1, {b};",
+                   "mul.f32 %f1, %f1, {b};",
+                   "fma.rn.f32 %f1, %f1, {b}, {c};"):
+            for form in forms("f32", f"{guard} {op}", floats):
+                yield computes("f32", "setp.lt.f32 %p1, %f1, %f3;"
+                               f"{form} mov.f32 %f5, %f1;")
     for op in ("add.f64 %d5, %d1, {b};", "sub.f64 %d5, %d1, {b};",
                "mul.f64 %d5, %d1, {b};", "fma.rn.f64 %d5, %d1, {b}, {c};",
                "neg.f64 %d7, %d3; fma.rn.f64 %d5, %d1, {b}, %d7;",

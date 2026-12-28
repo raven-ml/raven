@@ -440,9 +440,9 @@ let held_arg ({ Word.kind; _ } as operand) =
   | Special -> constant (i tid)
   (* Both of the first two negated is no instruction. *)
   | Sum_signs "abc" | Sum_signs "ab" -> map i (int_range 0 2)
-  | Signs _ | Sum_signs _ | In_order _ | Bits _ | Compare -> map i field
+  | Signs _ | Sum_signs _ | In_order _ | Bits _ | Compare | When -> map i field
   | Halves -> map i (int_range 0 0xffff)
-  | Bd | B | Signed _ | When | Target -> assert false
+  | Bd | B | Signed _ | Target -> assert false
 
 let waits_agree device =
   let buffers =
@@ -470,6 +470,8 @@ let waits_agree device =
   let numbers = of_words (Array.init given_words (fun k -> 7 * k)) in
   let stale name lines = test name (fun () -> agree lines numbers) in
   let keeps = ins "imad r, r, r, r" [ r 8; r 16; r 12; r 20 ] in
+  (* The predicates hold in every thread of [numbers]. *)
+  let skipped args = ins "fmul r, r, r, when, p" (args @ [ i 1; p 0 ]) in
   group "each line leaves what it does where all wait in full"
     [
       prop ~count:200 "drawn lines" listing (fun (lines, given) ->
@@ -492,6 +494,25 @@ let waits_agree device =
           ins "hsetp2 p, r, r, cmp" [ p 0; r 13; r 12; i 1 ];
           ins "imad r, r, imm, r" [ r 12; r 10; i 1000; rz ];
           ins "imad.wide.u32 r64, r, r, r64" [ r 14; r 10; r 12; rz ];
+        ];
+      stale "a source that no thread reads next"
+        [
+          keeps;
+          skipped [ r 9; r 17; r 12 ];
+          ins "mov r, imm" [ r 12; i 1000 ];
+          ins "imad r, r, r, r" [ r 14; r 15; r 12; rz ];
+        ];
+      stale "a source that no thread reads first"
+        [
+          skipped [ r 9; r 17; r 12 ];
+          ins "imad r, r, r, r" [ r 14; r 15; r 12; rz ];
+        ];
+      stale "a source that no thread reads twice"
+        [
+          skipped [ r 9; r 17; r 12 ];
+          skipped [ r 10; r 18; r 12 ];
+          ins "mov r, imm" [ r 12; i 1000 ];
+          ins "imad r, r, r, r" [ r 14; r 15; r 12; rz ];
         ];
       stale "a source that a sum of float64 reads"
         [

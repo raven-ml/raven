@@ -327,8 +327,12 @@ let run (kernel : Rig_nv_abi.Cubin.kernel) (w : word) : thread -> next =
   | None -> act
   | Some at ->
       let wanted = number at = 0 in
+      let computes = w.row.code.time = Fma in
       fun t ->
-        if known "guard" (condition (at + 1) t) = wanted then act t else Goes_on
+        let holds = condition (at + 1) t in
+        if computes && holds = None then goes forget t
+        else if known "guard" holds = wanted then act t
+        else Goes_on
 
 (* Programs *)
 

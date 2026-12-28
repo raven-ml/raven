@@ -170,22 +170,22 @@ let rec comparison u =
       let b = cconst Dtype.Bool (`Bool false) in
       complement { dt = Bool; a = u; b; holds = equal }
 
-let is_read_once sink =
-  let readers =
+let readers sink =
+  let counts =
     lazy
-      (let readers = Tbl.create 256 in
+      (let counts = Tbl.create 256 in
        let count x =
-         let n = Option.value (Tbl.find_opt readers x) ~default:0 in
-         Tbl.replace readers x (n + 1)
+         let n = Option.value (Tbl.find_opt counts x) ~default:0 in
+         Tbl.replace counts x (n + 1)
        in
        let note u = List.iter count (dedup_nodes (src u)) in
        List.iter note (toposort ~calls:Skip sink);
-       readers)
+       counts)
   in
-  fun x -> Tbl.find_opt (Lazy.force readers) x = Some 1
+  fun x -> Option.value (Tbl.find_opt (Lazy.force counts) x) ~default:0
 
 let in_turn ~by_flags sink =
-  let is_read_once = is_read_once sink in
+  let readers = readers sink in
   let rec are_by_flags u c =
     by_flags u c
     ||
@@ -201,11 +201,7 @@ let in_turn ~by_flags sink =
     (* What [u]'s sides are made of can decide the file it is computed in, and
        its readers have taken it from the one it had. *)
     let by_first p u' = if are_by_flags u' p then Some u' else None in
-    if
-      by_flags u c
-      || (not (are_by_flags u c))
-      || is_held
-      || not (is_read_once c)
+    if by_flags u c || (not (are_by_flags u c)) || is_held || readers c <> 1
     then None
     else
       match (op c, src c) with

@@ -84,8 +84,9 @@ let units time kind arg =
 
 (* Memory is no unit: a thread's accesses are made in their order, on both sides
    of a barrier too. Its asynchronous copies alone are not, so [commit] writes a
-   unit that the barrier reads. A guarded load may leave its register as it was,
-   and what reads the register then waits for who wrote it, as for the load. *)
+   unit that the barrier reads. A guarded instruction may leave its register as
+   it was, and what reads the register then waits for who wrote it, as for the
+   instruction. *)
 let touches = function
   | Mark _ | Align _ | Data _ ->
       { Settle.reads = []; writes = []; closes = true }
@@ -707,7 +708,12 @@ module Make () : S = struct
   let unguarded = field 12 3 7
   let guard = [ operand When [ (15, 1) ]; p 12 ]
 
-  let row ?writes ?(guarded = false) mnemonic time opcode fixed operands =
+  (* A guarded row's result is written over what its register held, which stays
+     where the guard fails. A predicate that an [Alu] row reads is timed as one
+     it computes with ([units]), too soon for a guard. *)
+  let row ?(guarded = false) mnemonic time opcode fixed operands =
+    if guarded && time = Alu then
+      invalid_arg (strf "%s: no guard is timed for it" mnemonic);
     let is_written o =
       match o.Word.kind with Rd _ | Pd | Bd -> true | _ -> false
     in
@@ -717,7 +723,8 @@ module Make () : S = struct
       if guarded then (fixed, operands @ guard)
       else (unguarded :: fixed, operands)
     in
-    Listing.row ?writes ~results ~kind:kind_name mnemonic operands
+    let writes = if guarded && results > 0 then Isa.Over_first else Over_any in
+    Listing.row ~writes ~results ~kind:kind_name mnemonic operands
       { Word.bytes; fixed; time }
 
   (* A predicate that is true, or false, where an instruction takes one that its
@@ -976,24 +983,33 @@ module Make () : S = struct
 
   (* Float32 *)
 
-  let fadd =
-    family sources (fun s ->
+  (* The rows of [keys], and each with the one that does the same under a
+     guard. *)
+  let and_guarded keys row =
+    let rows = family keys (row ~guarded:false) in
+    let pair (_, plain) (_, guarded) = (plain, guarded) in
+    (rows, List.map2 pair rows (family keys (row ~guarded:true)))
+
+  let fadd, guarded_fadd =
+    and_guarded sources (fun ~guarded s ->
         let form, b = as_third s in
-        row "fadd" Fma (form lor 0x021) []
+        row ~guarded "fadd" Fma (form lor 0x021) []
           [ rd (); ra; b; signs [ ("a", ra); ("b", b) ] ])
 
-  let fmul =
-    family sources (fun s ->
+  let fmul, guarded_fmul =
+    and_guarded sources (fun ~guarded s ->
         let form, b = second s in
-        row "fmul" Fma (form lor 0x020) [ bit 86 ] [ rd (); ra; b ])
+        row ~guarded "fmul" Fma (form lor 0x020) [ bit 86 ] [ rd (); ra; b ])
 
   (* [d, a, b, c]: [d = a * b + c], rounded once. The sign of [b] is the
      product's. *)
-  let ffma =
-    family all_sources (fun s ->
+  let ffma, guarded_ffma =
+    and_guarded all_sources (fun ~guarded s ->
         let form, b, c = second_and_third s in
-        row "ffma" Fma (form lor 0x023) []
+        row ~guarded "ffma" Fma (form lor 0x023) []
           [ rd (); ra; b; c; signs [ ("b", b); ("c", c) ] ])
+
+  let guarded_rows = guarded_fadd @ guarded_fmul @ guarded_ffma
 
   let fsetp =
     family sources (fun s ->
@@ -1199,8 +1215,7 @@ module Make () : S = struct
       (pairs load_widths [ false; true ])
       (fun (w, guarded) ->
         let name, code, units = width w in
-        let writes = if guarded then Isa.Over_first else Over_any in
-        row ~writes ~guarded
+        row ~guarded
           (mnemonic ^ "." ^ name)
           Memory opcode (field 73 3 code :: fixed)
           [ rd ~units (); address; offset ])
@@ -1333,6 +1348,7 @@ module Make () : S = struct
         all [ mov; sel; iadd3; iadd_carry; iadd_carried; lop3 ];
         all [ fadd; fmul; fsetp; dadd; dmul; dsetp; hadd2; hmul2 ];
         all [ imad; ffma; dfma; hfma2_f16; hfma2_bf16 ];
+        List.map snd guarded_rows;
         all [ imad_wide ];
         all [ shf ];
         all [ isetp; isetp_ex ];
@@ -2165,6 +2181,40 @@ module Make () : S = struct
     | _, Bfloat16 -> on_bf16 u
     | _ -> None
 
+  (* [where c v x], for a float32 sum, product or multiply-add [v], is [v]'s
+     instruction under a guard, written over [x], where nothing else reads
+     either. Where [v] is read again, every thread computes it anyway. Where [x]
+     is, by a loop's next step too, it would be copied first. Each takes as many
+     instructions as a select, which waits less for [c]. *)
+  let under_guard readers u =
+    let written ~unless c v x =
+      let reads_x r = List.memq x (Ops.src r) in
+      let is_of_x range = Ops.Nodes.mem range (Ops.ranges x) in
+      let ends_here () =
+        readers v = 1
+        && readers x = List.length (List.filter reads_x [ u; c; v ])
+        && List.for_all is_of_x (Ops.Nodes.to_list (Ops.ranges u))
+      in
+      let guarded v =
+        let over row =
+          let guard = [ imm (Bool.to_int unless); general c ] in
+          ins Float32 row ((general x :: Ops.src_without_body v) @ guard)
+        in
+        let held row = List.assq_opt row guarded_rows in
+        Option.map over (Option.bind (row_of v) held)
+      in
+      if Ops.is_elementwise v && (not (Ops.is_literal x)) && ends_here () then
+        Option.bind (on_float v) guarded
+      else None
+    in
+    match (Ops.op u, Ops.src u) with
+    | Op.Where, [ c; a; b ] when Dtype.equal (dtype u) Float32 && lanes u = 1
+      -> (
+        match written ~unless:false c a b with
+        | Some _ as guarded -> guarded
+        | None -> written ~unless:true c b a)
+    | _ -> None
+
   (* Comparisons *)
 
   (* Two integers of 32 bits or fewer, extended to 32, and what the second
@@ -2412,9 +2462,9 @@ module Make () : S = struct
      operands are put side by side instead, by the same rule, where that takes
      fewer lines. A result that something else reads too is computed alone: all
      that it is computed from would be computed twice. *)
-  let by_two sink =
+  let by_two readers =
     let known = Ops.Tbl.create 64 in
-    let is_read_once = Selection.is_read_once sink in
+    let is_read_once x = readers x = 1 in
     let are_alike a b =
       Ops.op a = Ops.op b
       && Dtype.equal (dtype a) (dtype b)
@@ -2498,7 +2548,8 @@ module Make () : S = struct
         copies = List.exists is_copy (Ops.toposort ~calls:Skip sink);
       }
     in
-    let paired = by_two sink in
+    let readers = Selection.readers sink in
+    let paired = by_two readers in
     {
       Lines.name = "NVIDIA";
       as_c = "GPU_RENDERERS=CUDA";
@@ -2509,8 +2560,11 @@ module Make () : S = struct
       reinterpreted;
       computed =
         (fun u ->
-          if is Op.Stack u then Some (packed (dtype u) (paired (Ops.src u)))
-          else computed u);
+          match under_guard readers u with
+          | Some _ as guarded -> guarded
+          | None when is Op.Stack u ->
+              Some (packed (dtype u) (paired (Ops.src u)))
+          | None -> computed u);
       jump;
       own = own places;
     }

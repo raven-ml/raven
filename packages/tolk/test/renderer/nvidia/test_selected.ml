@@ -241,6 +241,56 @@ let extrema =
       equal (list int) ~msg:"imnmx, isetp, sel" [ 1; 0; 0 ]
         (List.map count [ "imnmx"; "isetp"; "sel " ]))
 
+(* The selects and the instructions under a guard in the list of a kernel that
+   stores [xs]. *)
+let selects_and_guards xs =
+  let out k = at (buffer 0 (List.length xs) Float32) (Ops.int k) in
+  let stores = List.mapi (fun k x -> Ops.store (out k) x) xs in
+  let k = sink "guarded" [ Ops.group stores ] in
+  let listed = lines (listing (compile (Lazy.force renderer) k)) in
+  let is_guarded line = contains ", if, " line || contains ", unless, " line in
+  let count f = List.length (List.filter f listed) in
+  [ count (contains "sel "); count is_guarded ]
+
+let floats_loaded n =
+  List.init n (fun k -> Ops.load (at (buffer (k + 1) 1 Float32) (Ops.int 0)) [])
+
+(* What a thread computes of [x] where a condition holds, and has [x] for
+   elsewhere. *)
+let under_guard =
+  let one = Ops.float 1. in
+  let of_two f = match floats_loaded 2 with [ x; y ] -> f x y | _ -> [] in
+  let held (name, change) =
+    test ("the one instruction of " ^ name) (fun () ->
+        let where =
+          of_two (fun x y -> [ Ops.where Ops.O.(x < one) (change x y) x ])
+        in
+        let unless =
+          of_two (fun x y -> [ Ops.where Ops.O.(x < one) x (change x y) ])
+        in
+        equal (list int) [ 0; 1 ] (selects_and_guards where);
+        equal (list int) [ 0; 1 ] (selects_and_guards unless))
+  in
+  let selected name f =
+    test ("a select, where " ^ name) (fun () ->
+        equal (list int) [ 1; 0 ] (selects_and_guards (of_two f)))
+  in
+  let sum x y = Ops.where Ops.O.(x < one) (Ops.add x y) x in
+  group "a value kept but where a condition holds takes"
+    (List.map held changes
+    @ [
+        selected "the sum is read again" (fun x y -> [ sum x y; Ops.add x y ]);
+        selected "the value is read again" (fun x y -> [ sum x y; x ]);
+        selected "both are loaded" (fun x y ->
+            [ Ops.where Ops.O.(x < one) y x ]);
+        selected "one is a constant" (fun x _ ->
+            [ Ops.where Ops.O.(x < one) one x ]);
+        test "two instructions under guards for a power's rare operands"
+          (fun () ->
+            let powers = of_two (fun x _ -> [ Ops.exp2 x ]) in
+            equal (list int) [ 0; 2 ] (selects_and_guards powers));
+      ])
+
 (* A thread that divides ordinary operands reads the lines up to [exit] without
    a jump taken. *)
 let rare_after_exit =
@@ -844,6 +894,7 @@ let () =
          comparisons;
          extrema;
          halves_at_once;
+         under_guard;
          rare_after_exit;
          products_in_turn;
          room_for_groups;

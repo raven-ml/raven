@@ -243,6 +243,9 @@ covers files.
 
 ### Tolk (new)
 
+- With `GPU_RENDERERS=NVIDIA`, float32 arithmetic that `Nx.where` keeps only where
+  a condition holds is skipped elsewhere, as in powers of two. On an RTX 5000 Ada
+  bfloat16 attention over 2048 tokens takes 0.94 of the time.
 - With `GPU_RENDERERS=NVIDIA`, a thread runs as many trips of a loop at once as
   its registers hold, up to 32 values loaded, where it stopped at 8 loads and
   left a loop that stores alone. It waits once for them all. On an RTX 5000 Ada a

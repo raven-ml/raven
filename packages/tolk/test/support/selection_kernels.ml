@@ -340,6 +340,36 @@ let zero_from_one ~above dt =
       let a, b = if above then (one, x) else (x, one) in
       Ops.where (Ops.bitwise_or (Ops.lt a b) (Ops.eq a b)) (like x 0) x)
 
+(* What an operation makes of [x], with [y], one that a thread may do over
+   [x]. *)
+let changes =
+  [
+    ("x + y", fun x y -> Ops.add x y);
+    ("x + 3", fun x _ -> Ops.add x (like x 3));
+    ("x - y", fun x y -> Ops.sub x y);
+    ("y - x", fun x y -> Ops.sub y x);
+    ("x * y", fun x y -> Ops.mul x y);
+    ("x * 3", fun x _ -> Ops.mul x (like x 3));
+    ("x * y + 3", fun x y -> Ops.alu x Mulacc [ y; like x 3 ]);
+    ("x * 3 + y", fun x y -> Ops.alu x Mulacc [ like x 3; y ]);
+    ("y * y + x", fun x y -> Ops.alu y Mulacc [ y; x ]);
+    ("y * y", fun _ y -> Ops.mul y y);
+  ]
+
+(* A [change] of [x] where it is below 1, or where it is not if [otherwise], and
+   [x] elsewhere. *)
+let changed_below ~otherwise (name, change) dt =
+  let side = if otherwise then " unless" else " where" in
+  computation
+    ~named:(side ^ " below 1 " ^ name)
+    Where [ dt; dt ]
+    (function
+      | [ x; y ] ->
+          let below = Ops.lt x (like x 1) in
+          if otherwise then Ops.where below x (change x y)
+          else Ops.where below (change x y) x
+      | _ -> assert false)
+
 (* A selection of [dt] by comparisons of the floats [by], joined and alone. *)
 let select_ordered (name, holds) by dt =
   computation ~named:(" by " ^ name) Where [ by; by; dt; dt ] (function
@@ -522,6 +552,12 @@ let computations =
       on every minimum;
       on every (minimum_by 3);
       on floats (minimum_by 0);
+      List.concat_map
+        (fun otherwise ->
+          List.concat_map
+            (fun change -> on fast (changed_below ~otherwise change))
+            changes)
+        [ false; true ];
       List.concat_map
         (fun orders ->
           on every (repeated_max orders)
