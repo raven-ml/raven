@@ -6147,10 +6147,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
     lanes hold, 4 on CUDA, and the other the rest of the workgroup's 128,
     each padded as above, where tinygrad's 16 lanes across the columns each
     load 16 bytes of a row of their own;
-  - a kernel upcast past those two axes' 16 lanes, as the masked upcasts
-    take a pad's axes whole, is not blocked, nor a sum in 8 bytes;
-  - of the kernels that reduce, only for such a contraction, upcast by
-    nothing before the loop, whose blocked threads, a 64th of its outputs,
+  - a sum in 8 bytes is not blocked;
+  - of the kernels that reduce, only for such a contraction, whose blocked threads, a 64th of its outputs,
     number at least the renderer's `core_threads`, does the upcast loop take
     an axis by 4 before 3 (a map does too, D501); of an
     output axis split into parts that the same operands read, as a

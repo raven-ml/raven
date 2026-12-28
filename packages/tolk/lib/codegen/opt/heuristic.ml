@@ -1170,13 +1170,6 @@ let run_threads ~waste ~lanes n =
   in
   pow2 lanes
 
-(* Whether [k] is upcast by [n] lanes at most, the upcast loop's own: {!block}'s
-   premise, [n] 1 before the loop and 16 after its two upcasts by 4. The masked
-   upcasts, which take a materialised mask's axes whole, break it: blocked, a
-   thread of attention's scores under a mask would hold 8 by 8 outputs for each
-   of its 2 batches of 2 heads, 256. *)
-let upcast_by_loop k n = holds Sint.(K.upcast_size k <= Int n)
-
 (* Whether the axis [axis] of [k], which 4 does not divide, pads to a multiple
    of 4 within [core_waste] of its size: a head of 110 dimensions pads to 112,
    which a GPU's contraction then upcasts by 4 and {!block} blocks, where
@@ -1522,8 +1515,7 @@ let split_reduce k r =
    whose 145 runs of 4 the batch doubles, leaving them one thread, ran at 4 by 3
    or 4 by 4 outputs a thread, 2.5-3.0 TFLOP/s, and blocked, staged, at 27.
    Attention's scores, whose queries the operands that read the heads do not all
-   read, keep 4 by 4, and so does a kernel upcast past its two axes by 4
-   ({!upcast_by_loop}). Unbiased scores, 8 products of 2048 by 64 by 2048, took
+   read, keep 4 by 4. Unbiased scores, 8 products of 2048 by 64 by 2048, took
    970 us blocked in workgroups of 32 threads and 654 in 128.
 
    It blocks only where its threads give each of the target's units
@@ -1612,7 +1604,7 @@ let block ~waste k upcasted =
   let doubling =
     match axes with
     | Some (ra, rb)
-      when (K.ren k).has_local && narrow k && upcast_by_loop k 16
+      when (K.ren k).has_local && narrow k
            && reused k (axis_of k ra)
            && reused k (axis_of k rb) -> (
         match (doubled ra rb, doubled rb ra) with
@@ -1908,27 +1900,27 @@ let staged_product blocking k =
   | _ -> None
 
 (* Whether [k]'s upcasts take an axis by 4 before 3, of a kernel that reduces: a
-   narrow contraction, upcast by nothing yet, whose two output axes, each unread
-   by some operand, would pass {!block}'s guard once upcast by 4, and whose
-   blocked threads, a 64th of its outputs, number at least [core_threads], or
-   which the staged product's tile takes ({!staged_product}, short, on a copy).
-   Of an output axis split in parts, each read by the same operands, as a
-   projection's heads and their width, the innermost part counts, which the
-   upcast loop takes and {!block} doubles. Taken 3 first, such a product holds 4
-   by 3 outputs a thread: on an RTX 5000 Ada float32 products of 163840 rows
-   into 432 to 1920 columns, which 3 divides, ran at 5.3-5.6 TFLOP/s so, and at
-   15-19 blocked; whisper's projections of 1500 frames into its heads and its
-   feed-forward, at 4.1-4.5 so and at 21.7-27.3 staged. A product of 48 rows by
-   1024 columns over 1024, blocked unstaged, kept 768 threads and took 105 us
-   against 76 at 4 by 3. Staged, few threads cost less: it took 17-21 us in the
-   short tile and 28 in the blocked one, and one AION-1 object's 858 rows by 768
-   over 2048, 821 us at 4 by 3, 142 and 130. Unstaged, 858 rows padded to 215
-   runs of 4 leave workgroups of 16 threads, 136 us at 4 by 4 against 97 at 4 by
-   3 over 768, so the threads still bound a product the tile does not take.
-   Short or blocked, the tile sums by the same runs ({!general}), so whether it
-   takes a product follows no units. *)
+   narrow contraction whose two output axes, each unread by some operand, would
+   pass {!block}'s guard once upcast by 4, and whose blocked threads, a 64th of
+   its outputs, number at least [core_threads], or which the staged product's
+   tile takes ({!staged_product}, short, on a copy). Of an output axis split in
+   parts, each read by the same operands, as a projection's heads and their
+   width, the innermost part counts, which the upcast loop takes and {!block}
+   doubles. Taken 3 first, such a product holds 4 by 3 outputs a thread: on an
+   RTX 5000 Ada float32 products of 163840 rows into 432 to 1920 columns, which
+   3 divides, ran at 5.3-5.6 TFLOP/s so, and at 15-19 blocked; whisper's
+   projections of 1500 frames into its heads and its feed-forward, at 4.1-4.5 so
+   and at 21.7-27.3 staged. A product of 48 rows by 1024 columns over 1024,
+   blocked unstaged, kept 768 threads and took 105 us against 76 at 4 by 3.
+   Staged, few threads cost less: it took 17-21 us in the short tile and 28 in
+   the blocked one, and one AION-1 object's 858 rows by 768 over 2048, 821 us at
+   4 by 3, 142 and 130. Unstaged, 858 rows padded to 215 runs of 4 leave
+   workgroups of 16 threads, 136 us at 4 by 4 against 97 at 4 by 3 over 768, so
+   the threads still bound a product the tile does not take. Short or blocked,
+   the tile sums by the same runs ({!general}), so whether it takes a product
+   follows no units. *)
 let product_four_first ~waste ~core_threads k =
-  narrow k && upcast_by_loop k 1
+  narrow k
   &&
   let operands = operands k in
   let reads axis b = indexes (List.nth (K.rngs k) axis) b in
