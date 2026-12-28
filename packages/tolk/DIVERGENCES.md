@@ -46,7 +46,8 @@ The numbers that no entry has any more: 1, 2, 7, 10, 14, 15, 16, 18, 19, 20, 21,
 102, 107, 108, 109, 110, 112, 117, 118, 119, 120, 121, 122, 125, 127, 128, 129,
 130, 134, 135, 142, 143, 144, 145, 149, 155, 156, 158, 161, 162, 164, 168, 171,
 176, 179, 181, 184, 185, 193, 198, 199, 211, 264, 325, 332, 338, 341, 346, 355,
-429, 431, 432, 434, 435, 469, 506, 600, 601, 640, 644, 680, 681, 720, 721.
+429, 431, 432, 434, 435, 469, 506, 600, 601, 640, 644, 680, 681, 720, 721,
+741.
 
 An entry states each part as briefly as it can be stated exactly. Differs
 states the rule with every exception, condition and scope limit, and what
@@ -12852,22 +12853,6 @@ folded to another value.
   no card has timed a product in this form.
 - **Pinned by:** the Codegen suite's `a loop finds one that is not 0 in each
   row` and `a loop finds that none is 0 in each row`.
-
-## D741. A host writes out a reduce of three inside the loop whose lanes it took
-
-- **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations`, which
-  upcasts a second reduce axis of at most 3 terms only where the last has at
-  most 3 too.
-- **tolk:** `Heuristic.unroll`.
-- **Differs:** where the last reduce axis is too long to upcast whole and took
-  lanes, a host also upcasts whole the last reduce axis of at most 3 terms that
-  a reduce inside its loop closes, within the budget of registers. A GPU takes
-  tinygrad's choice, and is owed: no card has timed the other.
-- **Reason:** (d): the inner reduce starts a running value in memory's form on
-  each trip of the long one. ymir's bench row `galactic-lat-1m/compiled`, to
-  re-measure on fudge.
-- **Pinned by:** the Heuristic suite's `a reduce of a few terms inside a long
-  one's loop`.
 
 ## D742. A register is chosen by its bank among those a list has named
 

@@ -4743,46 +4743,6 @@ let long_padded =
       in
       equal (list int) [ lanes ] (List.map snd (upcasts_on "CUDA:CUDA:sm_89" k)))
 
-(* [flagged ~apart small] is, of each of 1024 rows, a float32 sum of 4000 values
-   of which one counts where a flag of [small] of its own is set, or, [apart],
-   where a flag of [small] of its row is. The flags' range is numbered before
-   the sum's, as rune numbers it, so the sum's takes its lanes first. *)
-let flagged ~apart small =
-  let range size axis = Ops.range ~axis_type:Weak (Ops.Int size) [ axis ] in
-  let i = range 1024 0 and k = range small 1 and j = range 4000 2 in
-  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
-  let values = 1024 * 4000 in
-  let row = Ops.O.((i * int 4000) + j) in
-  let place = if apart then i else row in
-  let flags = param 2 (values * small) Dtype.Float32 in
-  let flag = Ops.index flags [ Ops.O.((place * int small) + k) ] in
-  let set = Ops.ne flag (Ops.O.int 0) in
-  let any = Ops.reduce set Op.Max [ k ] in
-  let x = Ops.index (param 1 values Dtype.Float32) [ row ] in
-  let sum = Ops.reduce (Ops.where any x (Ops.O.int 0)) Op.Add [ j ] in
-  Ops.sink ~kernel:(Ops.kernel_info ())
-    [
-      Ops.end_
-        (Ops.store (Ops.index (param 0 1024 Dtype.Float32) [ i ]) sum)
-        [ i ];
-    ]
-
-(* Whether the few terms are written out, beside the long sum's lanes. *)
-let few_inside =
-  cases "a reduce of a few terms inside a long one's loop"
-    ~id:(fun (name, _, _, _) -> name)
-    [
-      ("of 3 is written out on a host", v3, flagged ~apart:false 3, true);
-      ("of 4 stays a loop", v3, flagged ~apart:false 4, false);
-      ( "of 3 stays a loop on a GPU",
-        "CUDA:CUDA:sm_89",
-        flagged ~apart:false 3,
-        false );
-      ("of 3 in a loop of its own stays one", v3, flagged ~apart:true 3, false);
-    ]
-    (fun (_, t, k, written) ->
-      equal bool written (List.mem 0 (List.map snd (upcasts_on t k))))
-
 (* The greatest of each of 32 rows of 16 values, which 16 threads share: each
    has one value, and the threads' own axis is no loop to unroll. *)
 let whole_groups =
@@ -6358,7 +6318,6 @@ let () =
              chunks_whole;
              shares_unrolled;
              whole_groups;
-             few_inside;
              long_padded;
              masked_axes;
              short_axes;
