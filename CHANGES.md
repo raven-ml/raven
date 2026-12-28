@@ -250,6 +250,10 @@ covers files.
   sign.
 - A comparison of a float cast to a signed integer no longer folds as if every
   value past the type were its greatest or least: they convert to any.
+- On CPUs, the last sum or maximum of lanes for each of two or more outputs
+  runs on vectors, as the error norms of a solver do. On one core of a Core
+  Ultra 5 235 an L-BFGS minimisation over 64 unknowns takes 0.93 of the time and
+  the gradients of a depthwise convolution 0.92.
 - A sum or a maximum of weak integers, those of ranges and sizes, no longer
   wraps at 32 bits: it computes at the width its bounds need, as other weak
   integers do.

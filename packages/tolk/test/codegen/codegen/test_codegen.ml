@@ -7420,9 +7420,7 @@ let reduces_lanes_in_order ren run k =
   let x = laned_elements k in
   let prg = Codegen.to_program (laned_reduction k) ren in
   let stored = Array.map (fun v -> (v :> Dtype.const)) in
-  equal
-    (array Dtypes.const)
-    (laned_in_order ren k x)
+  equal (array Dtypes.const) (laned_in_order ren k x)
     (stored (List.assoc 0 (run prg [ (1, x) ])))
 
 (* The product [t] where a flag holds, one for each element of [a] or of [b],
@@ -7681,6 +7679,20 @@ let multiply_adds =
           in
           let vectors = Vectors.v (Lazy.force host) in
           is_none (Vectors.operation vectors Ops.O.(rows + loaded)));
+      test "an operation on the rows of a value is one on their lanes in order"
+        (fun () ->
+          let x = Shape.param ~shape:[ Int 6 ] 1 Dtype.Float32 in
+          let load i = Ops.load (Ops.index x [ Ops.int i ]) [] in
+          let columns =
+            Shape.reshape (Shape.stack (List.init 6 load)) [ Int 3; Int 2 ]
+          in
+          let rows = Shape.permute columns [ 1; 0 ] in
+          let row i = Ops.index rows [ Ops.int i ] in
+          let of_loads l = Shape.stack (List.map load l) in
+          let vectors = Vectors.v (Lazy.force host) in
+          equal (option Uops.uop)
+            (Some Ops.O.(of_loads [ 0; 2; 4 ] + of_loads [ 1; 3; 5 ]))
+            (Vectors.operation vectors Ops.O.(row 0 + row 1)));
       cases "a host product under a mask adds no term in one lane"
         ~id:(fun ((name, _), (flags, _)) -> name ^ ", " ^ flags)
         (List.concat_map
@@ -7753,7 +7765,8 @@ let multiply_adds =
           let y = 1. +. 0x1p-12 in
           let x = float_values [| -.(1. +. 0x1p-11); 1.; y; y |] in
           let prg = Codegen.to_program (laned_reduction k) (Lazy.force ren) in
-          equal (array Dtypes.value) [| `Float 0x1p-24 |]
+          equal (array Dtypes.value)
+            [| `Float 0x1p-24 |]
             (List.assoc 0 (Run.on_host prg [ (1, x) ])));
       group "a reduction combines its lanes in the order stated"
         (List.map
@@ -9220,7 +9233,7 @@ let in_vectors n prg =
     (List.filter (fun l -> l > host_lanes) (vector_types (source prg)))
 
 (* A sum of the two high nibbles of each pair of bytes, its output axis of 3
-   upcast whole and its reduce unrolled: a body of 6 lanes. *)
+   upcast whole and its reduce unrolled: 6 lanes, added as 2 rows of 3. *)
 let six_lanes_kernel () =
   let open Ops.O in
   let out = Shape.param ~shape:[ Int 3 ] 0 Uint8 in
@@ -10360,10 +10373,14 @@ let vectors =
         (per_row
            ~only:(fun row -> compiles row && computes_on_vectors row)
            applies_operations_to_vectors_of_lanes);
-      test "a host program of 6 lanes computes one vector" (fun () ->
+      test "a host sum of 2 rows of 3 lanes computes a vector of 6 and one of 3"
+        (fun () ->
           let k = six_lanes_kernel () in
           let c = in_c k and prg = for_host k in
-          in_vectors 6 c;
+          equal
+            (slist (triple op_w int int) compare)
+            [ (Op.Shr, 6, 1); (Op.Cast, 3, 3); (Op.Add, 3, 1) ]
+            (vector_operations (Ops.src (Ops.nth c 1)));
           let bytes = Array.map (fun b -> `Int (Bigint.of_int b)) in
           equal (array Dtypes.value)
             (bytes [| 0x1 + 0x2; 0xf + 0x0; 0x7 + 0x8 |])

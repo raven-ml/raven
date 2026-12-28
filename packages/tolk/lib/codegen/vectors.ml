@@ -62,10 +62,11 @@ let sum_in_lanes dt xs =
    that move into a vector as a literal, memory or registers do: constants,
    loads, an accumulator's in register memory among them, lanes of vectors and
    elementwise operations, whose lanes are their own, through reshapes,
-   expansions, which repeat their source's lanes, permutations and stacks. So do
-   places, whatever computes them. [Codegen.index_lanes] walks the same views
-   but stacks, and indexes whatever they show, where these lanes are [None] for
-   a value that does not move into a vector. *)
+   expansions, which repeat their source's lanes, permutations, stacks and rows,
+   which an index of the first axes alone picks. So do places, whatever computes
+   them. [Codegen.index_lanes] walks the same views but stacks and rows, and
+   indexes whatever they show, where these lanes are [None] for a value that
+   does not move into a vector. *)
 let rec lanes_of ~any x =
   match (op x, shape x) with
   | _, [] when any x || is_literal x || is Op.Load x || is Op.Index x ->
@@ -87,6 +88,16 @@ let rec lanes_of ~any x =
       Option.map permuted (lanes_of ~any (nth x 0))
   | _, [ Int n ] when is_elementwise x ->
       Some (List.init n (fun k -> Lanes.at x [ k ]))
+  | Op.Index, row
+    when all_known (shape (nth x 0))
+         && List.for_all is_literal (List.tl (src x)) ->
+      let source = nth x 0 and is = List.tl (src x) in
+      let n = Helpers.prod (Lanes.sizes row)
+      and sizes = List.take (List.length is) (Lanes.sizes (shape source)) in
+      let place at i size = (at * size) + Dtype.Value.to_int (vmax i) in
+      let first = List.fold_left2 place 0 is sizes * n in
+      let lanes l = List.take n (List.drop first l) in
+      Option.map lanes (lanes_of ~any source)
   | _ -> None
 
 (* Whether [x] is a place, a weak integer. A weak float has fractions to
