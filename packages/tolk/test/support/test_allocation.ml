@@ -207,6 +207,15 @@ let () =
              broken_on_eight ~sub:"no dearer to evict"
                (over_one_that_left ~between:40 ~result:0 ())
                (allocated_over ~between:40 ()));
+         test "a copy left between registers that are one is found" (fun () ->
+             let s = set (name 0) 3 in
+             let d = Isa.copy ~reg:(name 1) s in
+             let before = [ s; d; store d ] in
+             let s = set (Isa.reg 0) 3 in
+             on_eight before [ s; Ops.v Op.Noop; store s ];
+             let d = Isa.copy ~reg:(Isa.reg 1) s in
+             broken_on_eight ~sub:"which could be one with it" before
+               [ s; d; store d ]);
          test "a slot is of one register" (fun () ->
              let after = allocated_over () in
              broken_on_eight ~sub:"which is not one with it"

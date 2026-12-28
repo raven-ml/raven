@@ -707,18 +707,39 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
   let is_rewritten ns =
     List.compare_length_with (List.concat_map (lines_with writes) ns) 1 > 0
   in
+  (* A copy of one of [ns'] leaves both with one value, so it is no such
+     write. *)
   let is_written_over ns ns' =
     let is_at i =
       let u = lines.(i).before in
+      let is_between =
+        Isa.is_copy u && List.exists (fun r -> List.mem (one r) ns') (read u)
+      in
       let is_result { r; k; _ } = k = 0 && List.mem (one r) ns in
       let others =
         if List.exists is_result (written u) then snd (over u) else []
       in
       let beside = List.map one (others @ defined u) in
-      List.exists (fun n -> Ints.mem n live_after.(i) || List.mem n beside) ns'
+      let is_held n = Ints.mem n live_after.(i) || List.mem n beside in
+      (not is_between) && List.exists is_held ns'
     in
     List.exists is_at (List.concat_map (lines_with writes) ns)
   in
+  let is_alone n = List.compare_length_with (snd (Hashtbl.find runs n)) 1 = 0 in
+  let judge_copy i l =
+    match (read l.before, defined l.before) with
+    | [ s ], [ d ] when Isa.is_copy l.before && not (is_merged l) ->
+        let n = one s and n' = one d in
+        if
+          n <> n' && is_alone n && is_alone n'
+          && same_choices (allowed s) (allowed d)
+          && not (is_written_over [ n ] [ n' ] || is_written_over [ n' ] [ n ])
+        then
+          broken "line %d copies r%d into r%d, which could be one with it" i
+            (name s) (name d)
+    | _ -> ()
+  in
+  Array.iteri judge_copy lines;
   let length n = List.length (List.hd (fst (Hashtbl.find runs n))) in
   let join l =
     let u = l.before in
@@ -789,9 +810,6 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
      that are stored in one slot are one, and those that are one in no two. *)
   let slot_of = Hashtbl.create 16 and stored_in = Hashtbl.create 16 in
   let judge_slot i n place =
-    let is_alone n =
-      List.compare_length_with (snd (Hashtbl.find runs n)) 1 = 0
-    in
     let named n = name (Hashtbl.find registers n) in
     let is_one n' = List.mem n' (steps_of n) in
     let judge_one n' =

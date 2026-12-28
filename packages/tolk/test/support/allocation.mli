@@ -38,6 +38,8 @@
       where it is sure: not at the start of a loop, of a value that a line
       writes before one reads it, of a place that another file stores in, nor of
       an operand that its instruction reads from memory.
+    - {b Copies.} No copy is left between two registers of one unit each that
+      {!Tolk.Regalloc} says are one.
     - {b Slots.} Registers of one unit that are stored in one slot are one, by
       the rule that {!Tolk.Regalloc} states for a result and the operand it is
       written over, and those that are one are stored in no two.
