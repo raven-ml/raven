@@ -580,10 +580,13 @@ module System : sig
       [B δ = −f x] with [linear] and backtracks by halving to Li and Fukushima's
       derivative-free decrease test,
       [|f (x + α δ)| ≤ (1 + η_k) |f x| − σ |α δ|²] with [η_k = 1 / (k + 1)²] and
-      [σ = 10⁻⁴], which short steps always meet. {b Cost.} [n] evaluations for
-      the differences, [n] the size of the vector, then one per trial; it keeps
-      the [n × n] matrix [B], so it suits up to some hundreds of unknowns, and
-      converges superlinearly near a simple zero. *)
+      [σ = 10⁻⁴], which short steps always meet. The test weighs [f] against the
+      square of a step, two units, and refuses even a step onto the zero where
+      [σ |α δ|²] exceeds [(1 + η_k) |f x|]: state [f] and [x] so that [x] is of
+      order 1 and [f]'s slopes are of order 1 or more. {b Cost.} [n] evaluations
+      for the differences, [n] the size of the vector, then one per trial; it
+      keeps the [n × n] matrix [B], so it suits up to some hundreds of unknowns,
+      and converges superlinearly near a simple zero. *)
 
   val anderson : memory:int -> 'x t
   (** [anderson ~memory] is for a fixed point [x = g x] stated as the residual
