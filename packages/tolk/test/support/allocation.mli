@@ -30,12 +30,17 @@
       fill where another that could leave instead is wanted later, by a line
       that reads it or the end of a loop whose next trip does, and is no dearer
       to put out. Each costs a fill, and one that the innermost loop around the
-      line writes a store too, until it is put out there. Where no loop is
-      around, the list stands for it. This is judged where one unit is placed,
-      as which places a longer run could take instead is not seen, and where it
-      is sure: not at the start of a loop, of a value that a line writes before
-      one reads it, of a place that another file stores in, nor of an operand
-      that its instruction reads from memory.
+      line writes, itself or by a register that is one with it, a store too,
+      until one of them is put out there. Where no loop is around, the list
+      stands for it. One wanted more than twice as late is always the better, as
+      a fill and a store are twice a fill. This is judged where one unit is
+      placed, as which places a longer run could take instead is not seen, and
+      where it is sure: not at the start of a loop, of a value that a line
+      writes before one reads it, of a place that another file stores in, nor of
+      an operand that its instruction reads from memory.
+    - {b Slots.} Registers of one unit that are stored in one slot are one, by
+      the rule that {!Tolk.Regalloc} states for a result and the operand it is
+      written over, and those that are one are stored in no two.
     - {b Finished lists.} A program's list holds {{!Tolk.Isa.is_line}lines}
       alone, and every register that an instruction one reaches defines is
       physical. *)

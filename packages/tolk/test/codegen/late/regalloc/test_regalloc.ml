@@ -539,6 +539,17 @@ let moved_on =
   in
   [ Loop (Constant 0, [ once; Loop (Constant 0, inner) ]) ]
 
+(* An accumulator leaves its register in the inner loop. After it, the outer one
+   sets the accumulator over a value that leaves too, where the trip's count is
+   wanted a line later. *)
+let set_over_one_that_left =
+  let shift = Shift (Shl, 0, 0) in
+  let inner =
+    [ Divide_free (1, 0); Step (Add, 0, 0); Divide_free (0, 3); Write 3; shift ]
+  in
+  let set = [ Select (2, 1, 1, 0); Set (0, 0) ] in
+  [ Loop (Constant 0, Loop (Constant 0, inner) :: Imm 0 :: shift :: set) ]
+
 (* Whether a copy is into the register that one before it is from. *)
 let rec is_chain = function
   | (from, _) :: rest ->
@@ -546,7 +557,9 @@ let rec is_chain = function
   | [] -> false
 
 let runs_the_same ?banks name machine =
-  prop name ~count:400 ~examples:[ subtracted_from; changing_places; moved_on ]
+  prop name ~count:400
+    ~examples:
+      [ subtracted_from; changing_places; moved_on; set_over_one_that_left ]
     nests (fun nest ->
       let after = allocated ?banks machine (list_of machine nest) in
       let has p = List.exists (exists p) nest in

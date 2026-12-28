@@ -98,6 +98,9 @@ let ins ?lanes ?dtype reg name u srcs =
 let set reg k = Ops.ins ~regs:[ reg ] (i32 k) "imm" []
 let store u = Ops.ins ~dtype:Void u "use" []
 
+(* [n] lines that read [u], each its own. *)
+let reads_of u n = List.init n (fun k -> store (Ops.after u [ Ops.int k ]))
+
 (* [x] is written before a branch and in it, by the second and third results.
    Threads that part there also name where they meet. *)
 let branch ~meets before after =
@@ -117,9 +120,63 @@ let branch ~meets before after =
   (lines, x, x')
 
 let on_eight = Allocation.check ~sets_flags:Toy.sets_flags (Toy.isa eight) ~move
-let fill k r = (Toy.isa eight).fill k (Isa.reg r)
-let spill k r = (Toy.isa eight).spill k (Isa.reg r)
+let fill_of k p = (Toy.isa eight).fill k p
+let spill_of k p = (Toy.isa eight).spill k p
+let fill k r = fill_of k (Isa.reg r)
+let spill k r = spill_of k (Isa.reg r)
 let broken_on_eight = broken_by on_eight
+
+(* A loop whose values share three registers, the first named by 0. That one
+   leaves for the frame early in each trip. Later [x] leaves, where [other] is
+   wanted a line after it and [between] more, and the register named by [result]
+   is then written over [x]. *)
+let over_one_that_left ?(between = 0) ~result () =
+  let name = name ~among:(List.take 3 (List.drop 1 units)) in
+  let body i =
+    let value k =
+      let c = Toy.imm (i32 (k + 1)) in
+      (c, ins (name k) "MAX" i [ c ])
+    in
+    let line (c, x) = [ c; x ] in
+    let other = value 1 and first = value 0 in
+    let a = value 2 and b = value 3 in
+    let x = value 4 and c = value 5 and d = value 6 in
+    let one = Toy.imm (i32 1) in
+    let last = ins (name result) "SUB" (snd x) [ one ] in
+    let read = List.map (fun (_, x) -> store x) in
+    List.concat_map line [ other; first; a; b ]
+    @ read [ a; b; other; first ]
+    @ List.concat_map line [ x; c; d ]
+    @ read [ c; d ]
+    @ [ one; last ] @ reads_of i between @ read [ other ]
+    @ [ store last ]
+  in
+  let lines = Toy.counted eight ~id:(-50) 2 body in
+  let ready = Isa.before_allocation (Toy.isa eight) in
+  Codegen.line_rewrite lines ready (Isa.linear_ctx lines)
+
+(* That loop's allocation, with [between] reads of its count in the register
+   that holds it, where [first] and [x] are one. *)
+let allocated_over ?(between = 0) () =
+  let before = over_one_that_left ~result:0 () in
+  let ctx = Isa.linear_ctx before in
+  let after = Regalloc.allocate ~threads:1 (Toy.isa eight) ctx before in
+  let count = Isa.rdef (List.find (is_named "ADD") after) in
+  let line u =
+    if is_named "SUB" u then u :: reads_of count between else [ u ]
+  in
+  List.concat_map line after
+
+(* [after] with the second store in a slot, and the second fill, of slot [k]. *)
+let second_in k after =
+  let second name = List.nth (List.filter (is_named name) after) 1 in
+  let store = second "spill" and load = second "fill" in
+  let moved u =
+    if u == store then spill_of k (Isa.rdef (List.hd (Ops.src_without_body u)))
+    else if u == load then fill_of k (Isa.rdef u)
+    else u
+  in
+  List.map moved after
 
 let () =
   exit
@@ -138,6 +195,26 @@ let () =
          test "an eviction where a register is free is found" (fun () ->
              let before, _ = allocated 12 and _, after = allocated 4 in
              broken ~sub:"is free" before after);
+         test "a value whose register left in the loop costs no store again"
+           (fun () ->
+             let after = allocated_over () in
+             on_eight (over_one_that_left ~result:0 ()) after;
+             broken_on_eight ~sub:"no dearer to evict"
+               (over_one_that_left ~result:7 ())
+               (second_in 100 after));
+         test "one wanted more than twice as late is the better to evict"
+           (fun () ->
+             broken_on_eight ~sub:"no dearer to evict"
+               (over_one_that_left ~between:40 ~result:0 ())
+               (allocated_over ~between:40 ()));
+         test "a slot is of one register" (fun () ->
+             let after = allocated_over () in
+             broken_on_eight ~sub:"which is not one with it"
+               (over_one_that_left ~result:7 ())
+               after;
+             broken_on_eight ~sub:"in another slot"
+               (over_one_that_left ~result:0 ())
+               (second_in 100 after));
          test "a group's threads have the registers it leaves them" (fun () ->
              let files general = (Toy.isa (machine general)).files 1 in
              let isa = Toy.isa (machine 12) in

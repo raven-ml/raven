@@ -468,6 +468,20 @@ let computed ~constants written units lines =
   settle ();
   held
 
+(* Of what the operands hold, what a result may be written over, each operand
+   apart, and what of the others it may not. *)
+let written_over writes held =
+  let without ps = List.filter (fun p -> not (List.memq p ps)) in
+  match (writes, held) with
+  | Isa.Over_first, first :: rest ->
+      ([ first ], without first (List.concat rest))
+  | Over_either, first :: second :: rest ->
+      ([ first; second ], without (first @ second) (List.concat rest))
+  | Over_first_alone, first :: rest -> ([ first ], List.concat rest)
+  | Apart, read -> ([], List.concat read)
+  | Over_any, read -> (read, [])
+  | _ -> ([], [])
+
 let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
     ~move before after =
   check_compares before;
@@ -626,25 +640,6 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
   let here = ref 0 in
   let left_at = Hashtbl.create 16 in
   let left_line n = Option.value (Hashtbl.find_opt left_at n) ~default:(-1) in
-  (* What the line [i] writes may be one unit with an operand that it is written
-     over, which nothing reads after it, as the steps of a sum are. It has then
-     left where that did. *)
-  let left_with i u =
-    let over =
-      match (isa.writes u, List.map held_in (operands u)) with
-      | (Isa.Over_first | Over_first_alone), first :: _ -> first
-      | Over_either, first :: second :: _ -> first @ second
-      | Over_any, read -> List.concat read
-      | _ -> []
-    in
-    let ends n = not (Ints.mem n live_after.(i)) in
-    let last l n = Int.max l (left_line n) in
-    let l = List.fold_left last (-1) (List.filter ends (List.map one over)) in
-    let note r =
-      Hashtbl.replace left_at (one r) (Int.max l (left_line (one r)))
-    in
-    if l >= 0 then List.iter note (defined u)
-  in
   let in_home p n = Hashtbl.find_opt homes n = Some p in
   (* The units that the run of the register [n] leaves where it is placed with
      [n] in [p]. *)
@@ -702,6 +697,54 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
       List.iter (note writes) (defined l.before)
     end
   done;
+  (* The registers that are one with each: a result with the operand that it is
+     written over, as the steps of a sum are. Their runs are of one length. One
+     of the two is written again, and neither while the other is still to be
+     read. *)
+  let steps = Hashtbl.create 16 in
+  let steps_of n = Option.value (Hashtbl.find_opt steps n) ~default:[ n ] in
+  let over u = written_over (isa.writes u) (List.map held_in (operands u)) in
+  let is_rewritten ns =
+    List.compare_length_with (List.concat_map (lines_with writes) ns) 1 > 0
+  in
+  let is_written_over ns ns' =
+    let is_at i =
+      let u = lines.(i).before in
+      let is_result { r; k; _ } = k = 0 && List.mem (one r) ns in
+      let others =
+        if List.exists is_result (written u) then snd (over u) else []
+      in
+      let beside = List.map one (others @ defined u) in
+      List.exists (fun n -> Ints.mem n live_after.(i) || List.mem n beside) ns'
+    in
+    List.exists is_at (List.concat_map (lines_with writes) ns)
+  in
+  let length n = List.length (List.hd (fst (Hashtbl.find runs n))) in
+  let join l =
+    let u = l.before in
+    let onto d = function
+      | [ s ] ->
+          let ns = steps_of (one s) and ns' = steps_of (one d) in
+          let is_step =
+            is_rewritten ns
+            || (Isa.is_over_first (isa.writes u) && is_rewritten ns')
+          in
+          if
+            is_step
+            && (not (List.mem (one d) ns))
+            && length (one s) = length (one d)
+            && same_choices (allowed s) (allowed d)
+            && not (is_written_over ns ns' || is_written_over ns' ns)
+          then
+            let all = ns @ ns' in
+            List.iter (fun n -> Hashtbl.replace steps n all) all
+      | _ -> ()
+    in
+    match List.filter (fun d -> d.k = 0) (written u) with
+    | [ d ] when not (is_merged l) -> List.iter (onto d.r) (fst (over u))
+    | _ -> ()
+  in
+  Array.iter join lines;
   let first_in (first, last) table n =
     List.find_opt (fun i -> first <= i && i <= last) (lines_with table n)
   in
@@ -740,6 +783,35 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
     let run = snd (Hashtbl.find runs n) in
     let at = List.assoc n run in
     List.filter_map (fun (n', at') -> if at' = at then Some n' else None) run
+    |> List.concat_map steps_of
+  in
+  (* Each unit has a slot of its own. So of the registers of one unit, those
+     that are stored in one slot are one, and those that are one in no two. *)
+  let slot_of = Hashtbl.create 16 and stored_in = Hashtbl.create 16 in
+  let judge_slot i n place =
+    let is_alone n =
+      List.compare_length_with (snd (Hashtbl.find runs n)) 1 = 0
+    in
+    let named n = name (Hashtbl.find registers n) in
+    let is_one n' = List.mem n' (steps_of n) in
+    let judge_one n' =
+      if is_alone n' && not (is_one n') then
+        broken "line %d stores r%d in the slot of r%d, which is not one with it"
+          i (named n) (named n')
+    in
+    let judge_two n' =
+      match Hashtbl.find_opt slot_of n' with
+      | Some place' when place' <> place ->
+          broken "line %d stores r%d in another slot than r%d, one with it" i
+            (named n) (named n')
+      | _ -> ()
+    in
+    if is_alone n && not (is_register place) then begin
+      Option.iter judge_one (Hashtbl.find_opt stored_in place);
+      List.iter judge_two (steps_of n);
+      Hashtbl.replace stored_in place n;
+      Hashtbl.replace slot_of n place
+    end
   in
   (* The innermost loop around the line [i] and the outermost, or the list. *)
   let around i =
@@ -750,7 +822,10 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
   (* A register [n] of one unit does not leave the one it is in, [p], where what
      another of its [choices] holds is wanted later and is no dearer to put out:
      surely it costs no store, or [n] surely costs one. A store costs where what
-     it follows is in the loop, and no value from there has been stored. *)
+     it follows is in the loop, and no value from there has been stored. A fill
+     and a store are twice a fill, the most by which two prices differ: what is
+     wanted more than twice as late is the better to put out, whatever either
+     costs. *)
   let judge_choice i what choices (n, p) ~from ~live ~held ~shut =
     let loop, outermost = around i in
     let left_since (first, _) n =
@@ -767,8 +842,10 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
     in
     let costs_none n' = is_constant n' || writes_in loop n' = [] in
     let is_better j n' =
-      (costs_store || costs_none n')
-      && Option.fold (next_wanted from n') ~none:false ~some:(( < ) j)
+      let is_later j' =
+        (j < j' && (costs_store || costs_none n')) || j' - i > 2 * (j - i)
+      in
+      Option.fold (next_wanted from n') ~none:false ~some:is_later
     in
     let is_store c =
       match Hashtbl.find_opt owners (in_register c) with
@@ -856,7 +933,6 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
 
   (* What each branch is skipped with. *)
   let skipped = Tbl.create 8 in
-  let without ps = List.filter (fun p -> not (List.memq p ps)) in
 
   (* A copy between two registers that are one writes nothing: where its source
      was, its result is. *)
@@ -1086,13 +1162,7 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
     (* Definitions *)
     let avoided =
       let units s = Option.fold (Isa.vdef s) ~none:[] ~some:units in
-      match (isa.writes u, List.map units (operands u')) with
-      | Over_first, first :: rest -> without first (List.concat rest)
-      | Over_either, first :: second :: rest ->
-          without (first @ second) (List.concat rest)
-      | Over_first_alone, _ :: rest -> List.concat rest
-      | Apart, read -> List.concat read
-      | _ -> []
+      snd (written_over (isa.writes u) (List.map units (operands u')))
     in
     let judge_results () =
       let given (d, p) = (one d.r, p) in
@@ -1115,8 +1185,7 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
       List.filter is_virtual defs
       |> List.map (fun (d, _) -> d.k)
       |> List.sort_uniq Int.compare |> List.iter judge;
-      List.iter (fun (d, p) -> settle_in ~n:(one d.r) p) defs;
-      left_with i u
+      List.iter (fun (d, p) -> settle_in ~n:(one d.r) p) defs
     in
     let define (d, p) =
       let taken =
@@ -1167,6 +1236,7 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
         | None -> broken "line %d spills a register it does not write" i
       in
       Hashtbl.replace owners place owner;
+      if judge then judge_slot i (fst owner) place;
       (* one into another file's register evicts what was there *)
       if judge && is_register place then begin
         let there _ p' ps = if in_register p' = place then p' :: ps else ps in
