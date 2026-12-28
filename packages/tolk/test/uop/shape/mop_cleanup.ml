@@ -267,7 +267,8 @@ let has outer inner u =
 (* One chain for each rule and each starting shape the law covers. *)
 let named_chains =
   [
-    { start = [ 2; 3; 4 ]; steps = [ Shrink 1; Shrink 2 ] };
+    (* to 2 by 2 by 4, then to 2 by 2 by 3 *)
+    { start = [ 2; 3; 4 ]; steps = [ Shrink 11; Shrink 28 ] };
     { start = [ 2; 3; 4 ]; steps = [ Reshape 0; Reshape 1 ] };
     { start = [ 2; 3; 4 ]; steps = [ Permute 3; Permute 4 ] };
     { start = [ 6 ]; steps = [ Reshape 0 ] };
