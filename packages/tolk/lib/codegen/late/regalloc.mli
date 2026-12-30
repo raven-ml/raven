@@ -109,15 +109,20 @@ val allocate :
     trip takes before it reads them.
 
     The value that leaves is the one whose register is then free for the most
-    lines, up to its next mention, for each instruction that this adds. A fill
-    is one. A store is another where the innermost loop around the line writes
-    the value, or one that shares its register by the rule above, and none of
-    them has left or been filled there yet. After the first, each is priced as a
-    fill alone. Without a loop, the list stands for it. This is the price of a
-    choice: which writes are then stored is said above. A value whose
-    instruction runs again needs no store. What a loop starts with is chosen by
-    what that loop writes. A register of several units takes the place where the
-    least of these prices, over the values there, is greatest.
+    lines, up to its next mention, for each instruction that this adds. The last
+    line of a loop mentions what its next trip reads. A fill is one. A store is
+    another where the innermost loop around the line writes the value, or one
+    that shares its register by the rule above, and none of them has left or
+    been filled there yet. After the first, each is priced as a fill alone.
+    Without a loop, the list stands for it. This is the price of a choice: which
+    writes are then stored is said above. A value whose instruction runs again
+    needs no store. A register of several units takes the place where the least
+    of these prices, over the values there, is greatest. So, but where a loop
+    starts, nothing leaves a place while all that another it could take holds is
+    next mentioned more than twice as late. What a loop starts with is chosen by
+    what that loop writes. The units of a register that it mentions are kept
+    together, the registers in the order of the least price in each, lowest
+    first, and none leaves for a later one.
 
     Raises [Invalid_argument] naming the line if no line ends a range's loop, a
     line that ends a loop reads or writes a register, a line before it reads the

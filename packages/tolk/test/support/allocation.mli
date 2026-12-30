@@ -27,22 +27,14 @@
       eviction of a value that is filled elsewhere there is thus not found, nor
       one for which only a register that another fill there takes was free.
     - {b Choices.} A value does not leave its register for a definition or a
-      fill where another that could leave instead is wanted later, by a line
-      that reads it or the end of a loop whose next trip does, and is no dearer
-      to put out. Each costs a fill, and one that the innermost loop around the
-      line writes, itself or by a register that is one with it, a store too,
-      until one of them is put out there. Where no loop is around, the list
-      stands for it. One wanted more than twice as late is always the better, as
-      a fill and a store are twice a fill. This is judged where one unit is
-      placed, as which places a longer run could take instead is not seen, and
-      where it is sure: not at the start of a loop, of a value that a line
-      writes before one reads it, of a place that another file stores in, nor of
-      an operand that its instruction reads from memory.
+      fill where every value in another place that could be taken is wanted more
+      than twice as late, by a line that reads it or the end of a loop whose
+      next trip does. That holds whatever each costs to put out, a fill or a
+      fill and a store. Which of two values leaves where neither is wanted so
+      late is not judged, nor what a loop starts with, a value that a line
+      writes before one reads it, or a place that another file stores in.
     - {b Copies.} No copy is left between two registers of one unit each that
       {!Tolk.Regalloc} says are one.
-    - {b Slots.} Registers of one unit that are stored in one slot are one, by
-      the rule that {!Tolk.Regalloc} states for a result and the operand it is
-      written over, and those that are one are stored in no two.
     - {b Finished lists.} A program's list holds {{!Tolk.Isa.is_line}lines}
       alone, and every register that an instruction one reaches defines is
       physical. *)

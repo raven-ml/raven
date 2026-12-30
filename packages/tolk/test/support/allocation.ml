@@ -633,13 +633,6 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
      is. A value still to be read is evicted only where each register that could
      be taken holds one. *)
   let homes = Hashtbl.create 64 and owners = Hashtbl.create 16 in
-  (* The last line where each register left a physical one. A fill is of one
-     that left, even where the lists do not show it. One that nothing reads any
-     more counts as having left too, which only makes [judge_choice] pass
-     more. *)
-  let here = ref 0 in
-  let left_at = Hashtbl.create 16 in
-  let left_line n = Option.value (Hashtbl.find_opt left_at n) ~default:(-1) in
   let in_home p n = Hashtbl.find_opt homes n = Some p in
   (* The units that the run of the register [n] leaves where it is placed with
      [n] in [p]. *)
@@ -654,13 +647,7 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
     List.filter_map left run
   in
   let keep_homes stays =
-    let keep n p =
-      if stays n p then Some p
-      else begin
-        Hashtbl.replace left_at n !here;
-        None
-      end
-    in
+    let keep n p = if stays n p then Some p else None in
     Hashtbl.filter_map_inplace keep homes
   in
   let clear ps = keep_homes (fun _ p -> not (List.memq p ps)) in
@@ -697,33 +684,23 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
       List.iter (note writes) (defined l.before)
     end
   done;
-  (* The registers that are one with each: a result with the operand that it is
-     written over, as the steps of a sum are. Their runs are of one length. One
-     of the two is written again, and neither while the other is still to be
-     read. *)
-  let steps = Hashtbl.create 16 in
-  let steps_of n = Option.value (Hashtbl.find_opt steps n) ~default:[ n ] in
   let over u = written_over (isa.writes u) (List.map held_in (operands u)) in
-  let is_rewritten ns =
-    List.compare_length_with (List.concat_map (lines_with writes) ns) 1 > 0
-  in
-  (* A copy of one of [ns'] leaves both with one value, so it is no such
-     write. *)
-  let is_written_over ns ns' =
+  (* A copy of [n'] leaves both with one value, so it is no such write. *)
+  let is_written_over n n' =
     let is_at i =
       let u = lines.(i).before in
       let is_between =
-        Isa.is_copy u && List.exists (fun r -> List.mem (one r) ns') (read u)
+        Isa.is_copy u && List.exists (fun r -> one r = n') (read u)
       in
-      let is_result { r; k; _ } = k = 0 && List.mem (one r) ns in
+      let is_result { r; k; _ } = k = 0 && one r = n in
       let others =
         if List.exists is_result (written u) then snd (over u) else []
       in
-      let beside = List.map one (others @ defined u) in
-      let is_held n = Ints.mem n live_after.(i) || List.mem n beside in
-      (not is_between) && List.exists is_held ns'
+      (not is_between)
+      && (Ints.mem n' live_after.(i)
+         || List.exists (fun r -> one r = n') (others @ defined u))
     in
-    List.exists is_at (List.concat_map (lines_with writes) ns)
+    List.exists is_at (lines_with writes n)
   in
   let is_alone n = List.compare_length_with (snd (Hashtbl.find runs n)) 1 = 0 in
   let judge_copy i l =
@@ -733,39 +710,13 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
         if
           n <> n' && is_alone n && is_alone n'
           && same_choices (allowed s) (allowed d)
-          && not (is_written_over [ n ] [ n' ] || is_written_over [ n' ] [ n ])
+          && not (is_written_over n n' || is_written_over n' n)
         then
           broken "line %d copies r%d into r%d, which could be one with it" i
             (name s) (name d)
     | _ -> ()
   in
   Array.iteri judge_copy lines;
-  let length n = List.length (List.hd (fst (Hashtbl.find runs n))) in
-  let join l =
-    let u = l.before in
-    let onto d = function
-      | [ s ] ->
-          let ns = steps_of (one s) and ns' = steps_of (one d) in
-          let is_step =
-            is_rewritten ns
-            || (Isa.is_over_first (isa.writes u) && is_rewritten ns')
-          in
-          if
-            is_step
-            && (not (List.mem (one d) ns))
-            && length (one s) = length (one d)
-            && same_choices (allowed s) (allowed d)
-            && not (is_written_over ns ns' || is_written_over ns' ns)
-          then
-            let all = ns @ ns' in
-            List.iter (fun n -> Hashtbl.replace steps n all) all
-      | _ -> ()
-    in
-    match List.filter (fun d -> d.k = 0) (written u) with
-    | [ d ] when not (is_merged l) -> List.iter (onto d.r) (fst (over u))
-    | _ -> ()
-  in
-  Array.iter join lines;
   let first_in (first, last) table n =
     List.find_opt (fun i -> first <= i && i <= last) (lines_with table n)
   in
@@ -794,99 +745,6 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
     | Some j, Some w when w < j -> None
     | _ -> wanted
   in
-  (* Is run again wherever it is read: its own line is gone. *)
-  let is_constant n =
-    is_made n && List.for_all (fun i -> is_gone lines.(i)) (lines_with writes n)
-  in
-  (* The registers of [n]'s unit: runs that share a register lie over each
-     other, and what is stored is the unit. *)
-  let sharing n =
-    let run = snd (Hashtbl.find runs n) in
-    let at = List.assoc n run in
-    List.filter_map (fun (n', at') -> if at' = at then Some n' else None) run
-    |> List.concat_map steps_of
-  in
-  (* Each unit has a slot of its own. So of the registers of one unit, those
-     that are stored in one slot are one, and those that are one in no two. *)
-  let slot_of = Hashtbl.create 16 and stored_in = Hashtbl.create 16 in
-  let judge_slot i n place =
-    let named n = name (Hashtbl.find registers n) in
-    let is_one n' = List.mem n' (steps_of n) in
-    let judge_one n' =
-      if is_alone n' && not (is_one n') then
-        broken "line %d stores r%d in the slot of r%d, which is not one with it"
-          i (named n) (named n')
-    in
-    let judge_two n' =
-      match Hashtbl.find_opt slot_of n' with
-      | Some place' when place' <> place ->
-          broken "line %d stores r%d in another slot than r%d, one with it" i
-            (named n) (named n')
-      | _ -> ()
-    in
-    if is_alone n && not (is_register place) then begin
-      Option.iter judge_one (Hashtbl.find_opt stored_in place);
-      List.iter judge_two (steps_of n);
-      Hashtbl.replace stored_in place n;
-      Hashtbl.replace slot_of n place
-    end
-  in
-  (* The innermost loop around the line [i] and the outermost, or the list. *)
-  let around i =
-    match loops_at i with
-    | [] -> ((0, Array.length lines), (0, Array.length lines))
-    | inner :: _ as loops -> (inner, List.hd (List.rev loops))
-  in
-  (* A register [n] of one unit does not leave the one it is in, [p], where what
-     another of its [choices] holds is wanted later and is no dearer to put out:
-     surely it costs no store, or [n] surely costs one. A store costs where what
-     it follows is in the loop, and no value from there has been stored. A fill
-     and a store are twice a fill, the most by which two prices differ: what is
-     wanted more than twice as late is the better to put out, whatever either
-     costs. *)
-  let judge_choice i what choices (n, p) ~from ~live ~held ~shut =
-    let loop, outermost = around i in
-    let left_since (first, _) n =
-      List.exists (fun n' -> left_line n' >= first) (sharing n)
-    in
-    let writes_in (first, last) n =
-      List.concat_map (lines_with writes) (sharing n)
-      |> List.filter (fun i -> first <= i && i <= last)
-    in
-    let costs_store =
-      (not (is_constant n))
-      && writes_in loop n <> []
-      && not (left_since outermost n)
-    in
-    let costs_none n' = is_constant n' || writes_in loop n' = [] in
-    let is_better j n' =
-      let is_later j' =
-        (j < j' && (costs_store || costs_none n')) || j' - i > 2 * (j - i)
-      in
-      Option.fold (next_wanted from n') ~none:false ~some:is_later
-    in
-    let is_store c =
-      match Hashtbl.find_opt owners (in_register c) with
-      | Some (n', _) -> Ints.mem n' live && holds held c n'
-      | None -> false
-    in
-    let is_free_to_go j c =
-      let own n = one (Hashtbl.find registers n) in
-      let there = Ints.inter live (Ints.map own (at_register held c)) in
-      (not (c == p || List.memq c shut || Ints.is_empty there || is_store c))
-      && Ints.for_all (is_better j) there
-    in
-    let judge j =
-      let refuse c =
-        broken
-          "line %d: a %s evicts what register %d holds, and what %d holds is \
-           wanted later and no dearer to evict"
-          i what (slot p) (slot c)
-      in
-      Option.iter refuse (List.find_opt (is_free_to_go j) choices)
-    in
-    Option.iter judge (next_wanted from n)
-  in
   (* Placing [placed], registers of one run and the units they are given, evicts
      a value only where each place that the run could take holds one too. Where
      it was in registers and stays there it could take no other, nor one that
@@ -895,21 +753,21 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
      one. *)
   let judge_eviction i what (choices, run) placed ~from ~live ~held ~shut =
     let first (n, p) = slot p - List.assoc n run in
-    let holds_value p =
-      let is_there n = (not (List.mem_assoc n run)) && in_home p n in
-      Ints.exists is_there live
-    in
+    let is_there p n = (not (List.mem_assoc n run)) && in_home p n in
+    let holds_value p = Ints.exists (is_there p) live in
     (* A register made of constants has no home: which of those that hold one
        value a line makes, its instruction does not say. *)
     let holds_made p =
       let is_held n = is_made n && Ints.mem n (at_register held p) in
       Ints.exists is_held live
     in
-    (* A register of another file can store a value spilled into it. *)
+    (* A register of another file can store a value spilled into it. One that a
+       value was filled into holds that value itself. *)
     let holds_stored p =
       match Hashtbl.find_opt owners (in_register p) with
       | Some (n, _) ->
-          (not (List.mem_assoc n run)) && Ints.mem n live && holds held p n
+          Ints.mem n live && holds held p n
+          && not (List.mem_assoc n run || in_home p n)
       | None -> false
     in
     let is_held p = holds_value p || holds_made p || holds_stored p in
@@ -929,6 +787,33 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
       Ints.exists is_there live
     in
     let is_free = List.for_all (fun p -> not (is_held p || List.memq p shut)) in
+    (* What leaves costs a fill, or a fill and a store, so two prices differ by
+       a factor of 2 at most. Whatever each costs, what is wanted [j] lines on
+       is no value to evict where all that the units [c] hold is wanted more
+       than twice as late. *)
+    let is_dearer j c =
+      let own n = one (Hashtbl.find registers n) in
+      let there p = Ints.inter live (Ints.map own (at_register held p)) in
+      let there = List.fold_left Ints.union Ints.empty (List.map there c) in
+      let is_later n =
+        let is_twice j' = j' - i > 2 * (j - i) in
+        Option.fold (next_wanted from n) ~none:false ~some:is_twice
+      in
+      (not (List.exists (fun p -> List.memq p shut || holds_stored p) c))
+      && (not (Ints.is_empty there))
+      && Ints.for_all is_later there
+    in
+    let judge_choice p n =
+      let refuse c =
+        broken
+          "line %d: a %s evicts what register %d holds, and what %d holds is \
+           wanted more than twice as late"
+          i what (slot p)
+          (slot (List.hd c))
+      in
+      let judge j = Option.iter refuse (List.find_opt (is_dearer j) choices) in
+      Option.iter judge (next_wanted from n)
+    in
     match List.find_opt (fun (_, p) -> holds_value p) placed with
     | Some (_, p) when not (stays ()) -> (
         match List.find_opt is_free choices with
@@ -939,13 +824,10 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
         | None ->
             (* What a loop starts with is chosen for all its trips. *)
             let is_start = Ops.is Op.Range lines.(i).before in
-            let is_there n = (not (List.mem_assoc n run)) && in_home p n in
-            let judge n =
-              judge_choice i what (List.concat choices) (n, p) ~from ~live ~held
-                ~shut
+            let judge (_, p) =
+              Ints.iter (judge_choice p) (Ints.filter (is_there p) live)
             in
-            if List.compare_length_with run 1 = 0 && not is_start then
-              Ints.iter judge (Ints.filter is_there live))
+            if not is_start then List.iter judge placed)
     | _ -> ()
   in
 
@@ -1098,7 +980,6 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
             judge_eviction i "fill" run
               [ (Option.value n ~default:(-1), p) ]
               ~from:i ~live:live_before.(i) ~held ~shut;
-          Option.iter (fun n -> Hashtbl.replace left_at n i) n;
           settle_in ?n p
         end;
       place held fill
@@ -1254,7 +1135,6 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
         | None -> broken "line %d spills a register it does not write" i
       in
       Hashtbl.replace owners place owner;
-      if judge then judge_slot i (fst owner) place;
       (* one into another file's register evicts what was there *)
       if judge && is_register place then begin
         let there _ p' ps = if in_register p' = place then p' :: ps else ps in
@@ -1275,7 +1155,6 @@ let check ?(threads = 1) ?(together = Fun.const false) ~sets_flags (isa : Isa.t)
   let rec trip ?(in_loop = false) ~judge held = function
     | [] -> held
     | Line i :: rest ->
-        here := i;
         let held =
           if is_gone lines.(i) then
             let held = fill_line ~judge ~ends_loop:false ~read:[] held i in

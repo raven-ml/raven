@@ -1132,6 +1132,42 @@ let over_a_sum_read_second () =
   equal int ~msg:"moves in the loop" 0 (count "mov" (in_loop after));
   equal (list int) [ 12; 9 ] (last_stored 2 after)
 
+(* How many stores in slots [lines] has, and in how many slots. *)
+let stores lines =
+  let slot u = if Isa.code u = Some "spill" then Some (Ops.nth u 2) else None in
+  let slots = List.filter_map slot lines in
+  (List.length slots, List.length (List.sort_uniq Ops.compare slots))
+
+(* [x], written twice, leaves its register, and [y] is written over it. Of [y]
+   and [z] one then leaves for [v]: [y] is read four lines on, and [z], which
+   never left, [later]. *)
+let over_one_that_left later =
+  let value slot a b = Ops.ins ~regs:[ vreg slot ] a "away" [ b ] in
+  let write x = Ops.ins ~dtype:Void output "st" [ x ] in
+  let c = made (-1) 7 in
+  let first = value (-2) c c in
+  let x = value (-2) c first and z = value (-4) c c in
+  let y = Ops.ins ~regs:[ vreg (-3) ] x "XOR" [ c ] in
+  let crowd = List.init 3 (fun k -> value (-10 - k) c c) in
+  let v = value (-20) c c in
+  let w = Ops.ins ~regs:[ vreg (-21) ] c "ADD" [ c ] in
+  let read = [ v; w ] @ List.init (later - 4) (Fun.const y) @ [ z ] in
+  stores
+    (allocated few
+       ([ output; c; first; write first; x ]
+       @ crowd @ List.map write crowd @ [ z; y; v; w ] @ List.map write read))
+
+(* A store of [y] was paid where [x] left, so [y] costs a fill, and [z] a store
+   too. [y] leaves, for the slot of [x], where [z] is read less than twice as
+   far ahead. *)
+let price_over_one_that_left =
+  cases "a value written over one that left leaves before one that never did"
+    ~id:(fun (later, _) -> Printf.sprintf "%d lines later" later)
+    [ (5, 1); (7, 1); (9, 2); (20, 2) ]
+    (fun (later, slots) ->
+      equal (pair int int) ~msg:"spills, slots" (2, slots)
+        (over_one_that_left later))
+
 (* [x], written twice, is read by [y] and then by a copy that nothing reads. The
    copy is gone, so [y] is a step of [x]: each leaves its register for the
    values of a [crowd], and both for one slot. *)
@@ -1153,11 +1189,8 @@ let read_by_a_copy_that_is_gone () =
     @ crowd (-20)
     @ [ write y ]
   in
-  let after = allocated few lines in
-  let slot u = if Isa.code u = Some "spill" then Some (Ops.nth u 2) else None in
-  let slots = List.filter_map slot after in
-  equal int ~msg:"spills" 2 (List.length slots);
-  equal int ~msg:"slots" 1 (List.length (List.sort_uniq Ops.compare slots))
+  equal (pair int int) ~msg:"spills, slots" (2, 1)
+    (stores (allocated few lines))
 
 (* [d] is set to [s], which nothing reads there, and then to [e], made before
    that. With the first copy gone, [s] is wanted no more where [e] is made. *)
@@ -1294,6 +1327,45 @@ let two_of_a_run () =
       [ kept; output; x; sum; store_of sum; store_of kept ]
   in
   equal int 0 (count "spill" after)
+
+(* A loop reads the first unit of a pair, then a value from the frame, two in
+   registers, and long after them the pair's second unit. The pair is kept
+   whole, so the value from the frame takes the place of [n], though the second
+   unit is read later. *)
+let kept_whole () =
+  let machine = { few with general = 8 } in
+  let four = List.take 4 (List.drop 2 (Toy.general machine)) in
+  let b = { machine; output; other = []; lines = []; made = 0; buffers = [] } in
+  let x = Isa.reg 7 in
+  let value choices n =
+    let reg = Isa.vreg (-next b) Int32 choices in
+    line b (Ops.ins ~regs:[ reg ] x "ADD" [ i32 n ])
+  in
+  ignore (line b output);
+  ignore (line b x);
+  let reg = Isa.vreg (-next b) Int32 (Toy.aligned 2 four) in
+  let pair = line b (Toy.ins ~lanes:2 ~regs:[ reg ] x "STACK" [ x ]) in
+  let n = value four 1 and u = value four 2 in
+  let t = value (List.drop 3 four) 3 in
+  let trip count =
+    List.iter (write b "st") [ Isa.part pair 0; u; t; n ];
+    List.iter (write b "st") (List.init 20 (Fun.const count));
+    write b "st" (Isa.part pair 1)
+  in
+  counted b (i32 2) trip;
+  let before, after =
+    Allocation.allocate ~sets_flags:Toy.sets_flags (Toy.isa machine)
+      (List.rev b.lines)
+  in
+  equal (list store) (Toy.run before) (Toy.run after);
+  let is_second u =
+    Isa.code u = Some "spill"
+    && Option.equal ( == )
+         (Isa.vdef (List.hd (Ops.src_without_body u)))
+         (Some (Isa.reg 3))
+  in
+  equal int ~msg:"stores of the second unit" 0
+    (List.length (List.filter is_second after))
 
 (* A physical run on a line of its own holds its value from there. *)
 let own_run () =
@@ -1636,6 +1708,7 @@ let units_of_runs =
         physical_run;
       test "two results in one run go together" two_of_a_run;
       test "a physical run on a line of its own is read by unit" own_run;
+      test "a loop starts with a run whole" kept_whole;
       test "a run written over its first operand is moved to it by unit"
         over_first_run;
       test "singles that join runs of one place fit when they can"
@@ -1971,9 +2044,36 @@ let written_beside =
   in
   (0, [ Join [ 0 ]; Run_loop (0, body) ])
 
+(* A run computed over one that left its register is one with it, so to put a
+   unit of it out again costs a fill alone. It leaves for a value of one unit,
+   where another unit is wanted later and costs a store too. *)
+let over_a_run_that_left =
+  ( 0,
+    [ Into (0, 0, 0); Store_run 0; Store_run 0; Single (0, true) ]
+    @ [ Join [ 0; 0; 0; 0 ]; Sub_runs (0, 0); Run_loop (0, []); Unit (0, 0) ]
+    @ [ Sub_runs (8, 0); Predicate 0 ] )
+
+(* The same, where the run left in a loop inside others. *)
+let over_a_run_that_left_in_a_loop =
+  let none = Run_loop (0, []) and single = Single (0, false) in
+  let first = [ Into (0, 0, 0); Store_run 0; single; Join [ 0 ]; single ] in
+  let second =
+    [ Single (0, true); single; single; single; Join [ 0 ] ]
+    @ [ single; single; single; single ]
+  in
+  let body =
+    [ Store_run 0; Store_run 0; none; none; Run_loop (0, first) ]
+    @ [ none; none; Run_loop (0, second) ]
+  in
+  ( 0,
+    [ none; Predicate 0; Run_loop (0, body); Sub_runs (0, 0); Sub_runs (1, 0) ]
+    @ [ Join [ 0; 0; 0 ]; Predicate 0 ] )
+
 let runs_compute_the_same name machine ?(isa = Toy.isa machine) files =
-  prop name ~count:300 ~examples:[ written_beside ] run_nests
-    (fun (own, nest) ->
+  prop name ~count:300
+    ~examples:
+      [ written_beside; over_a_run_that_left; over_a_run_that_left_in_a_loop ]
+    run_nests (fun (own, nest) ->
       let lines = runs_list machine files (own, nest) in
       let before, after =
         Allocation.allocate ~sets_flags:Toy.sets_flags isa lines
@@ -2113,6 +2213,18 @@ let left_after_a_fill =
   in
   (0, before @ [ Single (2, true); Run_loop (0, trip) ])
 
+(* A run is computed over one that left its register, and a unit of it leaves
+   again for a fill that stands earlier. *)
+let left_again_for_a_fill =
+  let none = Run_loop (0, []) in
+  let trip =
+    (Fixed (0, [ 0; 0; 0 ]) :: Into (0, 1, 0) :: List.init 6 (Fun.const none))
+    @ [ Store_run 0 ]
+  in
+  ( 0,
+    [ Run_loop (0, trip); Sub_runs (0, 0); none; Sub_runs (1, 0) ]
+    @ [ Predicate 0; Store_own 0; Join [ 11 ] ] )
+
 let fills_early_law =
   let o = { Toy.predicates = 1; scalars = 0; tokens = 0 } in
   let twelve = { few with general = 12 } in
@@ -2128,7 +2240,12 @@ let fills_early_law =
         nests_across;
       fills_early "a fill of a unit of a run stands so" (Toy.isa twelve)
         ~examples:
-          [ filled_every_trip; filled_where_one_left; left_after_a_fill ]
+          [
+            filled_every_trip;
+            filled_where_one_left;
+            left_after_a_fill;
+            left_again_for_a_fill;
+          ]
         ~covers:[ ("a fill that starts a trip", starts_trip) ]
         (runs_list twelve { units = 12; others = [] })
         run_nests;
@@ -2202,6 +2319,7 @@ let values =
         (fun (trips, expected) -> read_after_loop trips expected);
       test "a constant is made again where it left its register" remade;
       price;
+      price_over_one_that_left;
       test "a loop's constants leave before its running value" running_sum;
       test "they do where the value left its register before the loop"
         running_sum_evicted;

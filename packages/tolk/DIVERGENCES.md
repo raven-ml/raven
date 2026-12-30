@@ -13118,8 +13118,9 @@ folded to another value.
   and was loaded and stored on each trip.
 - **Pinned by:** the Regalloc suite, `a constant leaves before a value read at
   most twice as far ahead`, `a loop's constants leave before its running value`,
-  `they do where the value left its register before the loop` and `a value that a
-  loop only reads leaves before one it writes`; the choices that
+  `they do where the value left its register before the loop`, `a value that a
+  loop only reads leaves before one it writes` and `a value written over one that
+  left leaves before one that never did`; the choices that
   `test/support/allocation.mli` states, which every list of that suite keeps.
 
 ## D755. A loop puts a register back by a copy where another holds its value
