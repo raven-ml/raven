@@ -292,7 +292,7 @@ host/invert_permutation/heuristic	wall_time	batch=16384	n=20	3.441e-07	3.425e-07
 host/log_prob_or_inf/heuristic	alloc_words	exact	52
 host/log_prob_or_inf/heuristic	wall_time	batch=16384	n=20	4.711e-07	4.678e-07 4.685e-07 4.694e-07 4.694e-07 4.696e-07 4.696e-07 4.701e-07 4.702e-07 4.703e-07 4.711e-07 4.712e-07 4.714e-07 4.718e-07 4.719e-07 4.721e-07 4.730e-07 4.731e-07 4.732e-07 4.740e-07 4.755e-07
 host/loop_of_rows/heuristic	alloc_words	exact	52
-host/loop_of_rows/heuristic	wall_time	batch=16384	n=20	3.870e-07	3.860e-07 3.860e-07 3.861e-07 3.862e-07 3.864e-07 3.865e-07 3.865e-07 3.866e-07 3.867e-07 3.868e-07 3.873e-07 3.873e-07 3.874e-07 3.875e-07 3.878e-07 3.884e-07 3.886e-07 3.887e-07 3.891e-07 3.900e-07
+host/loop_of_rows/heuristic	wall_time	batch=8192	n=20	8.614e-07	8.592e-07 8.597e-07 8.603e-07 8.606e-07 8.607e-07 8.612e-07 8.613e-07 8.613e-07 8.614e-07 8.614e-07 8.614e-07 8.618e-07 8.620e-07 8.622e-07 8.627e-07 8.629e-07 8.629e-07 8.630e-07 8.631e-07 8.642e-07
 host/masked_take/heuristic	alloc_words	exact	52
 host/masked_take/heuristic	wall_time	batch=4096	n=20	1.197e-06	1.181e-06 1.183e-06 1.187e-06 1.191e-06 1.191e-06 1.191e-06 1.191e-06 1.192e-06 1.195e-06 1.196e-06 1.199e-06 1.199e-06 1.200e-06 1.201e-06 1.204e-06 1.206e-06 1.207e-06 1.209e-06 1.214e-06 1.217e-06
 host/matmul/heuristic	alloc_words	exact	52
@@ -342,7 +342,7 @@ host/row_sums/heuristic	wall_time	batch=4096	n=20	1.246e-06	1.244e-06 1.245e-06 
 host/rows_flagged/heuristic	alloc_words	exact	52
 host/rows_flagged/heuristic	wall_time	batch=1024	n=20	3.952e-06	3.892e-06 3.899e-06 3.899e-06 3.907e-06 3.915e-06 3.916e-06 3.917e-06 3.925e-06 3.950e-06 3.952e-06 3.952e-06 3.957e-06 3.961e-06 3.963e-06 3.972e-06 3.977e-06 3.978e-06 3.987e-06 4.283e-06 4.526e-06
 host/scaled_norms/heuristic	alloc_words	exact	52
-host/scaled_norms/heuristic	wall_time	batch=512	n=20	1.440e-05	1.428e-05 1.431e-05 1.432e-05 1.432e-05 1.433e-05 1.435e-05 1.436e-05 1.436e-05 1.437e-05 1.440e-05 1.441e-05 1.443e-05 1.444e-05 1.447e-05 1.451e-05 1.468e-05 1.481e-05 1.519e-05 1.818e-05 1.978e-05
+host/scaled_norms/heuristic	wall_time	batch=512	n=20	1.180e-05	1.177e-05 1.178e-05 1.178e-05 1.179e-05 1.179e-05 1.179e-05 1.179e-05 1.179e-05 1.179e-05 1.180e-05 1.180e-05 1.180e-05 1.180e-05 1.181e-05 1.182e-05 1.183e-05 1.185e-05 1.200e-05 1.208e-05 1.222e-05
 host/scatter_add/heuristic	alloc_words	exact	52
 host/scatter_add/heuristic	wall_time	batch=128	n=20	3.970e-05	3.948e-05 3.948e-05 3.950e-05 3.953e-05 3.957e-05 3.966e-05 3.968e-05 3.968e-05 3.968e-05 3.969e-05 3.970e-05 3.980e-05 4.026e-05 4.046e-05 4.058e-05 4.116e-05 4.147e-05 4.157e-05 4.184e-05 4.965e-05
 host/scatter_most/heuristic	alloc_words	exact	52
