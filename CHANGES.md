@@ -1518,6 +1518,8 @@ times each format and level against its vendor.
 
 ### Kaun
 
+- `Loss.softmax_cross_entropy` ignores a class whose target is 0 at a logit of
+  `-∞`, as `softmax_cross_entropy_sparse` does. It returned NaN.
 - `Kaun_hf.local_safetensors dir` reads each tensor from the shard its
   index names. Llama fine-tuning and Qwen4 now use it for local weights.
 - The Llama example reads all parts of a local GGUF checkpoint with

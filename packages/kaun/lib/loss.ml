@@ -73,8 +73,11 @@ let softmax_cross_entropy ?(reduction = `Mean) logits targets =
       (shape_str targets_shape) (shape_str logits_shape);
   let loss c =
     let log_probs = Nx.log_softmax (Nx.cast c logits) in
-    reduce reduction
-      (Nx.neg (Nx.sum ~axes:[ -1 ] (Nx.mul (Nx.cast c targets) log_probs)))
+    let targets = Nx.cast c targets in
+    (* [0 log 0 = 0]: a class of target [0] takes [0] for its log-probability,
+       whose product is NaN at a logit of [-inf]. *)
+    let log_probs = Nx.where (Nx.cast Nx.bool targets) log_probs targets in
+    reduce reduction (Nx.neg (Nx.sum ~axes:[ -1 ] (Nx.mul targets log_probs)))
   in
   Narrow.wide (Nx.dtype logits) { f = loss }
 

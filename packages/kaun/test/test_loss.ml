@@ -361,6 +361,34 @@ let softmax_gradient (((_, _), ((r, _), _)) as case) =
     (Nx.to_array
        (Rune.grad' (fun z -> Loss.softmax_cross_entropy ?reduction:r z t) z))
 
+(* A class of logit -inf has probability 0. By [0 log 0 = 0] it adds nothing
+   where its target is 0, so the loss is that of the classes left, and a
+   positive target there makes the loss infinite. *)
+let excluded_classes =
+  let inf = Float.infinity in
+  [
+    ( "one-hot",
+      ([| 1.; 2.; -.inf |], [| 0.; 1.; 0. |]),
+      ([| 1.; 2. |], [| 0.; 1. |]) );
+    ( "soft",
+      ([| -.inf; 1.; 2.; -.inf |], [| 0.; 0.25; 0.75; 0. |]),
+      ([| 1.; 2. |], [| 0.25; 0.75 |]) );
+    ( "a single class left",
+      ([| -.inf; 3. |], [| 0.; 1. |]),
+      ([| 3. |], [| 1. |]) );
+  ]
+
+let dense_row (z, t) =
+  let row a = Nx.create f64 [| 1; Array.length a |] a in
+  item (Loss.softmax_cross_entropy (row z) (row t))
+
+let excluded_class (_, masked, left) =
+  equal (float (32. *. u *. 4.)) (cross_entropy left) (dense_row masked)
+
+let excluded_target () =
+  equal float_exact Float.infinity
+    (dense_row ([| 1.; 2.; Float.neg_infinity |], [| 0.; 0.5; 0.5 |]))
+
 (* The float32 island *)
 
 (* These rows state the island's result: a narrow loss is its float32 loss cast
@@ -587,6 +615,11 @@ let () =
              prop "has gradient (softmax logits - targets) / n"
                ~examples:(softmax_examples @ softmax_gradient_examples)
                softmax_case softmax_gradient;
+             cases "ignores a class of logit -inf and target 0"
+               ~id:(fun (id, _, _) -> id)
+               excluded_classes excluded_class;
+             test "is infinite at a class of logit -inf and positive target"
+               excluded_target;
              test
                "computes narrow logits in a float32 island cast back to their \
                 dtype"
