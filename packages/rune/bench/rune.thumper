@@ -421,7 +421,7 @@ Bodies/grad-scan-in-a-rule-in-a-total-scope-eager	wall_time	batch=32	n=20	1.538e
 ConvGrad/conv-grad-f32-32x28x28x1-3x3-to-8	alloc_words	exact	4617
 ConvGrad/conv-grad-f32-32x28x28x1-3x3-to-8	wall_time	batch=32	n=20	1.136e-04	1.103e-04 1.109e-04 1.112e-04 1.114e-04 1.120e-04 1.127e-04 1.128e-04 1.131e-04 1.133e-04 1.136e-04 1.136e-04 1.146e-04 1.150e-04 1.150e-04 1.154e-04 1.178e-04 1.208e-04 1.212e-04 1.419e-04 1.970e-04
 ConvGrad/depthwise-grads-jit-f32-8x56x56x64-3x3	alloc_words	exact	819
-ConvGrad/depthwise-grads-jit-f32-8x56x56x64-3x3	wall_time	batch=4	n=20	6.946e-04	6.895e-04 6.905e-04 6.907e-04 6.913e-04 6.918e-04 6.920e-04 6.922e-04 6.928e-04 6.937e-04 6.942e-04 6.950e-04 7.019e-04 7.086e-04 8.019e-04 8.069e-04 9.329e-04 1.022e-03 1.089e-03 1.129e-03 1.943e-03
+ConvGrad/depthwise-grads-jit-f32-8x56x56x64-3x3	wall_time	batch=8	n=20	6.435e-04	6.233e-04 6.246e-04 6.270e-04 6.275e-04 6.283e-04 6.286e-04 6.294e-04 6.328e-04 6.366e-04 6.407e-04 6.462e-04 6.899e-04 7.042e-04 7.083e-04 7.092e-04 7.542e-04 7.553e-04 7.767e-04 1.077e-03 1.459e-03
 ConvGrad/depthwise-input-grad-f32-8x56x56x64-3x3	alloc_words	exact	4889
 ConvGrad/depthwise-input-grad-f32-8x56x56x64-3x3	wall_time	batch=2	n=20	2.677e-03	2.455e-03 2.482e-03 2.513e-03 2.524e-03 2.538e-03 2.562e-03 2.564e-03 2.571e-03 2.620e-03 2.647e-03 2.706e-03 2.729e-03 2.837e-03 2.873e-03 2.900e-03 2.940e-03 3.198e-03 3.213e-03 3.295e-03 7.350e-03
 ConvGrad/depthwise-weight-grad-f32-8x56x56x64-3x3	alloc_words	exact	6023
