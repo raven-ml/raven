@@ -98,6 +98,10 @@ val softmax_cross_entropy :
     log-sum-exp trick, so it is stable at extreme logits. Use
     {!softmax_cross_entropy_sparse} when targets are class indices.
 
+    A class whose target is [0] adds nothing, even at a logit of [-∞], which
+    excludes the class from the softmax. A positive target there makes the loss
+    [∞].
+
     For narrow logits (float16, bfloat16, float8, float4) the log-probabilities
     and the reduction are computed in a float32 island and the result is cast
     back: a half precision log-sum-exp over a large vocabulary biases the
