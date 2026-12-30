@@ -941,7 +941,9 @@ let computed (ren : Renderer.t) sink =
   let sink =
     Coalesce.memory_coalescing sink ren
     (* a stored constant takes the type of its storage, before the next rewrite
-       gives what is still weak a type that its storage may not have *)
+       gives what is still weak a type that its storage may not have.
+       [Symbolic.sym] leaves an index that loads as it is under its gate: here
+       the gate it simplified folds the index, while this is weak *)
     |> rewrite ()
          (concat
             [

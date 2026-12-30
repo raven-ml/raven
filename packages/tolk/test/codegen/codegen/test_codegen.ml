@@ -3092,9 +3092,37 @@ let gathered_at_a_sum () =
   let out = Ops.index (Shape.param ~shape:[ Int 8 ] 0 Float32) [ i ] in
   Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ (Ops.store out x) [ i ] ]
 
+(* [O[a]], a lane for each [a < 3], is the sum over [r < 4] of the elements of
+   [xs] at [8 ids[a] + (3 r + a) // 4] where that quotient is less than 2. *)
+let gathered_below_a_quotient () =
+  let a = Ops.range ~axis_type:Weak (Int 3) [ 0 ] in
+  let r = Ops.range ~axis_type:Weak (Int 4) [ 1 ] in
+  let id = Ops.index (Shape.param ~shape:[ Int 3 ] 1 Int32) [ a ] in
+  let quotient = Ops.O.(((r * int 3) + a) // int 4) in
+  let inside = Ops.O.(quotient < int 2) in
+  let at = Ops.O.((Ops.cast id Weak_int * int 8) + quotient) in
+  let xs = Shape.param ~shape:[ Int 64 ] 2 Float32 in
+  let x = Ops.index xs [ Shape.valid at inside ] in
+  let zero = Ops.float ~dtype:Float32 0. in
+  let sum = Ops.reduce (Ops.where inside x zero) Add [ r ] in
+  let lanes =
+    Opt.Split { axis = 0; amount = 3; target = Upcast; top = false }
+  in
+  let out = Ops.index (Shape.param ~shape:[ Int 3 ] 0 Float32) [ a ] in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[ lanes ] ())
+    [ Ops.end_ (Ops.store out sum) [ a ] ]
+
 let gated_loads =
   group "gated loads"
     [
+      (* below 2, [(3 r + 2) // 4] is [r]: lanes 0 and 1 alone divide *)
+      test "a lane's gate folds the quotient that it bounds" (fun () ->
+          let low =
+            Codegen.full_rewrite_to_sink (gathered_below_a_quotient ()) plain
+          in
+          equal int ~msg:"divisions" 2
+            (count Truncdiv (Ops.toposort ~calls:Skip low)));
       test "a gather at the sum of two loaded indices reads its elements"
         (fun () ->
           let k = gathered_at_a_sum () in
