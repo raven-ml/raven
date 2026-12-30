@@ -2343,6 +2343,23 @@ let test_sliced_grad () =
     (Nx.to_array (Nx.flatten expected))
     (Nx.to_array (Nx.flatten got))
 
+(* Two gathers of a column compile into one read, at [xs[parent[parent[i]],
+   parent[i], 1]]: a sum of two loads, each scaled. *)
+let test_gathered_twice () =
+  Compiled.here ();
+  let parent = Nx.create Nx.int64 [| 7 |] [| 0L; 0L; 0L; 1L; 1L; 2L; 2L |] in
+  let xs =
+    Nx.init f32 [| 7; 7; 4 |] (fun i -> Float.of_int ((7 * i.(0)) + i.(1)))
+  in
+  let f parent xs =
+    let grandparent = Nx.take ~axis:0 parent parent in
+    Nx.take_along_axis ~axis:1
+      (Nx.unsqueeze ~axes:[ 1 ] parent)
+      (Nx.take ~axis:0 grandparent (Nx.slice [ A; A; I 1 ] xs))
+  in
+  let y = Rune.jit T.(tensor @-> tensor @-> returns tensor) f parent xs in
+  equal bits_t (bits (f parent xs)) (bits y)
+
 (* Arguments rebuild their structure; a result of several arrays. *)
 let test_structures () =
   Compiled.here ();
@@ -9792,6 +9809,8 @@ let () =
                "a gather's gradient at a slice of a capture sliced again gives \
                 eager's"
                test_sliced_grad;
+             test "two gathers read as one at two loaded indices"
+               test_gathered_twice;
              test "a scatter into a fresh target holds its result alone"
                test_scatter_held;
              prop ~count:6

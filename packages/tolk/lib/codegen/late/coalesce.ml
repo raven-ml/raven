@@ -12,7 +12,8 @@ open Shape
 
 (* A load in the index runs whatever [valid], so its own index cannot assume it:
    a gather through a pad would read its indices outside the pad. Each load is
-   held while [valid] simplifies the arithmetic around it. *)
+   held while [valid] simplifies the arithmetic around it. The laws order a sum
+   by the loads in it, so the index is simplified again once they are back. *)
 let simplify_valid_load buf start_idx valid =
   let loads =
     List.filter
@@ -27,8 +28,11 @@ let simplify_valid_load buf start_idx valid =
   let sub u = substitute ~calls:Skip ~pass:Fixed_point u held in
   let idx = Symbolic.uop_given_valid (sub valid) (sub start_idx) in
   let idx = release idx held in
-  if idx == start_idx || idx == simplify start_idx then None
-  else Some (index buf [ Shape.valid idx valid ])
+  if idx == start_idx then None
+  else
+    let idx = simplify idx in
+    if idx == simplify start_idx then None
+    else Some (index buf [ Shape.valid idx valid ])
 
 let indexing_simplify =
   Pattern_matcher.v (fun () ->

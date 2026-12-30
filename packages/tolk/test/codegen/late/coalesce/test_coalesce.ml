@@ -1184,6 +1184,19 @@ let indexing_simplify =
                 (case "indices_simplified.golden" cell)
                 (simplify (case "indices_input.golden" cell)));
         ];
+      (* Variables stand for the loads while the gate simplifies the sum, and
+         are ordered otherwise. *)
+      test "leaves a sum of loads that its gate simplifies no further"
+        (fun () ->
+          let i = Ops.range ~axis_type:Weak (Int 7) [ 0 ] in
+          let id at =
+            let ids = Shape.param ~shape:[ Int 7 ] 1 Int32 in
+            Ops.cast (Ops.load (Ops.index ids [ at ]) []) Weak_int
+          in
+          let sum = Shape.simplify Ops.O.(id (id i) + id i) in
+          let inside = Ops.O.(sum < int 64) in
+          let index = at buf (Shape.valid sum inside) in
+          equal Uops.uop index (simplify index));
       (* A load in an index runs whatever the index's gate, so its own index
          keeps its gate. *)
       cases "a gather through a pad reads its indices only inside the pad, at"

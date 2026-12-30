@@ -3079,9 +3079,29 @@ let padded_positive_part () =
   let v = Ops.add (Ops.where inside positive zero) (Ops.int 1) in
   [ Ops.store (Ops.index out [ i ]) v ]
 
+(* [O[i] = xs[ids[ids[i]] + ids[i]]] over [i < 8], each read 0 outside its
+   storage: a gate bounds the sum of two loads. *)
+let gathered_at_a_sum () =
+  let i = Ops.range ~axis_type:Weak (Int 8) [ 0 ] in
+  let read slot dt at =
+    let inside = Ops.O.((at >= int 0) land (at < int 16)) in
+    Ops.index (Shape.param ~shape:[ Int 16 ] slot dt) [ Shape.valid at inside ]
+  in
+  let id at = Ops.cast (read 1 Int32 at) Weak_int in
+  let x = read 2 Float32 Ops.O.(id (id i) + id i) in
+  let out = Ops.index (Shape.param ~shape:[ Int 8 ] 0 Float32) [ i ] in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ (Ops.store out x) [ i ] ]
+
 let gated_loads =
   group "gated loads"
     [
+      test "a gather at the sum of two loaded indices reads its elements"
+        (fun () ->
+          let k = gathered_at_a_sum () in
+          let prg = Codegen.to_program k (Lazy.force host) in
+          let out = List.assoc 0 (Run.on_host prg (Kernel_opts.inputs k)) in
+          equal (list Kernel_opts.write) (Kernel_opts.writes k)
+            (List.mapi (fun i v -> (0, i, v)) (Array.to_list out)));
       test "a pad of a positive part gates its load alone" (fun () ->
           let uops = instructions_of (padded_positive_part ()) in
           equal int ~msg:"selections, the maximum's" 1 (count Where uops);

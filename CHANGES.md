@@ -243,6 +243,9 @@ covers files.
 
 ### Tolk (new)
 
+- `Rune.jit` compiles two gathers it reads as one where one position is loaded
+  at the other, as `xs[parent[parent[i]], parent[i], 1]`. It raised
+  "graph_rewrite does not terminate".
 - An infinity cast to an integer type folds to 0, as a NaN does. It was the
   greatest or the least value of the type that the cast was folded in.
 - A float power of a negative base by an infinite exponent, or by an even one of
