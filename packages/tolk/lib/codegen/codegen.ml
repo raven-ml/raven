@@ -798,7 +798,10 @@ let simplified sink =
   |> rewrite () Simplify.pm_load_collapse
   |> rewrite (Tbl.create 8) (rows ++ Simplify.pm_split_ranges)
   (* [pm_simplify_ranges] reads a store's guards off its index, where these laws
-     put them, and merges ranges only where the quotient and remainder fold *)
+     put them, and merges ranges only where the quotient and remainder fold.
+     They run once ranges are split: [(2 o + i) * 64] distributes only then, and
+     beside the split [r // 23 * 23 + r % 23] would split [r] for its remainder
+     before the sum folds to [r] *)
   |> rewrite () Symbolic.sym
   |> rewrite (Tbl.create 8) Simplify.pm_simplify_ranges
 
