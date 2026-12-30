@@ -449,11 +449,11 @@ minimize-lbfgs-nnls-200/compiled	wall_time	batch=1	n=20	1.595e-02	1.550e-02 1.55
 minimize-lbfgs-nnls-200/eager	alloc_words	exact	11773044
 minimize-lbfgs-nnls-200/eager	wall_time	batch=1	n=20	8.924e-02	8.741e-02 8.835e-02 8.852e-02 8.866e-02 8.883e-02 8.884e-02 8.894e-02 8.907e-02 8.914e-02 8.919e-02 8.928e-02 8.929e-02 8.940e-02 8.963e-02 8.967e-02 8.968e-02 8.969e-02 8.976e-02 8.979e-02 9.015e-02
 minimize-lbfgs-rosenbrock-64/compiled	alloc_words	exact	1104
-minimize-lbfgs-rosenbrock-64/compiled	wall_time	batch=4	n=20	1.811e-03	1.799e-03 1.801e-03 1.804e-03 1.805e-03 1.805e-03 1.809e-03 1.809e-03 1.811e-03 1.811e-03 1.811e-03 1.811e-03 1.812e-03 1.815e-03 1.817e-03 1.817e-03 1.821e-03 1.823e-03 1.825e-03 1.828e-03 1.831e-03
+minimize-lbfgs-rosenbrock-64/compiled	wall_time	batch=4	n=20	1.737e-03	1.732e-03 1.733e-03 1.734e-03 1.735e-03 1.736e-03 1.737e-03 1.737e-03 1.737e-03 1.737e-03 1.737e-03 1.738e-03 1.738e-03 1.738e-03 1.738e-03 1.739e-03 1.741e-03 1.742e-03 1.743e-03 1.744e-03 1.750e-03
 minimize-lbfgs-rosenbrock-64/eager	alloc_words	exact	38497010
 minimize-lbfgs-rosenbrock-64/eager	wall_time	batch=1	n=20	1.661e-01	1.654e-01 1.656e-01 1.657e-01 1.658e-01 1.658e-01 1.658e-01 1.659e-01 1.659e-01 1.661e-01 1.661e-01 1.662e-01 1.662e-01 1.662e-01 1.662e-01 1.663e-01 1.663e-01 1.664e-01 1.664e-01 1.684e-01 1.685e-01
 minimize-lbfgs-rosenbrock-64/grad	alloc_words	exact	1270
-minimize-lbfgs-rosenbrock-64/grad	wall_time	batch=4	n=20	1.860e-03	1.850e-03 1.851e-03 1.852e-03 1.855e-03 1.856e-03 1.856e-03 1.857e-03 1.857e-03 1.859e-03 1.859e-03 1.860e-03 1.862e-03 1.862e-03 1.863e-03 1.863e-03 1.864e-03 1.865e-03 1.866e-03 1.869e-03 1.870e-03
+minimize-lbfgs-rosenbrock-64/grad	wall_time	batch=4	n=20	1.780e-03	1.775e-03 1.775e-03 1.776e-03 1.778e-03 1.778e-03 1.779e-03 1.779e-03 1.780e-03 1.780e-03 1.780e-03 1.781e-03 1.781e-03 1.781e-03 1.782e-03 1.782e-03 1.783e-03 1.785e-03 1.786e-03 1.792e-03 1.793e-03
 minimize-lm-exponential-200/compiled	alloc_words	exact	1362
 minimize-lm-exponential-200/compiled	wall_time	batch=64	n=20	8.235e-05	8.196e-05 8.204e-05 8.207e-05 8.209e-05 8.210e-05 8.211e-05 8.215e-05 8.217e-05 8.217e-05 8.230e-05 8.241e-05 8.244e-05 8.245e-05 8.312e-05 8.342e-05 8.348e-05 8.354e-05 8.355e-05 8.372e-05 8.372e-05
 minimize-lm-exponential-200/eager	alloc_words	exact	811718
@@ -567,13 +567,13 @@ split-yoshida4-100-pendulums/compiled	wall_time	batch=32	n=20	1.566e-04	1.563e-0
 split-yoshida4-100-pendulums/eager	alloc_words	exact	127023
 split-yoshida4-100-pendulums/eager	wall_time	batch=16	n=20	4.447e-04	4.302e-04 4.304e-04 4.306e-04 4.349e-04 4.373e-04 4.379e-04 4.385e-04 4.401e-04 4.434e-04 4.435e-04 4.459e-04 4.466e-04 4.475e-04 4.489e-04 4.497e-04 4.508e-04 4.511e-04 4.517e-04 4.531e-04 4.543e-04
 system-anderson-tanh-64/compiled	alloc_words	exact	1190
-system-anderson-tanh-64/compiled	wall_time	batch=128	n=20	4.672e-05	4.607e-05 4.617e-05 4.624e-05 4.626e-05 4.628e-05 4.628e-05 4.631e-05 4.636e-05 4.668e-05 4.671e-05 4.672e-05 4.674e-05 4.674e-05 4.677e-05 4.681e-05 4.686e-05 4.693e-05 4.693e-05 4.694e-05 4.700e-05
+system-anderson-tanh-64/compiled	wall_time	batch=128	n=20	4.426e-05	4.370e-05 4.372e-05 4.380e-05 4.385e-05 4.388e-05 4.390e-05 4.392e-05 4.392e-05 4.401e-05 4.419e-05 4.433e-05 4.433e-05 4.435e-05 4.439e-05 4.440e-05 4.441e-05 4.442e-05 4.442e-05 4.445e-05 4.451e-05
 system-anderson-tanh-64/eager	alloc_words	exact	318328
 system-anderson-tanh-64/eager	wall_time	batch=4	n=20	1.499e-03	1.459e-03 1.460e-03 1.464e-03 1.464e-03 1.473e-03 1.475e-03 1.476e-03 1.484e-03 1.485e-03 1.487e-03 1.511e-03 1.517e-03 1.520e-03 1.524e-03 1.527e-03 1.530e-03 1.539e-03 1.548e-03 1.550e-03 1.559e-03
 system-anderson-tanh-64/grad	alloc_words	exact	1356
-system-anderson-tanh-64/grad	wall_time	batch=128	n=20	7.418e-05	7.323e-05 7.332e-05 7.335e-05 7.337e-05 7.347e-05 7.365e-05 7.405e-05 7.414e-05 7.416e-05 7.417e-05 7.418e-05 7.419e-05 7.421e-05 7.426e-05 7.427e-05 7.430e-05 7.430e-05 7.441e-05 7.443e-05 7.443e-05
+system-anderson-tanh-64/grad	wall_time	batch=128	n=20	7.099e-05	7.009e-05 7.011e-05 7.012e-05 7.013e-05 7.015e-05 7.037e-05 7.038e-05 7.082e-05 7.093e-05 7.099e-05 7.099e-05 7.101e-05 7.102e-05 7.103e-05 7.103e-05 7.105e-05 7.110e-05 7.112e-05 7.114e-05 7.115e-05
 system-broyden-16/compiled	alloc_words	exact	1233
-system-broyden-16/compiled	wall_time	batch=256	n=20	2.379e-05	2.366e-05 2.369e-05 2.372e-05 2.373e-05 2.373e-05 2.375e-05 2.376e-05 2.377e-05 2.379e-05 2.379e-05 2.380e-05 2.380e-05 2.381e-05 2.382e-05 2.385e-05 2.385e-05 2.408e-05 2.409e-05 2.413e-05 2.416e-05
+system-broyden-16/compiled	wall_time	batch=256	n=20	2.296e-05	2.284e-05 2.286e-05 2.289e-05 2.290e-05 2.291e-05 2.291e-05 2.292e-05 2.293e-05 2.293e-05 2.296e-05 2.296e-05 2.296e-05 2.296e-05 2.299e-05 2.314e-05 2.321e-05 2.330e-05 2.332e-05 2.333e-05 2.335e-05
 system-broyden-16/eager	alloc_words	exact	277823
 system-broyden-16/eager	wall_time	batch=4	n=20	1.338e-03	1.263e-03 1.264e-03 1.270e-03 1.272e-03 1.272e-03 1.276e-03 1.276e-03 1.278e-03 1.336e-03 1.338e-03 1.338e-03 1.342e-03 1.343e-03 1.348e-03 1.349e-03 1.349e-03 1.358e-03 1.359e-03 1.360e-03 1.367e-03
 system-broyden-16/grad	alloc_words	exact	1399
