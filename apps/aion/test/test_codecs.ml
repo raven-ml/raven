@@ -38,12 +38,14 @@ let codecs =
 let ints x = Array.map Int64.to_int (Nx.to_array x)
 let presence (i : _ Tokens.t) = Nx.to_array i.present
 
-let value =
+(* A value of an object of [c]: of any [c], about a quarter to a third of the
+   objects hold a non-finite one. *)
+let value c =
   Gen.(
     frequency
       [
-        (6, float_range (-5.) 10.);
-        (1, of_list [ Float.nan; Float.infinity; Float.neg_infinity; -0.; 0. ]);
+        (3 * c, float_range (-5.) 10.);
+        (2, of_list [ Float.nan; Float.infinity; Float.neg_infinity; -0.; 0. ]);
       ])
 
 (* An object with a non-finite value has its modality absent, unless the value's
@@ -55,7 +57,7 @@ let absent =
       let* modality = of_list Modality.[ Flux_g; Xp_bp; Mag_g ] in
       let c = if modality = Xp_bp then 55 else 1 in
       let* b = int_range 1 4 in
-      let+ v = array ~size:(constant (b * c)) value in
+      let+ v = array ~size:(constant (b * c)) (value c) in
       (modality, b, c, v))
     (fun (modality, b, c, v) ->
       let finite = Float.is_finite in
@@ -68,6 +70,7 @@ let absent =
       cover "every object present" (List.for_all ok (List.init b Fun.id));
       cover "XP with one bad coefficient"
         (c = 55 && (not (ok 0)) && Array.exists finite (row 0));
+      cover "XP with every coefficient finite" (c = 55 && ok 0);
       let shape = if c = 1 then [| b |] else [| b; c |] in
       let values = Nx.create Nx.float32 shape v in
       let input = Codecs.encode codecs (Scalar { modality; values }) in
@@ -163,7 +166,7 @@ let compiled =
       let c = if m = Xp_bp then 55 else 1 in
       (* The codebook's length, and the first token past it. *)
       let n = if m = Z then 1024 else 8 in
-      let* v = array ~size:(constant (4 * c)) value in
+      let* v = array ~size:(constant (4 * c)) (value c) in
       let+ k =
         array
           ~size:(constant (4 * c))
