@@ -1932,6 +1932,12 @@ val jit :
     searches may choose kernels that combine a sum's terms in different
     orders.
 
+    Another function that computes the same sum may give it other bits, within
+    the bounds below, were its only difference one more value that it returns:
+    [fun x -> Nx.sum (f x)] and [fun x -> let y = f x in (Nx.sum y, y)] may
+    combine the terms in different orders, and one may add a product and round
+    once where the other rounds the product first.
+
     Every operation of a compiled call that reads a value reads the same bits,
     as each reader of an eager array does, except that a NaN may be any NaN
     where nx leaves which NaN unspecified:
