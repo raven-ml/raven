@@ -12818,8 +12818,9 @@ folded to another value.
   written out inside included, and hold values that fit a thread's registers
   with those that live across the loop. These run as tinygrad's do: a loop that
   loads no such value, one whose size is no constant, one around a loop that is
-  left, and one whose trips store to a group's shared memory, read volatile
-  storage or act beyond loads and stores.
+  left, one that stores to memory and selects by what no trip changes, the gate
+  of a place aside (D565), and one whose trips store to a group's shared memory,
+  read volatile storage or act beyond loads and stores.
   A copy reads and writes a storage after what the copy before it stored there,
   so every bit is that of the loop.
 - **Reason:** (d): a thread that loads one value a trip waits for each load in
@@ -12831,6 +12832,16 @@ folded to another value.
   takes 0.56 times what it did. The plan's own unroll (D735) stays: it unrolls
   axes that hold loops, whose lanes then run together, and NVRTC's text has the
   same lanes. AMD's instructions state no pace, and take the rule once they do.
+  Where a store may become two, copies would each have branches of their own:
+  31 trips joined around 100 selections were 62 branches, listed in 2.3 s where
+  one trip takes 16 ms. Such a loop waits for its loads at each trip. So does
+  one whose selections leave out too few operations to split a store, as the
+  work of its copies together would pass for enough. Copies still branch apart
+  in three cases that are not asked about: a store under a gate, with one under
+  none to the same storage; an integer quotient by what no trip changes, whose
+  guard against 0 is made later (one in 100 trips is 64 branches, listed in 0.1
+  s); and flags that differ between trips, as `f[i / 4]`, where all trips are
+  written out inside another loop (32 branches for 16 trips).
 - **Pinned by:** the Trips suite; tolk's bench rows
   `gated-nv/q4_0-product-1x4096`, `gated-nv/sums-of-columns-u32-384x32768` and
   `gated-nv/centred-8-73536x64`.

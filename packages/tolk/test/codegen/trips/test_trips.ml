@@ -128,6 +128,35 @@ let adding x =
 
 let in_place = adding (Ops.add total (read 1 100 in_order))
 let in_place_alone = adding (Ops.mul total total)
+
+(* A loop that stores one of two values it computes from each trip's load, by a
+   flag, and one that loads the value where the flag says so. *)
+let choosing flag =
+  let x = read 1 100 in_order in
+  adding (Ops.where flag (Ops.mul x x) (Ops.add x x))
+
+let flag_at k = Ops.lt (read 2 100 k) (Ops.float ~dtype:f32 0.)
+
+let guarded =
+  let place = Shape.valid in_order (flag_at (Ops.int 0)) in
+  adding (Ops.add total (Ops.index (buffer 1 100) [ place ]))
+
+(* A loop that stores a sum of 4 values, each one of two by [flag], in lanes. *)
+let in_lanes flag =
+  let j = Ops.range ~axis_type:Upcast (Int 4) [ 1 ] in
+  let at slot = read slot 400 O.((in_order * Ops.int 4) + j) in
+  let x = at 1 and y = at 3 in
+  adding (sum (Ops.where (flag j) (Ops.mul x y) (Ops.add x y)) j)
+
+(* A loop that stores 8 values added up, each one of two by one flag. *)
+let by_one_flag =
+  let flag = flag_at (Ops.int 0) and x = read 1 100 in_order in
+  let either k =
+    let c = Ops.float ~dtype:f32 (Float.of_int k) in
+    Ops.where flag (Ops.mul x c) (Ops.add x c)
+  in
+  fst (adding (add_all (List.init 8 (fun k -> either (k + 2)))))
+
 let of_counts = (kernel [ sum (Ops.cast i Float32) i ], i)
 
 (* 32 trips around 32 that each load by their own trip alone, so that the inner
@@ -202,6 +231,22 @@ let counts =
       ("3 of 100 that add to one element of memory", in_place, Some 3);
       ("3 of 100 that also store what they add", beside_a_store, Some 3);
       ("100 that load only what they store", in_place_alone, Some 100);
+      ( "100 that store one of two values by a flag for all",
+        choosing (flag_at (Ops.int 0)),
+        Some 100 );
+      ( "100 that store lanes of one of two values by a flag for all",
+        in_lanes (fun _ -> flag_at (Ops.int 0)),
+        Some 100 );
+      ( "100 that store lanes by a flag each, the same for all",
+        in_lanes flag_at,
+        Some 100 );
+      ( "25 of 100 that store lanes by a mask of constants",
+        in_lanes (fun j -> Ops.lt j (Ops.int 3)),
+        Some 25 );
+      ( "6 of 100 that do by a flag of their own",
+        choosing (flag_at in_order),
+        Some 6 );
+      ("3 of 100 that load under a flag for all", guarded, Some 3);
       ("100 that load nothing", of_counts, Some 100);
       ("3 of 100 that read 120 sums of a loop before", after_sums 120, Some 3);
       ("32 around 32, whose copies are bounded together", square, Some 32);
@@ -223,6 +268,14 @@ let left_alone =
       ("whose 253 sums leave 2 registers", fst (sums 253));
     ]
     (fun (_, sink) -> equal uop (lowered one_by_one sink) (lowered gpu sink))
+
+let branches =
+  test "branches at most once for each side of a flag" (fun () ->
+      let is_branch u = Option.is_some (Isa.branch_condition u) in
+      let nodes = Ops.toposort ~calls:Skip (lowered gpu by_one_flag) in
+      let branches = List.length (List.filter is_branch nodes) in
+      at_most int ~than:2 branches;
+      at_least int ~than:1 branches)
 
 let as_given =
   cases "is the kernel where threads are not known to wait" ~id:fst
@@ -542,6 +595,7 @@ let () =
        [
          counts;
          left_alone;
+         branches;
          as_given;
          written_out;
          group "a kernel"

@@ -41,8 +41,14 @@ val run_together : Renderer.t -> Ops.t -> Ops.t
     It is [1], which leaves the loop as it is, for a range whose size is not
     constant, for a loop whose copies would load no such value, and so wait for
     nothing together, and for one that is around a loop that is left, stores to
-    memory that a workgroup's threads share, reads volatile storage or acts
-    otherwise ({!Op.Set.effectful}).
+    memory that a workgroup's threads share, reads volatile storage, acts
+    otherwise ({!Op.Set.effectful}), or stores to memory and selects by what no
+    trip changes, the gate of a place aside. {!Branches.split} may make such a
+    store two, and each copy would then have branches of its own. In turn, one
+    trip's work decides, and each trip waits for its loads, even if no store is
+    made two. Copies may still have branches of their own by a store's gate, by
+    an integer divisor that no trip changes and that may be 0, or by flags that
+    differ between trips.
 
     It is [sink] where [ren]'s threads are not known to wait
     ({!Isa.pace.Waits}). *)

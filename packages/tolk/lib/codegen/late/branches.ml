@@ -171,16 +171,14 @@ let branch nodes uses registers members clauses =
 (* Whether no node outside the branch reads one of its members and is read by
    another. *)
 let is_whole nodes { members; owned; _ } =
-  let slices = List.map (backward_slice ~calls:Skip) members in
+  let read = backward_slice ~calls:Skip (group members) in
   let after = Tbl.create 16 in
   let visit u =
     if List.memq u members || List.exists (Tbl.mem after) (src u) then
       Tbl.replace after u ()
   in
   List.iter visit nodes;
-  let is_between u =
-    Tbl.mem after u && (not (owned u)) && List.exists (Nodes.mem u) slices
-  in
+  let is_between u = Tbl.mem after u && (not (owned u)) && Nodes.mem u read in
   not (List.exists is_between nodes)
 
 (* When a branch pays *)

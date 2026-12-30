@@ -73,8 +73,17 @@ let is_joined l u =
 
 (* What a loop inside does, or a thread's wait for others, which a store that a
    workgroup shares brings with it, is for one trip at a time, as is what may
-   store anywhere. Volatile storage is read as the kernel says. *)
+   store anywhere. Volatile storage is read as the kernel says. Copies of a
+   store that splits by a flag no trip changes would each have branches. *)
 let runs_alone l =
+  let is_memory s = addrspace (target s) <> Some Dtype.Reg in
+  let stores_memory = List.exists is_memory l.stores in
+  (* A mask of constants, one a lane, is folded later. *)
+  let is_fixed c =
+    (not (Nodes.mem l.r (ranges c)))
+    && op_in_backward_slice_with_self ~calls:Skip c
+         Op.[ Param; Buffer; Alloc; Range ]
+  in
   let is_volatile b = match arg b with Param p -> p.volatile | _ -> false in
   let alone u =
     match op u with
@@ -82,6 +91,10 @@ let runs_alone l =
         addrspace (target u) = Some Dtype.Local
         || Uniform.storages (target u) = []
     | Op.Index -> List.exists is_volatile (Uniform.storages u)
+    | Op.Where ->
+        stores_memory
+        && (not (is_invalid (base (nth u 2))))
+        && List.exists is_fixed (split_uop (nth u 0) Op.And)
     | op -> Own_ranges.closes u || Op.Set.mem op Op.Set.effectful
   in
   List.exists alone l.part
